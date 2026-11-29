@@ -7028,6 +7028,34 @@ TEST(wiki_mechanism_shovel_charges_spends_reload_and_expires_without_permanent_i
     CHECK(combat.applyDamage(rig.world, rig.player, worm, 1, rig.now).applied > 0);
 }
 
+TEST(equipped_corruption_blocks_and_ends_burrow_while_passive_corruption_allows_it) {
+    Rig rig(testsupport::shippedContent());
+    rig.world.add<PlayerVisuals>(rig.player);
+    rig.world.get<PlayerProgress>(rig.player).level = 25;
+    rig.equip(0, "shovel");
+    rig.equip(1, "corruption", Rarity::Unique);
+    rig.settleEquips();
+    rig.setFlags(net::InputDefend);
+    rig.tick(140);
+    CHECK(!rig.world.has<BurrowState>(rig.player));
+    CHECK(!rig.slot(0).broken);
+
+    rig.unequip(1);
+    rig.world.get<PlayerVisuals>(rig.player).corrupted = true;
+    rig.tick();
+    const auto* underground = rig.world.tryGet<BurrowState>(rig.player);
+    CHECK(underground && underground->active);
+    if (!underground) return;
+    const double deadline = underground->untilMillis;
+    rig.equip(1, "corruption", Rarity::Ascendant);
+    rig.system.foldModifiers(rig.world, rig.registry, rig.now, net::kTickSeconds);
+    CHECK(rig.now < deadline);
+    CHECK(!rig.world.get<BurrowState>(rig.player).active);
+    rig.tick();
+    CHECK(!rig.world.get<BurrowState>(rig.player).active);
+    CHECK(rig.world.get<PlayerVisuals>(rig.player).apexCorruption);
+}
+
 TEST(shovel_burrow_allows_shipped_desert_centipedes_to_hit) {
     const auto& registry = testsupport::shippedContent();
     Rig rig(registry);
@@ -7058,28 +7086,51 @@ TEST(shovel_burrow_allows_shipped_desert_centipedes_to_hit) {
     }
 }
 
-TEST(shovel_allows_equipped_corruption_and_has_no_shared_surface_delay) {
-    const auto& registry = testsupport::shippedContent();
-    for (bool equipped : {false, true}) {
-        Rig rig(registry);
-        rig.equip(0, "shovel");
-        rig.equip(1, "shovel");
-        if (equipped) rig.equip(2, "corruption");
-        rig.settleEquips();
-        rig.tick(65);
-        // Passive corruption effects alone must not block the shovel.
-        rig.world.ensure<PlayerVisuals>(rig.player).nearbyCorruption = true;
-        rig.setFlags(net::InputDefend);
-        rig.tick();
-        const auto* state = rig.world.tryGet<BurrowState>(rig.player);
-        CHECK(state && state->active);
-        if (state) {
-            const double expires = state->untilMillis;
-            while (rig.now <= expires) rig.tick();
-            CHECK(rig.world.get<BurrowState>(rig.player).active);
-            CHECK(rig.world.get<BurrowState>(rig.player).untilMillis > expires);
-        }
-    }
+TEST(magic_corruption_is_voluntary_and_ends_burrow_until_cleansed) {
+    Rig rig(testsupport::shippedContent());
+    rig.world.ensure<PlayerVisuals>(rig.player);
+    rig.world.get<PlayerProgress>(rig.player).level = 25;
+    rig.equip(1, "magic_dahlia", Rarity::Ultra);
+    rig.tick();
+    auto& mana = rig.world.get<ManaPool>(rig.player);
+    mana.current = mana.max;
+    rig.equip(0, "magic_corruption", Rarity::Ultra);
+    rig.settleEquips(750);
+    rig.tick(130);
+    CHECK(!rig.world.get<PlayerVisuals>(rig.player).optedIntoCorruptionPvp());
+    rig.world.ensure<BurrowState>(rig.player) = BurrowState{rig.now + 1000.0, true};
+    rig.setFlags(net::InputAttack);
+    CHECK(rig.tickUntil([&] { return rig.world.get<PlayerVisuals>(rig.player).optedIntoCorruptionPvp(); }, 10));
+    CHECK(!rig.world.get<BurrowState>(rig.player).active);
+    rig.setFlags(0);
+    rig.unequip(0);
+    rig.tick();
+    CHECK(rig.world.get<PlayerVisuals>(rig.player).optedIntoCorruptionPvp());
+    rig.world.get<ManaPool>(rig.player).current = rig.world.get<ManaPool>(rig.player).max;
+    rig.equip(0, "magic_pill", Rarity::Ultra);
+    rig.settleEquips(750);
+    rig.tick(130);
+    rig.setFlags(net::InputDefend);
+    CHECK(rig.tickUntil([&] { return !rig.world.get<PlayerVisuals>(rig.player).corrupted; }, 10));
+    CHECK(!rig.world.get<PlayerVisuals>(rig.player).activatedMagicCorruption);
+}
+
+TEST(shovel_allows_passive_corruption_and_has_no_shared_surface_delay) {
+    Rig rig(testsupport::shippedContent());
+    rig.equip(0, "shovel");
+    rig.equip(1, "shovel");
+    rig.settleEquips();
+    rig.tick(65);
+    rig.world.ensure<PlayerVisuals>(rig.player).corrupted = true;
+    rig.setFlags(net::InputDefend);
+    rig.tick();
+    const auto* state = rig.world.tryGet<BurrowState>(rig.player);
+    CHECK(state && state->active);
+    if (!state) return;
+    const double expires = state->untilMillis;
+    while (rig.now <= expires) rig.tick();
+    CHECK(rig.world.get<BurrowState>(rig.player).active);
+    CHECK(rig.world.get<BurrowState>(rig.player).untilMillis > expires);
 }
 
 TEST(wiki_mechanism_lentil_attracts_close_sawblade_and_its_mimic) {

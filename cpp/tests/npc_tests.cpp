@@ -342,15 +342,15 @@ TEST(the_shipped_jungle_stands_its_target_dummies) {
     NpcSystem npcs;
     std::vector<std::string> warnings;
     npcs.loadSites(maps, content(), warnings);
-    int dummies = 0;
+    int ladderDummies = 0;
+    int apexDummies = 0;
     for (const NpcSystem::Site& site : npcs.sites()) {
         if (site.realm != jungle || site.mobIndex != content().mobIndex("target_dummy")) continue;
-        ++dummies;
+        if (site.rarity == Rarity::Ascendant) ++apexDummies;
+        else ++ladderDummies;
     }
-    // One plot per tier, common to apex. Whatever the count becomes, zero is
-    // the bug: a whole layer dropped on the class of its objects.
-    CHECK(dummies > 0);
-    CHECK_EQ(dummies, kLadderRarityCount);
+    CHECK_EQ(ladderDummies, kLadderRarityCount);
+    CHECK_EQ(apexDummies, 1);
 }
 
 TEST(the_shipped_oracle_stands_on_open_ground_where_it_was_drawn) {

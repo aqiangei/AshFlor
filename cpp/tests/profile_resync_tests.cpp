@@ -379,8 +379,9 @@ TEST(pickups_are_told_as_a_delta_that_leaves_the_digests_agreeing) {
 
     NetClient client;
     CHECK(login(h, client));
-    CHECK(joinWorld(h, client));
+    if (!joinWorld(h, client)) { CHECK(false); return; }
     const Entity body = bodyOf(h);
+    h.server.world().get<Health>(body).invulnerableUntilMillis = 1e12;
     h.step(kSettleTicks, {&client});
     takeIncoming(client, "profile");
 
@@ -471,8 +472,9 @@ TEST(a_client_that_drifted_under_deltas_is_sent_the_whole_profile) {
 
     NetClient client;
     CHECK(login(h, client));
-    CHECK(joinWorld(h, client));
+    if (!joinWorld(h, client)) { CHECK(false); return; }
     const Entity body = bodyOf(h);
+    h.server.world().get<Health>(body).invulnerableUntilMillis = 1e12;
     h.step(kSettleTicks, {&client});
 
     setHeldCount(client, rose, Rarity::Rare, 999);
@@ -503,8 +505,9 @@ TEST(a_delta_restates_every_stack_a_legacy_bag_keeps_for_one_petal) {
 
     NetClient client;
     CHECK(login(h, client));
-    CHECK(joinWorld(h, client));
+    if (!joinWorld(h, client)) { CHECK(false); return; }
     const Entity body = bodyOf(h);
+    h.server.world().get<Health>(body).invulnerableUntilMillis = 1e12;
     h.step(kSettleTicks, {&client});
     const auto held = [&] {
         std::vector<std::uint32_t> counts;

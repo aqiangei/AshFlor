@@ -124,32 +124,64 @@ TEST(mechanics1105_hyper_mob_contact_and_egg_guard_do_not_protect_against_spells
     w.get<MobType>(source).rarity=Rarity::Apex;w.get<Loadout>(owner).slots[0].rarity=Rarity::Unique;
     pet=victim();combat.applyDamage(w,pet,source,1000,1000);CHECK(w.has<Dead>(pet));
 }
-TEST(hyper_corruption_aura_respects_radius_realm_level_and_never_chains) {
-    const auto& c=testsupport::shippedContent();World w;PetalSystem petals;CommandBuffer commands{w};
-    const auto flower=[&](double x,int level=20,Realm realm=Realm::Overworld){
-        const auto p=w.create();w.add<PlayerTag>(p);w.add<Transform>(p,Transform{{x,1000},0,realm});
-        w.add<Motion>(p);w.add<Body>(p,Body{kPlayerBaseRadius,1});w.add<Health>(p,Health{100,100});
-        w.add<PlayerModifiers>(p);w.add<PetalRing>(p);w.add<Loadout>(p);w.add<PlayerInput>(p);
-        w.add<PlayerVisuals>(p);w.add<PlayerProgress>(p).level=level;return p;
+TEST(apex_corruption_respects_bystanders_and_passive_corruption) {
+    const auto& content = testsupport::shippedContent();
+    World world;
+    PetalSystem petals;
+    CombatSystem combat;
+    CommandBuffer commands{world};
+    const auto flower = [&](double x, int level) {
+        const auto player = world.create();
+        world.add<PlayerTag>(player);
+        world.add<Transform>(player, Transform{{x, 1000}, 0});
+        world.add<Motion>(player);
+        world.add<Body>(player, Body{kPlayerBaseRadius, 1});
+        world.add<Health>(player, Health{100, 100});
+        world.add<Faction>(player, Faction{Team::Players, false});
+        world.add<PlayerModifiers>(player);
+        world.add<PetalRing>(player);
+        world.add<Loadout>(player);
+        world.add<PlayerInput>(player);
+        world.add<PlayerVisuals>(player);
+        world.add<PlayerProgress>(player).level = level;
+        return player;
     };
-    const auto source=flower(1000),edge=flower(1600),outside=flower(1601),chain=flower(2100),low=flower(1200,19),other=flower(1000,20,Realm::Arena);
-    auto& slot=w.get<Loadout>(source).slots[0];slot.configIndex=c.petalIndex("corruption");slot.rarity=Rarity::Apex;
-    petals.run(w,c,1000,1.0/60,commands);
-    CHECK(w.get<PlayerVisuals>(edge).nearbyCorruption);CHECK(!w.get<PlayerVisuals>(outside).nearbyCorruption);
-    CHECK(!w.get<PlayerVisuals>(chain).nearbyCorruption);CHECK(!w.get<PlayerVisuals>(low).nearbyCorruption);CHECK(!w.get<PlayerVisuals>(other).nearbyCorruption);
-    w.get<Transform>(edge).position.x=1601;petals.run(w,c,1017,1.0/60,commands);CHECK(!w.get<PlayerVisuals>(edge).nearbyCorruption);
-    w.get<Transform>(edge).position.x=1600;w.get<Loadout>(source).slots[0].rarity=Rarity::Unique;
-    petals.run(w,c,1034,1.0/60,commands);CHECK(!w.get<PlayerVisuals>(edge).nearbyCorruption);
-    w.get<Loadout>(source).slots[0].rarity=Rarity::Apex;petals.run(w,c,1051,1.0/60,commands);CHECK(w.get<PlayerVisuals>(edge).nearbyCorruption);
-    w.add<Dead>(source);petals.run(w,c,1068,1.0/60,commands);CHECK(!w.get<PlayerVisuals>(edge).nearbyCorruption);
+    const auto wearer = flower(1000, 20);
+    const auto bystander = flower(1050, 20);
+    auto& slot = world.get<Loadout>(wearer).slots[0];
+    slot.configIndex = content.petalIndex("corruption");
+    slot.rarity = Rarity::Ascendant;
+    petals.run(world, content, 1000, net::kTickSeconds, commands);
+    CHECK(world.get<PlayerVisuals>(wearer).optedIntoCorruptionPvp());
+    auto& status = world.get<PlayerVisuals>(bystander);
+    CHECK(!status.corrupted);
+    CHECK(!status.optedIntoCorruptionPvp());
+    for (const bool passive : {false, true}) {
+        status.corrupted = passive;
+        CHECK(!CombatSystem::canDamage(world, wearer, bystander));
+        CHECK(!CombatSystem::canDamage(world, bystander, wearer));
+    }
+    status.activatedMagicCorruption = true;
+    CHECK(CombatSystem::canDamage(world, wearer, bystander));
+    CHECK(CombatSystem::canDamage(world, bystander, wearer));
+    world.get<PlayerProgress>(bystander).level = 19;
+    CHECK(!CombatSystem::canDamage(world, wearer, bystander));
+    world.get<PlayerProgress>(bystander).level = 20;
+    status.activatedMagicCorruption = false;
+    const double health = world.get<Health>(bystander).current;
+    CHECK(combat.applyDamage(world, bystander, wearer, 5, 2000, DamageKind::Poison).refused);
+    CHECK_EQ(world.get<Health>(bystander).current, health);
+    world.get<Faction>(wearer).friendlyFireEnabled = true;
+    world.get<Faction>(bystander).friendlyFireEnabled = true;
+    CHECK(CombatSystem::canDamage(world, wearer, bystander));
 }
 TEST(feedback1105_corrupted_killer_preserves_mob_damage_and_respawn_loot) {
     const auto& c=testsupport::shippedContent();World w;CombatSystem combat;
     const auto victim=w.create();w.add<PlayerTag>(victim);w.add<Health>(victim,Health{100,100});
-    w.add<Faction>(victim,Faction{Team::Players,false});w.add<PlayerAccount>(victim,PlayerAccount{"1","victim",42,false});
+    w.add<Faction>(victim,Faction{Team::Players,true});w.add<PlayerAccount>(victim,PlayerAccount{"1","victim",42,false});
     w.add<Transform>(victim,Transform{{1000,1000},0});
     const auto killer=w.create();w.add<PlayerTag>(killer);w.add<Health>(killer,Health{100,100});
-    w.add<Faction>(killer,Faction{Team::Players,false});w.add<PlayerVisuals>(killer).corrupted=true;
+    w.add<Faction>(killer,Faction{Team::Players,true});w.add<PlayerVisuals>(killer).corrupted=true;
     const auto mob=w.create();w.add<MobTag>(mob);w.add<Bounty>(mob);w.add<MobType>(mob,MobType{c.mobIndex("sandstorm"),Rarity::Super,1});
     w.add<Transform>(mob,Transform{{1000,1000},0});w.add<Health>(mob,Health{100,100});w.add<Faction>(mob,Faction{Team::Hostiles,false});
     combat.applyDamage(w,mob,victim,20,1000);CHECK_EQ(w.get<Bounty>(mob).contributors.size(),std::size_t(1));

@@ -212,10 +212,12 @@
     },
     {
       "file": "zorr_glacier.tmj",
+      "appendPrestige": true,
       "appendAfterPrestige": true
     },
     {
       "file": "zorr_polar.tmj",
+      "appendPrestige": true,
       "appendAfterPrestige": true
     }
   ]

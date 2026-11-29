@@ -185,6 +185,7 @@ bool TradePanel::render(MenuContext& ctx) {
             trEnZh("Random Apex", "切换到随机 Apex"), 0xa57836, mode.contains(mouse), false);
         if (ctx.pressed() && mode.contains(mouse)) {
             drawMode_ = !drawMode_;
+            grid_.reset();
             ingredients_.clear();
             stagedPetal_ = kNoPetal;
             tradeConfirmReady_.reset();
@@ -219,7 +220,7 @@ bool TradePanel::render(MenuContext& ctx) {
         drawSlotButton(canvas, card.button, tradeConfirmReady_ ? trEnZh("Confirm", "确认") :
             trEnZh("Draw", "兑换"), valid ? std::optional<std::uint32_t>(rarityColor(tier)) :
             std::nullopt, card.button.contains(mouse), false);
-        const auto picked = grid_.render(ctx, card, kTraderSkin, SlotGridTiers::Trader,
+        const auto picked = grid_.render(ctx, card, kTraderSkin, SlotGridTiers::ApexOnly,
             [&](std::uint16_t index, Rarity rarity, std::uint32_t owned) {
                 SlotCell cell;
                 cell.count = owned - (rarity == tier ? std::min(owned, selected(index)) : 0);
@@ -228,7 +229,7 @@ bool TradePanel::render(MenuContext& ctx) {
                     cell.count == 0 || ingredients_.size() == kTraderApexDrawCost;
                 if (cell.count > 1) cell.badge = "x" + stackCountText(cell.count);
                 return cell;
-            }, true);
+            }, true, nullptr, {}, nullptr, true);
         if (!ctx.pressed()) return true;
         if (card.close.contains(mouse)) return false;
         if (picked) {

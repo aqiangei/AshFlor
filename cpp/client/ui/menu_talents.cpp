@@ -459,6 +459,8 @@ std::vector<TipRow> description(SkillId skill, int tier) {
             row({{cn ? "返回标题画面，点出生点旁的金色箭头，再进入地图。"
                      : "Return to the title screen, click the gold arrow by the map picker, then enter."}});
             row({{cn ? "不提高经验档位；重置天赋会退出声望地图。" : "XP tiers stay unchanged; resetting talents returns you to ordinary worlds."}});
+            row({{cn ? "退回或重置声望后，必须达到对应等级才能重新解锁。"
+                     : "After refunding Prestige, you must meet the level requirement to unlock it again."}});
             break;
         case SkillId::Damage:
             row({{cn ? "身体伤害：" : "Body damage: "},

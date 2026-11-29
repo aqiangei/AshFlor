@@ -371,7 +371,7 @@ private:
     void drawClosedDeathRespawn(Canvas&);
     /// The "Collected this run" panel the death card puts over the minimap.
     void drawRunLoot(Canvas&, double time);
-    void drawChat(Canvas&, double time);
+    void drawChat(Canvas&, double time, bool compact = false);
     /// The channel strip over the open chat: a tab per channel, its checkbox
     /// filtering the transcript and its name choosing where Enter sends.
     void drawChatTabs(Canvas&, double x, double y, double width);

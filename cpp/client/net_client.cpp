@@ -6,6 +6,8 @@
 #include <iterator>
 
 #include "client/ui/chat_i18n.h"
+#include "client/ui/content_i18n.h"
+#include "client/ui/i18n.h"
 #include "client/web/reload.h"
 #include "shared/game/absorb.h"
 #include "shared/core/json.h"
@@ -1887,6 +1889,15 @@ void NetClient::handleCraftResult(ByteReader& reader) {
     outcome.consumed = reader.u32();
     if (!reader.ok()) return;
     craftAttemptCount_ += outcome.attempts;
+    if (!outcome.success && outcome.rarity == Rarity::PermanentHyper &&
+        outcome.attempts > 0 && outcome.consumed > 0 &&
+        outcome.petalIndex < content().petalCount()) {
+        const auto& petal = content().petal(outcome.petalIndex);
+        const std::string name = ui::petalNameTr(petal.id, petal.name.c_str());
+        addSystemMessage(name + ui::trEnZh(" failed to upgrade to Apex. Permanent Hyper spent: ",
+                                           " 升级 Apex 失败。消耗永久超凡：") +
+                         std::to_string(outcome.consumed));
+    }
     outcome.pending = true;
     craftOutcome_ = std::move(outcome);
 }

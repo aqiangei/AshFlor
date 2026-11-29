@@ -187,6 +187,7 @@ enum Toggle : int {
     kInvertAttack,
     kInvertDefend,
     kHideOtherPetals,
+    kHideGamblerPetals,
     kHideOtherPets,
     kHideOutsideSquad,
     kHideOwnPets,
@@ -308,6 +309,7 @@ bool* toggleValue(PanelState& st, ClientSettings& settings, int id) {
         case kInvertAttack: return &settings.invertAttack;
         case kInvertDefend: return &settings.invertDefend;
         case kHideOtherPetals: return &settings.render.hideOtherPetals;
+        case kHideGamblerPetals: return &settings.render.hideGamblerPetals;
         case kHideOtherPets: return &settings.render.hideOtherPets;
         case kHideOutsideSquad: return &settings.hideOutsideSquad;
         case kHideOwnPets: return &settings.render.hideOwnPets;
@@ -813,6 +815,7 @@ bool SettingsPanel::render(MenuContext& ctx) {
             p.checkbox(kClassicLoadoutBar, tr(Msg::ClassicLoadoutBar));
             p.checkbox(kShowHitboxes, tr(Msg::ShowHitboxes));
             p.checkbox(kHideOtherPetals, tr(Msg::HideOtherPetals));
+            p.checkbox(kHideGamblerPetals, trEnZh("Hide Gambler's Orbiting Petals", "隐藏赌徒环绕花瓣"));
             if (ctx.net.haveSession()) {
                 const bool hidden = ctx.net.profile().hidePetalTypes;
                 const char* label = hidden

@@ -436,6 +436,17 @@ TEST(bulk_absorb_preserves_singletons_and_loadouts_on_the_server) {
     if (at == plan.end()) return;
     CHECK_EQ(at->second, 11u);
 
+    std::unordered_set<std::uint16_t> whitelist;
+    CHECK(ui::bulkAbsorbCounts(preview, content(), Rarity::Unique, &whitelist).empty());
+    whitelist.insert(light);
+    CHECK(ui::bulkAbsorbCounts(preview, content(), Rarity::Unique, &whitelist).empty());
+    whitelist.insert(rose);
+    const auto filtered = ui::bulkAbsorbCounts(preview, content(), Rarity::Unique, &whitelist);
+    CHECK_EQ(filtered.size(), 2u);
+    CHECK_EQ(filtered.at(ui::absorbStackKey(rose, Rarity::Rare)), 11u);
+    CHECK_EQ(filtered.at(ui::absorbStackKey(rose, Rarity::Unique)), 2u);
+    CHECK_EQ(filtered.count(ui::absorbStackKey(rose, Rarity::Common)), 0u);
+
     AbsorbOutcome outcome;
     CHECK(absorb(h, client, {{rose, Rarity::Rare, at->second}}, outcome));
     CHECK(outcome.success);

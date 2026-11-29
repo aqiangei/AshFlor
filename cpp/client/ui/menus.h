@@ -20,6 +20,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -486,6 +487,7 @@ struct MenuContext {
     ShardSelection* shardSelection = nullptr;
     bool scrollbarOwnsPointer = false;
     const Profile* craftInventory = nullptr;  ///< Display inventory while a craft is rolling.
+    std::optional<std::uint16_t> galleryDropPetal;
 
     Vec2 mouse() const { return {window.mouseX(), window.mouseY()}; }
     bool over(Rect r) const { return r.contains(mouse()); }
@@ -525,6 +527,8 @@ private:
     ui::Scroller scroll_;
     /// One slot per item TYPE at its best tier, instead of one per tier.
     bool stacked_ = false;
+    std::optional<std::uint16_t> inspectedDropPetal_;
+    bool dropLookupPressed_ = false;
     double stackLerp_ = 0;
     std::string search_;
     ui::TextFieldState searchField_;
@@ -635,7 +639,7 @@ struct SlotCardLayout {
 /// The tiers a slot grid has columns for: the ladder (Hyper); the ladder up to
 /// unique, then permanent hyper (PermanentHyper); the ladder, then Ascendant
 /// (Ascendant, the trader's: traderTakes in shared/game/npc.h).
-enum class SlotGridTiers { Hyper, PermanentHyper, Trader, Absorption };
+enum class SlotGridTiers { Hyper, PermanentHyper, Trader, Absorption, ApexOnly };
 
 /// The window's width for the selected grid columns, with a minimum of 610.
 double slotCardColumnsWidth(std::size_t columns);
@@ -1045,9 +1049,8 @@ private:
 class AbsorbPanel {
 public:
     bool render(MenuContext&);
-    /// Empties the slot. The bar keeps what it has shown: like florr's, it
-    /// carries on from where it was the last time the window was open.
-    void reset();
+    void reopen();
+    void updateSession(const NetClient&);
     /// The window's width and height for this account.
     static Vec2 size(const Profile&);
     /// Whether the Switch button was pressed since the last call: the menu
@@ -1084,7 +1087,10 @@ private:
     void stepBar(const std::string& account, double totalXp, double dtMs, Vec2 barLeft);
 
     SlotGrid grid_;
+    std::string account_;
     std::vector<Staged> staged_;
+    bool whitelistMode_ = false;
+    std::unordered_set<std::uint16_t> whitelist_;
     bool bulkSelected_ = false;
     std::vector<RingTile> ring_;
     /// The grains a stack bursts into when it is absorbed, and the tiles on
@@ -1376,6 +1382,7 @@ private:
 class GalleryPanel {
 public:
     bool render(MenuContext&);
+    void selectDropSource(std::uint16_t petal);
     void reset();
     static double preferredWidth();
     static double preferredHeight();
@@ -1390,10 +1397,16 @@ private:
 
     void buildBiomeRows(const WorldMaps& maps);
     void buildDropIndex(int orbTier);
+    void renderPetalPreview(MenuContext&, const std::vector<std::uint16_t>& matches);
 
     ui::Scroller scroll_;
+    ui::Scroller previewScroll_;
+    bool previewMode_ = false;
+    std::size_t previewPetal_ = 0;
+    Rarity previewRarity_ = Rarity::Common;
     ui::TextFieldState dropSearchField_;
     std::string dropSearch_;
+    std::optional<std::uint16_t> exactDropPetal_;
     std::vector<std::uint16_t> dropIndex_;
     int indexedOrbTier_ = -1;
     bool groupByBiome_ = false;
@@ -1890,7 +1903,11 @@ public:
     /// The craft menu's card for a `w` x `h` view as it stands this frame: the
     /// forge's, or the oracle's, the trader's or the titan's while the flower
     /// is at one.
-    void setCraftChatTop(double top) { craftChatTop_ = top; }
+    void setCraftChatTop(double top) { craftChatTop_ = top; craftChatSide_ = 0.0; }
+    void setCraftChatSide(double side) { craftChatSide_ = side; craftChatTop_ = -1.0; }
+    bool craftingExpanded() const {
+        return nearbyNpc_ == NpcService::None && !absorbMode_ && crafting_.expanded();
+    }
     Rect craftPanelBounds(int w, int h) const;
 
     /// Feeds the debug panel one frame of samples. See DebugPanel::recordFrame
@@ -2028,6 +2045,7 @@ private:
     /// That window's size as the open card last measured it -- it depends on
     /// the account's petals, which craftPanelBounds() is not handed.
     double craftChatTop_ = -1.0;
+    double craftChatSide_ = 0.0;
     Vec2 craftSize_{610.0, 700.0};
     ClientSettings settings_;
     ShardSelection shardSelection_;

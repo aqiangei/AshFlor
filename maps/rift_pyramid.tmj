@@ -2840,27 +2840,9 @@
           "y": 2560
         },
         {
-          "height": 0,
+          "height": 2560.0,
           "id": 69,
           "name": "pyramid sector 5,2",
-          "polygon": [
-            {
-              "x": 0,
-              "y": 0
-            },
-            {
-              "x": 2560,
-              "y": 0
-            },
-            {
-              "x": 2560,
-              "y": 2560
-            },
-            {
-              "x": 0,
-              "y": 2560
-            }
-          ],
           "properties": [
             {
               "name": "mobs",
@@ -2881,9 +2863,71 @@
           "rotation": 0,
           "type": "",
           "visible": true,
-          "width": 0,
-          "x": 10240,
-          "y": 2560
+          "width": 2560.0,
+          "x": 10240.0,
+          "y": 2560.0,
+          "polygon": [
+            {
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "x": 0.0,
+              "y": 2560.0
+            },
+            {
+              "x": 2560.0,
+              "y": 2560.0
+            },
+            {
+              "x": 2560.0,
+              "y": 0.0
+            },
+            {
+              "x": 2304.0,
+              "y": 0.0
+            },
+            {
+              "x": 2304.0,
+              "y": 480.0
+            },
+            {
+              "x": 384.0,
+              "y": 480.0
+            },
+            {
+              "x": 384.0,
+              "y": 0.0
+            }
+          ]
+        },
+        {
+          "height": 480.0,
+          "id": 78,
+          "name": "pyramid sector 5,2",
+          "properties": [
+            {
+              "name": "mobs",
+              "type": "string",
+              "value": "mummy_beetle:1 nazar_beetle:1 pharaoh_beetle:1 tomb:1"
+            },
+            {
+              "name": "difficulty",
+              "type": "float",
+              "value": 5.833333333333333
+            },
+            {
+              "name": "density",
+              "type": "float",
+              "value": 1
+            }
+          ],
+          "rotation": 0,
+          "type": "",
+          "visible": true,
+          "width": 1920.0,
+          "x": 10624.0,
+          "y": 2560.0
         },
         {
           "height": 0,
@@ -5834,7 +5878,7 @@
     }
   ],
   "nextlayerid": 68,
-  "nextobjectid": 78,
+  "nextobjectid": 79,
   "orientation": "orthogonal",
   "properties": [
     {

@@ -3957,13 +3957,14 @@ bool WorldRenderer::poseMob(const MobDraw& mob, const MobConfig* config, double 
     }
     if (pose.diameter <= 0.5 || pose.alpha <= 0.0) return false;
 
-    pose.rotation = (config && config->hideRotation) ? 0.0 : mob.angle;
+    const bool upright = config && (config->hideRotation || (mob.pet && config->id == "void_zatan"));
+    pose.rotation = upright ? 0.0 : mob.angle;
     if (config && (config->id == "jungle_ladybug" || config->id == "mecha_wasp")) {
         // These sprites face northwest at rest. The simulated facing is east at zero.
         pose.rotation += 3.0 * kPi / 4.0;
     }
     // These chain heads point west in the artwork; zero radians points east.
-    if (config && !config->hideRotation &&
+    if (config && !upright &&
         (config->id == "jungle_centipede" || config->id == "hel_centipede")) {
         pose.rotation += kPi;
     }
@@ -3971,7 +3972,7 @@ bool WorldRenderer::poseMob(const MobDraw& mob, const MobConfig* config, double 
     // The server points `reversed` art backwards by adding pi to the facing.
     // The browser build MIRRORS it instead, which is a different transform for
     // anything asymmetric, so undo the half turn and reflect it here.
-    if (pose.mirrored && !(config && config->hideRotation)) pose.rotation = mob.angle - kPi;
+    if (pose.mirrored && !upright) pose.rotation = mob.angle - kPi;
 
     // `visualOffsetX/Y`, resolved to a screen vector because the sprite is
     // handed a centre rather than a transform. The offset lives in the art's
@@ -5484,6 +5485,13 @@ void WorldRenderer::draw(Canvas& canvas, const EntityMap& entities, const Camera
         if (entity.isRingPetal()) return net::EntityKind::Mob;
         return entity.kind;
     };
+    const auto gambler = content_ ? content_->mobIndex("gambler") : kInvalidIndex;
+    const auto isGamblerRing = [&](const RemoteEntity& entity) {
+        if (gambler == kInvalidIndex || !entity.isRingPetal()) return false;
+        const auto owner = entities.find(entity.ownerNetId);
+        return owner != entities.end() && owner->second.kind == net::EntityKind::Mob &&
+            owner->second.typeIndex == gambler;
+    };
     // Classify once. The fixed passes below can then visit only their own
     // entities, retaining the order of overlapping bodies from the snapshot.
     for (auto& layer : drawLayers_) layer.clear();
@@ -5494,6 +5502,7 @@ void WorldRenderer::draw(Canvas& canvas, const EntityMap& entities, const Camera
         const auto& entity = entry.second;
         const auto kind = layerOf(entity);
         if (kind == net::EntityKind::Mob) {
+            if (options.hideGamblerPetals && isGamblerRing(entity)) continue;
             if (entity.spawnFlags & net::SpawnSacrificed) {
                 sacrificedMobs_.push_back(&entity);
                 continue;
@@ -5518,19 +5527,12 @@ void WorldRenderer::draw(Canvas& canvas, const EntityMap& entities, const Camera
 #ifdef __EMSCRIPTEN__
     constexpr int kDenseGamblerRings = 40;
     constexpr double kGamblerArtNearDistance = 140.0;
-    const auto gambler = content_ ? content_->mobIndex("gambler") : kInvalidIndex;
-    const auto isCommonGamblerRing = [&](const RemoteEntity& entity) {
-        if (!entity.isRingPetal() || entity.rarity != Rarity::Common) return false;
-        const auto owner = entities.find(entity.ownerNetId);
-        return owner != entities.end() && owner->second.kind == net::EntityKind::Mob &&
-            owner->second.typeIndex == gambler;
-    };
     bool denseGamblerRings = false;
     if (gambler != kInvalidIndex && mobRings_.size() + sacrificedMobs_.size() >= kDenseGamblerRings) {
         int visible = 0;
         const auto reachesThreshold = [&](const auto& members) {
             for (const auto* petal : members) {
-                if (isCommonGamblerRing(*petal) && onScreen(petal->position, petal->radius) &&
+                if (petal->rarity == Rarity::Common && isGamblerRing(*petal) && onScreen(petal->position, petal->radius) &&
                     ++visible >= kDenseGamblerRings) return true;
             }
             return false;
@@ -5611,7 +5613,7 @@ void WorldRenderer::draw(Canvas& canvas, const EntityMap& entities, const Camera
             }
         }
 #ifdef __EMSCRIPTEN__
-        const bool simplifyRingArt = denseGamblerRings && isCommonGamblerRing(entity) &&
+        const bool simplifyRingArt = denseGamblerRings && entity.rarity == Rarity::Common && isGamblerRing(entity) &&
             distanceSq(at, selfDrawn) > kGamblerArtNearDistance * kGamblerArtNearDistance;
         drawEntity(canvas, entity, camera, at, timeSeconds, markerLimit, simplifyRingArt, detailedDrop);
 #else

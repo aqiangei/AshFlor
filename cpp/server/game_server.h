@@ -585,6 +585,8 @@ private:
     /// meets it, or its owner is sent a death card for a body they are not
     /// steering.
     void serviceSplitters(double nowMillis);
+    void mergeCorruptedSplitters(double nowMillis);
+    bool corruptionBlocksSplitter(Entity body) const;
     /// Cuts `session`'s flower in two. False when it could not be done at all
     /// -- no body, no world to build a second one in, or a PVP run, whose
     /// score and bag are settled through the session and could not survive a

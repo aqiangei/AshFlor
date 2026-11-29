@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
+const {countdown} = require('./deploy-announcement.cjs');
 function readConfig(file) {
   assert(file, 'Set FLORR_DEPLOY_ADMIN_FILE to a private administrator credentials JSON file before deployment');
   const c = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -71,13 +72,5 @@ async function connect(c, WebSocketClass = globalThis.WebSocket) {
       close(){ws.close();}
     };
   }catch(error){ws.close();throw error;}
-}
-async function countdown(broadcast,{sleep=ms=>new Promise(r=>setTimeout(r,ms)),log=console.log}={}) {
-  for(const [seconds,wait] of [[120,60],[60,30],[30,20],[10,10]]) {
-    const message=`【维护通知】${seconds}秒后停服更新，请提前结束战斗；预计几十秒后恢复，完成检查后开放。`;
-    await broadcast(message);
-    log(`已确认全服广播：${seconds}秒后维护`);
-    await sleep(wait*1000);
-  }
 }
 module.exports={readConfig,connect,countdown};

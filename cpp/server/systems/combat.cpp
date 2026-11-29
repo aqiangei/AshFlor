@@ -120,8 +120,7 @@ TeamInfo teamOf(const World& world, Entity e) {
 
 bool permitsPeacefulShots(const World& world, Entity player) {
     const auto* visuals = world.tryGet<PlayerVisuals>(player);
-    return !visuals || !(visuals->corrupted || visuals->equippedCorruption ||
-                        visuals->nearbyCorruption || visuals->hyperCorruptionExposed);
+    return !visuals || !(visuals->optedIntoCorruptionPvp() || visuals->hyperCorruptionExposed);
 }
 
 bool peacefulPlayerSide(const World& world, Entity entity, Entity player) {
@@ -130,23 +129,17 @@ bool peacefulPlayerSide(const World& world, Entity entity, Entity player) {
            permitsPeacefulShots(world, player);
 }
 
-/// Whether a flower has been turned hostile to every other flower.
-///
-/// Corruption is the Flower petal's 5% break outcome and it is symmetric on
-/// purpose: a corrupted flower may attack anyone anywhere in the world and
-/// anyone may fight it back, because a one-way version would leave it
-/// untouchable by everything except mobs.
 bool isCorrupted(const World& world, Entity player) {
     if (player == NULL_ENTITY) return false;
     const PlayerVisuals* visuals = world.tryGet<PlayerVisuals>(player);
     return visuals != nullptr && visuals->corrupted;
 }
 
-bool equippedCorruptionAllowsPvp(const World& world, Entity a, Entity b) {
+bool corruptionAllowsPvp(const World& world, Entity a, Entity b) {
     const auto* av = world.tryGet<PlayerVisuals>(a);
     const auto* bv = world.tryGet<PlayerVisuals>(b);
-    if ((!av || !(av->equippedCorruption || av->nearbyCorruption)) &&
-        (!bv || !(bv->equippedCorruption || bv->nearbyCorruption || bv->hyperCorruptionExposed))) return false;
+    if (!av || !av->optedIntoCorruptionPvp() || !bv ||
+        !(bv->optedIntoCorruptionPvp() || bv->hyperCorruptionExposed)) return false;
     const auto* ap = world.tryGet<PlayerProgress>(a);
     const auto* bp = world.tryGet<PlayerProgress>(b);
     return ap && bp && ap->level >= 20 && bp->level >= 20;
@@ -191,13 +184,6 @@ bool isWildMob(const World& world, Entity entity) {
     return world.has<MobTag>(entity) && !world.has<Pet>(entity);
 }
 
-/// Whether one flower's petals may swing at another's.
-///
-/// The two ways are not the same shape. BOTH duellists must be in the arena --
-/// friendlyFireEnabled is the flag the arena sets -- while EITHER side being
-/// corrupted is enough. Nothing here looks at distance: the caller only
-/// reaches it after an overlap test, and the arena sits far enough from the
-/// world that no pair spanning the two could ever touch.
 void shortenUndeadWithScar(World& world, Entity victim, Rarity rarity, double nowMillis) {
     auto* undead = world.tryGet<Undead>(victim);
     if (!undead || undead->shortenedByScar || undead->untilMillis <= nowMillis) return;
@@ -210,8 +196,7 @@ void shortenUndeadWithScar(World& world, Entity victim, Rarity rarity, double no
 
 bool canPetalsDamagePlayer(const World& world, Entity attacker, Entity victim) {
     if (world.has<WavePlayer>(attacker) || world.has<WavePlayer>(victim)) return false;
-    if (isCorrupted(world, attacker) || isCorrupted(world, victim) ||
-        equippedCorruptionAllowsPvp(world, attacker, victim)) return true;
+    if (corruptionAllowsPvp(world, attacker, victim)) return true;
     const Faction* attackerFaction = world.tryGet<Faction>(attacker);
     const Faction* victimFaction = world.tryGet<Faction>(victim);
     return attackerFaction != nullptr && attackerFaction->friendlyFireEnabled &&
@@ -763,12 +748,7 @@ bool CombatSystem::canDamage(const World& world, Entity source, Entity victim) {
     if (attacker.team != defender.team) return true;
     // Friendly-fire permission belongs to player PvP, never wild mobs.
     if (attacker.team == Team::Hostiles) return false;
-    // Corruption is checked on the resolved PLAYER and not on the Faction
-    // beside it, because a petal is spawned with a copy of its flower's
-    // Faction: a flower corrupted after its ring was strung would otherwise
-    // keep swinging harmlessly.
-    if (isCorrupted(world, sourcePlayer) || isCorrupted(world, victimPlayer) ||
-        equippedCorruptionAllowsPvp(world, sourcePlayer, victimPlayer)) return true;
+    if (corruptionAllowsPvp(world, sourcePlayer, victimPlayer)) return true;
     // Either side being in a PvP region is enough. Requiring both would leave
     // a duellist's pets -- which carry no flag of their own -- unable to fight.
     return attacker.friendlyFire || defender.friendlyFire;
@@ -966,6 +946,16 @@ DamageResult CombatSystem::applyDamageOnce(World& world, Entity victim, Entity s
                                        Entity checkedTarget, std::optional<Vec2> impactPoint,
                                        bool critical) {
     DamageResult result;
+    const Entity defender = creditedPlayer(world, victim);
+    const auto* burrow = world.tryGet<BurrowState>(victim);
+    const bool underground = burrow && burrow->active && nowMillis < burrow->untilMillis;
+    const Entity attacker = defender != NULL_ENTITY || underground ? creditedPlayer(world, source) : NULL_ENTITY;
+    // Damage over time can outlast an opt-in. Check the live participants.
+    if (attacker != NULL_ENTITY && defender != NULL_ENTITY && attacker != defender &&
+        !canDamage(world, source, victim)) {
+        result.refused = true;
+        return result;
+    }
     bool toiletBoosted = false;
     if (const auto* petal = world.tryGet<PetalInstance>(source); petal &&
         content().petal(petal->configIndex).id == "toilet_paper") {
@@ -973,21 +963,19 @@ DamageResult CombatSystem::applyDamageOnce(World& world, Entity victim, Entity s
         toiletBoosted = status && nowMillis < status->toiletBoostUntilMillis;
         if (toiletBoosted) amount *= 10.0;
     }
-    if (const auto* burrow = world.tryGet<BurrowState>(victim);
-        burrow && burrow->active && nowMillis < burrow->untilMillis) {
+    if (underground) {
         const bool directOrLightning = kind == DamageKind::Direct || kind == DamageKind::Lightning;
         const bool checksBurrow = directOrLightning ||
             (kind == DamageKind::Piercing && world.has<Projectile>(source));
-        const Entity attacker = creditedPlayer(world, source);
         const auto* visuals = world.tryGet<PlayerVisuals>(attacker);
         const bool corruptedAttack = world.has<PlayerProgress>(victim) && attacker != victim &&
-            visuals && (visuals->corrupted || visuals->equippedCorruption);
+            visuals && visuals->optedIntoCorruptionPvp();
         if (corruptedAttack || (checksBurrow && !canNoticeBurrowed(world, source, victim))) {
-            const auto* underground = world.tryGet<BurrowState>(attacker);
+            const auto* attackerBurrow = world.tryGet<BurrowState>(attacker);
             const auto* from = world.tryGet<Transform>(attacker);
             const auto* to = world.tryGet<Transform>(victim);
-            const bool mutualBurrow = attacker != victim && underground && underground->active &&
-                nowMillis < underground->untilMillis && isStanding(world, attacker) &&
+            const bool mutualBurrow = attacker != victim && attackerBurrow && attackerBurrow->active &&
+                nowMillis < attackerBurrow->untilMillis && isStanding(world, attacker) &&
                 from && to && from->realm == to->realm;
             const bool riftAttack = directOrLightning && world.has<RiftPlayer>(victim) &&
                 world.has<RiftPlayer>(attacker);
@@ -3490,6 +3478,10 @@ void CombatSystem::tickGroundEffects(World& world, const SpatialGrid& grid,
                 continue;
             }
         }
+        const auto* radiationEmitter = field.kind == GroundEffectKind::Radiation
+            ? world.tryGet<PetalInstance>(field.stackedDamageEmitter) : nullptr;
+        const bool pyrite = radiationEmitter && radiationEmitter->configIndex < content.petalCount() &&
+            content.petal(radiationEmitter->configIndex).id == "pyrite";
         const bool breakable = world.has<Health>(field.effect);
         if(const auto* target=world.tryGet<LightningTarget>(field.effect)){
             if(world.has<Dead>(field.effect))continue;
@@ -3647,10 +3639,14 @@ void CombatSystem::tickGroundEffects(World& world, const SpatialGrid& grid,
             if (field.burnPerSecond > 0.0) {
                 if (independentDamage || world.has<FireBombField>(field.effect)) {
                     const bool radiationBurn = independentDamage && field.kind == GroundEffectKind::Radiation;
-                    if (radiationBurn || isWildMob(world, victim) || isPracticeDummy(world, content, victim))
+                    const bool practiceOrWild = isWildMob(world, victim) || isPracticeDummy(world, content, victim);
+                    if (radiationBurn || practiceOrWild) {
+                        const double rate = pyrite && practiceOrWild
+                            ? field.burnPerSecond * kPyriteWildBurnMultiplier : field.burnPerSecond;
                         ignite(world, poolOwner(world, victim),
                                independentDamage ? field.stackedDamageEmitter : field.effect, field.owner,
-                               field.burnPerSecond, kFireBombBurnMillis, nowMillis);
+                               rate, kFireBombBurnMillis, nowMillis);
+                    }
                 } else {
                     applyBurn(world, victim, field.effect, field.burnPerSecond, nowMillis);
                 }
@@ -5317,8 +5313,7 @@ void CombatSystem::resolvePetalPvp(World& world, const MeleeSource& source, Enti
     const double reach = source.radius + victimRadius;
     const double gapSq = offset.lengthSq();
     if (gapSq >= reach * reach) return;
-    if (gapSq == 0.0 && !isCorrupted(world, owner) && !isCorrupted(world, victim) &&
-        !equippedCorruptionAllowsPvp(world, owner, victim)) return;
+    if (gapSq == 0.0 && !corruptionAllowsPvp(world, owner, victim)) return;
 
     // Keyed on the VICTIM here, where the same petal's window against mobs is
     // keyed on the instance alone: the reference's PvP key carries the other
@@ -5537,9 +5532,7 @@ void CombatSystem::prepareShotImpacts(World& world, const SpatialGrid& grid,
         const auto end = std::min((batch + 1) * batchSize, shotPlans_.size());
         for (std::size_t i = batch * batchSize; i < end; ++i) {
             const auto& shot = shots_[i];
-            const auto* projectile = world.tryGet<Projectile>(shot.entity);
-            if (!projectile || projectile->remainingDistance <= 0 || world.has<Dead>(shot.entity) ||
-                scratch.planned.size() == maxImpactsPerLane) continue;
+            if (shot.terminal || scratch.planned.size() == maxImpactsPerLane) continue;
             const auto begin = scratch.planned.size();
             collectShotCandidates(world, grid, shot, shot.wildOnly, bodyGridOnly, true,
                                   scratch.candidates, scratch.planned, &scratch.grid);
@@ -5637,7 +5630,7 @@ void CombatSystem::tickProjectiles(World& world, const SpatialGrid& grid,
         const Vec2 axis = length > 1e-9 ? flown * (1.0 / length) : Vec2{};
         shots_.push_back({e, to, from, radius,
                           speed * dt, body.mass, speed, transform.realm,
-                          flown, axis, length, projectile.wildOnly});
+                          flown, axis, length, projectile.wildOnly, projectile.remainingDistance <= 0.0});
     });
 
     prepareShotImpacts(world, grid, bodyGridOnly);
@@ -5658,21 +5651,7 @@ void CombatSystem::tickProjectiles(World& world, const SpatialGrid& grid,
             }
             terminalShots.push_back(shot.entity);
         }
-        // Copied before anything structural: the component moves the moment a
-        // victim is marked Dead.
-        const double damage = projectile->damage;
-        const double effectStrength=projectile->effectStrength;
-        const std::uint16_t petalIndex = projectile->petalConfigIndex;
-        const Rarity rarity = projectile->rarity;
-        const bool infecting = projectile->glitchInfecting;
         const bool wildOnly = projectile->wildOnly;
-        const Entity owner = projectile->owner;
-        const std::uint8_t slot = projectile->slot;
-        // A blueberry's shot lands as lightning, exactly as its body does.
-        const DamageKind hitKind =
-            petalIndex != kNoPetal && content.petal(petalIndex).lightningDamage
-                ? DamageKind::Lightning
-                : petalIndex != kNoPetal && content.petal(petalIndex).armorPiercing ? DamageKind::Piercing : DamageKind::Direct;
 
         const auto* plan = index < shotPlans_.size() ? &shotPlans_[index] : nullptr;
         const bool planned = plan && plan->ready && shot.wildOnly == wildOnly;
@@ -5689,6 +5668,19 @@ void CombatSystem::tickProjectiles(World& world, const SpatialGrid& grid,
         const auto first = planned ? plan->begin : std::size_t{0};
         const auto last = planned ? plan->end : candidates.size();
         if (first == last) continue;
+
+        // Copy before hits can relocate components. Misses need no config lookup.
+        const double damage = projectile->damage;
+        const double effectStrength = projectile->effectStrength;
+        const std::uint16_t petalIndex = projectile->petalConfigIndex;
+        const Rarity rarity = projectile->rarity;
+        const bool infecting = projectile->glitchInfecting;
+        const Entity owner = projectile->owner;
+        const std::uint8_t slot = projectile->slot;
+        const auto* config = petalIndex != kNoPetal ? &content.petal(petalIndex) : nullptr;
+        // A blueberry's shot lands as lightning, exactly as its body does.
+        const DamageKind hitKind = config && config->lightningDamage ? DamageKind::Lightning
+            : config && config->armorPiercing ? DamageKind::Piercing : DamageKind::Direct;
 
         // Resolve solid cover along the swept path before touching players behind it.
         const auto entryDistance = [&](Entity victim) {
@@ -5757,9 +5749,8 @@ void CombatSystem::tickProjectiles(World& world, const SpatialGrid& grid,
             hasStats ? content.petalStats(petalIndex, rarity) : PetalStats{};
         const double reloadInterval = hasStats ? stats.damageIntervalMillis
                                                : kPetalHitIntervalMillis;
-        const bool summons =
-            hasStats && content.petal(petalIndex).projectile.summonMobIndex != kInvalidIndex;
-        const bool shatteringMarble = hasStats && content.petal(petalIndex).id == "magic_marble";
+        const bool summons = hasStats && config->projectile.summonMobIndex != kInvalidIndex;
+        const bool shatteringMarble = hasStats && config->id == "magic_marble";
 
         for (const ShotImpact& impact : impacts_) {
             if (!world.isAlive(shot.entity) || world.has<Dead>(shot.entity)) break;
@@ -5779,7 +5770,7 @@ void CombatSystem::tickProjectiles(World& world, const SpatialGrid& grid,
             // Charged BEFORE the hit lands, because a victim marked Dead by it
             // no longer has the components this reads.
             const double rawCost = bodyDamageOf(world, content, impact.victim);
-            const bool marble = shatteringMarble || (hasStats && content.petal(petalIndex).id == "marble");
+            const bool marble = shatteringMarble || (hasStats && config->id == "marble");
             const double cost=marble && std::isfinite(rawCost)?std::max(0.0,rawCost-stats.petalArmor):rawCost;
             const bool victimIsShot = world.has<Projectile>(impact.victim);
             const bool victimIsMob = world.has<MobTag>(impact.victim);
@@ -6034,6 +6025,10 @@ void CombatSystem::fileShots(World& world) {
             const std::uint32_t row = shotCellCoord(at.y, kShotCellSize);
             bounds.firstRow = std::min(bounds.firstRow, row);
             bounds.lastRow = std::max(bounds.lastRow, row);
+            if (!peaceful) {
+                bounds.firstNonPeacefulRow = std::min(bounds.firstNonPeacefulRow, row);
+                bounds.lastNonPeacefulRow = std::max(bounds.lastNonPeacefulRow, row);
+            }
             shotCells_.push_back(
                 {shotCellKey(transform.realm, row, shotCellCoord(at.x, kShotCellSize)), slot});
         }
@@ -6093,8 +6088,12 @@ void CombatSystem::queryShots(Realm realm, Vec2 center, double radius,
                               std::vector<Entity>& out, Entity excludePlayer,
                               bool excludePeacefulShots,
                               std::optional<double> meleeRadius) const {
+    // PvE volleys already reject other peaceful shots. Skip their rows
+    // entirely when the only eligible shots are elsewhere or absent.
     const auto& bounds = shotBounds_[realmIndex(realm)];
-    if (bounds.firstRow > bounds.lastRow) return;
+    const auto firstRow = excludePeacefulShots ? bounds.firstNonPeacefulRow : bounds.firstRow;
+    const auto lastRow = excludePeacefulShots ? bounds.lastNonPeacefulRow : bounds.lastRow;
+    if (firstRow > lastRow) return;
     if (!std::isfinite(center.x) || !std::isfinite(center.y)) return;
     if (!(radius >= 0.0)) radius = 0.0;   // negative, and NaN
     // Widened by the biggest shot, because a shot is filed only under its
@@ -6102,8 +6101,8 @@ void CombatSystem::queryShots(Realm realm, Vec2 center, double radius,
     const double reach = (meleeRadius ? std::min(radius, *meleeRadius) : radius) + bounds.maxRadius;
     const std::uint32_t x0 = shotCellCoord(center.x - reach, kShotCellSize);
     const std::uint32_t x1 = shotCellCoord(center.x + reach, kShotCellSize);
-    const std::uint32_t y0 = std::max(shotCellCoord(center.y - reach, kShotCellSize), bounds.firstRow);
-    const std::uint32_t y1 = std::min(shotCellCoord(center.y + reach, kShotCellSize), bounds.lastRow);
+    const std::uint32_t y0 = std::max(shotCellCoord(center.y - reach, kShotCellSize), firstRow);
+    const std::uint32_t y1 = std::min(shotCellCoord(center.y + reach, kShotCellSize), lastRow);
     for (std::uint32_t row = y0; row <= y1; ++row) {
         const std::uint64_t first = shotCellKey(realm, row, x0);
         const std::uint64_t last = shotCellKey(realm, row, x1);

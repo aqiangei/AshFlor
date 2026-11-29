@@ -34,7 +34,7 @@
 
 namespace flix {
 inline constexpr int baseLootTrialsForRarity(Rarity rarity, bool garbageBag = false) {
-    if (garbageBag) return 10;
+    if (garbageBag) return 20;
     return rarity == Rarity::Super ? 20 : kLootFeelCopies *
         (rarityIndex(rarity) >= rarityIndex(Rarity::Super) ? kLootFeelSuperMultiplier : 1);
 }
@@ -1367,6 +1367,7 @@ inline double petalContactDamage(const PetalConfig& config, const PetalStats& st
 }
 
 inline constexpr double kRadiationDamageScale = 1.25;
+inline constexpr double kPyriteWildBurnMultiplier = 1.5;
 inline constexpr double kFluidRadiusScale = 1.20;
 inline constexpr double kRadiationRadiusScale = 1.20;
 inline constexpr double kFluidDamageScale = 2.1875;
@@ -1707,7 +1708,9 @@ inline constexpr double kChromosomeShieldCap = .20;
 
 inline double crystalLeafShieldAmount(Rarity rarity) { return 4.0 * petalHealScale(rarity); }
 inline double crystalLeafShieldMana(Rarity rarity) { return petalManaScale(rarity); }
-inline double chromosomeShieldAmount(Rarity rarity) { return 2.2 * petalHealScale(rarity); }
+inline double chromosomeShieldAmount(Rarity rarity) {
+    return 2.2 * petalHealScale(rarity) * (rarity == Rarity::Ascendant ? 2.0 : 1.0);
+}
 inline double chromosomeShieldMana(Rarity rarity) { return .75 * petalManaScale(rarity); }
 
 inline double petalContactSelfDamage(const PetalConfig& config, Rarity rarity) {
@@ -1833,6 +1836,7 @@ inline double summonDamageScale(const PetalConfig& config, Rarity rarity) {
     if (isPermanentSandstormStick(config))
         return ladderIndex(rarity) >= rarityIndex(Rarity::Unique) ? 0.40 : 0.55;
     if (config.id == "arctic_snow_stick") return 0.80;
+    if (config.id == "water_stick") return 1.25;
     return config.id == "magic_stick" ? 1.25 : 1.0;
 }
 
@@ -2244,6 +2248,51 @@ EquippedPetal resolveEquippedPetal(const ContentRegistry& registry, int slot, Sl
     return EquippedPetal{copied, self.rarity, source.rarity};
 }
 
+inline bool fissionCanAffect(const ContentRegistry& registry, const EquippedPetal& modifier,
+                            const EquippedPetal& equipped, const PetalStats& stats) {
+    if (equipped.empty() || petalTier(equipped.rarity) > petalTier(modifier.rarity) ||
+        !petalComesAt(registry.petal(modifier.configIndex), modifier.rarity)) return false;
+    const auto& target = registry.petal(equipped.configIndex);
+    if (target.id == "magic_blood_sacrifice") return true;
+    if (!target.stackable || target.noPhysics || petalIsLooseBody(target) ||
+        petalIsEgg(target) || petalSoaksLightning(target)) return false;
+
+    const bool damagingContact = stats.damage > 0.0 || stats.critDamage > 0.0 ||
+        stats.poisonPerSecond > 0.0 || target.burnPerSecond > 0.0 ||
+        (target.lightningDamage && stats.lightningDamagePerHit > 0.0);
+    const bool damagingOrHealingSpill = target.spill.strength > 0.0 &&
+        (isOffensiveSpill(target.spill.kind) || target.spill.kind == SpillKind::Elixir);
+    const auto& id = target.id;
+    const bool damagingCollisionEffect =
+        id == "bomb" || id == "explosive" || id == "void_pipe_bomb" ||
+        id == "magic_bomb" || id == "magic_void_pipe_bomb" || id == "fractal" ||
+        id == "gas_bomb" || id == "magic_gas_bomb" || id == "arctic_cryo_bomb" ||
+        id == "void_cryo_bomb" || id == "magic_void_cryo_bomb" || id == "arctic_nuke" ||
+        id == "fire_bomb" || id == "void_fire_bomb" || id == "magic_void_fire_bomb";
+    return damagingContact || stats.heal > 0.0 || target.projectile.present ||
+           damagingOrHealingSpill || damagingCollisionEffect;
+}
+
+inline bool magicFissionCanAffect(const ContentRegistry& registry,
+                                  const EquippedPetal& modifier, const EquippedPetal& target) {
+    if (target.empty() || petalTier(target.rarity) > petalTier(modifier.rarity)) return false;
+    const auto& config = registry.petal(target.configIndex);
+    return config.petMobIndex == kInvalidIndex && config.id != "magic_arctic_fission";
+}
+
+inline bool arcticCombinationCanAffect(const ContentRegistry& registry,
+                                       const EquippedPetal& modifier, const EquippedPetal& target) {
+    if (target.empty() || petalTier(target.rarity) > petalTier(modifier.rarity)) return false;
+    const auto& config = registry.petal(target.configIndex);
+    return !config.noPhysics && !config.hasFixedDirection && config.stackable &&
+           !petalAnchorsRing(config) && !petalLendsBasic(config) &&
+           config.petMobIndex == kInvalidIndex && !petalIsLooseBody(config);
+}
+
+inline bool arcticFusionMatches(const EquippedPetal& target, const EquippedPetal& candidate) {
+    return candidate.configIndex == target.configIndex && samePetalTier(candidate.rarity, target.rarity);
+}
+
 /// Slot `slot` of a flower's `loadout` as it is actually equipped. Every gameplay
 /// read of the bar goes through this, so a mimic is the petal it copies to the
 /// ring, the modifiers, the auras and the camera alike.
@@ -2264,6 +2313,12 @@ inline PetalStats equippedPetalStats(const ContentRegistry& registry, const Equi
         stats.reloadMillis = registry.petalStats(petal.configIndex, petal.reloadRarity).reloadMillis;
     }
     return stats;
+}
+
+/// Only the strongest worn Void Gunpowder contributes this percentage.
+inline constexpr int voidGunpowderMissileSpeedBonus(Rarity rarity) {
+    constexpr std::array<int, kLadderRarityCount> percent{5, 10, 15, 20, 25, 30, 35, 40, 55, 70};
+    return percent[ladderIndex(rarity)];
 }
 
 /// Lightning dealt per mana spent by a worn Magic Eye. The mana pool already

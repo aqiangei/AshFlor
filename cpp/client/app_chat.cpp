@@ -58,6 +58,7 @@ constexpr double kChatPanelWidth = 558.0;
 constexpr double kChatPanelUp = 349.0;        ///< top of the panel, from the bottom edge
 constexpr double kChatPanelDown = 49.0;       ///< bottom of the panel, from the bottom edge
 constexpr double kChatPanelRadius = 4.0;
+constexpr double kCraftChatHeight = 82.0;
 /// Black at this alpha, for the panel and every tab alike.
 constexpr double kChatPlateAlpha = 0.3;
 /// From the panel's edge to the text, either side.
@@ -1076,7 +1077,25 @@ void App::drawTitleChat(Canvas& canvas, double time) {
     // is no longer on screen as a place a press may land without closing it.
     const double visibleBottom = chatOpen_ ? window_.softKeyboardVisibleBottom(kChatImeClearanceCss) : canvas.height();
     const Rect box = titleChatBox(canvas.width(), canvas.height(), visibleBottom);
-    if (open == MenuId::Crafting && box.w > 0.0) menus_.setCraftChatTop(box.y);
+    if (open == MenuId::Crafting && box.w > 0.0) {
+        const double dockTop = box.y - 8.0 - kCraftChatHeight -
+                               (chatOpen_ ? kChatTabHeight + 4.0 : 0.0);
+        if (menus_.settings().showChat && menus_.craftingExpanded()) {
+            constexpr double kMinCraftDockWidth = 600.0;
+            constexpr double kPanelInsets = 20.0;
+            if (canvas.width() - box.right() - kPanelInsets >= kMinCraftDockWidth) {
+                drawChat(canvas, time, true);
+                menus_.setCraftChatSide(chatRegion_.right());
+                return;
+            }
+            if (dockTop - menus_.stripBottom() - kPanelInsets * 0.5 >= CraftingPanel::minimumHeight()) {
+                drawChat(canvas, time, true);
+                menus_.setCraftChatTop(chatRegion_.y);
+                return;
+            }
+        }
+        menus_.setCraftChatTop(box.y);
+    }
     chatRegion_ = box;
     drawChatField(canvas, box, time);
 }
@@ -1176,7 +1195,7 @@ bool App::handleClientCommand(const std::string& message) {
 // Drawing
 // ---------------------------------------------------------------------------
 
-void App::drawChat(Canvas& canvas, double time) {
+void App::drawChat(Canvas& canvas, double time, bool compact) {
     chatNameHits_.clear();
     const double bottom = canvas.height();
     Rect panel{kChatX, bottom - kChatPanelUp, kChatPanelWidth,
@@ -1185,11 +1204,13 @@ void App::drawChat(Canvas& canvas, double time) {
     const Rect field = titleChatBox(canvas.width(), canvas.height(), visibleBottom);
     const bool keyboardChat = visibleBottom < bottom;
     const bool mobileChat = touchControlsVisible() && mobile_.stickHitRadius() > 0.0;
-    if (mobileChat || keyboardChat) {
+    if (compact || mobileChat || keyboardChat) {
         constexpr double kMobilePanelHeight = 142.0;
+        const double panelHeight = compact ? kCraftChatHeight + (chatOpen_ ? kChatTabHeight + 4.0 : 0.0)
+                                           : kMobilePanelHeight;
         const double panelBottom = field.y - 8.0;
-        const double topLimit = keyboardChat ? 8.0 : mobile_.stickApproachBottom() + 6.0;
-        const double panelTop = std::max(topLimit, panelBottom - kMobilePanelHeight);
+        const double topLimit = keyboardChat || compact ? 8.0 : mobile_.stickApproachBottom() + 6.0;
+        const double panelTop = std::max(topLimit, panelBottom - panelHeight);
         const double tabsSpace = chatOpen_ ? kChatTabHeight + 4.0 : 0.0;
         panel = {field.x, panelTop + tabsSpace, field.w,
                  std::max(0.0, panelBottom - panelTop - tabsSpace)};
@@ -1199,7 +1220,7 @@ void App::drawChat(Canvas& canvas, double time) {
     // it, as one box. A press outside it closes the chat, and a press inside
     // must not -- selecting a message and picking a channel are both done
     // with the box open.
-    const double tabsTop = mobileChat || keyboardChat ? panel.y - kChatTabHeight - 4.0
+    const double tabsTop = compact || mobileChat || keyboardChat ? panel.y - kChatTabHeight - 4.0
                                                        : bottom - kChatTabsUp;
     const double regionTop = chatOpen_ ? std::min(tabsTop, panel.y) : panel.y;
     chatRegion_ = {panel.x, regionTop, panel.w, field.bottom() - regionTop};

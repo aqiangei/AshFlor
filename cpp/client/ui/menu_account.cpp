@@ -118,7 +118,8 @@ std::size_t fieldCap(int field) {
 /// Whether the box is on the card for this account: the username box for a
 /// guest or an admin (AshFlor BJ), and the current-password box only for an
 /// account whose owner has one to type.
-bool fieldShown(int field, const Profile& profile, bool admin) {
+bool fieldShown(int field, const Profile& profile, bool admin, bool identifierLocked) {
+    if (field == kQQ || field == kConfirmQQ) return !identifierLocked;
     if (field == kUsername) return profile.guest || admin;
     if (field == kCurrentPassword) return profile.hasPassword;
     return true;
@@ -182,10 +183,10 @@ void focusField(PanelState& st, int field, double timeSeconds) {
 }
 
 /// The next box Tab lands on, skipping the ones this account is not shown.
-int nextField(int from, const Profile& profile, bool admin) {
+int nextField(int from, const Profile& profile, bool admin, bool identifierLocked) {
     for (int step = 1; step <= kFieldCount; ++step) {
         const int field = (from + step) % kFieldCount;
-        if (fieldShown(field, profile, admin)) return field;
+        if (fieldShown(field, profile, admin, identifierLocked)) return field;
     }
     return -1;
 }
@@ -212,7 +213,8 @@ bool confirm(PanelState& st, int button, bool ask, double timeSeconds) {
 
 void submitQQ(MenuContext& ctx, PanelState& st) {
     if (!ctx.net.haveSession() || ctx.net.accountQQPending ||
-        st.values[kQQ] == ctx.net.accountQQ || st.values[kQQ] != st.values[kConfirmQQ]) return;
+        !ctx.net.accountQQ.empty() || trimmed(st.values[kQQ]).empty() ||
+        st.values[kQQ] != st.values[kConfirmQQ]) return;
     ctx.net.requestAccountQQ(true, st.values[kQQ]);
 }
 
@@ -520,7 +522,8 @@ bool AccountPanel::render(MenuContext& ctx) {
     const bool admin = ctx.net.isSkinAdmin();
     // A box the account no longer shows -- the username box, the moment the
     // name is set -- cannot keep the caret.
-    if (st.focused >= 0 && !fieldShown(st.focused, profile, admin)) {
+    const bool identifierLocked = !ctx.net.accountQQ.empty();
+    if (st.focused >= 0 && !fieldShown(st.focused, profile, admin, identifierLocked)) {
         focusField(st, -1, ctx.timeSeconds);
     }
 
@@ -530,7 +533,7 @@ bool AccountPanel::render(MenuContext& ctx) {
         if (ctx.window.keyPressed(Key::Escape)) {
             focusField(st, -1, ctx.timeSeconds);
         } else if (ctx.window.keyPressed(Key::Tab)) {
-            focusField(st, nextField(st.focused, profile, admin), ctx.timeSeconds);
+            focusField(st, nextField(st.focused, profile, admin, identifierLocked), ctx.timeSeconds);
         } else if (ctx.window.keyPressed(Key::Enter)) {
             // Enter submits the form the box belongs to.
             if (st.focused == kUsername) submitUsername(ctx, st);
@@ -657,20 +660,25 @@ bool AccountPanel::render(MenuContext& ctx) {
         }
         p.cy += kSectionGap;
 
-        p.heading(trEnZh("QQ record", "QQ 绑定记录"));
-        p.note(trEnZh("Private save note only; no QQ login or verification.", "仅保存在账号存档中，不接入 QQ，不验证号码。"));
-        p.field(kQQ, trEnZh("QQ (optional)", "QQ 号（可留空）"));
-        const bool changed = st.values[kQQ] != ctx.net.accountQQ;
-        const bool matches = st.values[kQQ] == st.values[kConfirmQQ];
-        p.field(kConfirmQQ, trEnZh("Confirm QQ", "确认 QQ 号"));
-        if (p.button(trEnZh("Save QQ", "保存 QQ"), kActionFill, kSaveQQ,
-                     ctx.net.accountQQPending || !changed || !matches))
-            submitQQ(ctx, st);
-        if (ctx.net.accountQQPending) p.note(trEnZh("Waiting for server...", "等待服务器确认…"));
-        else if (changed && !st.values[kConfirmQQ].empty() && !matches)
-            p.note(trEnZh("The QQ entries do not match.", "两次填写的 QQ 号不一致。"), kGuestBadge);
-        else if (ctx.net.accountQQSaved && st.values[kQQ] == ctx.net.accountQQ)
-            p.note(trEnZh("Saved.", "已保存。"));
+        p.heading(trEnZh("Account recovery identifier", "账号找回标识"));
+        if (identifierLocked) {
+            inputField(canvas, {p.x, p.cy, p.w, kFieldHeight}, ctx.net.accountQQ, "", false, ctx.timeSeconds);
+            p.cy += kFieldHeight + kFieldGap;
+            p.note(trEnZh("Saved. This identifier is permanent.", "已保存。找回标识只能填写一次。"));
+        } else {
+            p.note(trEnZh("No QQ number? Enter a WeChat ID or phone number.", "没有 QQ 号，可填微信号或手机号。"));
+            p.note(trEnZh("Any other identifier you can use for account recovery also works.", "其他可用于识别账号的号码也可以。"));
+            p.note(trEnZh("Optional. Once saved, this identifier is permanent.", "可留空，保存后无法更改。"));
+            p.field(kQQ, trEnZh("QQ number or other identifier", "QQ 号或其他标识"));
+            p.field(kConfirmQQ, trEnZh("Confirm identifier", "确认标识"));
+            const bool matches = st.values[kQQ] == st.values[kConfirmQQ];
+            if (p.button(trEnZh("Save identifier", "保存标识"), kActionFill, kSaveQQ,
+                         ctx.net.accountQQPending || trimmed(st.values[kQQ]).empty() || !matches))
+                submitQQ(ctx, st);
+            if (ctx.net.accountQQPending) p.note(trEnZh("Waiting for server...", "等待服务器确认…"));
+            else if (!st.values[kConfirmQQ].empty() && !matches)
+                p.note(trEnZh("The two entries do not match.", "两次填写的标识不一致。"), kGuestBadge);
+        }
         p.cy += kSectionGap;
 
         // --- password -----------------------------------------------------------

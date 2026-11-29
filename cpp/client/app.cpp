@@ -1052,8 +1052,7 @@ void App::frame(double dt) {
         markPhaseOps(OpPhase::Hud);
         const MenuId open = menus_.open();
         if (menus_.settings().showChat && open != MenuId::Inventory) {
-            // Crafting reserves room for the entry field below its card.
-            // Keep the transcript out of the material grid.
+            // Draw chat first so the expanded craft panel can reserve its space.
             drawTitleChat(canvas, timeSeconds_);
         }
         // Panels and the icon strip keep drawing while dead, undimmed, with

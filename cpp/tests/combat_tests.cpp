@@ -814,7 +814,7 @@ TEST(corruption_disables_bandage_and_ends_existing_undead) {
         Arena a;const auto player=a.player({1000,1000});const auto mob=a.mob({5000,5000},100);
         a.world.add<PlayerModifiers>(player).undeadMillis=2000;
         auto& v=a.world.add<PlayerVisuals>(player);
-        v.corrupted=kind==0;v.equippedCorruption=kind==1;v.nearbyCorruption=kind==2;
+        v.corrupted=kind==0;v.equippedCorruption=kind==1;
         CHECK(a.combat.applyDamage(a.world,player,mob,500,1000).killed);
         CHECK(!a.world.has<Undead>(player));
     }
@@ -825,7 +825,7 @@ TEST(corruption_disables_bandage_and_ends_existing_undead) {
     a.step(1001);CHECK(a.world.has<Dead>(player));CHECK(!a.world.has<Undead>(player));
     Arena b;const auto recovered=b.player({1000,1000});const auto enemy=b.mob({5000,5000},100);
     b.world.add<PlayerModifiers>(recovered).undeadMillis=2000;
-    auto& visuals=b.world.add<PlayerVisuals>(recovered);visuals.nearbyCorruption=true;visuals.nearbyCorruption=false;
+    b.world.add<PlayerVisuals>(recovered);
     CHECK(!b.combat.applyDamage(b.world,recovered,enemy,500,1000).killed);
     CHECK(b.world.has<Undead>(recovered));
 }
@@ -863,17 +863,6 @@ TEST(corruption_loadout_only_allows_apex_wearers_to_use_bandage) {
             CHECK(!a.world.has<Undead>(player));
         }
     }
-}
-
-TEST(corruption_aura_alone_allows_bandage_undead) {
-    Arena a;const auto player=a.player({1000,1000});const auto mob=a.mob({5000,5000},100);
-    a.world.add<PlayerModifiers>(player).undeadMillis = 2000;
-    a.world.add<PlayerVisuals>(player).nearbyCorruption = true;
-    CHECK(!a.combat.applyDamage(a.world, player, mob, 500, 1000).killed);
-    a.step(1001);
-    CHECK(a.world.has<Undead>(player));
-    a.step(3001);
-    CHECK(a.world.has<Dead>(player));
 }
 
 TEST(without_a_bandage_a_killing_blow_kills) {
@@ -4193,25 +4182,25 @@ TEST(a_fang_heals_nothing_through_armor_a_lockout_or_a_full_bar) {
     }
 }
 
-TEST(corruption_hits_burrowed_player_at_one_tenth) {
+TEST(passive_corruption_cannot_hurt_an_unwilling_burrowed_player) {
     for (bool underground : {false, true}) {
         Arena a;
         const auto attacker = a.player({1000, 1000});
         const auto victim = a.player({1200, 1000});
         for (auto player : {attacker, victim}) a.world.get<PlayerProgress>(player).level = 20;
-        a.world.add<PlayerVisuals>(attacker).equippedCorruption = true;
+        a.world.add<PlayerVisuals>(attacker).corrupted = true;
         a.world.add<BurrowState>(victim, BurrowState{2000, true});
         a.world.add<BurrowState>(attacker, BurrowState{2000, underground});
         const auto before = a.health(victim);
         a.combat.applyDamage(a.world, victim, attacker, 100, 1000);
-        CHECK_NEAR(a.health(victim), before - (underground ? 10 : 0), 1e-9);
+        CHECK_NEAR(a.health(victim), before, 1e-9);
     }
 }
 
 TEST(corruption_petal_center_hit_can_kill_a_squadmate) {
     const auto& f = fixture();
     CHECK(f.ok);
-    for (const bool equipped : {false, true}) {
+    for (const bool mutual : {false, true}) {
         Arena a;
         const auto attacker = a.player({1000, 1000});
         const auto victim = a.player({1200, 1000});
@@ -4220,11 +4209,12 @@ TEST(corruption_petal_center_hit_can_kill_a_squadmate) {
         squads.group[attacker] = squads.group[victim] = 0;
         a.combat.squads = &squads;
         for (auto player : {attacker, victim}) a.world.get<PlayerProgress>(player).level = 20;
-        a.world.add<PlayerVisuals>(attacker).equippedCorruption = equipped;
+        a.world.add<PlayerVisuals>(attacker).equippedCorruption = true;
+        a.world.add<PlayerVisuals>(victim).equippedCorruption = mutual;
         a.world.get<Health>(victim).current = 1.0;
         equipPetal(a, attacker, f.fangy, Rarity::Common, {1200, 1000});
         a.step(0.0, f.registry);
-        CHECK_EQ(a.world.has<Dead>(victim), equipped);
+        CHECK_EQ(a.world.has<Dead>(victim), mutual);
     }
 }
 
@@ -4674,7 +4664,12 @@ TEST(crowded_melee_skips_peaceful_shots_but_preserves_pvp_and_corruption) {
         equipPetal(a, alice, f.plank, Rarity::Common, contact);
         if (mode == 1) a.world.get<Faction>(alice).friendlyFireEnabled = true;
         if (mode == 2) a.world.get<Faction>(shot).friendlyFireEnabled = true;
-        if (mode == 3) a.world.ensure<PlayerVisuals>(bob).corrupted = true;
+        if (mode == 3) {
+            for (const auto player : {alice, bob}) {
+                a.world.get<PlayerProgress>(player).level = 20;
+                a.world.ensure<PlayerVisuals>(player).equippedCorruption = true;
+            }
+        }
 
         a.rebuildGrid();
         a.combat.beginTick(a.world, fixture().registry, 1000, net::kTickSeconds, a.events);

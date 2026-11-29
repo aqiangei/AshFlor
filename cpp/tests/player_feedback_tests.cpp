@@ -177,6 +177,9 @@ TEST(feedback_corruption_and_pharaoh_are_worn_and_clear_on_unequip) {
     w.add<PlayerTag>(other);w.add<Faction>(other,Faction{Team::Players,false});
     w.add<PlayerProgress>(other);w.add<PlayerVisuals>(other);
     w.get<PlayerProgress>(other).level=20;
+    CHECK(!CombatSystem::canDamage(w,p,other));
+    CHECK(!CombatSystem::canDamage(w,other,p));
+    w.get<PlayerVisuals>(other).equippedCorruption=true;
     CHECK(CombatSystem::canDamage(w,p,other));
     CHECK(CombatSystem::canDamage(w,other,p));
     w.get<PlayerProgress>(other).level=19;

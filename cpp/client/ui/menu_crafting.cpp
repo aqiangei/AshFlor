@@ -670,6 +670,13 @@ bool CraftingPanel::render(MenuContext& ctx) {
                           panel.w - 162.0, 28.0};
     const Rect craftableRect{searchRect.right() + 6.0, searchRect.y, 132.0, searchRect.h};
     const bool canFilter = !inRift && !editingBlacklist_;
+    for (const auto& touch : ctx.window.touchEvents()) {
+        if (touch.phase == TouchPhase::Began &&
+            bulkCard.listView.contains({touch.point.x, touch.point.y})) {
+            searchField_.blur();
+            break;
+        }
+    }
     if (editSlotSearch(ctx, searchRect, search_, searchField_,
                        trEnZh("Petal name or rarity", "查找花瓣名称或品质"))) grid_.reset();
     const bool craftableHover = canFilter && craftableRect.contains(mouse);
@@ -715,13 +722,17 @@ bool CraftingPanel::render(MenuContext& ctx) {
     const bool canSkipRoll = !inRift && phase_ == Phase::Spinning && resultPending_;
     const char* craftLabel = canSkipRoll ? trEnZh("Skip animation", "跳过动画") : tr(Msg::Craft);
     const char* craftAllLabel = tr(Msg::CraftAll);
+    const char* clearLabel = trEnZh("Clear selection", "清空选择");
     const double craftW = measure(craftLabel, kCraftButtonLabelSize) + kCraftButtonPadX * 2.0;
     const double craftAllW = measure(craftAllLabel, kCraftButtonLabelSize) + kCraftButtonPadX * 2.0;
-    const double craftPairW = craftW + kCraftButtonGap + craftAllW;
-    const double craftPairX = card.button.x + card.button.w * 0.5 - craftPairW * 0.5;
-    const Rect craftRect{craftPairX, card.button.y, craftW, card.button.h};
-    const Rect craftAllRect{craftPairX + craftW + kCraftButtonGap, card.button.y, craftAllW,
+    const double clearW = measure(clearLabel, kCraftButtonLabelSize) + kCraftButtonPadX * 2.0;
+    const double actionWidth = craftW + craftAllW + clearW + kCraftButtonGap * 2.0;
+    const double actionX = card.button.x + card.button.w * 0.5 - actionWidth * 0.5;
+    const Rect craftRect{actionX, card.button.y, craftW, card.button.h};
+    const Rect craftAllRect{craftRect.right() + kCraftButtonGap, card.button.y, craftAllW,
                             card.button.h};
+    const Rect clearRect{craftAllRect.right() + kCraftButtonGap, card.button.y, clearW,
+                         card.button.h};
     const bool mouseDown = ctx.window.mouseDown(MouseButton::Left);
     const bool canCraft = !inRift && !waiting && phase_ == Phase::Idle &&
                           stagedPetal_ != kNoPetal && stagedCount_ >= kBatch;
@@ -738,6 +749,11 @@ bool CraftingPanel::render(MenuContext& ctx) {
     drawSlotButton(canvas, craftAllRect, craftAllLabel, craftAllTint,
                    !inRift && (craftAllRect.contains(mouse) || fillAllMode_),
                    !inRift && ((craftAllRect.contains(mouse) && mouseDown) || fillAllMode_));
+    const bool canClear = canCraft && !editingBlacklist_;
+    drawSlotButton(canvas, clearRect, clearLabel,
+                   canClear ? std::optional<std::uint32_t>(kCraftingSkin.fill) : std::nullopt,
+                   canClear && clearRect.contains(mouse),
+                   canClear && clearRect.contains(mouse) && mouseDown);
     // Tiles on their way out go over everything.
     fx_.drawVanishing(canvas, ctx.sprites, ctx.dt * 1000.0);
 
@@ -889,6 +905,13 @@ bool CraftingPanel::render(MenuContext& ctx) {
         bulkArmed_ = false;
         stagedPetal_ = kNoPetal;
         stagedCount_ = 0;
+        return true;
+    }
+    if (canClear && ctx.pressed() && clearRect.contains(mouse)) {
+        stagedPetal_ = kNoPetal;
+        stagedCount_ = 0;
+        heldPetal_ = kNoPetal;
+        bulkArmed_ = false;
         return true;
     }
     if (craftRect.contains(mouse)) {

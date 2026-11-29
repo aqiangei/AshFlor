@@ -698,20 +698,20 @@ TEST(waterspout_is_present_in_the_ocean_spawn_and_gallery_distribution) {
     const auto* ocean = h.server.worldMaps().forRealm(realm);
     if (!found || !ocean) return;
 
-    const auto count = std::count_if(ocean->elements().begin(), ocean->elements().end(), [](const auto& band) {
-        return std::any_of(band.mobDistribution.begin(), band.mobDistribution.end(), [](const auto& row) {
-            return row.name == "waterspout" && row.weight > 0.0;
-        });
-    });
-    CHECK_EQ(count, 36);
     const auto checkFocusedBands = [](const MapData& map) {
-        const auto focused = std::count_if(map.elements().begin(), map.elements().end(), [](const auto& band) {
-            return std::any_of(band.mobDistribution.begin(), band.mobDistribution.end(), [](const auto& row) {
-                return row.name == "waterspout" &&
-                    std::abs(row.weight - 0.25) < 1e-7;
-            });
-        });
-        CHECK_EQ(focused, 6);
+        double distributedArea = 0.0;
+        double focusedArea = 0.0;
+        for (const auto& band : map.elements()) {
+            for (const auto& row : band.mobDistribution) {
+                if (row.name != "waterspout" || row.weight <= 0.0) continue;
+                distributedArea += band.area();
+                if (std::abs(row.weight - 0.25) < 1e-7) focusedArea += band.area();
+            }
+        }
+        // Splitting geometry at the terminal room preserves the original
+        // concentrated spawning area and can extend the ordinary habitat.
+        CHECK(distributedArea >= 793550800.0);
+        CHECK_NEAR(focusedArea, 138445331.695, 0.1);
     };
     checkFocusedBands(*ocean);
     for (int level : {1, 2}) {

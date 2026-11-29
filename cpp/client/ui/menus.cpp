@@ -778,6 +778,7 @@ bool ClientSettings::load(const std::string& path) {
             render.damageNumberUnit = static_cast<WorldRenderer::DamageNumberUnit>(number);
         else if (key == "hitboxes") render.hitboxes = number != 0;
         else if (key == "hideOtherPetals") render.hideOtherPetals = number != 0;
+        else if (key == "hideGamblerPetals") render.hideGamblerPetals = number != 0;
         else if (key == "hideOtherPets") render.hideOtherPets = number != 0;
         else if (key == "hideOwnPets") render.hideOwnPets = number != 0;
         else if (key == "hideOutsideSquad") hideOutsideSquad = number != 0;
@@ -888,6 +889,7 @@ bool ClientSettings::save(const std::string& path) const {
          << "damageNumbers " << (render.damageNumbers ? 1 : 0) << '\n'
          << "hitboxes " << (render.hitboxes ? 1 : 0) << '\n'
          << "hideOtherPetals " << (render.hideOtherPetals ? 1 : 0) << '\n'
+         << "hideGamblerPetals " << (render.hideGamblerPetals ? 1 : 0) << '\n'
          << "hideOtherPets " << (render.hideOtherPets ? 1 : 0) << '\n'
          << "hideOwnPets " << (render.hideOwnPets ? 1 : 0) << '\n'
          << "hideOutsideSquad " << (hideOutsideSquad ? 1 : 0) << '\n'
@@ -979,7 +981,7 @@ void MenuSystem::toggle(MenuId id) {
         case MenuId::Crafting:
             helPlinkoOpen_ = false;
             crafting_.reopen();
-            absorb_.reset();
+            absorb_.reopen();
             oracle_.reset();
             trader_.reset();
             titan_.reset();
@@ -1117,9 +1119,8 @@ bool MenuSystem::handleKeys(Window& window, NetClient& net) {
     // The loadout keys are recorded rather than acted on: only drawLoadoutBar
     // has the network client and the account's loadout to act with.
     //
-    // In-game Q/E adjusts petal rotation immediately for both bar layouts.
-    // Number keys and the classic bar's T action need the network client
-    // below; title-screen loadout editing remains pointer-driven.
+    // Number keys swap the visible loadout in both the lobby and the game.
+    // Rotation, movement settings and preset chords belong to the game.
     if (inGame_) {
         if (window.keyPressed(Key::Delete) && !unequipKeyHeld_) {
             unequipKeyHeld_ = true;
@@ -1137,6 +1138,8 @@ bool MenuSystem::handleKeys(Window& window, NetClient& net) {
             settings_.settingsDirty = true;
             return true;
         }
+    }
+    if (inGame_ || net.haveSession()) {
         static constexpr Key kLoadoutKeys[kLoadoutBarPrimary] = {
             Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5,
             Key::Num6, Key::Num7, Key::Num8, Key::Num9, Key::Num0,
@@ -1149,7 +1152,7 @@ bool MenuSystem::handleKeys(Window& window, NetClient& net) {
             // preset you meant to load -- save is long-press on the tile, or
             // preset autosave, instead (#3928 / #3873).
             for (int bank = 0; bank < kLoadoutPresetBanks; ++bank) {
-                if (!window.keyDown(kPresetBankKeys[bank])) continue;
+                if (!inGame_ || !window.keyDown(kPresetBankKeys[bank])) continue;
                 pendingPreset_ = bank * kLoadoutPresetsPerBank + i;
                 pendingPresetSave_ = false;
                 pendingPresetConfirm_ = false;
@@ -1159,7 +1162,7 @@ bool MenuSystem::handleKeys(Window& window, NetClient& net) {
             pendingSwapSlot_ = i;
             return true;
         }
-        if (boundPressed(settings_.controlKey(ControlAction::SwapLoadoutRows))) {
+        if (inGame_ && boundPressed(settings_.controlKey(ControlAction::SwapLoadoutRows))) {
             pendingRowSwap_ = true;
             return true;
         }
@@ -1329,8 +1332,12 @@ Rect MenuSystem::craftPanelBounds(int w, int h) const {
     const double minimumHeight = nearbyNpc_ == NpcService::None && !absorbMode_
         ? CraftingPanel::minimumHeight() : 0.0;
     const int height = craftChatTop_ >= 0.0 ? std::min(h, static_cast<int>(craftChatTop_)) : h;
-    if (nearbyNpc_ == NpcService::None && !absorbMode_ && crafting_.expanded())
-        return expandedPanelBounds(w, height, stripBottom());
+    if (craftingExpanded()) {
+        Rect panel = expandedPanelBounds(w, height, stripBottom());
+        panel.x += craftChatSide_;
+        panel.w = std::max(0.0, panel.w - craftChatSide_);
+        return panel;
+    }
     return slotCardBounds(craftSize_.x, craftSize_.y, w, height, minimumHeight);
 }
 
@@ -2225,6 +2232,11 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
         }
     }
 
+    const auto readShownSlot = [&](int slot) -> EquippedPetal {
+        if (slot < 0 || slot >= owned || slot >= visibleSlots) return {};
+        const auto& item = shown[static_cast<std::size_t>(slot)];
+        return {item.petalIndex, item.rarity, item.rarity};
+    };
     const auto drawTile = [&](Canvas& target, const TileDraw& entry) {
         const auto at = static_cast<std::size_t>(entry.slot);
         const LoadoutTileAnim& anim = loadoutTiles_[at];
@@ -2273,16 +2285,45 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
         // The petal in the slot being struck, on the field. Only in game: on
         // the title screen nothing is out there to be hit.
         if (inGame_) tile.flash = renderer.slotHitTint(entry.slot);
+        ItemTile artwork = tile;
+        if (entry.slot + 1 < visibleSlots && tile.petalIndex != kNoPetal &&
+            tile.namePetalIndex == kNoPetal) {
+            const auto& registry = content();
+            const auto& id = registry.petal(tile.petalIndex).id;
+            const auto modifier = readShownSlot(entry.slot);
+            if (modifier.configIndex == tile.petalIndex &&
+                (id == "fission" || id == "arctic_fission" || id == "arctic_fusion" ||
+                 id == "magic_arctic_fission")) {
+                const auto linked = resolveEquippedPetal(registry, entry.slot + 1, readShownSlot, visibleSlots);
+                bool showTarget = false;
+                if (!linked.empty() && id == "fission") {
+                    showTarget = fissionCanAffect(registry, modifier, linked,
+                                                  equippedPetalStats(registry, linked));
+                } else if (id == "magic_arctic_fission") {
+                    showTarget = (!inGame_ || tile.health > 0.0) &&
+                                 magicFissionCanAffect(registry, modifier, linked);
+                } else if (arcticCombinationCanAffect(registry, modifier, linked)) {
+                    showTarget = id == "arctic_fission" ||
+                        (id == "arctic_fusion" && entry.slot + 2 < visibleSlots &&
+                         arcticFusionMatches(linked, resolveEquippedPetal(
+                             registry, entry.slot + 2, readShownSlot, visibleSlots)));
+                }
+                if (showTarget) {
+                    artwork.namePetalIndex = tile.petalIndex;
+                    artwork.petalIndex = linked.configIndex;
+                }
+            }
+        }
         const Rect box{anim.cx - anim.w * 0.5, anim.cy - anim.h * 0.5, anim.w, anim.h};
         if (entry.rock) {
             target.save();
             target.translate(static_cast<float>(anim.cx), static_cast<float>(anim.cy));
             target.rotate(static_cast<float>(wobble));
-            drawItemTile(target, sprites, {-anim.w * 0.5, -anim.h * 0.5, anim.w, anim.h}, tile);
+            drawItemTile(target, sprites, {-anim.w * 0.5, -anim.h * 0.5, anim.w, anim.h}, artwork);
             target.restore();
             return;
         }
-        drawItemTile(target, sprites, box, tile);
+        drawItemTile(target, sprites, box, artwork);
         if (!settings_.showExactValues || !inGame_ || tile.loadoutSlot < 0 || tile.petalIndex == kNoPetal ||
             slotOutranked(net, entry.slot)) return;
         const auto& stats = content().petalStats(tile.petalIndex, tile.rarity);
@@ -2437,9 +2478,6 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
         tipIndex % kLoadoutBarPrimary < visibleSlots && (touchTip || hoverTip);
     if (showTip) {
         const Profile::Slot& slot = shown[static_cast<std::size_t>(tipIndex)];
-        const double reloadScale =
-            profile.skills.reloadScale() *
-            (1.0 - barReloadCut(content(), [&](int i) { return profile.equipped(content(), i); }, &profile.skills));
         // Resolve against the displayed bar, including pending drag changes.
         // A mimic's own config has zero damage; its card must describe the
         // copied petal at the mimic's tier and the source's reload tier.
@@ -2448,6 +2486,13 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
             const auto& at = shown[static_cast<std::size_t>(i)];
             return EquippedPetal{at.petalIndex, at.rarity, at.rarity};
         };
+        // Use the same displayed slots for the card and the whole-bar reload,
+        // including edits that have not received the server profile yet.
+        const double reloadScale = profile.skills.reloadScale() *
+            (1.0 - barReloadCut(content(), [&](int i) {
+                if (i >= visibleSlots) return EquippedPetal{};
+                return resolveEquippedPetal(content(), i, slotAt, visibleSlots);
+            }, &profile.skills));
         const auto equipped = resolveEquippedPetal(content(), tipIndex, slotAt, visibleSlots);
         double triangleBonus = 0.0;
         if (tipIndex < profile.skills.loadoutSlots() &&
@@ -3374,6 +3419,8 @@ void MenuSystem::renderOpenPanel(Canvas& canvas, Window& window, NetClient& net,
     // that card's own strip button would.
     if (ctx.openMenu != MenuId::None && ctx.openMenu != open_) {
         toggle(ctx.openMenu);
+        if (ctx.openMenu == MenuId::Gallery && ctx.galleryDropPetal)
+            gallery_.selectDropSource(*ctx.galleryDropPetal);
         wantsText_ = false;
         return;
     }
@@ -3399,6 +3446,7 @@ void MenuSystem::render(Canvas& canvas, Window& window, NetClient& net, const Sp
                         const OverlayFn& overStripUnderBar) {
     loadoutTooltipRect_ = {};
     crafting_.update(net, timeSeconds);
+    absorb_.updateSession(net);
     const bool atTrader = open_ == MenuId::Crafting && !helPlinkoOpen_ &&
                           nearbyNpc_ == NpcService::Trader && inGame_;
     if (traderPanelClosed_ || (traderPanelActive_ && !atTrader)) {
@@ -3428,7 +3476,7 @@ void MenuSystem::render(Canvas& canvas, Window& window, NetClient& net, const Sp
     guildInvitePending_ = net.guildInvite().waiting;
     if (net.squadInvite().justArrived) {
         net.squadInvite().justArrived = false;
-        close(); // Reveal the Accept/Decline invitation above the game.
+        if (open_ != MenuId::Crafting) close();
     }
     // `/admin db` is answered with an Open, which raises the editor the same
     // way: once per answer, over whatever was open.

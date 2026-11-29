@@ -51,8 +51,14 @@ constexpr double kPrestigeHelMidBandUpperRoll = 0.40;
 constexpr int kPrestigeHelMinAwake = 12;
 constexpr double kPrestigeFactoryDeepDifficulty = 70.0;
 constexpr int kPrestigeFactoryMinAwake = 12;
-constexpr double kPrestigeFactoryRespawnMinMillis = 3000.0;
-constexpr double kPrestigeFactoryRespawnMaxMillis = 7000.0;
+constexpr double kDeepHabitatRespawnMinMillis = 3000.0;
+constexpr double kDeepHabitatRespawnMaxMillis = 7000.0;
+
+bool hasFrontierSpawnBands(const MapData& map) {
+    const std::string& biome = map.biome();
+    return biome == "bio" || biome == "jurassic" || biome == "zorr_void" ||
+           biome == "zorr_arctic" || biome == "zorr_glacier" || biome == "zorr_polar";
+}
 constexpr double kDeepJungleDensityScale = 1.20;
 constexpr double kDeepJungleDifficulty = 65.0;
 constexpr double kPrestigeSewersDensityScale = 0.90;
@@ -2857,7 +2863,17 @@ void SpawnSystem::stockSuperFarms(World& world, const Terrain& terrain,
         // move all its S replacements elsewhere. Ordinary U stock remains.
         const int deepest=static_cast<int>(std::count_if(candidates.begin(),candidates.end(),
             [&](auto i){return zones_[i].difficulty==highest;}));
-        const double deepTarget=static_cast<double>(farmPopulation)/3/std::max(1,deepest);
+        const double deepStock = deepest == static_cast<int>(candidates.size())
+            ? static_cast<double>(farmPopulation) : static_cast<double>(farmPopulation) / 3;
+        const double deepTarget = deepStock / std::max(1, deepest);
+        // Splitting a small terminal room off from a much larger deep band
+        // must not give it the same number of Super slots as the larger band.
+        int deepWeight = 0;
+        if (dedicatedFarm) {
+            for (const auto index : candidates) {
+                if (zones_[index].difficulty == highest) deepWeight += zones_[index].targetMobs;
+            }
+        }
         // The dedicated map is large enough that filling distant bands first
         // can make its entrance look empty. Give its entrance habitats a
         // share of the existing quota and retain the usual spawn clearance.
@@ -2886,14 +2902,28 @@ void SpawnSystem::stockSuperFarms(World& world, const Terrain& terrain,
             auto index=candidates[rng.below(static_cast<std::uint32_t>(candidates.size()))];
             double largest=-1e9;
             for(const auto candidate:candidates){
-                const double wanted=deepest==static_cast<int>(candidates.size())?
-                    static_cast<double>(farmPopulation)/deepest:
-                    zones_[candidate].difficulty==highest?deepTarget:
-                    entryBand[candidate]?entryTarget:otherTarget;
+                const auto& zone = zones_[candidate];
+                double wanted = entryBand[candidate] ? entryTarget : otherTarget;
+                if (zone.difficulty == highest) {
+                    wanted = deepWeight > 0 ? deepStock * zone.targetMobs / deepWeight : deepTarget;
+                }
                 // A blocked/visible room must not consume every retry and
                 // prevent safe rooms from receiving their replacements.
                 const double deficit=wanted-zoneLiving[candidate]-attemptsByZone[candidate]+rng.unit()*.01;
                 if(deficit>largest){largest=deficit;index=candidate;}
+            }
+            if (dedicatedFarm) {
+                // Placement can use another band if this vacancy's own floor
+                // cannot fit it. Try its original habitat before doing so.
+                const auto vacancy = std::find_if(managedVacancies_.begin(), managedVacancies_.end(),
+                    [&](const ManagedVacancy& pending) {
+                        return pending.superFarm && pending.rarity == Rarity::Super &&
+                            pending.zone < zones_.size() && zones_[pending.zone].realm == map.realm();
+                    });
+                constexpr unsigned localHabitatAttempts = 8;
+                if (vacancy != managedVacancies_.end() &&
+                    attemptsByZone[vacancy->zone] < localHabitatAttempts)
+                    index = vacancy->zone;
             }
             if (stockZone(world,terrain,content,zones_[index],index,viewers,rng,nowMillis,
                           Slot::TopUp,{},true,Rarity::Super,true)) {
@@ -3148,15 +3178,24 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
     // hunt across the map into a farm at one coordinate.
     const double scatter = slot != Slot::TopUp && !zone.singular ? kRespawnScatter : 0.0;
 
+    // In narrow authored rooms, the usual scatter can refill the other side
+    // of a wall. Try the cleared side first, with the same vacancy clock.
+    const bool preferLocalRefill = slot == Slot::Killed && !fixedSuper && !zone.singular &&
+        zone.forceRarity < 0 && authoredMap && hasFrontierSpawnBands(*authoredMap);
+    constexpr double nearbyRefillRadius = 380.0;
+    constexpr int nearbyRefillAttempts = 8;
+
     Vec2 at;
     bool placed = false;
     for (int attempt = 0; attempt < kZonePlacementAttempts; ++attempt) {
         // Near where the last one was lost, or anywhere in the outline. See
         // kRespawnScatter: the difference between the two is the difference
         // between a band that is evenly full and one that is full on paper.
+        const bool tryNearby = (lastLowerTier.has_value() || preferLocalRefill) &&
+            attempt < nearbyRefillAttempts;
         const Vec2 candidate = lastLowerTier && attempt == 0 ? lostAt :
             scatter > 0.0
-                ? samplePointNear(lostAt, lastLowerTier && attempt < 8 ? 380.0 : scatter, extent, rng)
+                ? samplePointNear(lostAt, tryNearby ? nearbyRefillRadius : scatter, extent, rng)
                 : samplePointInRect(zone.bounds, extent, rng);
         // Rejection sampling over the bounding box keeps the distribution
         // uniform over the outline. A candidate in a corner the polygon does
@@ -3166,6 +3205,7 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
         if (!zoneContains(zone.bounds, zone.polygon, candidate)) continue;
         if (inBorderBand(candidate, extent)) continue;
         if (terrain.blocked(candidate, zone.realm)) continue;
+        if (preferLocalRefill && tryNearby && terrain.segmentBlocked(lostAt, candidate, zone.realm)) continue;
         if (reuseSpecies && !acceptsReplacement(rosterAt(candidate))) continue;
         // The nominal body, because the type is not rolled until a point has
         // been chosen. Whatever this places is measured again against its real
@@ -3326,12 +3366,18 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
                 zone.difficulty >= kPrestigeSewersBoxDifficulty && !zone.singular && forcedTier < 0;
             const bool prestigeHelRefill = zone.prestige && zone.realm == prestigeHelRealm_ &&
                 zone.difficulty >= kPrestigeHelUpperBand && !zone.singular && forcedTier < 0;
+            const bool ordinaryHelRefill = authoredMap && !zone.prestige &&
+                authoredMap->templateId() == "hel" && zone.difficulty >= kDeepHelDifficulty &&
+                !zone.singular && forcedTier < 0;
+            // Follow the established Sewers depth cutoff in both prestige
+            // tracks. Early habitats use the ordinary prestige vacancy window.
+            const bool frontierRefill = authoredMap && zone.prestige && !zone.singular &&
+                forcedTier < 0 && zone.difficulty >= kPrestigeSewersBoxDifficulty &&
+                hasFrontierSpawnBands(*authoredMap);
             if (jungleDelay) delay = rng.range(kJungleRespawnMinMillis, kJungleRespawnMaxMillis);
-            else if (isDeepPrestigeFactory(zone))
-                delay = rng.range(kPrestigeFactoryRespawnMinMillis, kPrestigeFactoryRespawnMaxMillis);
-            else if (sewersRefill || prestigeHelRefill || (authoredMap && !zone.prestige &&
-                     authoredMap->templateId() == "hel" && zone.difficulty >= kDeepHelDifficulty &&
-                     !zone.singular && forcedTier < 0)) delay = rng.range(3000.0, 7000.0);
+            else if (isDeepPrestigeFactory(zone) || sewersRefill || prestigeHelRefill ||
+                     ordinaryHelRefill || frontierRefill)
+                delay = rng.range(kDeepHabitatRespawnMinMillis, kDeepHabitatRespawnMaxMillis);
             else {
                 const double maxDelay = !zone.prestige && !zone.singular && forcedTier < 0
                     ? kOrdinaryInViewRespawnMaxMillis : kInViewRespawnMaxMillis;
@@ -3694,7 +3740,7 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
                std::abs(at.y - viewer.viewportCentre.y) <= viewer.half.y &&
                !terrain.segmentBlocked(viewer.position, at, viewer.realm);
     };
-    const auto inFactoryView = [&](Realm realm, Vec2 at) {
+    const auto inViewedRoom = [&](Realm realm, Vec2 at) {
         return std::any_of(seers.begin(), seers.end(), [&](const Viewer& viewer) {
             return viewer.realm == realm && inRoom(viewer, at);
         });
@@ -3706,19 +3752,38 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
                 return viewer.realm == reserveRealms[slot];
             });
         }
-        if (std::any_of(inView.begin(), inView.end(), [](bool present) { return present; })) {
+        std::array<bool, kMaxRealms> importedInView{};
+        std::array<int, kMaxRealms> importedAwake{};
+        bool hasImportedView = false;
+        for (const auto& viewer : seers) {
+            const auto* map = worldMaps ? worldMaps->forRealm(viewer.realm) : nullptr;
+            if (map && hasFrontierSpawnBands(*map)) {
+                importedInView[realmIndex(viewer.realm)] = true;
+                hasImportedView = true;
+            }
+        }
+        if (hasImportedView || std::any_of(inView.begin(), inView.end(), [](bool present) { return present; })) {
             for (const auto& mob : censusMobs_) {
                 if (mob.zone >= zones_.size()) continue;
                 const auto& zone = zones_[mob.zone];
                 const int slot = prioritySlot(zone);
                 if (slot >= 0 && inView[slot] && awake[slot] < reserveMin[slot] &&
-                    (isDeepPrestigeFactory(zone) ? inFactoryView(zone.realm, mob.position)
+                    (isDeepPrestigeFactory(zone) ? inViewedRoom(zone.realm, mob.position)
                                                  : seenBy(realmSeers[realmIndex(zone.realm)], zone.realm, mob.position, latentWakeMargin)))
                     ++awake[slot];
+                const auto index = realmIndex(zone.realm);
+                if (importedInView[index] && importedAwake[index] < kPrestigeFactoryMinAwake &&
+                    !mob.managedPopulation && !zone.singular && zone.forceRarity < 0 &&
+                    inViewedRoom(zone.realm, mob.position))
+                    ++importedAwake[index];
             }
         }
         for (std::size_t slot = 0; slot < inView.size(); ++slot)
             canReserve |= inView[slot] && awake[slot] < reserveMin[slot];
+        // Imported maps use the established deep-map room allowance. All
+        // worlds still share the same total escort headroom and hard mob cap.
+        for (std::size_t i = 0; i < importedInView.size(); ++i)
+            canReserve |= importedInView[i] && importedAwake[i] < kPrestigeFactoryMinAwake;
     }
     const int wakeBudget = canReserve ? mobCap : ambientBudget;
     if (census_.mobs >= wakeBudget) return;
@@ -3808,7 +3873,7 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
                     return bodyOverlapsRoom(viewerRoom(viewer), record.position, visibleReach) &&
                         !terrain.segmentBlocked(viewer.position, record.position, zone.realm);
                 })) continue;
-            const bool sparseRescue=record.densityRelocated && !record.managedPopulation && map && map->prestige() &&
+            const bool sparseRescue=record.densityRelocated && !record.managedPopulation && map &&
                 rarityIndex(record.rarity)<=rarityIndex(map->prestigeLevel()==2?Rarity::Unique:Rarity::Super);
             const std::optional<double> facing = wakingFacing(realmViewers[realmIndex(zone.realm)],zone.realm,record.position,
                 footprint,sparseRescue?120.0:kMinSpawnDistance,rng);
@@ -3872,7 +3937,7 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
         if(livePlacementRealms_[realmIndex(zone.realm)] && !content.mob(record.mobIndex).neverAmbient &&
            crowdedWakingBody(terrain,content,record,zone,candidate.zone,candidate.index,facing))continue;
         // A mob across the factory wall cannot fill the reserve for this room.
-        if (census_.mobs >= ambientBudget && isDeepPrestigeFactory(zone) && !inFactoryView(zone.realm, at))
+        if (census_.mobs >= ambientBudget && isDeepPrestigeFactory(zone) && !inViewedRoom(zone.realm, at))
             continue;
         const WakeClearance wakeClearance{realmViewers[realmIndex(zone.realm)], candidate.sparseRescue};
         const Entity spawned =
@@ -3919,7 +3984,7 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
     std::array<bool, kMaxRealms> needsRoomCensus{};
     for (const auto& viewer : seers) {
         const auto* map = worldMaps ? worldMaps->forRealm(viewer.realm) : nullptr;
-        if (!map || !map->prestige()) continue;
+        if (!map || (!map->prestige() && !hasFrontierSpawnBands(*map))) continue;
         const bool established = std::any_of(wokenFrom_.begin(), wokenFrom_.end(), [&](const Viewer& old) {
             return old.realm == viewer.realm && distanceSq(old.position, viewer.position) < 350.0 * 350.0;
         });
@@ -3948,9 +4013,11 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
     int moved=0;
     struct ReservedRoomPoint {
         Realm realm;
+        std::size_t zone;
         Vec2 at;
         double spacingRadius;
-        double lowerTierRadius;
+        double bodyRadius;
+        bool lowerTier;
     };
     std::vector<ReservedRoomPoint> reservedPoints;
     for (const Viewer* established : establishedViewers) {
@@ -3967,6 +4034,8 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
         for(std::size_t n=localZones.size();n>1;--n)
             std::swap(localZones[n-1],localZones[rng.below(static_cast<std::uint32_t>(n))]);
         const Rect visibleRoom = viewerRoom(viewer);
+        const bool censusByBand = hasFrontierSpawnBands(*map);
+        std::map<std::size_t, int> bandLiving;
         std::optional<int> visibleLiving;
         bool hasLowerTierLiving = false;
         for(const std::size_t zi:localZones) {
@@ -4000,6 +4069,21 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
                         roots.insert(root);
                 }
                 visibleLiving = static_cast<int>(roots.size());
+                if (censusByBand) {
+                    // Each authored band owns a separate quota. A live body
+                    // in the next band cannot fill this one's share of the room.
+                    for (const Entity root : roots) {
+                        const auto* ambient = world.tryGet<AmbientMob>(root);
+                        if (ambient && ambient->zone < zones_.size() && !ambient->managedPopulation)
+                            ++bandLiving[ambient->zone];
+                    }
+                    for (const auto& reserved : reservedPoints) {
+                        if (reserved.realm == viewer.realm &&
+                            bodyOverlapsRoom(visibleRoom, reserved.at, reserved.bodyRadius) &&
+                            !terrain.segmentBlocked(viewer.position, reserved.at, viewer.realm))
+                            ++bandLiving[reserved.zone];
+                    }
+                }
                 hasLowerTierLiving = std::any_of(roots.begin(), roots.end(), [&](Entity root) {
                     const auto* type = world.tryGet<MobType>(root);
                     return type && type->rarity < Rarity::Unique;
@@ -4009,13 +4093,13 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
                 if (map->prestigeLevel() == 2 && !hasLowerTierLiving) {
                     hasLowerTierLiving = std::any_of(reservedPoints.begin(), reservedPoints.end(),
                         [&](const ReservedRoomPoint& reserved) {
-                            return reserved.realm == viewer.realm && reserved.lowerTierRadius > 0.0 &&
-                                bodyOverlapsRoom(visibleRoom, reserved.at, reserved.lowerTierRadius) &&
+                            return reserved.realm == viewer.realm && reserved.lowerTier &&
+                                bodyOverlapsRoom(visibleRoom, reserved.at, reserved.bodyRadius) &&
                                 !terrain.segmentBlocked(viewer.position, reserved.at, viewer.realm);
                         });
                 }
             }
-            int living = *visibleLiving;
+            int living = censusByBand ? bandLiving[zi] : *visibleLiving;
             int open=0;
             for(int gy=0;gy<3;++gy)for(int gx=0;gx<3;++gx) {
                 const Vec2 at{room.x+room.w*(gx+.5)/3,room.y+room.h*(gy+.5)/3};
@@ -4071,7 +4155,11 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
                 const bool lowerTierOnly = living >= floor;
                 if((lowerTierOnly && (!needsLowerTier || hasLowerTierLiving)) ||
                    viewerMoves>=2 || moved>=64)break;
-                if(record.managedPopulation || record.readyMillis>nowMillis || record.mobIndex>=content.mobCount() ||
+                // A newly stocked room may use its own unwoken population.
+                // Previously seen bodies and replacements on cooldown stay put.
+                const bool deathReplacement = record.readyMillis > 0.0 && !record.previouslyAwake;
+                if((!map->prestige() && record.previouslyAwake) ||
+                    record.managedPopulation || record.readyMillis>nowMillis || record.mobIndex>=content.mobCount() ||
                     content.mob(record.mobIndex).neverAmbient ||
                     rarityIndex(record.rarity)>rarityIndex(map->prestigeLevel()==2?Rarity::Unique:Rarity::Super))continue;
                 const bool fillLower = needsLowerTier && !hasLowerTierLiving;
@@ -4083,7 +4171,7 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
                 const auto placementFootprint = substituteLower
                     ? spawnFootprint(content,record.mobIndex,Rarity::Super) : footprint;
                 const double donorReach=std::max(footprint.radius,footprint.tail+footprint.tailRadius);
-                const bool rolling = isRollingRefill(record, zone, map);
+                const bool rolling = isRollingRefill(record, zone, map) || deathReplacement;
                 bool anotherView = false;
                 for (const auto& other : realmViewers[realmIndex(zone.realm)]) {
                     if (viewer.sourceToken != 0 && other.sourceToken == viewer.sourceToken) continue;
@@ -4177,13 +4265,14 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
                     if (substituteLower) record.rarity = Rarity::Super;
                     record.position=point;record.densityRelocated=true;zone.usesLivePlacement=true;livePlacementRealms_[realmIndex(zone.realm)]=true;
                     latentPlacementGrid_.clear();indexedLatentZones_.assign(zones_.size(),false);
-                    reservedPoints.push_back({zone.realm, point,
+                    reservedPoints.push_back({zone.realm, zi, point,
                         std::min(placementFootprint.radius * spawnSpacingScale(config), kPreliminarySpawnRadius),
-                        record.rarity < Rarity::Unique ? placementFootprint.radius : 0.0});
+                        placementFootprint.radius, record.rarity < Rarity::Unique});
                     ++moved;
                     ++viewerMoves;
                     ++living;
                     ++*visibleLiving;
+                    if (censusByBand) ++bandLiving[zi];
                     hasLowerTierLiving |= record.rarity < Rarity::Unique;
                     // The second wake still performs full body/player clearance.
                     break;

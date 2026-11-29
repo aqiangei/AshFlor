@@ -5412,27 +5412,9 @@
           "y": 2560
         },
         {
-          "height": 0,
+          "height": 2048.0,
           "id": 11,
           "name": "block 3,1",
-          "polygon": [
-            {
-              "x": 0,
-              "y": 0
-            },
-            {
-              "x": 2048,
-              "y": 0
-            },
-            {
-              "x": 2048,
-              "y": 2048
-            },
-            {
-              "x": 0,
-              "y": 2048
-            }
-          ],
           "properties": [
             {
               "name": "difficulty",
@@ -5448,32 +5430,14 @@
           "rotation": 0,
           "type": "",
           "visible": true,
-          "width": 0,
-          "x": 6656,
-          "y": 2560
+          "width": 128.0,
+          "x": 6656.0,
+          "y": 2560.0
         },
         {
-          "height": 0,
-          "id": 12,
-          "name": "block 4,1",
-          "polygon": [
-            {
-              "x": 0,
-              "y": 0
-            },
-            {
-              "x": 2048,
-              "y": 0
-            },
-            {
-              "x": 2048,
-              "y": 2048
-            },
-            {
-              "x": 0,
-              "y": 2048
-            }
-          ],
+          "height": 1440.0,
+          "id": 38,
+          "name": "block 3,1",
           "properties": [
             {
               "name": "difficulty",
@@ -5489,9 +5453,165 @@
           "rotation": 0,
           "type": "",
           "visible": true,
-          "width": 0,
-          "x": 8704,
-          "y": 2560
+          "width": 384.0,
+          "x": 8320.0,
+          "y": 2560.0
+        },
+        {
+          "height": 608.0,
+          "id": 44,
+          "name": "block 3,1",
+          "properties": [
+            {
+              "name": "mobs",
+              "type": "string",
+              "value": "mummy_beetle:1 nazar_beetle:1 pharaoh_beetle:1 tomb:1"
+            },
+            {
+              "name": "difficulty",
+              "type": "float",
+              "value": 5.833333333333333
+            },
+            {
+              "name": "density",
+              "type": "float",
+              "value": 1
+            }
+          ],
+          "rotation": 0,
+          "type": "",
+          "visible": true,
+          "width": 384.0,
+          "x": 8320.0,
+          "y": 4000.0
+        },
+        {
+          "height": 1536.0,
+          "id": 39,
+          "name": "block 3,1",
+          "properties": [
+            {
+              "name": "difficulty",
+              "type": "float",
+              "value": 4.166666666666667
+            },
+            {
+              "name": "mobs",
+              "type": "string",
+              "value": "mummy_beetle:1 nazar_beetle:1 pharaoh_beetle:1 tomb:1"
+            }
+          ],
+          "rotation": 0,
+          "type": "",
+          "visible": true,
+          "width": 1536.0,
+          "x": 6784.0,
+          "y": 2560.0
+        },
+        {
+          "height": 512.0,
+          "id": 40,
+          "name": "block 3,1",
+          "properties": [
+            {
+              "name": "mobs",
+              "type": "string",
+              "value": "mummy_beetle:1 nazar_beetle:1 pharaoh_beetle:1 tomb:1"
+            },
+            {
+              "name": "difficulty",
+              "type": "float",
+              "value": 5.833333333333333
+            },
+            {
+              "name": "density",
+              "type": "float",
+              "value": 1
+            }
+          ],
+          "rotation": 0,
+          "type": "",
+          "visible": true,
+          "width": 1536.0,
+          "x": 6784.0,
+          "y": 4096.0
+        },
+        {
+          "height": 2048.0,
+          "id": 12,
+          "name": "block 4,1",
+          "properties": [
+            {
+              "name": "difficulty",
+              "type": "float",
+              "value": 4.166666666666667
+            },
+            {
+              "name": "mobs",
+              "type": "string",
+              "value": "mummy_beetle:1 nazar_beetle:1 pharaoh_beetle:1 tomb:1"
+            }
+          ],
+          "rotation": 0,
+          "type": "",
+          "visible": true,
+          "width": 2048.0,
+          "x": 8704.0,
+          "y": 2560.0,
+          "polygon": [
+            {
+              "x": 2048.0,
+              "y": 2048.0
+            },
+            {
+              "x": 2048.0,
+              "y": 0.0
+            },
+            {
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "x": 0.0,
+              "y": 1440.0
+            },
+            {
+              "x": 1536.0,
+              "y": 1440.0
+            },
+            {
+              "x": 1536.0,
+              "y": 2048.0
+            }
+          ]
+        },
+        {
+          "height": 608.0,
+          "id": 45,
+          "name": "block 4,1",
+          "properties": [
+            {
+              "name": "mobs",
+              "type": "string",
+              "value": "mummy_beetle:1 nazar_beetle:1 pharaoh_beetle:1 tomb:1"
+            },
+            {
+              "name": "difficulty",
+              "type": "float",
+              "value": 5.833333333333333
+            },
+            {
+              "name": "density",
+              "type": "float",
+              "value": 1
+            }
+          ],
+          "rotation": 0,
+          "type": "",
+          "visible": true,
+          "width": 1536.0,
+          "x": 8704.0,
+          "y": 4000.0
         },
         {
           "height": 0,
@@ -5658,27 +5778,9 @@
           "y": 4608
         },
         {
-          "height": 0,
+          "height": 2048.0,
           "id": 17,
           "name": "block 3,2",
-          "polygon": [
-            {
-              "x": 0,
-              "y": 0
-            },
-            {
-              "x": 2048,
-              "y": 0
-            },
-            {
-              "x": 2048,
-              "y": 2048
-            },
-            {
-              "x": 0,
-              "y": 2048
-            }
-          ],
           "properties": [
             {
               "name": "difficulty",
@@ -5694,32 +5796,116 @@
           "rotation": 0,
           "type": "",
           "visible": true,
-          "width": 0,
-          "x": 6656,
-          "y": 4608
+          "width": 128.0,
+          "x": 6656.0,
+          "y": 4608.0
         },
         {
-          "height": 0,
-          "id": 18,
-          "name": "block 4,2",
-          "polygon": [
+          "height": 1568.0,
+          "id": 41,
+          "name": "block 3,2",
+          "properties": [
             {
-              "x": 0,
-              "y": 0
+              "name": "difficulty",
+              "type": "float",
+              "value": 5.0
             },
             {
-              "x": 2048,
-              "y": 0
-            },
-            {
-              "x": 2048,
-              "y": 2048
-            },
-            {
-              "x": 0,
-              "y": 2048
+              "name": "mobs",
+              "type": "string",
+              "value": "mummy_beetle:1 nazar_beetle:1 pharaoh_beetle:1 tomb:1"
             }
           ],
+          "rotation": 0,
+          "type": "",
+          "visible": true,
+          "width": 384.0,
+          "x": 8320.0,
+          "y": 5088.0
+        },
+        {
+          "height": 480.0,
+          "id": 46,
+          "name": "block 3,2",
+          "properties": [
+            {
+              "name": "mobs",
+              "type": "string",
+              "value": "mummy_beetle:1 nazar_beetle:1 pharaoh_beetle:1 tomb:1"
+            },
+            {
+              "name": "difficulty",
+              "type": "float",
+              "value": 5.833333333333333
+            },
+            {
+              "name": "density",
+              "type": "float",
+              "value": 1
+            }
+          ],
+          "rotation": 0,
+          "type": "",
+          "visible": true,
+          "width": 384.0,
+          "x": 8320.0,
+          "y": 4608.0
+        },
+        {
+          "height": 1280.0,
+          "id": 42,
+          "name": "block 3,2",
+          "properties": [
+            {
+              "name": "difficulty",
+              "type": "float",
+              "value": 5.0
+            },
+            {
+              "name": "mobs",
+              "type": "string",
+              "value": "mummy_beetle:1 nazar_beetle:1 pharaoh_beetle:1 tomb:1"
+            }
+          ],
+          "rotation": 0,
+          "type": "",
+          "visible": true,
+          "width": 1536.0,
+          "x": 6784.0,
+          "y": 5376.0
+        },
+        {
+          "height": 768.0,
+          "id": 43,
+          "name": "block 3,2",
+          "properties": [
+            {
+              "name": "mobs",
+              "type": "string",
+              "value": "mummy_beetle:1 nazar_beetle:1 pharaoh_beetle:1 tomb:1"
+            },
+            {
+              "name": "difficulty",
+              "type": "float",
+              "value": 5.833333333333333
+            },
+            {
+              "name": "density",
+              "type": "float",
+              "value": 1
+            }
+          ],
+          "rotation": 0,
+          "type": "",
+          "visible": true,
+          "width": 1536.0,
+          "x": 6784.0,
+          "y": 4608.0
+        },
+        {
+          "height": 2048.0,
+          "id": 18,
+          "name": "block 4,2",
           "properties": [
             {
               "name": "difficulty",
@@ -5735,9 +5921,63 @@
           "rotation": 0,
           "type": "",
           "visible": true,
-          "width": 0,
-          "x": 8704,
-          "y": 4608
+          "width": 2048.0,
+          "x": 8704.0,
+          "y": 4608.0,
+          "polygon": [
+            {
+              "x": 0.0,
+              "y": 2048.0
+            },
+            {
+              "x": 2048.0,
+              "y": 2048.0
+            },
+            {
+              "x": 2048.0,
+              "y": 0.0
+            },
+            {
+              "x": 1536.0,
+              "y": 0.0
+            },
+            {
+              "x": 1536.0,
+              "y": 480.0
+            },
+            {
+              "x": 0.0,
+              "y": 480.0
+            }
+          ]
+        },
+        {
+          "height": 480.0,
+          "id": 47,
+          "name": "block 4,2",
+          "properties": [
+            {
+              "name": "mobs",
+              "type": "string",
+              "value": "mummy_beetle:1 nazar_beetle:1 pharaoh_beetle:1 tomb:1"
+            },
+            {
+              "name": "difficulty",
+              "type": "float",
+              "value": 5.833333333333333
+            },
+            {
+              "name": "density",
+              "type": "float",
+              "value": 1
+            }
+          ],
+          "rotation": 0,
+          "type": "",
+          "visible": true,
+          "width": 1536.0,
+          "x": 8704.0,
+          "y": 4608.0
         },
         {
           "height": 0,
@@ -6568,7 +6808,7 @@
     }
   ],
   "nextlayerid": 6,
-  "nextobjectid": 38,
+  "nextobjectid": 48,
   "orientation": "orthogonal",
   "properties": [
     {
