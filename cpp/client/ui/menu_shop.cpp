@@ -233,7 +233,7 @@ constexpr std::size_t kFallingStars = 20;
 /// Kept beside the panel and keyed on the instance rather than being a
 /// file-level singleton -- two shops would otherwise share one code field.
 struct ShopState {
-    enum class Modal : std::uint8_t { None, Confirm, Alert };
+    enum class Modal : std::uint8_t { None, Confirm, Alert, Success };
 
     std::string code;
     /// Caret, selection, focus and the blink's phase. The phase is anchored to
@@ -692,7 +692,7 @@ bool ShopPanel::render(MenuContext& ctx) {
                     answer.message,
                 kDialogLineSize, 260.0);
         } else if (answer.redeem && !answer.message.empty()) {
-            state.modal = ShopState::Modal::Alert;
+            state.modal = ShopState::Modal::Success;
             state.lines = wrapMessage(
                 trEnZh("Petal delivered. Check your inventory.", "花瓣已到账，可在背包查看。"),
                 kDialogLineSize, 260.0);
@@ -701,7 +701,7 @@ bool ShopPanel::render(MenuContext& ctx) {
             // are the whole confirmation.
             spawnFallingStars(state, ctx.window.width());
         } else {
-            state.modal = ShopState::Modal::Alert;
+            state.modal = ShopState::Modal::Success;
             state.lines = wrapMessage(trEnZh(
                 "Purchase successful.",
                 "购买成功。"),
@@ -1093,7 +1093,8 @@ bool ShopPanel::render(MenuContext& ctx) {
         if (alpha > 0) fillWindowRect(canvas, panel, kInk, alpha);
 
         const bool confirming = state.shown == ShopState::Modal::Confirm;
-        std::string title = trEnZh("Error", "错误");
+        std::string title = state.shown == ShopState::Modal::Success
+            ? trEnZh("Success", "成功") : trEnZh("Error", "错误");
         if (confirming) {
             title = trEnZh("Confirm", "确认");
             if (state.pendingPetal < content().petalCount()) {

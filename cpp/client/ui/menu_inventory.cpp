@@ -763,7 +763,12 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
                 stemCellHealChance(rarity) * 100.0, "%");
         special("回血概率上限：", "Heal chance cap: ", kStemCellHealChanceCap * 100.0, "%");
     }
-    if (config.id == "dna") {
+    if (config.id == "magic_dna") {
+        lines.push_back({language() == Language::Zh
+            ? "需消耗法力完成装填，花瓣就绪时才生效。"
+            : "Requires mana to reload. Takes effect while the petal is ready.", 12.0});
+    }
+    if (config.id == "dna" || config.id == "magic_dna") {
         special("单片每次孵化基础突变概率：", "Base mutation chance per hatch with one DNA: ",
                 kDnaChancePerSource * 100.0, "%");
     }
@@ -914,6 +919,8 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
     if (stats.passiveManaDrain > 0) special("每秒法力消耗：", "Mana drain per second: ", stats.passiveManaDrain);
     if (!petalSharesFlowerDamage(config) && stats.modifiers.maxHealth != 1.0)
         special("最大生命：", "Max health: ", (stats.modifiers.maxHealth - 1.0) * 100.0, "%");
+    if (config.id == "void_gunpowder")
+        special("导弹飞行速度：+", "Missile flight speed: +", voidGunpowderMissileSpeedBonus(rarity), "%");
     if (config.id == "void_powder") {
         const double speed = stats.modifiers.speed * (1.0 + voidPowderFlatSpeed(rarity) / kPlayerMaxSpeed);
         special("单枚移速加成：+", "Speed bonus with one equipped: +", (speed - 1.0) * 100.0, "%", "%.1f");
@@ -965,9 +972,19 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
             " x" + std::to_string(configuredSummonCount(config, rarity, &skills, slot)),12.0};lines.push_back(pet);
         special("召唤物生命：", "Summon health: ",summon.health*summonScale*summon.petHealthScale*kSummonedMobHealthScale*skills.healthScale(SkillId::Summoner)*eggSummonHealthScale(config)*ascendantSummonHealthScale(rarity));
         lines.push_back({std::string(chinese ? "召唤物稀有度：" : "Summon rarity: ") + rarityTr(summonRarity), 12.0});
-        special("召唤物接触伤害：", "Summon contact damage: ",
-                summon.damage * summonScale * summon.petDamageScale * summonDamageScale(config, rarity) * configuredSummonDamageScale(config, rarity) *
-                skills.effectScale(SkillId::PetDamage));
+        const double summonContactDamage = summon.damage * summonScale * summon.petDamageScale *
+            summonDamageScale(config, rarity) * configuredSummonDamageScale(config, rarity) *
+            skills.effectScale(SkillId::PetDamage);
+        special("召唤物接触伤害：", "Summon contact damage: ", summonContactDamage);
+        if (config.id == "arctic_nuke_egg") {
+            special("每只核弹基础爆炸半径：", "Base blast radius per nuke: ", summon.deathBlastRadius);
+            TooltipLine burst{chinese
+                ? "每只核弹被击败时在原地爆炸一次，仅命中范围内的野怪，基础爆炸伤害与该核弹接触伤害相同。"
+                : "Each nuke explodes once where it is defeated. The blast hits only wild mobs in range and deals the nuke's contact damage before reductions.",
+                12.0};
+            burst.maxWidth = kTooltipWrapWidth;
+            lines.push_back(std::move(burst));
+        }
         if (isPermanentSandstormStick(config) || config.id == "arctic_snow_stick") {
             TooltipLine use{trEnZh("Equip in an active slot to summon automatically. Leave room under the pet cap.",
                                   "放入主装备栏后自动召唤。召唤已满时，需要先腾出名额。"), 12.0};
@@ -1030,13 +1047,13 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
         lines.push_back({chinese ? "按住防御并移动时向该方向冲刺，攻击与防御可以同时按住。" : "Hold defend and move to dash in that direction. You can hold attack at the same time.",12.0});
     }
     if (config.id == "corruption") {
-        if (ladderRarity(rarity)==Rarity::Apex) {
-            special("腐化光环半径：", "Corruption aura radius: ", kHyperCorruptionRadius);
-            lines.push_back({chinese ? "装备时影响同地图范围内20级及以上玩家；离开即解除，不连锁传播。" : "While worn, affects nearby level 20+ flowers in the same realm; ends on leaving, never chains.",12.0});
+        lines.push_back({chinese ? "装备期间无法遁地，装备时会立即结束现有遁地。"
+                                 : "While equipped, Corruption prevents burrowing and ends an active burrow.", 12.0});
+        if (ladderRarity(rarity) == Rarity::Apex) {
             special("卸下后的破绽：", "Exposure after unequipping: ",
                     kHyperCorruptionExposureMillis / 1000.0, "s");
-            lines.push_back({chinese ? "卸下时光环消失，自己仍会短暂暴露，可被先前受到腐化影响的玩家反击。"
-                                     : "Unequipping ends the aura and briefly leaves you vulnerable to retaliation by flowers affected by it.",12.0});
+            lines.push_back({chinese ? "卸下后仍会短暂暴露，可被主动参与腐化对战的玩家反击。"
+                                     : "After unequipping, you briefly remain vulnerable to opted-in opponents.", 12.0});
         }
         if (rarity == Rarity::Ascendant) {
             lines.push_back({chinese ? "装备 Apex 腐化时仍可使用绷带续命。" : "Bandage can still work while wearing Apex Corruption.",12.0});
@@ -1045,8 +1062,8 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
         }
     }
     if (config.id == "bandage") {
-        lines.push_back({chinese ? "随机腐化会阻止并终止续命。装备腐化时，只有 Apex 腐化可保持续命。单独受到光环影响仍可续命。" :
-                                   "Random corruption prevents and ends Undead. Apex Corruption is the only Corruption petal compatible with Bandage. The aura alone allows Bandage.",12.0});
+        lines.push_back({chinese ? "随机腐化会阻止并终止续命。装备腐化时，只有 Apex 腐化可保持续命。" :
+                                   "Random corruption prevents and ends Undead. Apex Corruption is the only Corruption petal compatible with Bandage.",12.0});
         if (isHyperPetal(rarity)) {
             lines.push_back({chinese ? "同档或更高档的虚空伤疤命中时，剩余续命时间缩短 25%，每次续命最多一次。"
                                      : "A Void Scar of the same tier or higher cuts the remaining Undead time by 25% once per Undead window.", 12.0});
@@ -1205,6 +1222,7 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
                 if (damageScale * radiationPower * fireScale != 1.0)
                     special("灼烧伤害/秒（含天赋）：", "Burn damage per second with talents: ",
                             rate * damageScale * radiationPower * fireScale);
+                special("对野怪与训练木桩灼烧倍率：", "Burn multiplier against wild mobs and dummies: ", kPyriteWildBurnMultiplier, "×");
                 special("离开火圈后的灼烧持续：", "Burn after leaving the ring: ", kFireBombBurnMillis / 1000.0, "s");
             } else {
                 special("基础辐射灼烧强度：", "Base radiation burn strength: ", baseBurn);
@@ -1588,6 +1606,8 @@ double InventoryPanel::preferredWidth() {
 }
 
 void InventoryPanel::reset() {
+    inspectedDropPetal_.reset();
+    dropLookupPressed_ = false;
     // Only the hover and the field's focus. Scroll position, search text and
     // Stack mode all survive a close and reopen in the browser -- the panel is
     // a window onto the account, not a wizard that starts over.
@@ -2106,6 +2126,17 @@ bool InventoryPanel::render(MenuContext& ctx) {
         return -1;
     },pan.active && view.contains({pan.originX,pan.originY}));
     if(holdTip && ctx.drag.source==DragState::Source::Inventory)ctx.drag.clear();
+    if (holdTip) inspectedDropPetal_ = grid.cells[static_cast<std::size_t>(touchInspect.target)].petalIndex;
+    if (pan.active && view.contains({pan.originX, pan.originY})) inspectedDropPetal_.reset();
+    const auto lookup = [&](std::uint16_t petal) {
+        ctx.galleryDropPetal = petal;
+        ctx.openMenu = MenuId::Gallery;
+    };
+    if (!touchPointer && hovered >= 0 && view.contains(mouse) && !ctx.drag.active() &&
+        ctx.window.mousePressed(MouseButton::Right)) {
+        lookup(grid.cells[static_cast<std::size_t>(hovered)].petalIndex);
+        return true;
+    }
     const int tipIndex=holdTip?touchInspect.target:hovered;
     const bool showTooltip = holdTip || (hovered >= 0 &&
         (!touchPointer && tooltipDelay.update(hovered,ctx.timeSeconds,pointerDown)));
@@ -2130,6 +2161,25 @@ bool InventoryPanel::render(MenuContext& ctx) {
         const Rect tipRect{originX+cell.rect.x,originY+cell.rect.y,cell.rect.w,cell.rect.h};
         const Vec2 at = tooltipAnchor(tipRect, size, canvas.width(), canvas.height());
         paintTooltip(canvas, at.x, at.y, lines, 0.0, 0.0, alt);
+    }
+
+    const double lookupWidth = std::min(206.0, view.w);
+    const Rect lookupButton{view.x, view.bottom() - 36.0, lookupWidth, 32.0};
+    if (inspectedDropPetal_ && view.h >= lookupButton.h) {
+        if (ctx.pressed()) {
+            dropLookupPressed_ = lookupButton.contains(mouse);
+            if (!dropLookupPressed_) inspectedDropPetal_.reset();
+        }
+        if (inspectedDropPetal_) {
+            drawSlotButton(canvas, lookupButton, trEnZh("View drop sources", "查看掉落来源"),
+                           kInventorySkin.fill, lookupButton.contains(mouse), dropLookupPressed_);
+            if (ctx.released() && dropLookupPressed_) {
+                dropLookupPressed_ = false;
+                if (lookupButton.contains(mouse)) lookup(*inspectedDropPetal_);
+                return true;
+            }
+            if (ctx.pressed() && dropLookupPressed_) return true;
+        }
     }
 
     // --- input -------------------------------------------------------------

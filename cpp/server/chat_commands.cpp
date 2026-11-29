@@ -2376,10 +2376,8 @@ void GameServer::runAdminCommand(Session& session, net::Connection& connection,
                 "players.");
             return;
         }
-        // Setting the flag is the whole operation: combat resolves corruption
-        // on the live flower every hit, and replication folds it into the face
-        // flags, so a ring strung before this still turns hostile.
         visuals->corrupted = mode == "toggle" ? !visuals->corrupted : mode == "on";
+        if (!visuals->corrupted) visuals->activatedMagicCorruption = false;
         out((visuals->corrupted ? std::string("Corrupted ") : std::string("Cleansed ")) +
             target.name + " (" +
             std::to_string(target.session != nullptr

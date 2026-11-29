@@ -75,6 +75,44 @@ int GameServer::splitterSlotOf(Entity body) const {
     return -1;
 }
 
+bool GameServer::corruptionBlocksSplitter(Entity body) const {
+    const auto* visuals = world_.tryGet<PlayerVisuals>(body);
+    if (visuals && (visuals->hyperCorruptionExposed ||
+                    (visuals->corrupted && visuals->activatedMagicCorruption))) return true;
+    // A loadout edit and a switch request can arrive before the next fold.
+    const auto* loadout = world_.tryGet<Loadout>(body);
+    if (!loadout) return false;
+    for (int slot = 0; slot < std::min(loadout->activeSlots, kLoadoutActiveSlots); ++slot) {
+        const auto worn = equippedPetal(content(), *loadout, slot);
+        if (!worn.empty() && content().petal(worn.configIndex).id == "corruption") return true;
+    }
+    return false;
+}
+
+void GameServer::mergeCorruptedSplitters(double nowMillis) {
+    bool merged = false;
+    for (auto& entry : sessions_) {
+        auto& session = entry.second;
+        if (!session.playing() || !session.split() || bodyFinished(world_, session.entity)) continue;
+        if (!corruptionBlocksSplitter(session.entity) && !corruptionBlocksSplitter(session.splitOther)) continue;
+
+        // The parked half can finish charging Magic Corruption first. Keep
+        // that activation on the surviving body when the two merge.
+        const auto* parked = world_.tryGet<PlayerVisuals>(session.splitOther);
+        if (parked && parked->corrupted && parked->activatedMagicCorruption) {
+            if (auto* active = world_.tryGet<PlayerVisuals>(session.entity)) {
+                active->corrupted = true;
+                active->activatedMagicCorruption = true;
+                if (auto* burrow = world_.tryGet<BurrowState>(session.entity)) burrow->active = false;
+            }
+        }
+        syncSplitProgress(session);
+        endSplit(session, nowMillis, false);
+        merged = true;
+    }
+    if (merged) commands_.flush();
+}
+
 void GameServer::parkBody(Entity body, bool stopMotion) {
     if (body == NULL_ENTITY || !world_.isAlive(body)) return;
     // An empty frame rather than no frame: movement reads PlayerInput every
@@ -456,7 +494,7 @@ void GameServer::serviceSplitters(double nowMillis) {
             continue;
         }
 
-        if (slot < 0) continue;
+        if (slot < 0 || corruptionBlocksSplitter(session.entity)) continue;
         // EQUIPPING IT IS ENOUGH. Not "equipping it and then waiting out the
         // slot's reload": every slot serves one the moment its contents change
         // -- that is what stops a swapped-in spare from dodging a cooldown --
@@ -492,7 +530,8 @@ void GameServer::handleUsePetal(Session& session, ByteReader& reader) {
     // A splitter that has not split yet is doing its job on the tick clock --
     // the service above splits on equip -- so a click before that lands has
     // nothing to switch to and must not spend the slot for it.
-    if (!session.split()) return;
+    if (!session.split() || corruptionBlocksSplitter(session.entity) ||
+        corruptionBlocksSplitter(session.splitOther)) return;
     switchSplitHalf(session, clockMillis_);
 }
 

@@ -681,17 +681,18 @@ struct PlayerVisuals {
     /// at every point that sets either.
     std::string equippedSkinId;
     bool glitched = false;
-    /// Set by the Flower petal's 5% break outcome. Distinct from `glitched`:
-    /// corruption turns the flower hostile to everyone rather than only
-    /// marking it, which is why it rides faceFlags and not renderFlags.
+    /// The actual corruption condition, also applied by Magic Corruption.
     bool corrupted = false;
+    bool activatedMagicCorruption = false;
     bool equippedCorruption = false;
     bool hyperCorruption = false;
-    bool nearbyCorruption = false;
     bool hyperCorruptionExposed = false;
     double hyperCorruptionExposureUntilMillis = 0.0;
     int ghostSightTier = -1;
     bool apexCorruption = false;
+    bool optedIntoCorruptionPvp() const {
+        return equippedCorruption || (corrupted && activatedMagicCorruption);
+    }
     bool corruptionBlocksBandage() const {
         return corrupted || (equippedCorruption && !apexCorruption);
     }

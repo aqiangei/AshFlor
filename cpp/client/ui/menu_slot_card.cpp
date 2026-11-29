@@ -146,12 +146,14 @@ std::size_t tierColumns(SlotGridTiers tiers) {
         case SlotGridTiers::PermanentHyper: return kUpgradeBaseColumns + 1;
         case SlotGridTiers::Absorption: return kUpgradeBaseColumns + 2;
         case SlotGridTiers::Trader: return kLadderRarityCount + 2;
+        case SlotGridTiers::ApexOnly: return 1;
         case SlotGridTiers::Hyper: break;
     }
     return kLadderRarityCount;
 }
 
 Rarity slotGridRarity(SlotGridTiers tiers, std::size_t column) {
+    if (tiers == SlotGridTiers::ApexOnly) return Rarity::Ascendant;
     if ((tiers == SlotGridTiers::PermanentHyper || tiers == SlotGridTiers::Absorption) &&
         column == kUpgradeBaseColumns)
         return Rarity::PermanentHyper;
@@ -171,6 +173,7 @@ bool slotGridShows(SlotGridTiers tiers, Rarity rarity) {
             return rarityIndex(rarity) < kUpgradeBaseColumns || rarity == Rarity::PermanentHyper ||
                    rarity == Rarity::Ascendant;
         case SlotGridTiers::Trader: return traderTakes(rarity);
+        case SlotGridTiers::ApexOnly: return rarity == Rarity::Ascendant;
         case SlotGridTiers::Hyper: break;
     }
     return rarityIndex(rarity) < kLadderRarityCount;

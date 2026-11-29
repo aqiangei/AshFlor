@@ -235,23 +235,45 @@ TEST(todo1106_mana_talent_scales_actual_passive_recovery_without_capacity_growth
     CHECK_NEAR(capacity[0],capacity[1],1e-6);
 }
 
-TEST(todo1106_account_qq_is_private_saved_and_clearable_and_daily_claim_is_idempotent) {
+TEST(todo1106_account_qq_is_private_and_write_once_and_daily_claim_is_idempotent) {
     Harness h("todo1106-account", [](const std::string& path) {
         seedUser(path, "alice", "password7");
         seedUser(path, "bob", "password7");
+        Database db;
+        std::string error;
+        if (db.load(path, error)) {
+            if (const auto* bob = db.findUser("bob")) {
+                db.progress(bob->id).extra["qq"] = "existing_id";
+                db.markDirty();
+                db.save();
+            }
+        }
     }, dataDir(), 0);
     CHECK(h.ready); if (!h.ready) return;
     NetClient alice, bob;
     CHECK(connectClient(h, alice)); CHECK(connectClient(h, bob));
     alice.requestLogin("alice", "password7"); bob.requestLogin("bob", "password7");
-    CHECK(h.stepUntil({&alice, &bob}, [&] { return alice.haveSession() && bob.haveSession(); }));
-    alice.requestAccountQQ(true, "qq-note-not-validated");
-    CHECK(h.stepUntil({&alice, &bob}, [&] { return alice.accountQQRevision > 0; }));
-    CHECK_EQ(alice.accountQQ, std::string("qq-note-not-validated"));
+    const std::vector<NetClient*> clients{&alice, &bob};
+    CHECK(h.stepUntil(clients, [&] { return alice.haveSession() && bob.haveSession(); }));
+    const auto submit = [&](NetClient& client, const std::string& value) {
+        const auto revision = client.accountQQRevision;
+        client.requestAccountQQ(true, value);
+        CHECK(h.stepUntil(clients, [&] { return client.accountQQRevision > revision; }));
+    };
+    for (const auto& invalid : {std::string{}, std::string(" \t"), std::string(101, 'x')}) {
+        submit(alice, invalid);
+        CHECK(!alice.accountQQSaved);
+        CHECK(alice.accountQQ.empty());
+    }
+    alice.requestAccountQQ(true, "wechat_test-01");
+    alice.requestAccountQQ(true, "replacement");
+    CHECK(h.stepUntil(clients, [&] { return alice.accountQQRevision == 5; }));
+    CHECK_EQ(alice.accountQQ, std::string("wechat_test-01"));
+    CHECK(!alice.accountQQSaved);
     CHECK_EQ(bob.accountQQRevision, 0u);
-    bob.requestAccountQQ(false);
-    CHECK(h.stepUntil({&alice, &bob}, [&] { return bob.accountQQRevision > 0; }));
-    CHECK(bob.accountQQ.empty());
+    submit(bob, "replacement");
+    CHECK(!bob.accountQQSaved);
+    CHECK_EQ(bob.accountQQ, std::string("existing_id"));
     const auto* user = h.server.database().findUser("alice"); CHECK(user != nullptr); if (!user) return;
     const auto id = user->id;
     CHECK_EQ(h.server.database().findProgress(id)->extra["qq"].asString(), alice.accountQQ);
@@ -259,10 +281,9 @@ TEST(todo1106_account_qq_is_private_saved_and_clearable_and_daily_claim_is_idemp
     alice.requestDailyLoginClaim(); alice.requestDailyLoginClaim();
     h.step(10, {&alice, &bob});
     CHECK_NEAR(h.server.database().findProgress(id)->stars, stars, 1e-9);
-    const auto revision = alice.accountQQRevision;
-    alice.requestAccountQQ(true, "");
-    CHECK(h.stepUntil({&alice, &bob}, [&] { return alice.accountQQRevision > revision; }));
-    CHECK(h.server.database().findProgress(id)->extra["qq"].asString().empty());
+    submit(alice, "");
+    CHECK(!alice.accountQQSaved);
+    CHECK_EQ(h.server.database().findProgress(id)->extra["qq"].asString(), std::string("wechat_test-01"));
 }
 
 TEST(todo1106_hyper_damage_and_mana_talent_are_distinct_from_utility_growth) {

@@ -278,11 +278,13 @@ namespace {
 constexpr int kRingSize = 200;
 std::vector<std::uint8_t> mobFrame(const char* id, double angle, std::uint8_t state,
                                    const std::vector<RemoteEntity>& seeds,
-                                   std::uint8_t spawnFlags = 0, std::uint32_t netId = 7) {
+                                   std::uint8_t spawnFlags = 0, std::uint32_t netId = 7,
+                                   bool hideGamblerPetals = false) {
     const std::uint16_t type = shipped().mobIndex(id);
     WorldRenderer renderer;
     renderer.setContent(&shipped());
     renderer.setSprites(&shippedSprites());
+    renderer.options.hideGamblerPetals = hideGamblerPetals;
     renderer.options.names = false;
     renderer.options.healthBars = false;
     WorldView view;
@@ -319,6 +321,23 @@ int brightnessAt(const std::vector<std::uint8_t>& rgba, Vec2 offset) {
 }
 
 } // namespace
+
+TEST(the_gambler_petal_setting_hides_only_its_orbiting_petals) {
+    RemoteEntity seat;
+    seat.netId = 8;
+    seat.kind = net::EntityKind::Petal;
+    seat.typeIndex = shipped().petalIndex("dice");
+    seat.spawnFlags = net::SpawnRingPetal;
+    seat.radius = 12.0;
+    seat.ownerOffset = {65.0, 0.0};
+    const auto frame = [&](const char* id, const std::vector<RemoteEntity>& petals, bool hide) {
+        return mobFrame(id, 0.0, 0, petals, 0, 7, hide);
+    };
+    CHECK(frame("gambler", {seat}, false) != frame("gambler", {}, false));
+    CHECK(frame("gambler", {seat}, true) == frame("gambler", {}, false));
+    CHECK(frame("mecha_flower", {seat}, true) == frame("mecha_flower", {seat}, false));
+    CHECK(frame("mecha_flower", {seat}, true) != frame("mecha_flower", {}, false));
+}
 
 TEST(a_dandelions_stalks_point_at_its_seats_whichever_way_it_faces) {
     // Its seeds sit on FIXED world bearings (MobPetalRing::bearing ignores the

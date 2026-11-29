@@ -141,6 +141,12 @@ inline constexpr double kFrictionReferenceRate = 20.0;
 /// throw of the mouse is already a committed sprint; below it the speed eases
 /// smoothly to zero for precise positioning, with no floor.
 inline constexpr double kFullSpeedCursorDistance = 200.0;
+inline constexpr double kCursorMoveDeadZone = 6.0;
+
+inline double cursorMoveStrength(double distance) {
+    return clamp((distance - kCursorMoveDeadZone) /
+                 (kFullSpeedCursorDistance - kCursorMoveDeadZone), 0.0, 1.0);
+}
 
 inline constexpr double kRespawnInvulnerabilitySeconds = 3.0;
 
@@ -802,7 +808,6 @@ inline constexpr double kSandstormPetReturnSpeedFactor = 1.5;
 
 /// Extra chase range per rarity tier a summon is spawned at.
 inline constexpr double kPetAggroRangePerRarity = 200.0;
-inline constexpr double kHyperCorruptionRadius = 600.0;
 inline constexpr double kHyperCorruptionExposureMillis = 8000.0;
 
 /// What a unique pet's size is, as a fraction of its base size on the pet

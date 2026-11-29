@@ -205,14 +205,8 @@ Vec2 AbsorbPanel::size(const Profile& profile) {
             std::min(kMaxHeight, kEmptyHeight + kRowPitch * static_cast<double>(rows))};
 }
 
-void AbsorbPanel::reset() {
+void AbsorbPanel::reopen() {
     grid_.reset();
-    staged_.clear();
-    bulkSelected_ = false;
-    ring_.clear();
-    fx_.clear();
-    disc_ = 0.0;
-    shudder_ = 0.0;
     heldPetal_ = kNoPetal;
     refusal_.clear();
     switchPressed_ = false;
@@ -221,6 +215,13 @@ void AbsorbPanel::reset() {
     passwordField_.blur();
     // `waiting_` stays: a request still out will be answered, and the button
     // stays down until it is.
+}
+
+void AbsorbPanel::updateSession(const NetClient& net) {
+    const std::string account = net.haveSession() ? net.profile().username : std::string{};
+    if (account_ == account) return;
+    *this = AbsorbPanel{};
+    account_ = account;
 }
 
 std::uint32_t AbsorbPanel::staged(std::uint16_t petalIndex, Rarity rarity) const {
@@ -469,12 +470,16 @@ bool AbsorbPanel::render(MenuContext& ctx) {
                  button.x + button.w * 0.5, button.y + button.h * 0.5,
                  panelLabel(kButtonLabelSize, Align::Centre, Baseline::Middle), 1.0);
 
-    const Rect batch{button.right() + 12.0, button.y, bulkSelected_ ? 145.0 : 70.0, button.h};
+    const bool hasSelection = !staged_.empty();
+    const Rect batch{button.right() + 12.0, button.y, hasSelection ? 145.0 : 70.0, button.h};
     const Rect eternalBatch{button.right() + 87.0, button.y, 70.0, button.h};
     const Rect batchHit{batch.x - rim, batch.y - rim, batch.w + kButtonBorder,
                         batch.h + kButtonBorder};
-    const bool canBatch = !waiting_ && (bulkSelected_ || staged_.empty());
-    const bool hitsEternalBatch = !bulkSelected_ && eternalBatch.contains(mouse);
+    const bool canBatch = !waiting_;
+    const Rect whitelistButton{panel.x + 20.0, button.y, 112.0, button.h};
+    const bool overWhitelist = !waiting_ && staged_.empty() && whitelistButton.contains(mouse);
+    const auto* allowed = whitelistMode_ ? &whitelist_ : nullptr;
+    const bool hitsEternalBatch = !hasSelection && eternalBatch.contains(mouse);
     const bool overBatch = canBatch && batchHit.contains(mouse);
     const bool overEternalBatch = canBatch && hitsEternalBatch;
     const auto drawBatch = [&](Rect bounds, bool hovered, const char* label) {
@@ -483,9 +488,18 @@ bool AbsorbPanel::render(MenuContext& ctx) {
         outlinedText(canvas, label, bounds.x + bounds.w * 0.5, bounds.y + bounds.h * 0.5,
                      panelLabel(12.0, Align::Centre, Baseline::Middle), 1.0);
     };
-    drawBatch(batch, overBatch, bulkSelected_ ? trEnZh("Clear batch", "取消批量")
+    drawFlorrButton(canvas, whitelistButton,
+                    whitelistMode_ ? 0x397566u : 0x53778Bu, kButtonBorder, kButtonRadius,
+                    overWhitelist, overWhitelist && mouseDown);
+    const std::string whitelistLabel = whitelistMode_
+        ? std::string(trEnZh("List: ", "白名单：")) + std::to_string(whitelist_.size())
+        : trEnZh("Whitelist", "白名单");
+    outlinedText(canvas, whitelistLabel, whitelistButton.x + whitelistButton.w * 0.5,
+                 whitelistButton.y + whitelistButton.h * 0.5,
+                 panelLabel(12.0, Align::Centre, Baseline::Middle), 1.0);
+    drawBatch(batch, overBatch, hasSelection ? trEnZh("Clear selection", "清空选择")
                                             : trEnZh("C–Rare", "普通～稀有"));
-    if (!bulkSelected_) drawBatch(eternalBatch, overEternalBatch, trEnZh("C–Eternal", "普通～永恒"));
+    if (!hasSelection) drawBatch(eternalBatch, overEternalBatch, trEnZh("C–Eternal", "普通～永恒"));
 
     // --- the bar -------------------------------------------------------------------
     // The level the flower is playing at -- the body's, live, in the world, or
@@ -558,6 +572,8 @@ bool AbsorbPanel::render(MenuContext& ctx) {
     // --- the lines ---------------------------------------------------------------
     std::string xpBreakdown = trEnZh("Absorb spare petals for XP; check the preview first",
                                         "吸收多余花瓣获得经验，请先查看经验预览");
+    if (whitelistMode_ && staged_.empty())
+        xpBreakdown = trEnZh("Tap petal types, then select a rarity range", "点选花瓣种类加入白名单，再点品质范围批选");
     if (bulkSelected_) {
         std::uint64_t count = 0;
         for (const Staged& s : staged_) count += s.count;
@@ -603,7 +619,9 @@ bool AbsorbPanel::render(MenuContext& ctx) {
             cell.count = owned > inSlot ? owned - inSlot : 0;
             cell.greyed =
                 !knownPetal(petalIndex) || !absorbable(content().petal(petalIndex), rarity);
-            if (cell.count > 1) cell.badge = "x" + stackCountText(cell.count);
+            if (whitelistMode_ && whitelist_.count(petalIndex) && cell.count > 0)
+                cell.badge = "✓ " + stackCountText(cell.count);
+            else if (cell.count > 1) cell.badge = "x" + stackCountText(cell.count);
             return cell;
         });
 
@@ -642,10 +660,10 @@ bool AbsorbPanel::render(MenuContext& ctx) {
         ctx.wantsText = true;
         return true;
     }
-    if (!canBatch && (batchHit.contains(mouse) || hitsEternalBatch)) {
-        refusal_ = trEnZh("Take back the manually selected petals before selecting a batch.",
-                           "请先取回手动放入的花瓣，再使用批选。");
-        refusalUntil_ = nowMs + kRefusalMs;
+    if (overWhitelist) {
+        whitelistMode_ = !whitelistMode_;
+        heldPetal_ = kNoPetal;
+        refusal_.clear();
         return true;
     }
     if (overBatch || overEternalBatch) {
@@ -654,12 +672,14 @@ bool AbsorbPanel::render(MenuContext& ctx) {
         confirming_ = false;
         password_.clear();
         passwordField_.blur();
-        if (bulkSelected_) {
+        if (hasSelection) {
             staged_.clear();
             bulkSelected_ = false;
+            ctx.wantsText = false;
         } else {
             const auto counts = bulkAbsorbCounts(profile, content(),
-                                                  overEternalBatch ? Rarity::Unique : Rarity::Rare);
+                                                  overEternalBatch ? Rarity::Unique : Rarity::Rare,
+                                                  allowed);
             if (counts.empty() || counts.size() > kMaxAbsorbStacks) {
                 refusal_ = counts.empty() ? trEnZh("No eligible spare petals.", "所选品质范围内没有可批选的重复花瓣。")
                                           : trEnZh("Too many stacks for one batch.", "可选种类过多，请分开吸收。");
@@ -676,7 +696,7 @@ bool AbsorbPanel::render(MenuContext& ctx) {
     }
     if (overButton) {
         if (bulkSelected_) {
-            const auto counts = bulkAbsorbCounts(profile, content(), Rarity::Unique);
+            const auto counts = bulkAbsorbCounts(profile, content(), Rarity::Unique, allowed);
             for (const Staged& s : staged_) {
                 const auto at = counts.find(absorbStackKey(s.petalIndex, s.rarity));
                 if (at != counts.end() && at->second >= s.count) continue;
@@ -738,6 +758,11 @@ bool AbsorbPanel::render(MenuContext& ctx) {
         return true;
     }
     if (hovered) {
+        if (whitelistMode_) {
+            if (!whitelist_.erase(hovered->petalIndex)) whitelist_.insert(hovered->petalIndex);
+            refusal_.clear();
+            return true;
+        }
         stage(profile, hovered->petalIndex, hovered->rarity,
               ctx.window.shiftHeld() ? UINT32_MAX : 1u);
         heldPetal_ = hovered->petalIndex;

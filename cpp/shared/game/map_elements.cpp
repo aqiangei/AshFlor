@@ -1091,13 +1091,15 @@ bool WorldMaps::load(const std::string& dataDir, Terrain* terrain, std::string& 
             map.prestigeLevel_ = -copyOf[i];
             // Give the deepest ordinary bands in the imported biomes a small
             // Eternal tail after the Prestige II two-tier promotion.
-            const bool frontier = stem == "jurassic" || stem == "jurassic_pangea" ||
-                stem == "jurassic_tectonics" || stem == "bio" || stem == "bio_lab" ||
-                stem == "bio_micro" || stem == "zorr_void" || stem == "zorr_arctic";
+            const auto& biome = map.biome();
+            const bool polar = biome == "zorr_arctic" || biome == "zorr_glacier" ||
+                               biome == "zorr_polar";
+            const bool frontier = biome == "jurassic" || biome == "bio" ||
+                                  biome == "zorr_void" || polar;
             if ((map.prestigeLevel() == 2 && frontier) ||
-                (map.prestigeLevel() == 1 && map.biome() == "jurassic")) {
+                (map.prestigeLevel() == 1 && biome == "jurassic")) {
+                const double deepBand = polar ? 74.0 : 75.0;
                 for (auto& band : map.elements_) {
-                    const double deepBand = stem == "zorr_arctic" ? 74.0 : 75.0;
                     if (band.isSpawnBand() && !band.singular && band.forceRarity < 0 &&
                         band.difficulty >= deepBand && band.difficulty < 83.6) {
                         band.difficulty = 83.6;

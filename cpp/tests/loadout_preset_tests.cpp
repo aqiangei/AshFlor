@@ -133,6 +133,7 @@ TEST(a_clump_swapped_onto_the_bar_reloads_instead_of_arriving_whole) {
     bodies.each([&](Entity e, PlayerTag&, PlayerAccount&) { body = e; });
     CHECK(body != NULL_ENTITY);
     if (body == NULL_ENTITY) return;
+    world.get<Health>(body).invulnerableUntilMillis = 1e12;
     const auto onRing = [&](const char* id) {
         int n = 0;
         for (const Entity spawned : world.get<Loadout>(body).spawned) {
@@ -179,6 +180,7 @@ TEST(preset_moves_a_shovel_between_active_slots_without_resetting_its_timers) {
         [&](Entity e, PlayerTag&, PlayerAccount&) { body = e; });
     CHECK(body != NULL_ENTITY);
     if (body == NULL_ENTITY) return;
+    world.get<Health>(body).invulnerableUntilMillis = 1e12;
 
     const auto loadout = [&]() -> const Loadout& { return world.get<Loadout>(body); };
     const auto findShovel = [&] {

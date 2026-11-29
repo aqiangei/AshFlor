@@ -228,11 +228,14 @@ async function main(){
     // Only an echoed Admin-channel broadcast counts as delivery confirmation.
     assert(!bootstrap && preserveSave,'Coordinated maintenance requires standard announcements and save preservation');
     await barrier('ready');
-    const remoteAnnouncement = remote + '/deploy-announcement.cjs';
-    const announcementPath=path.join(__dirname,'deploy-coordinated-announcement.cjs');
-    scp(announcementPath,host+':'+remoteAnnouncement);
-    assert.equal(ssh('sha256sum '+q(remoteAnnouncement)).split(/\s/)[0],
-      crypto.createHash('sha256').update(fs.readFileSync(announcementPath)).digest('hex'));
+    const remoteAnnouncement = remote + '/deploy-coordinated-announcement.cjs';
+    for (const filename of ['deploy-announcement.cjs', 'deploy-coordinated-announcement.cjs']) {
+      const local = path.join(__dirname, filename);
+      const destination = remote + '/' + filename;
+      scp(local, host + ':' + destination);
+      assert.equal(ssh('sha256sum ' + q(destination)).split(/\s/)[0],
+        crypto.createHash('sha256').update(fs.readFileSync(local)).digest('hex'));
+    }
     const remoteNotice={...noticeConfig,url:'ws://127.0.0.1:'+backendPort+'/ws'};
     const noticeCode=`const fs=require('node:fs');const a=require(${JSON.stringify(remoteAnnouncement)});
       (async()=>{const config=JSON.parse(fs.readFileSync(0,'utf8'));

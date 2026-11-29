@@ -2680,6 +2680,7 @@ void GameServer::runSystems(double nowMillis, double dt, double excessVolleyMill
     riftArrivals_.clear();
     markTickPhase("players");
     petals_->run(world_, content(), nowMillis, dt, commands_, terrain_.get(), &events_);
+    mergeCorruptedSplitters(nowMillis);
     markTickPhase("petals");
 
     // Mob targeting must see the flowers' newly committed positions. Refresh
@@ -3045,13 +3046,9 @@ void GameServer::reapDead() {
                 collectLeavingLoot(*session);
                 session->deathReported = true;
                 const Entity killer = CombatSystem::creditedPlayer(world_, world_.get<Dead>(e).killer);
-                const auto fromHyperCorruption = [&](Entity player) {
-                    const auto* visuals = world_.tryGet<PlayerVisuals>(player);
-                    return visuals && (visuals->hyperCorruption || visuals->nearbyCorruption ||
-                                       visuals->hyperCorruptionExposed);
-                };
-                session->respawnAtDoor = killer != NULL_ENTITY && killer != e &&
-                    (fromHyperCorruption(killer) || fromHyperCorruption(e));
+                const auto* visuals = world_.tryGet<PlayerVisuals>(e);
+                session->respawnAtDoor = killer != NULL_ENTITY && killer != e && visuals &&
+                    (visuals->optedIntoCorruptionPvp() || visuals->hyperCorruptionExposed);
                 if (const auto* at = world_.tryGet<Transform>(e)) {
                     session->hasDeathSite = true;
                     session->deathRealm = at->realm;
@@ -3673,16 +3670,19 @@ void GameServer::onMessage(net::Connection& connection, ByteReader& reader) {
         case net::ClientMessage::AccountQQ: {
             const bool save = reader.boolean();
             const std::string value = save ? reader.str() : std::string();
-            if (!reader.ok() || !session->authenticated() || value.size() > 100) break;
-            auto& record = liveRecord(*session);
-            if (save) {
+            if (!reader.ok() || !session->authenticated()) break;
+            auto& record = database_.progress(session->userId);
+            const auto& extra = std::as_const(record.extra);
+            const bool saved = save && extra["qq"].asString().empty() && value.size() <= 100 &&
+                value.find_first_not_of(" \t\r\n\f\v") != std::string::npos;
+            if (saved) {
                 record.extra["qq"] = value;
                 database_.markDirty();
             }
             ByteWriter reply;
             reply.u8(static_cast<std::uint8_t>(net::ServerMessage::AccountQQ));
-            reply.boolean(save);
-            reply.str(record.extra["qq"].asString());
+            reply.boolean(saved);
+            reply.str(extra["qq"].asString());
             connection.send(reply);
             break;
         }

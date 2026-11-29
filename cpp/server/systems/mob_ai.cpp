@@ -2322,10 +2322,13 @@ Vec2 MobAiSystem::steerSandstormPet(World& world, const Terrain& terrain, Transf
     }
     if (speed <= 0.0) return {};
 
-    // Match the owner's movement, and correct any offset outside the home
-    // radius. Copying and amplifying the heading alone lets a storm lap its
-    // owner on straight runs and freeze far away when the owner stops.
-    Vec2 desired = ownerMotion ? ownerMotion->velocity : Vec2{};
+    // Restore the moving owner's original escort pace. When the owner
+    // stops, let the storm close the remaining gap instead of freezing.
+    constexpr double kOwnerMovingSpeed = 1.0;
+    if (ownerMotion && ownerSpeed > kOwnerMovingSpeed) {
+        return ownerMotion->velocity * kSandstormPetSpeedFactor;
+    }
+    Vec2 desired{};
     if (gap > kSandstormPetHomeDistance) {
         constexpr double kFollowCorrectionPerSecond = 5.0;
         desired += toOwner * ((gap - kSandstormPetHomeDistance) / gap *

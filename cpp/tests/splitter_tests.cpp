@@ -467,6 +467,59 @@ TEST(taking_the_splitter_off_puts_the_flower_back_together) {
     CHECK_EQ(alice.view().self().netId, world.get<NetId>(left.front()).value);
 }
 
+TEST(voluntary_corruption_merges_and_blocks_splitter_but_passive_corruption_allows_it) {
+    Harness h("splitter-corruption", {}, flix::testsupport::dataDir(), 0);
+    CHECK(h.ready);
+    if (!h.ready) return;
+    NetClient alice;
+    CHECK(loginNew(h, alice, "alice", "hunter2!"));
+    alice.joinGame(1280, 720, {}, "alice");
+    CHECK(h.stepUntil({&alice}, [&] { return alice.status() == NetClient::Status::Playing; }));
+    World& world = h.server.world();
+    const Entity active = soleBody(world, "alice");
+    CHECK(active != NULL_ENTITY);
+    if (active == NULL_ENTITY) return;
+    world.get<PlayerVisuals>(active).corrupted = true;
+
+    const auto splitter = content().petalIndex(kSplitterPetalId);
+    const auto corruption = content().petalIndex("corruption");
+    CHECK(equipSplitter(h, alice, "alice", splitter));
+    CHECK(h.stepUntil({&alice}, [&] { return bodiesNamed(world, "alice").size() == 2; }));
+    alice.sendChat("/admin give alice corruption ultra 1");
+    CHECK(h.stepUntil({&alice}, [&] { return alice.profile().stackCount(corruption, Rarity::Ultra) > 0; }));
+    alice.setLoadoutSlot(1, corruption, Rarity::Ultra);
+    CHECK(h.stepUntil({&alice}, [&] { return soleBody(world, "alice") == active; }));
+    h.step(10, {&alice});
+    CHECK(soleBody(world, "alice") == active);
+    CHECK_EQ(alice.profile().loadout[0].petalIndex, splitter);
+
+    alice.setLoadoutSlot(1, kNoPetal, Rarity::Common);
+    CHECK(h.stepUntil({&alice}, [&] { return bodiesNamed(world, "alice").size() == 2; }));
+    Entity parked = NULL_ENTITY;
+    for (const auto body : bodiesNamed(world, "alice")) if (body != active) parked = body;
+    CHECK(parked != NULL_ENTITY);
+    if (parked == NULL_ENTITY) return;
+    auto& parkedVisuals = world.get<PlayerVisuals>(parked);
+    parkedVisuals.corrupted = true;
+    parkedVisuals.activatedMagicCorruption = true;
+    const double parkedXp = xpForNextLevel(1) + 100.0;
+    world.get<PlayerProgress>(parked).totalXp = parkedXp;
+    h.step(1, {&alice});
+    CHECK(soleBody(world, "alice") == active);
+    CHECK(world.get<PlayerVisuals>(active).optedIntoCorruptionPvp());
+    CHECK_NEAR(world.get<PlayerProgress>(active).totalXp, parkedXp, 1e-9);
+    h.step(10, {&alice});
+    CHECK(soleBody(world, "alice") == active);
+    auto& activeVisuals = world.get<PlayerVisuals>(active);
+    activeVisuals.corrupted = false;
+    activeVisuals.activatedMagicCorruption = false;
+    activeVisuals.hyperCorruptionExposed = true;
+    activeVisuals.hyperCorruptionExposureUntilMillis = h.clock + 500.0;
+    h.step(5, {&alice});
+    CHECK(soleBody(world, "alice") == active);
+    CHECK(h.stepUntil({&alice}, [&] { return bodiesNamed(world, "alice").size() == 2; }));
+}
+
 TEST(a_split_flower_can_join_switch_and_merge_without_losing_squad) {
     const double cell = kTileSize;
     const auto map = flix::testsupport::fixtureMap(24, 24,
@@ -568,6 +621,7 @@ TEST(losing_a_half_ends_the_split_and_the_splitter_reloads) {
     World& world = h.server.world();
     const Entity original = soleBody(world, "alice");
     if (original == NULL_ENTITY) { CHECK(false); return; }
+    world.get<Health>(original).invulnerableUntilMillis = 1e12;
     const std::uint16_t splitter = content().petalIndex(kSplitterPetalId);
     if (splitter == kInvalidIndex) { CHECK(false); return; }
 
@@ -580,6 +634,7 @@ TEST(losing_a_half_ends_the_split_and_the_splitter_reloads) {
     Entity parked = NULL_ENTITY;
     for (const Entity half : bodiesNamed(world, "alice")) {
         if (world.get<NetId>(half).value != steered) parked = half;
+        else world.get<Health>(half).invulnerableUntilMillis = 1e12;
     }
     CHECK(parked != NULL_ENTITY);
     if (parked == NULL_ENTITY) return;
@@ -973,7 +1028,12 @@ TEST(splitter_spare_fires_blueberries_with_the_active_flower) {
  NetClient alice;CHECK(loginNew(h,alice,"alice","hunter2!"));alice.joinGame(1280,720,{},"alice");
  CHECK(h.stepUntil({&alice},[&]{return alice.status()==NetClient::Status::Playing;}));
  CHECK(equipSplitter(h,alice,"alice",content().petalIndex(kSplitterPetalId)));
- CHECK(h.stepUntil({&alice},[&]{return bodiesNamed(h.server.world(),"alice").size()==2;}));
+ auto& world=h.server.world();
+ CHECK(h.stepUntil({&alice},[&]{return bodiesNamed(world,"alice").size()==2;}));
+ for (const auto body : bodiesNamed(world, "alice")) {
+     // Keep the test focused on the two flowers' firing behavior.
+     world.get<Health>(body).invulnerableUntilMillis = 1e12;
+ }
  const auto berry=content().petalIndex("magic_peas");alice.sendChat("/admin give alice magic_peas common 1");
  CHECK(h.stepUntil({&alice},[&]{return alice.profile().stackCount(berry,Rarity::Common)>0;}));
  alice.setLoadoutSlot(1,berry,Rarity::Common);
@@ -981,7 +1041,7 @@ TEST(splitter_spare_fires_blueberries_with_the_active_flower) {
  CHECK(h.stepUntil({&alice},[&]{return alice.profile().stackCount(mana,Rarity::Common)>0;}));
  alice.setLoadoutSlot(2,mana,Rarity::Common);h.step(100,{&alice});
  net::InputFrame frame;frame.sequence=100;frame.flags=net::InputDefend;frame.aimDistance=300;alice.sendInput(frame);
- std::vector<Entity> fired;auto& world=h.server.world();
+ std::vector<Entity> fired;
  CHECK(h.stepUntil({&alice},[&]{Query<Projectile> q{world};q.each([&](Entity,Projectile& p){
   if(p.petalConfigIndex==berry&&std::find(fired.begin(),fired.end(),p.owner)==fired.end())fired.push_back(p.owner);
  });return fired.size()==2;},200));

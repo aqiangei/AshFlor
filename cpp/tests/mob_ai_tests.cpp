@@ -1963,21 +1963,30 @@ TEST(a_hole_pet_left_behind_holds_its_ground_until_it_is_recalled) {
     CHECK(sim.velocityOf(ant).x < 0.0);
 }
 
-TEST(a_sandstorm_pet_stays_with_a_running_turning_and_stopping_owner) {
+TEST(a_sandstorm_pet_moves_at_its_legacy_escort_speed_and_remains_leashed) {
     CHECK(contentReady());
     Sim sim;
     const Entity owner = sim.spawnPlayer(kOrigin);
-    const Entity storm = sim.spawnMob("sandstorm", kOrigin + Vec2{50, 0});
+    const Entity storm = sim.spawnMob("sandstorm", kOrigin + Vec2{-50, 0});
     sim.world.add<Pet>(storm, Pet{owner, 0});
+    sim.world.get<Motion>(owner).velocity = {kPlayerMaxSpeed, 0};
+    sim.tick();
+    const Vec2 speed = sim.velocityOf(storm);
+    CHECK_NEAR(speed.x, kPlayerMaxSpeed * kSandstormPetSpeedFactor, 1e-9);
+    CHECK_NEAR(speed.y, 0.0, 1e-9);
+    CHECK(!sim.brainOf(storm).petReturning);
     for (const Vec2 velocity : {Vec2{kPlayerMaxSpeed, 0}, Vec2{0, kPlayerMaxSpeed},
-                               Vec2{-kPlayerMaxSpeed, 0}, Vec2{0, 0}}) {
+                               Vec2{-kPlayerMaxSpeed, 0}}) {
         sim.world.get<Motion>(owner).velocity = velocity;
-        for (int tick = 0; tick < 60; ++tick) {
+        for (int tick = 0; tick < 90; ++tick) {
             sim.tick();
-            CHECK(sim.gap(storm, owner) <= kSandstormPetHomeDistance + 1e-6);
-            CHECK(!sim.brainOf(storm).petReturning);
+            const double stepSlack = (velocity.length() + sim.velocityOf(storm).length()) * sim.dt;
+            CHECK(sim.gap(storm, owner) <= kSandstormPetLeash + stepSlack);
         }
     }
+    sim.world.get<Motion>(owner).velocity = {};
+    sim.tick(100);
+    CHECK(sim.gap(storm, owner) <= kSandstormPetHomeDistance + 1e-6);
     CHECK_NEAR(sim.velocityOf(storm).length(), 0.0, 1e-9);
 }
 
@@ -5200,9 +5209,6 @@ TEST(corruption_equipped_makes_the_wild_gambler_and_its_ring_neutral) {
     CHECK_EQ(sim.brainOf(gambler).target, NULL_ENTITY);
 
     sim.world.get<PlayerVisuals>(flower).equippedCorruption = false;
-    sim.world.get<PlayerVisuals>(flower).nearbyCorruption = true;
-    CHECK(CombatSystem::canDamage(sim.world, ringPetal, flower));
-    sim.world.get<PlayerVisuals>(flower).nearbyCorruption = false;
     sim.world.get<PlayerVisuals>(flower).corrupted = true;
     CHECK(CombatSystem::canDamage(sim.world, ringPetal, flower));
     sim.world.get<PlayerVisuals>(flower).corrupted = false;

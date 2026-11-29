@@ -305,6 +305,7 @@ public:
         /// Shakes the world when the viewer's own flower is hit (florr's
         /// "Screen Shake", on by default as florr has it).
         bool screenShake = true;
+        bool hideGamblerPetals = false;
     };
     Options options;
 

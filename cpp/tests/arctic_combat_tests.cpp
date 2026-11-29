@@ -3020,12 +3020,12 @@ TEST(pyrite_deals_full_burn_on_entry_and_each_equipped_petal_contributes) {
             referenceOffenseScale(config, Rarity::Ascendant) * kRadiationDamageScale *
             (2000.0 / kFireBombBurnMillis);
         const double loss = health - rig.world.get<Health>(target).current;
-        CHECK_NEAR(loss, count * rate * 0.35, 1e-5);
+        CHECK_NEAR(loss, count * rate * kPyriteWildBurnMultiplier * 0.35, 1e-5);
         if (count == 1) singleLoss = loss;
         else CHECK_NEAR(loss, singleLoss * 2, 1e-5);
         CHECK_NEAR(rig.world.get<Health>(outside).current, health, 1e-6);
         CHECK_NEAR(rig.world.get<Health>(ally).current, health, 1e-6);
-        CHECK_NEAR(health - rig.world.get<Health>(hostile).current, loss, 1e-5);
+        CHECK_NEAR(health - rig.world.get<Health>(hostile).current, count * rate * 0.35, 1e-5);
         double meter = 0.0;
         for (const auto& row : rig.combat.practiceDamage(rig.player, 12400, dummy)) meter += row.amount;
         CHECK_NEAR(meter, loss, 1e-5);
@@ -4325,7 +4325,7 @@ TEST(reference_gamma_ray_sweeps_a_long_narrow_beam_instead_of_a_circle) {
  Entity along=r.mob(at-Vec2{100,0}),side=r.mob(at+Vec2{-100,20});r.combatTick(4500);
  CHECK(r.world.get<Health>(along).current<1000);CHECK_NEAR(r.world.get<Health>(side).current,1000,1e-6);
 }
-TEST(gamma_ray_keeps_its_super_ratio_to_sawblade_at_higher_tiers) {
+TEST(gamma_ray_damage_buff_scales_consistently_across_tiers) {
     const auto& registry = testsupport::shippedContent();
     const auto gamma = registry.petalIndex("void_gamma_ray");
     const auto saw = registry.petalIndex("sawblade");
@@ -4333,7 +4333,7 @@ TEST(gamma_ray_keeps_its_super_ratio_to_sawblade_at_higher_tiers) {
         return registry.petalStats(index, tier).damage;
     };
     const double ratio = damage(gamma, Rarity::Super) / damage(saw, Rarity::Super);
-    CHECK_NEAR(ratio, .533, 1e-8);
+    CHECK_NEAR(ratio, .66625, 1e-8);
     for (const auto tier : {Rarity::Unique, Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant}) {
         // Only Apex sawblade receives the 10% contact damage bonus.
         const double expectedRatio = tier == Rarity::Ascendant ? ratio / 1.1 : ratio;

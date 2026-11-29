@@ -144,7 +144,9 @@ static void checkBioMap(const char* mapId, int expectedWalls, std::uint32_t sour
     std::array<int, 8> regions{};
     for (const auto& site : sites) {
         CHECK(!terrain.blocked(site.position, realm));
-        species.insert(site.mobIndex);
+        // Rare global stand-ins can occupy these sites while the authored
+        // Bio roster and its local egg sources still have to match.
+        if (!registry.mob(site.mobIndex).replacesMobs()) species.insert(site.mobIndex);
         const auto column = static_cast<std::size_t>(site.position.x / (25 * kTileSize));
         const auto row = static_cast<std::size_t>(site.position.y / (50 * kTileSize));
         if (column < 4 && row < 2) ++regions[row * 4 + column];
@@ -1283,9 +1285,11 @@ TEST(jurassic_links_both_jungles_and_stocks_all_fifteen_species) {
         std::vector<SpawnSystem::LatentSite> sites;
         spawning.latentSites(instance, sites);
         std::set<std::uint16_t> species;
+        const auto& standIns = content.standInMobs();
         for (const auto& site : sites) {
             CHECK(!terrain.blocked(site.position, instance));
-            species.insert(site.mobIndex);
+            if (std::find(standIns.begin(), standIns.end(), site.mobIndex) == standIns.end())
+                species.insert(site.mobIndex);
         }
         CHECK_EQ(species.size(), std::size_t(15));
         for (const auto id : species) {
@@ -1862,6 +1866,7 @@ TEST(hyper_corruption_exposure_allows_retaliation_and_continue_returns_to_spawn)
     CHECK(aggressor != NULL_ENTITY && victim != NULL_ENTITY);
     if (aggressor == NULL_ENTITY || victim == NULL_ENTITY) return;
     const auto spawn = world.get<Transform>(victim).position;
+    world.get<Loadout>(victim).slots[0] = {content().petalIndex("corruption"), Rarity::Apex};
     world.get<Loadout>(aggressor).slots[0] = {content().petalIndex("corruption"), Rarity::Apex};
     h.step(1, {&attacker, &survivor});
     CHECK(world.get<PlayerVisuals>(aggressor).hyperCorruption);
@@ -1877,6 +1882,7 @@ TEST(hyper_corruption_exposure_allows_retaliation_and_continue_returns_to_spawn)
 
     world.get<Loadout>(aggressor).slots[0] = {content().petalIndex("corruption"), Rarity::Apex};
     h.step(1, {&attacker, &survivor});
+    CHECK(CombatSystem::canDamage(world, aggressor, victim));
     const Vec2 deathAt = spawn + Vec2{5000.0, 5000.0};
     world.get<Transform>(victim).position = deathAt;
     world.add<Dead>(victim, Dead{aggressor});
@@ -1890,6 +1896,64 @@ TEST(hyper_corruption_exposure_allows_retaliation_and_continue_returns_to_spawn)
     if (reborn != NULL_ENTITY) {
         CHECK(distance(world.get<Transform>(reborn).position, spawn) < 1800.0);
         CHECK(distance(world.get<Transform>(reborn).position, deathAt) > 4000.0);
+    }
+}
+
+TEST(only_active_corruption_affects_pvp_respawn) {
+    Harness h("corruption-aura-continue", [](const std::string& path) {
+        for (const char* name : {"attacker", "survivor"}) {
+            seedUser(path, name, "password7");
+            seedProgress(path, name, false, 25);
+        }
+    });
+    CHECK(h.ready);
+    if (!h.ready) return;
+    NetClient attacker, survivor;
+    CHECK(logIn(h, attacker, "attacker") && join(h, attacker, "attacker", false, "garden"));
+    CHECK(logIn(h, survivor, "survivor") && join(h, survivor, "survivor", false, "garden"));
+    const std::vector<NetClient*> clients{&attacker, &survivor};
+    auto& world = h.server.world();
+    const Entity killer = bodyNamed(world, "attacker");
+    const Entity firstVictim = bodyNamed(world, "survivor");
+    CHECK(killer != NULL_ENTITY && firstVictim != NULL_ENTITY);
+    if (killer == NULL_ENTITY || firstVictim == NULL_ENTITY) return;
+    const auto spawn = world.get<Transform>(firstVictim);
+    const auto& terrain = h.server.terrain();
+    Vec2 deathAt{};
+    bool found = false;
+    for (int step = 0; step < 64 && !found; ++step) {
+        deathAt = spawn.position + Vec2::fromAngle(kTau * step / 64, 2200.0);
+        found = !terrain.blocked(deathAt, spawn.realm) && !terrain.resolveWall(deathAt, 100.0, spawn.realm).collided;
+    }
+    CHECK(found);
+    if (!found) return;
+    enum class CorruptionCase { PassiveKiller, PassiveVictim, ApexKiller };
+    for (const auto scenario : {CorruptionCase::PassiveKiller, CorruptionCase::PassiveVictim,
+                               CorruptionCase::ApexKiller}) {
+        const Entity victim = bodyNamed(world, "survivor");
+        if (victim == NULL_ENTITY) { CHECK(false); return; }
+        auto& killerVisuals = world.get<PlayerVisuals>(killer);
+        killerVisuals.corrupted = scenario == CorruptionCase::PassiveKiller;
+        killerVisuals.equippedCorruption = scenario == CorruptionCase::ApexKiller;
+        killerVisuals.apexCorruption = scenario == CorruptionCase::ApexKiller;
+        world.get<PlayerVisuals>(victim).corrupted = scenario == CorruptionCase::PassiveVictim;
+        world.get<Transform>(victim).position = deathAt;
+        world.add<Dead>(victim, Dead{killer});
+        // Exercise the death reporter in the same tick as the aura state.
+        GameServerPeer::reportDeaths(h.server);
+        const auto* session = GameServerPeer::sessionOf(h.server, "survivor");
+        if (!session) { CHECK(false); return; }
+        CHECK(!session->respawnAtDoor);
+        CHECK(session->hasDeathSite);
+        CHECK(h.stepUntil(clients, [&] { return survivor.dead(); }));
+        survivor.requestRespawn();
+        CHECK(h.stepUntil(clients, [&] {
+            return !survivor.dead() && bodyNamed(world, "survivor") != victim;
+        }));
+        const Entity reborn = bodyNamed(world, "survivor");
+        if (reborn == NULL_ENTITY) { CHECK(false); return; }
+        CHECK(world.get<Transform>(reborn).realm == spawn.realm);
+        CHECK(distance(world.get<Transform>(reborn).position, deathAt) < 600.0);
     }
 }
 
@@ -2037,63 +2101,53 @@ TEST(every_authored_prestige_twin_is_loaded_after_the_plain_realms) {
     CHECK(Json::parseFile(dataDir() + "/maps.json", manifest, error));
     std::set<std::string> authoredTwins;
     for (const Json& entry : manifest["maps"].items()) {
-        if (entry["prestige"].asBool()) {
+        if (entry["prestige"].asBool() || entry["appendPrestige"].asBool())
             authoredTwins.insert(std::filesystem::path(entry["file"].asString()).stem().string());
-        }
     }
     CHECK(authoredTwins.size() >= 8u);
-    int twins = 0;
-    int lastPlainSlot = -1;
-    int firstTwinSlot = maps.count();
-    for (int i = 0; i < maps.count(); ++i) {
-        const MapData& map = maps.maps()[static_cast<std::size_t>(i)];
+    std::size_t twins = 0;
+    for (const auto& map : maps.maps()) {
         if (map.prestige()) {
             ++twins;
-            firstTwinSlot = std::min(firstTwinSlot, i);
-            CHECK(maps.isPrestige(map.realm()));
-            CHECK_EQ(map.id(), std::string(kPrestigeMapPrefix) + map.templateId());
-            CHECK(map.displayName().rfind("Prestige ", 0) == 0);
+            bool again = false;
+            maps.prestigeRealm(map.realm(), again);
+            CHECK(!again);
             continue;
         }
-        lastPlainSlot = i;
-        CHECK(!maps.isPrestige(map.realm()));
-        bool found = false;
-        const Realm twin = maps.prestigeRealm(map.realm(), found);
-        CHECK(found == (authoredTwins.count(map.id()) > 0));
-        if (!found) continue;
-        const MapData* other = maps.forRealm(twin);
-        CHECK(other != nullptr);
-        if (other == nullptr) continue;
-        CHECK(other->prestige());
-        CHECK_EQ(other->id(), std::string(kPrestigeMapPrefix) + map.id());
-        // Same place, same mobs.
-        CHECK_EQ(other->biome(), map.biome());
-        CHECK_EQ(other->defaultMobGroup(), map.defaultMobGroup());
-        CHECK_EQ(other->elements().size(), map.elements().size());
-        // A twin of a twin is not a thing.
-        bool again = false;
-        maps.prestigeRealm(twin, again);
-        CHECK(!again);
+        const bool expected = authoredTwins.count(map.id()) > 0;
+        for (int level : {1, 2}) {
+            bool found = false;
+            const Realm twin = maps.prestigeRealm(map.realm(), found, level);
+            CHECK_EQ(found, expected);
+            if (!found) continue;
+            const auto* other = maps.forRealm(twin);
+            CHECK(other != nullptr);
+            if (!other) continue;
+            CHECK(worldMapSlot(twin) > worldMapSlot(map.realm()));
+            CHECK_EQ(other->prestigeLevel(), level);
+            CHECK_EQ(other->id(), std::string(level == 2 ? kPrestigeTwoMapPrefix : kPrestigeMapPrefix) + map.id());
+            CHECK(other->displayName().rfind(level == 2 ? "Prestige II " : "Prestige ", 0) == 0);
+            CHECK_EQ(other->biome(), map.biome());
+            CHECK_EQ(other->defaultMobGroup(), map.defaultMobGroup());
+            CHECK_EQ(other->elements().size(), map.elements().size());
+        }
     }
-    CHECK_EQ(static_cast<std::size_t>(twins), authoredTwins.size());
-    // Appended: turning prestige on renumbered no existing realm.
-    CHECK(lastPlainSlot < firstTwinSlot);
-    // There is no prestige arena or maze.
-    bool found = true;
-    maps.prestigeRealm(Realm::Arena, found);
-    CHECK(!found);
-    maps.prestigeRealm(Realm::Maze, found);
-    CHECK(!found);
-    // Nor are a twin's doors offered on their own.
+    CHECK_EQ(twins, 2 * authoredTwins.size());
+    for (const Realm realm : {Realm::Arena, Realm::Maze}) {
+        bool found = true;
+        maps.prestigeRealm(realm, found);
+        CHECK(!found);
+    }
     for (const SpawnChoice& door : maps.doors()) CHECK(!maps.isPrestige(door.realm));
 }
+
 
 TEST(late_biomes_have_both_prestige_twins_after_existing_realms) {
     WorldMaps maps;
     std::string error;
     CHECK(maps.load(dataDir(), nullptr, error));
-    const std::array<const char*, 5> biomes{
-        "zorr_void", "bio", "bio_micro", "bio_lab", "zorr_arctic"
+    const std::array<const char*, 7> biomes{
+        "zorr_void", "bio", "bio_micro", "bio_lab", "zorr_arctic", "zorr_glacier", "zorr_polar"
     };
     for (std::size_t i = 0; i < biomes.size(); ++i) {
         bool found = false;
@@ -2207,14 +2261,20 @@ TEST(an_empty_prestige_twin_stocks_regular_mobs_and_leaves_its_eternal_on_cooldo
     CHECK(plainCommons > 0);
     CHECK(twinSum / twinSites.size() > plainSum / plainSites.size() + 0.5);
 
-    // On every twin: nothing above super, as a record or as a body.
+    // The first track caps ordinary stock at Super. Deep Prestige II
+    // natural stock can reach Eternal, independently of the boss clock.
     for (const MapData& map : maps.maps()) {
         if (!map.prestige()) continue;
-        for (const auto& site : tiers(map.realm())) CHECK(!barredFromPrestige(site.rarity));
+        const Rarity limit = map.prestigeLevel() == 2 ? Rarity::Unique : Rarity::Super;
+        for (const auto& site : tiers(map.realm())) CHECK(site.rarity <= limit);
     }
     Query<MobTag, Transform, MobType> mobs{world};
     mobs.each([&](Entity, MobTag&, Transform& transform, MobType& type) {
-        if (maps.isPrestige(transform.realm)) CHECK(!barredFromPrestige(type.rarity));
+        const auto* map = maps.forRealm(transform.realm);
+        if (map && map->prestige()) {
+            const Rarity limit = map->prestigeLevel() == 2 ? Rarity::Unique : Rarity::Super;
+            CHECK(type.rarity <= limit);
+        }
     });
     CHECK(spawner.bossCooldownLeft(Rarity::Unique, prestigeGarden, 50000.0) > 0);
     // Spawn a real announcing tier in the ordinary biome. Supers in the

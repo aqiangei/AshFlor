@@ -218,13 +218,6 @@ PetalBehaviour behaviourOf(const std::string& id) {
     return {};
 }
 
-bool dealsScriptedDamage(const PetalConfig& config) {
-    const auto behaviour = behaviourOf(config.id);
-    // Bubble bombs launch enemies but have no damage to copy. The other
-    // contact behaviours can deal damage with a zero contact stat.
-    return behaviour.waitsForCollision && behaviour.kind != PetalBehaviourKind::MagicBubbleBomb;
-}
-
 /// How many discharges a petal arrives holding. Only the battery has any, and
 /// it is asked by id, as the lightning cutter is, rather than given a
 /// petals.json key: one petal's quirk is not worth a schema field.
@@ -244,21 +237,8 @@ bool fissionSplits(const ContentRegistry& registry, const Loadout& loadout, int 
     if (slot == 0) return false;
     // Resolve mimics: a Mimic copying Fission must still split the petal on its right.
     const EquippedPetal left = equippedPetal(registry, loadout, slot - 1);
-    if (left.empty() || registry.petal(left.configIndex).id != "fission" ||
-        !petalComesAt(registry.petal(left.configIndex), left.rarity) ||
-        petalTier(equipped.rarity) > petalTier(left.rarity)) return false;
-    const auto& target = registry.petal(equipped.configIndex);
-    if (target.id == "magic_blood_sacrifice") return true;
-    if (!target.stackable || target.noPhysics || petalIsLooseBody(target) ||
-        petalIsEgg(target) || petalSoaksLightning(target)) return false;
-
-    const bool damagingContact = stats.damage > 0.0 || stats.critDamage > 0.0 ||
-        stats.poisonPerSecond > 0.0 || target.burnPerSecond > 0.0 ||
-        (target.lightningDamage && stats.lightningDamagePerHit > 0.0);
-    const bool damagingOrHealingSpill = target.spill.strength > 0.0 &&
-        (isOffensiveSpill(target.spill.kind) || target.spill.kind == SpillKind::Elixir);
-    return damagingContact || stats.heal > 0.0 || target.projectile.present ||
-        damagingOrHealingSpill || dealsScriptedDamage(target);
+    return !left.empty() && registry.petal(left.configIndex).id == "fission" &&
+           fissionCanAffect(registry, left, equipped, stats);
 }
 
 double reloadMillisFor(const PetalStats& stats, double scale) {
@@ -901,11 +881,7 @@ auto arcticCombinations(const ContentRegistry& registry, const Loadout& loadout,
         const auto& id = registry.petal(modifier.configIndex).id;
         if (id != "arctic_fission" && id != "arctic_fusion") continue;
         const EquippedPetal target = equippedPetal(registry, loadout, slot + 1);
-        if (target.empty() || petalTier(target.rarity) > petalTier(modifier.rarity)) continue;
-        const auto& config = registry.petal(target.configIndex);
-        if (config.noPhysics || config.hasFixedDirection || !config.stackable ||
-            petalAnchorsRing(config) || petalLendsBasic(config) ||
-            config.petMobIndex != kInvalidIndex || petalIsLooseBody(config)) continue;
+        if (!arcticCombinationCanAffect(registry, modifier, target)) continue;
         const int tier = ladderIndex(modifier.rarity);
         auto& result = combinations[slot + 1];
         if (id == "arctic_fission") {
@@ -915,8 +891,7 @@ auto arcticCombinations(const ContentRegistry& registry, const Loadout& loadout,
             const int limit = tier < 8 ? 3 : tier == 8 ? 6 : activeSlots;
             for (int next = slot + 2; next < activeSlots && result.strength < limit; ++next) {
                 const EquippedPetal candidate = equippedPetal(registry, loadout, next);
-                if (candidate.configIndex != target.configIndex ||
-                    !samePetalTier(candidate.rarity, target.rarity)) break;
+                if (!arcticFusionMatches(target, candidate)) break;
                 combinations[next].copies = 0;
                 ++result.strength;
             }
@@ -1266,26 +1241,6 @@ void PetalSystem::run(World& world, const ContentRegistry& registry, double nowM
             }
         }
     }
-    // Rebuild the aura from actual H wearers, never from affected players.
-    // Clearing first makes leaving a radius, unequipping and death reversible.
-    struct CorruptionSource { Vec2 position; Realm realm; };
-    std::vector<CorruptionSource> corruptionSources;
-    Query<PlayerTag, PlayerVisuals, Transform, PlayerProgress> corruptionFlowers{world};
-    corruptionFlowers.each([&](Entity e, PlayerTag&, PlayerVisuals& visuals, Transform& at, PlayerProgress& progress) {
-        visuals.nearbyCorruption = false;
-        if (visuals.hyperCorruption && progress.level >= 20 && !playerIsDown(world, e))
-            corruptionSources.push_back({at.position, at.realm});
-    });
-    if (!corruptionSources.empty()) corruptionFlowers.each([&](Entity e, PlayerTag&, PlayerVisuals& visuals, Transform& at, PlayerProgress& progress) {
-        if (progress.level < 20 || playerIsDown(world, e)) return;
-        for (const auto& source : corruptionSources) {
-            if (at.realm == source.realm && (at.position-source.position).lengthSq() <= kHyperCorruptionRadius*kHyperCorruptionRadius) {
-                visuals.nearbyCorruption = true;
-                break;
-            }
-        }
-    });
-
     // Not left dangling between ticks, for the reason CombatSystem states: the
     // queue is cleared once the snapshot has carried it, and a stray strike
     // from a later system or a test must not write into it afterwards.
@@ -1655,10 +1610,10 @@ void PetalSystem::reconcileSlots(World& world, const ContentRegistry& registry, 
                                        petalTier(equipped.rarity), config.stackable) *
                            (split ? 3 : 1);
         int splitBudget = 0;
-        if (i > 0 && config.petMobIndex == kInvalidIndex && config.id != "magic_arctic_fission") {
+        if (i > 0) {
             const auto left = equippedPetal(registry, loadout, i - 1);
             if (!left.empty() && registry.petal(left.configIndex).id == "magic_arctic_fission" &&
-                !loadout.slots[i - 1].broken && petalTier(left.rarity) >= petalTier(equipped.rarity)) {
+                !loadout.slots[i - 1].broken && magicFissionCanAffect(registry, left, equipped)) {
                 constexpr std::array<int, kLadderRarityCount> budgets{4,4,4,4,4,4,4,5,6,8};
                 splitBudget = budgets[ladderIndex(left.rarity)];
             }
@@ -2693,12 +2648,9 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                         aggregate.modifiers.homingMissileMaxTier, petalTier(equipped.rarity));
                 }
                 if (worn.id == "void_gunpowder") {
-                    constexpr std::array<int, kLadderRarityCount> speedBonus{
-                        5, 10, 15, 20, 25, 30, 35, 40, 55, 70
-                    };
                     aggregate.modifiers.missileSpeedScale = std::max(
                         aggregate.modifiers.missileSpeedScale,
-                        1.0 + speedBonus[ladderIndex(equipped.rarity)] / 100.0);
+                        1.0 + voidGunpowderMissileSpeedBonus(equipped.rarity) / 100.0);
                 }
                 if (worn.id == "void_soap") {
                     aggregate.modifiers.spillGrowthScale += soapSpillRateBonus(equipped.rarity);
@@ -3192,7 +3144,8 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
         contact->amount = bodyDamageForLevel(level) + aggregate.modifiers.bodyDamageBonus;
         contact->intervalMillis = 0.0;
     }
-    if (PlayerVisuals* visuals = world.tryGet<PlayerVisuals>(player)) {
+    auto* visuals = world.tryGet<PlayerVisuals>(player);
+    if (visuals) {
         visuals->equipFlags = equipFlags;
         visuals->equippedCorruption = equippedCorruption;
         if (nowMillis >= 0.0) {
@@ -3204,6 +3157,11 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
         visuals->hyperCorruption = hyperCorruption;
         visuals->apexCorruption = apexCorruption;
         visuals->ghostSightTier = ghostSightTier;
+    }
+    // Modifier folding runs before movement, so equipping Corruption
+    // while underground surfaces its wearer in the same tick.
+    if (equippedCorruption || (visuals && visuals->optedIntoCorruptionPvp())) {
+        if (auto* burrow = world.tryGet<BurrowState>(player)) burrow->active = false;
     }
     return aggregate;
 }
@@ -4446,7 +4404,11 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
             continue;
         }
         if (config.id == "magic_corruption" && attackHeld && nowMillis >= instance->spawnedAtMillis + 2000.0) {
-            if (auto* visuals = world.tryGet<PlayerVisuals>(player)) visuals->corrupted = true;
+            if (auto* visuals = world.tryGet<PlayerVisuals>(player)) {
+                visuals->corrupted = true;
+                visuals->activatedMagicCorruption = true;
+                if (auto* burrow = world.tryGet<BurrowState>(player)) burrow->active = false;
+            }
             world.add<Dead>(petal, Dead{player});
             continue;
         }
@@ -4462,7 +4424,9 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
                     std::any_of(squads->membersOf(player)->begin(), squads->membersOf(player)->end(), [e](const SquadBody& m){return m.body == e;})))) { closest = e; reach = distance; }
             }
             if (closest != NULL_ENTITY) {
-                world.get<PlayerVisuals>(closest).corrupted = false;
+                auto& visuals = world.get<PlayerVisuals>(closest);
+                visuals.corrupted = false;
+                visuals.activatedMagicCorruption = false;
                 world.add<Dead>(petal, Dead{player});
             }
             continue;
@@ -4859,8 +4823,10 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
         }
         const auto* hyperShot = hyperShotSpec(world, player, technique);
         if (!hyperShot && !hasTimedAction(config, stats)) continue;
-        if(config.burrowDurationMillis>0){
-            if(defending && nowMillis>=instance->nextActionMillis){
+        if (config.burrowDurationMillis > 0) {
+            const auto* visuals = world.tryGet<PlayerVisuals>(player);
+            if (defending && nowMillis >= instance->nextActionMillis &&
+                !(visuals && visuals->optedIntoCorruptionPvp())) {
                 const auto* existing=world.tryGet<BurrowState>(player);
                 if(!existing||!existing->active){
                     const auto slot=instance->slot,sub=instance->subIndex;
@@ -6460,16 +6426,31 @@ Vec2 PetalSystem::loosePetalRestPoint(World& world, Entity player, const Transfo
                                       double radius, double placementScale) const {
     const Body* ownerBody = world.tryGet<Body>(player);
     const double ownerRadius = ownerBody != nullptr ? ownerBody->radius : kPlayerBaseRadius;
-    Vec2 position =
-        owner.position - Vec2::fromAngle(owner.angle, (ownerRadius + radius + kLoosePetalSpawnGap) * placementScale);
-    // Walls win, as they do for every body. A flower backed into one gets its
-    // slab put down beside the wall instead, and shoves it out of the way on
-    // the next tick if it is in the way.
-    if (terrain_ != nullptr) {
-        position = terrain_->resolveCircle(position, radius, owner.realm);
-        position = terrain_->clampInside(position, radius, owner.realm);
+    const double reach = (ownerRadius + radius + kLoosePetalSpawnGap) * placementScale;
+    const Vec2 preferred = owner.position - Vec2::fromAngle(owner.angle, reach);
+    if (terrain_ == nullptr) return preferred;
+
+    // A clear circle on the far side of a wall is still unreachable from
+    // the flower. Try beside the flower before falling back to its position.
+    const auto resolved = [&](Vec2 point) {
+        return terrain_->clampInside(terrain_->resolveCircle(point, radius, owner.realm),
+                                     radius, owner.realm);
+    };
+    const auto reachable = [&](Vec2 point) {
+        if ((point - owner.position).length() > reach + 1e-6) return false;
+        const auto wall = terrain_->resolveWall(point, radius, owner.realm);
+        return !wall.collided && !wall.unresolved &&
+               !terrain_->segmentBlocked(owner.position, point, owner.realm);
+    };
+    const Vec2 adjusted = resolved(preferred);
+    if (reachable(adjusted)) return adjusted;
+    for (const double offset : {1.0, -1.0, 2.0, -2.0, 3.0, -3.0, 4.0}) {
+        const Vec2 beside = resolved(owner.position -
+            Vec2::fromAngle(owner.angle + offset * (kTau / 8.0), reach));
+        if (reachable(beside)) return beside;
     }
-    return position;
+    const Vec2 nearOwner = resolved(owner.position);
+    return reachable(nearOwner) ? nearOwner : owner.position;
 }
 
 void PetalSystem::carryLoosePetalsAcrossRealms(World& world, Entity player) {

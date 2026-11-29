@@ -232,8 +232,9 @@ TEST(craftable_filter_skips_understocked_rows_and_crafts_an_eligible_batch) {
     const double gridWidth = (column + 2) * 70.0 + 16; // Apex follows the permanent-hyper cell.
     const double fragmentX = bounds.x + (bounds.w - gridWidth) * .5 + 35 + 70 * column;
     const double craftWidth = ui::measure("Craft", 16) + 26;
-    const double pairWidth = craftWidth + 8 + ui::measure("Craft All", 16) + 26;
-    const double craftX = layout.button.x + layout.button.w * .5 - pairWidth * .5 + craftWidth * .5;
+    const double actionWidth = craftWidth + ui::measure("Craft All", 16) + 26 +
+                               ui::measure("Clear selection", 16) + 26 + 2 * 8;
+    const double craftX = layout.button.x + layout.button.w * .5 - actionWidth * .5 + craftWidth * .5;
     const double craftY = layout.button.y + layout.button.h * .5;
     render();
     click(fragmentX, gridY);
@@ -509,4 +510,92 @@ TEST(plinko_pipelines_drops_and_reveals_each_payout_at_its_own_landing) {
     at(thirdDrop + kHelPlinkoDropSeconds + 1.0);
     CHECK_EQ(result().first, 3u);
     CHECK_EQ(dropBytes(), 0u);
+}
+
+TEST(board_4630_lobby_number_key_swaps_only_the_selected_loadout_slot) {
+    Harness h("lobby-number", [](const std::string& path) {
+        seedUser(path, "lobbyplayer", "Fixture42!");
+        Database db;
+        std::string error;
+        if (!db.load(path, error)) return;
+        const Account* account = db.findUser("lobbyplayer");
+        if (!account) return;
+        auto& record = db.progress(account->id);
+        record.loadout.resize(kLoadoutSlots);
+        for (const auto& [slot, id] : {std::pair{0, "rose"}, std::pair{10, "leaf"}, std::pair{1, "rock"}}) {
+            StoredItem item;
+            item.petalType = id;
+            item.rarity = Rarity::Common;
+            record.loadout[slot] = item;
+        }
+        db.markDirty();
+        db.save();
+    }, twoMapDataDir("lobby-number"), 0);
+    CHECK(h.ready);
+    if (!h.ready) return;
+    NetClient client;
+    CHECK(loginAs(h, client, "lobbyplayer", "Fixture42!"));
+    CHECK(awaitProfile(h, client, [](const Profile& p) {
+        return p.loadout.size() == kLoadoutSlots && p.loadout[0].petalIndex == content().petalIndex("rose") &&
+               p.loadout[10].petalIndex == content().petalIndex("leaf");
+    }));
+
+    Window window;
+    std::string error;
+    CHECK(window.open(1000, 760, "Lobby loadout number key", error, false));
+    MenuSystem menus;
+    SpriteCache sprites;
+    WorldRenderer renderer;
+    Canvas& canvas = window.canvas();
+    for (int frame = 0; frame < 20; ++frame)
+        menus.render(canvas, window, client, sprites, renderer, 1.0 + frame * 0.02, 0.02);
+    SDL_Event key{};
+    key.type = SDL_KEYDOWN;
+    key.key.keysym.scancode = SDL_SCANCODE_1;
+    CHECK_EQ(SDL_PushEvent(&key), 1);
+    CHECK(window.pump());
+    CHECK(menus.handleKeys(window, client));
+    menus.render(canvas, window, client, sprites, renderer, 1.5, 0.02);
+    CHECK(awaitProfile(h, client, [](const Profile& p) {
+        return p.loadout[0].petalIndex == content().petalIndex("leaf") &&
+               p.loadout[10].petalIndex == content().petalIndex("rose") &&
+               p.loadout[1].petalIndex == content().petalIndex("rock");
+    }));
+}
+
+TEST(board_4629_only_a_failed_permanent_hyper_roll_adds_a_local_apex_notice) {
+    Harness h("apex-failure-chat", [](const std::string& path) {
+        seedUser(path, "maker", "Fixture42!");
+        seedUser(path, "reader", "Fixture42!");
+        seedStack(path, "maker", "petal_rose", Rarity::PermanentHyper, 75);
+    }, twoMapDataDir("apex-failure-chat"), 0);
+    CHECK(h.ready);
+    if (!h.ready) return;
+    ui::setLanguage(ui::Language::Zh);
+    NetClient maker, observer;
+    CHECK(loginAs(h, maker, "maker", "Fixture42!"));
+    CHECK(loginAs(h, observer, "reader", "Fixture42!"));
+    constexpr int kMaterials = 5;
+    const auto rose = content().petalIndex("rose");
+    bool failed = false;
+    const auto before = maker.chat().size();
+    for (int tries = 0; !failed && tries < 10; ++tries) {
+        maker.requestCraft(rose, Rarity::PermanentHyper, kMaterials);
+        CHECK(h.stepUntil({&maker, &observer}, [&] { return maker.craftOutcome().pending; }));
+        failed = !maker.craftOutcome().success && maker.craftOutcome().attempts > 0;
+        maker.craftOutcome().pending = false;
+    }
+    CHECK(failed);
+    const auto hasNotice = [](const NetClient& client) {
+        return std::count_if(client.chat().begin(), client.chat().end(), [](const ChatLine& line) {
+            return line.channel == net::ChatChannel::System && line.text.find("升级 Apex 失败") != std::string::npos;
+        });
+    };
+    CHECK(maker.chat().size() > before);
+    CHECK_EQ(hasNotice(maker), 1);
+    CHECK_EQ(hasNotice(observer), 0);
+    maker.requestCraft(content().petalIndex("leaf"), Rarity::PermanentHyper, kMaterials);
+    CHECK(h.stepUntil({&maker, &observer}, [&] { return maker.craftOutcome().pending; }));
+    CHECK_EQ(maker.craftOutcome().attempts, 0u);
+    CHECK_EQ(hasNotice(maker), 1);
 }

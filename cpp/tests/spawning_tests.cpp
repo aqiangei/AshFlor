@@ -2200,7 +2200,7 @@ TEST(hel_centipede_weight_is_raised_in_every_mixed_hel_band) {
             CHECK_NEAR(row.weight / total, 0.1 / 5.1, 1e-9);
         }
     }
-    CHECK_EQ(bands, 7u);
+    CHECK_EQ(bands, 11u);
 }
 
 TEST(hel_has_open_band_ground_to_lay_a_sacrifice_on) {
@@ -6129,7 +6129,9 @@ TEST(jungle_practice_row_is_fixed_and_reachable_at_every_rarity) {
         CHECK(!terrain.blocked(at,jungle));CHECK(!terrain.inWater(at,jungle));
         CHECK(distanceSq(at,site.position)<256.0*256.0);
     }
-    CHECK_EQ(tiers.size(),std::size_t(kLadderRarityCount));
+    CHECK_EQ(tiers.size(), std::size_t(kLadderRarityCount + 1));
+    for (int tier = 0; tier < kLadderRarityCount; ++tier) CHECK(tiers.count(tier));
+    CHECK(tiers.count(rarityIndex(Rarity::Ascendant)));
 }
 #include "server/systems/petals.h"
 TEST(imported_ant_egg_hatches_and_mimic_copies_it_with_mana_available) {
@@ -6395,6 +6397,7 @@ TEST(shipped_biomes_are_checked_for_selective_farm_drift) {
                 if (rosterStatic(type.configIndex)) ++count;
             });
             for (const auto& record : sim.latent(realm)) {
+                if (record.rarity > Rarity::Super) continue;
                 ++population;
                 if (rosterStatic(record.mobIndex)) ++count;
             }
@@ -6426,6 +6429,67 @@ TEST(shipped_biomes_are_checked_for_selective_farm_drift) {
         CHECK(after.first - midway.first <= std::max(0, after.second - midway.second));
         if (map.prestige()) CHECK(after.first - before.first <= std::max(0, after.second - before.second));
         CHECK(sim.spawner.census().mobs <= sim.spawner.mobCap);
+    }
+}
+
+TEST(astral_rooms_share_existing_ambient_reserve_in_all_three_tracks) {
+    Terrain terrain;
+    WorldMaps maps;
+    std::string error;
+    CHECK(maps.load(testsupport::dataDir(), &terrain, error));
+    const auto& content = shipped();
+    const auto bee = content.mobIndex("bee");
+    constexpr Vec2 room{35264.0, 3904.0};
+
+    for (const char* id : {"zorr_astral", "prestige_zorr_astral", "prestige_2_zorr_astral"}) {
+        bool found = false;
+        const Realm realm = maps.realmOfId(id, found);
+        CHECK(found);
+        if (!found) continue;
+        const auto slot = static_cast<std::size_t>(worldMapSlot(realm));
+        std::vector<MapData> selected(slot + 1);
+        for (std::size_t i = 0; i < selected.size(); ++i)
+            selected[i].setId("unused_" + std::to_string(i));
+        selected[slot] = *maps.forRealm(realm);
+        WorldMaps roomMaps;
+        roomMaps.adoptMaps(std::move(selected));
+
+        World world;
+        CommandBuffer commands{world};
+        SpawnSystem spawner;
+        spawner.worldMaps = &roomMaps;
+        spawner.mobCap = 256;
+        // Fill the ordinary allowance on another map before anyone enters.
+        for (int i = 0; i < 128; ++i) {
+            const Entity mob = world.create();
+            world.add<MobTag>(mob);
+            world.add<Transform>(mob, Transform{{2000.0 + (i % 16) * 120.0,
+                                                 2000.0 + (i / 16) * 120.0}, 0, Realm::Overworld});
+            world.add<Body>(mob, Body{15.0, 1.0});
+            world.add<MobType>(mob, MobType{bee, Rarity::Common, 1.0});
+            world.add<AmbientMob>(mob, AmbientMob{});
+            world.add<KeepAwake>(mob);
+        }
+
+        Rng rng{666};
+        spawner.run(world, terrain, content, {}, rng, 50000, net::kTickSeconds, commands);
+        commands.flush();
+        CHECK(spawner.census().mobs >= 128);
+        for (int tick = 1; tick <= 40; ++tick) {
+            spawner.run(world, terrain, content, {{room, realm}}, rng,
+                        50000 + tick * net::kTickMillis, net::kTickSeconds, commands);
+            commands.flush();
+            CHECK(spawner.census().mobs <= spawner.mobCap);
+        }
+
+        int visible = 0;
+        Query<AmbientMob, Transform> mobs{world};
+        mobs.without<Dead>();
+        mobs.each([&](Entity, AmbientMob&, Transform& at) {
+            if (at.realm == realm && distanceSq(room, at.position) <= 950.0 * 950.0 &&
+                !terrain.segmentBlocked(room, at.position, realm)) ++visible;
+        });
+        CHECK(visible > 0);
     }
 }
 

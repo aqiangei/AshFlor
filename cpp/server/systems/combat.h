@@ -676,6 +676,7 @@ private:
         Vec2 axis;
         double flownLength = 0;
         bool wildOnly = false;
+        bool terminal = false;
     };
 
     /// One body a shot is overlapping this tick, resolved BEFORE any damage is
@@ -974,6 +975,8 @@ private:
         double maxRadius = 0.0;
         std::uint32_t firstRow = UINT32_MAX;
         std::uint32_t lastRow = 0;
+        std::uint32_t firstNonPeacefulRow = UINT32_MAX;
+        std::uint32_t lastNonPeacefulRow = 0;
     };
     std::array<ShotRealmBounds, kMaxRealms> shotBounds_;
     struct FiledShot {

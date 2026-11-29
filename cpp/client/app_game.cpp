@@ -268,15 +268,14 @@ void App::sendInputFrame(double dt, bool periodic) {
         input.moveStrength = 1.0;
         input.flags |= net::InputPetMoveDirection;
     } else if (stickPushed) {
-        // Deflection straight to speed, no floor: the same law the cursor
-        // follows, measured against the base radius instead of a distance.
+        // The stick already filters its centre before exposing a magnitude.
         input.moveAngle = stick.direction.angle();
         input.moveStrength = stick.magnitude;
         input.flags |= net::InputPetMoveDirection;
     } else if (settings.useMouseControls && window_.pointerInside() && !touchControls && !menuOpen) {
         const double distance = toCursor.length();
         input.moveAngle = distance > 1e-6 ? toCursor.angle() : 0.0;
-        input.moveStrength = std::min(1.0, distance / kFullSpeedCursorDistance);
+        input.moveStrength = cursorMoveStrength(distance);
     } else {
         // Standing still is a decision, not a gap: with the cursor half off,
         // a frame with no key held has to say "no movement" rather than leave

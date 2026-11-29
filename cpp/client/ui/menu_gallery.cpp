@@ -797,6 +797,106 @@ void GalleryPanel::reset() {
     dropSearchField_.blur();
 }
 
+void GalleryPanel::renderPetalPreview(MenuContext& ctx, const std::vector<std::uint16_t>& matches) {
+    auto& canvas = ctx.canvas;
+    const Rect panel = ctx.bounds;
+    const Vec2 mouse = ctx.mouse();
+    const double width = std::max(0.0, panel.w - 2.0 * kPad);
+    const Rect petalRow{panel.x + kPad, panel.y + kControlsTop, width, kControlsHeight};
+    auto labelStyle = galleryStyle(14.0, kPaper);
+    labelStyle.align = Align::Centre;
+    labelStyle.baseline = Baseline::Middle;
+    if (matches.empty()) {
+        previewPetal_ = 0;
+        text(canvas, trEnZh("No matching petals", "没有匹配的花瓣"),
+             petalRow.x + petalRow.w * 0.5, petalRow.y + petalRow.h * 0.5, labelStyle);
+        return;
+    }
+
+    const auto arrows = [&](Rect row, std::size_t index, std::size_t count) {
+        constexpr double arrowWidth = 38.0;
+        const Rect prev{row.x, row.y, arrowWidth, row.h};
+        const Rect next{row.right() - arrowWidth, row.y, arrowWidth, row.h};
+        if (ctx.pressed()) {
+            if (index > 0 && prev.contains(mouse)) --index;
+            else if (index + 1 < count && next.contains(mouse)) ++index;
+        }
+        const auto draw = [&](Rect rect, bool enabled, const char* label) {
+            drawSlotButton(canvas, rect, label,
+                           enabled ? std::optional<std::uint32_t>(kGallerySkin.accent) : std::nullopt,
+                           enabled && rect.contains(mouse));
+        };
+        draw(prev, index > 0, "<");
+        draw(next, index + 1 < count, ">");
+        return index;
+    };
+
+    const auto oldPetal = std::min(previewPetal_, matches.size() - 1);
+    previewPetal_ = arrows(petalRow, oldPetal, matches.size());
+    const auto petal = matches[previewPetal_];
+    const auto& config = content().petal(petal);
+    const std::string petalLabel = petalNameTr(config.id, config.name.c_str());
+    text(canvas, ellipsize(petalLabel, labelStyle.size, std::max(0.0, width - 86.0)),
+         petalRow.x + petalRow.w * 0.5, petalRow.y + petalRow.h * 0.5, labelStyle);
+
+    std::vector<Rarity> choices;
+    choices.reserve(kLadderRarityCount + 2);
+    for (int i = 0; i < kLadderRarityCount; ++i) {
+        const auto tier = clampRarity(i);
+        if (petalComesAt(config, tier)) choices.push_back(tier);
+    }
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        if (petalComesAt(config, tier) || (tier == Rarity::Ascendant && config.id == "mjolnir"))
+            choices.push_back(tier);
+    }
+    if (choices.empty()) return;
+    const auto current = std::find(choices.begin(), choices.end(), previewRarity_);
+    const auto tierIndex = current == choices.end() ? 0u
+        : static_cast<std::size_t>(current - choices.begin());
+    const Rect rarityRow{petalRow.x, panel.y + kContentTop, width, kControlsHeight};
+    const auto chosen = choices[arrows(rarityRow, tierIndex, choices.size())];
+    auto rarityStyle = labelStyle;
+    rarityStyle.fill = rarityColor(chosen);
+    text(canvas, rarityTr(chosen), rarityRow.x + rarityRow.w * 0.5,
+         rarityRow.y + rarityRow.h * 0.5, rarityStyle);
+    if (oldPetal != previewPetal_ || previewRarity_ != chosen) previewScroll_ = {};
+    previewRarity_ = chosen;
+
+    const Rect view{rarityRow.x, rarityRow.bottom() + kControlsGap, width,
+                    std::max(0.0, panel.bottom() - kPad - rarityRow.bottom() - kControlsGap)};
+    if (view.w <= kListScrollbarGutter || view.h <= 0.0) return;
+    auto lines = petalTooltipLines(petal, chosen, {}, 1.0);
+    TooltipLine scope{trEnZh("Base stats · no gear or talents", "基础属性（无装备和天赋加成）"), 12.0};
+    scope.maxWidth = 245.0;
+    lines.insert(lines.begin() + std::min<std::size_t>(2, lines.size()), std::move(scope));
+    const Vec2 size = measureTooltip(lines);
+    const double scale = std::min(1.0, (view.w - kListScrollbarGutter) / size.x);
+    previewScroll_.viewHeight = view.h;
+    previewScroll_.contentHeight = size.y * scale;
+    if (view.contains(mouse)) previewScroll_.offset -= ctx.wheel() * 100.0;
+    ctx.scrollbarOwnsPointer = updateListScroll(ctx.window, view, previewScroll_);
+    const Rect detail = listScrollContent(view, previewScroll_);
+    canvas.save();
+    canvas.beginPath();
+    canvas.rect(detail.x, detail.y, detail.w, detail.h);
+    canvas.clip();
+    canvas.translate(detail.x + (detail.w - size.x * scale) * 0.5, detail.y - previewScroll_.offset);
+    canvas.scale(scale, scale);
+    paintTooltip(canvas, 0.0, 0.0, lines);
+    canvas.restore();
+    drawListScrollbar(canvas, view, previewScroll_, kGallerySkin.accent);
+}
+
+void GalleryPanel::selectDropSource(std::uint16_t petal) {
+    const auto& config = content().petal(petal);
+    dropSearch_ = petalNameTr(config.id, config.name.c_str());
+    exactDropPetal_ = petal;
+    dropSearchField_.blur();
+    scroll_.offset = 0.0;
+    garbageCatalog_ = false;
+    previewMode_ = false;
+}
+
 bool GalleryPanel::render(MenuContext& ctx) {
     Canvas& canvas = ctx.canvas;
     const Profile& profile = ctx.net.profile();
@@ -813,23 +913,38 @@ bool GalleryPanel::render(MenuContext& ctx) {
 
     TextStyle title = galleryStyle(24.0, kPaper);
     title.align = Align::Centre;
-    text(canvas, menuTitle(MenuId::Gallery), panel.x + panel.w * 0.5, panel.y + kPad + kTitleHeight * 0.5,
-         title);
+    const auto* heading = previewMode_ ? trEnZh("Petal Preview", "花瓣预览") : menuTitle(MenuId::Gallery);
+    text(canvas, heading, panel.x + panel.w * 0.5, panel.y + kPad + kTitleHeight * 0.5, title);
 
     const Rect closeRect = closeButtonRect(panel);
     panelClose(canvas, closeRect, closeRect.contains(mouse));
 
+    const double searchWidth = std::max(0.0, panel.w - 2.0 * kPad);
+    const double previewWidth = std::min(104.0, searchWidth * 0.35);
     const Rect searchRect{panel.x + kPad, panel.y + kSearchTop,
-                          std::max(0.0, panel.w - 2.0 * kPad), kSearchHeight};
-    const auto* placeholder = garbageCatalog_
+                          std::max(0.0, searchWidth - previewWidth - kControlsGap), kSearchHeight};
+    const Rect previewButton{searchRect.right() + kControlsGap, searchRect.y, previewWidth, searchRect.h};
+    if (ctx.pressed() && previewButton.contains(mouse)) {
+        previewMode_ = !previewMode_;
+        dropSearchField_.blur();
+    }
+    drawSlotButton(canvas, previewButton,
+                   previewMode_ ? trEnZh("Bestiary", "怪物图鉴") : trEnZh("Preview", "花瓣预览"),
+                   kGallerySkin.accent, previewButton.contains(mouse));
+    const auto* placeholder = garbageCatalog_ || previewMode_
         ? trEnZh("Search petals", "查找花瓣")
         : trEnZh("Search mobs or drops", "查找生物或掉落物");
-    if (editSlotSearch(ctx, searchRect, dropSearch_, dropSearchField_, placeholder))
+    if (editSlotSearch(ctx, searchRect, dropSearch_, dropSearchField_, placeholder)) {
+        exactDropPetal_.reset();
         scroll_.offset = 0.0;
+        previewPetal_ = 0;
+        previewScroll_ = {};
+    }
     const std::string query = trimmed(lowerCase(dropSearch_));
     const bool searching = !query.empty();
     const int equippedOrbTier = galleryOrbTier(profile);
     const auto matchesPetal = [&](std::uint16_t i) {
+        if (exactDropPetal_) return i == *exactDropPetal_;
         const auto& petal = content().petal(i);
         return !searching || lowerCase(petal.id).find(query) != std::string::npos ||
                lowerCase(petal.name).find(query) != std::string::npos ||
@@ -837,9 +952,15 @@ bool GalleryPanel::render(MenuContext& ctx) {
                std::string_view(petalSearchAliases(petal.id)).find(query) != std::string_view::npos;
     };
     std::vector<std::uint16_t> matches;
-    if (searching || garbageCatalog_) {
-        for (std::uint16_t i = 0; i < content().petalCount(); ++i)
+    if (searching || garbageCatalog_ || previewMode_) {
+        for (std::uint16_t i = 0; i < content().petalCount(); ++i) {
+            if (previewMode_ && content().petal(i).isAdminPetal) continue;
             if (matchesPetal(i)) matches.push_back(i);
+        }
+    }
+    if (previewMode_) {
+        renderPetalPreview(ctx, matches);
+        return !(ctx.pressed() && closeRect.contains(mouse));
     }
     const WorldMaps* maps = ctx.renderer.worldMaps();
     const double controlWidth = std::min(184.0, std::max(0.0, (panel.w - 2.0 * kPad - 2.0 * kControlsGap) / 3.0));
@@ -848,6 +969,7 @@ bool GalleryPanel::render(MenuContext& ctx) {
     const Rect bagButton{npcButton.right() + kControlsGap, orderButton.y, controlWidth, kControlsHeight};
     if (ctx.pressed() && bagButton.contains(mouse)) {
         garbageCatalog_ = !garbageCatalog_;
+        exactDropPetal_.reset();
         scroll_.offset = 0.0;
     }
     // A search for a converted petal also serves as a source lookup for
@@ -920,6 +1042,7 @@ bool GalleryPanel::render(MenuContext& ctx) {
         const auto& mob = content().mob(mobIndex);
         if (hideNpcs_ && mob.npc.present) return false;
         if (!searching || mobTiers[mobIndex] != 0) return true;
+        if (exactDropPetal_) return false;
         return lowerCase(mob.id).find(query) != std::string::npos ||
                lowerCase(mob.name).find(query) != std::string::npos ||
                lowerCase(mobNameTr(mob.id, mob.name.c_str())).find(query) != std::string::npos;

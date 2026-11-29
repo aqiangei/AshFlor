@@ -430,6 +430,7 @@ TEST(control_follows_the_targets_splitter_switch) {
     const std::vector<NetClient*> all{&boss, &visitor};
     CHECK(enterWorld(h, all, {"boss", "visitor"}, {"Boss", "Visitor"}));
     World& world = h.server.world();
+    for (const Entity body : bodiesOf(h, "boss")) protect(world, body);
     const std::uint16_t splitter = content().petalIndex(kSplitterPetalId);
     if (splitter == kInvalidIndex) { CHECK(false); return; }
 
