@@ -71,6 +71,7 @@ constexpr Listed kBlocked[] = {
 // Exact phrases keep the Chinese filter focused on clear personal abuse.
 constexpr const char* kBlockedChinese[] = {
     "操你妈", "操你媽", "艹你妈", "艹你媽", "死全家",
+    "约炮", "約炮", "約砲",
 };
 
 /// Real words a listed one sits inside. A match that lies wholly within one

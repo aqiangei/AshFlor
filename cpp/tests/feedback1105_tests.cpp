@@ -124,7 +124,7 @@ TEST(mechanics1105_hyper_mob_contact_and_egg_guard_do_not_protect_against_spells
     w.get<MobType>(source).rarity=Rarity::Apex;w.get<Loadout>(owner).slots[0].rarity=Rarity::Unique;
     pet=victim();combat.applyDamage(w,pet,source,1000,1000);CHECK(w.has<Dead>(pet));
 }
-TEST(apex_corruption_respects_bystanders_and_passive_corruption) {
+TEST(apex_corruption_respects_bystanders_outside_aura) {
     const auto& content = testsupport::shippedContent();
     World world;
     PetalSystem petals;
@@ -147,7 +147,7 @@ TEST(apex_corruption_respects_bystanders_and_passive_corruption) {
         return player;
     };
     const auto wearer = flower(1000, 20);
-    const auto bystander = flower(1050, 20);
+    const auto bystander = flower(1000 + kApexCorruptionAuraRadius + 1, 20);
     auto& slot = world.get<Loadout>(wearer).slots[0];
     slot.configIndex = content.petalIndex("corruption");
     slot.rarity = Rarity::Ascendant;

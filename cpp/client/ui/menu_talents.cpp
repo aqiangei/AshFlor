@@ -76,6 +76,7 @@ constexpr double kBadgeTipSize = 16.0;
 constexpr double kWheelSize = 880.0;
 constexpr double kCameraMax = 47.0;
 constexpr double kPhaseVisible = 3.0;
+constexpr double kPrestigeCamera = 26.8;
 constexpr double kFlowerX = 440.0;
 constexpr double kFlowerY = 777.0;
 constexpr double kFlowerRadius = 50.0;
@@ -213,7 +214,7 @@ const std::vector<Branch>& branches() {
          {{4, 23.75}, {5, 23.25}, {6, 23.75}, {7, 23.25}, {8, 23.75},
           {9, 23.25}, {9, 24.25}, {8, 24.75}, {7, 24.75}}},
         {SkillId::MovementSpeed, {{4, 25.5}, {5.5, 26}, {7, 25.5}}},
-        {SkillId::Prestige, {{4, 26.25}, {5, 26.75}}},
+        {SkillId::Prestige, {{4, 26.25}, {5, 26.75}, {6.25, kPrestigeCamera}}},
         {SkillId::FluidReach, {{4, 28}, {5.5, 28.5}, {7, 28}}},
         {SkillId::ManaCap,
          {{4, 29.75}, {5, 29.25}, {6, 29.75}, {7, 29.25}, {8, 29.75},
@@ -448,7 +449,7 @@ std::vector<TipRow> description(SkillId skill, int tier) {
                  {std::to_string(skillTierRequiredPlayerLevel(skill, tier)), kStatDamage}});
             row({{cn ? "进入地图时按已解锁的声望等级判定。"
                      : "Map access uses your unlocked Prestige tier."}});
-            row({{tier == 1 ? (cn ? "解锁二级声望：普通怪物提高两个稀有度，最高永恒。" : "Unlock Prestige II: ordinary enemies rise two rarities, up to Eternal.")
+            row({{tier == 2 ? (cn ? "声望 III 最深区：12.5% 超凡、87.5% 永恒。" : "Prestige III deepest bands: 12.5% Hyper, 87.5% Eternal.") : tier == 1 ? (cn ? "解锁二级声望：普通怪物提高两个稀有度，最高永恒。" : "Unlock Prestige II: ordinary enemies rise two rarities, up to Eternal.")
                             : (cn ? "解锁声望地图：常规升阶提高一档，最高超级。" : "Unlock Prestige worlds: ordinary promotion raises mobs one tier, up to Super.")}});
             if (tier == 0) {
                 row({{cn ? "自然抽到究极时，75% 升为超级，25% 保留究极。"
@@ -765,6 +766,7 @@ void TalentsPanel::reset() {
     badgeTip_ = 0;
     flash_ = 0;
     closeHeld_ = false;
+    prestigeHeld_ = false;
     resetHeld_ = false;
     confirmingReset_ = false;
     for (Node& node : nodes_) {
@@ -830,6 +832,13 @@ bool TalentsPanel::render(MenuContext& ctx) {
                          resetWidth, kResetHeight};
     const Rect resetHit{resetRect.x - kButtonBorder * 0.5, resetRect.y - kButtonBorder * 0.5,
                         resetRect.w + kButtonBorder, resetRect.h + kButtonBorder};
+    const char* prestigeLabel = skillTr(SkillId::Prestige, 2);
+    const double prestigeWidth = measure(prestigeLabel, kResetLabelSize) +
+                                 outlinePad(kResetLabelSize) + kResetPadX * 2.0;
+    const Rect prestigeRect{panel.x + kPad, resetRect.y, prestigeWidth, kResetHeight};
+    const Rect prestigeHit{prestigeRect.x - kButtonBorder * 0.5,
+                           prestigeRect.y - kButtonBorder * 0.5,
+                           prestigeRect.w + kButtonBorder, prestigeRect.h + kButtonBorder};
     const std::string pointsText = std::to_string(points);
     const Rect badgeHit{inner.x + kBadgeHitInset, inner.y + kBadgeHitInset,
                         measure(pointsText, kBadgeTextSize) + outlinePad(kBadgeTextSize) +
@@ -839,6 +848,7 @@ bool TalentsPanel::render(MenuContext& ctx) {
     for (int s = 0; s < kSkillCount; ++s) anyOwned |= skills.level(static_cast<SkillId>(s)) >= 0;
 
     const bool overClose = live && closeHit.contains(mouse);
+    const bool overPrestige = live && prestigeHit.contains(mouse);
     const bool overReset = live && anyOwned && resetHit.contains(mouse);
     if (!overReset) confirmingReset_ = false;
 
@@ -877,7 +887,7 @@ bool TalentsPanel::render(MenuContext& ctx) {
     // on top, and never through the chrome drawn over the tree.
     int hovered = -1;
     if (live && !dragging_ && inner.contains(mouse) && !closeHit.contains(mouse) &&
-        !resetHit.contains(mouse)) {
+        !resetHit.contains(mouse) && !overPrestige) {
         for (int i = static_cast<int>(nodes_.size()) - 1; i >= 0; --i) {
             const Node& node = nodes_[static_cast<std::size_t>(i)];
             if (!visible(node)) continue;
@@ -895,6 +905,8 @@ bool TalentsPanel::render(MenuContext& ctx) {
     if (live && ctx.pressed() && panel.contains(mouse)) {
         if (overClose) {
             closeHeld_ = true;
+        } else if (overPrestige) {
+            prestigeHeld_ = true;
         } else if (overReset) {
             resetHeld_ = true;
         } else if (hovered >= 0) {
@@ -936,6 +948,7 @@ bool TalentsPanel::render(MenuContext& ctx) {
     }
     if (!down) {
         if (closeHeld_ && overClose) keepOpen = false;
+        if (prestigeHeld_ && overPrestige) scrollTarget_ = kPrestigeCamera;
         if (resetHeld_ && overReset) {
             // Two clicks, because a reset cannot be undone and there is no
             // modal here to raise. The caption never changes.
@@ -946,7 +959,7 @@ bool TalentsPanel::render(MenuContext& ctx) {
                 confirmingReset_ = true;
             }
         }
-        closeHeld_ = resetHeld_ = false;
+        closeHeld_ = prestigeHeld_ = resetHeld_ = false;
         dragging_ = false;
         pressedNode_ = -1;
     }
@@ -1093,7 +1106,11 @@ bool TalentsPanel::render(MenuContext& ctx) {
 
     canvas.restore();  // the tree's clip
 
-    // Reset, the title and the close button, over the tree.
+    // Footer buttons, title and close button, over the tree.
+    drawFlorrButton(canvas, prestigeRect, kTalentsSkin.border, kButtonBorder,
+                    kButtonRadius, overPrestige, overPrestige && prestigeHeld_);
+    text(canvas, prestigeLabel, prestigeRect.x + prestigeRect.w * 0.5,
+         prestigeRect.y + prestigeRect.h * 0.5, florrLabel(kResetLabelSize, kPaper, Align::Centre));
     drawFlorrButton(canvas, resetRect, anyOwned ? kResetFace : kResetIdleFace, kButtonBorder,
                     kButtonRadius, overReset, overReset && resetHeld_);
     text(canvas, tipReset(), resetRect.x + resetRect.w * 0.5, resetRect.y + resetRect.h * 0.5,

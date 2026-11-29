@@ -1927,16 +1927,18 @@ TEST(only_active_corruption_affects_pvp_respawn) {
     }
     CHECK(found);
     if (!found) return;
-    enum class CorruptionCase { PassiveKiller, PassiveVictim, ApexKiller };
+    enum class CorruptionCase { PassiveKiller, PassiveVictim, ApexKiller, AuraVictim };
     for (const auto scenario : {CorruptionCase::PassiveKiller, CorruptionCase::PassiveVictim,
-                               CorruptionCase::ApexKiller}) {
+                               CorruptionCase::ApexKiller, CorruptionCase::AuraVictim}) {
         const Entity victim = bodyNamed(world, "survivor");
         if (victim == NULL_ENTITY) { CHECK(false); return; }
         auto& killerVisuals = world.get<PlayerVisuals>(killer);
         killerVisuals.corrupted = scenario == CorruptionCase::PassiveKiller;
-        killerVisuals.equippedCorruption = scenario == CorruptionCase::ApexKiller;
-        killerVisuals.apexCorruption = scenario == CorruptionCase::ApexKiller;
-        world.get<PlayerVisuals>(victim).corrupted = scenario == CorruptionCase::PassiveVictim;
+        killerVisuals.equippedCorruption = scenario == CorruptionCase::ApexKiller || scenario == CorruptionCase::AuraVictim;
+        killerVisuals.apexCorruption = killerVisuals.equippedCorruption;
+        auto& victimVisuals = world.get<PlayerVisuals>(victim);
+        victimVisuals.corrupted = scenario == CorruptionCase::PassiveVictim;
+        victimVisuals.nearbyCorruption = scenario == CorruptionCase::AuraVictim;
         world.get<Transform>(victim).position = deathAt;
         world.add<Dead>(victim, Dead{killer});
         // Exercise the death reporter in the same tick as the aura state.
@@ -2066,10 +2068,23 @@ TEST(deep_prestige_sewers_grows_mostly_super_with_some_ultra) {
                 100.0 * ultra / samples);
 }
 
+TEST(prestige_three_deep_roll_matches_existing_hyper_and_eternal_tiers) {
+    Rng rng(12345);
+    int hyper = 0;
+    for (int i = 0; i < 30000; ++i) {
+        const auto tier = rollDeepPrestigeThree(rng);
+        CHECK(tier == Rarity::Unique || tier == Rarity::Apex);
+        hyper += tier == Rarity::Apex;
+    }
+    CHECK(hyper > 3500 && hyper < 4000);
+}
+
 TEST(prestige_tiers_keep_a_shared_root_and_use_level_gates) {
-    CHECK_EQ(skillTierCount(SkillId::Prestige), 2);
-    CHECK_EQ(skillTierCost(SkillId::Prestige, 0), 100);
-    CHECK_EQ(skillTierCost(SkillId::Prestige, 1), 200);
+    CHECK_EQ(skillTierCount(SkillId::Prestige), 3);
+    CHECK_EQ(skillTierCost(SkillId::Prestige, 0), 50);
+    CHECK_EQ(skillTierCost(SkillId::Prestige, 1), 150);
+    CHECK_EQ(skillTierRequiredPlayerLevel(SkillId::Prestige, 2), 305);
+    CHECK_EQ(skillTierCost(SkillId::Prestige, 2), 150);
     CHECK_EQ(skillTierRequiredPlayerLevel(SkillId::Prestige, 0), 240);
     CHECK_EQ(skillTierRequiredPlayerLevel(SkillId::Prestige, 1), 290);
     CHECK(skillGate(SkillId::Prestige) == nullptr);
@@ -2080,9 +2095,9 @@ TEST(prestige_tiers_keep_a_shared_root_and_use_level_gates) {
     CHECK(skills.prerequisiteMet(SkillId::Prestige));
     skills.set(SkillId::Prestige, 0);
     CHECK(skills.prestigeUnlocked());
-    CHECK_EQ(skills.spent(), 100);
-    CHECK_EQ(availableTalentPoints(240, skills), 380);
-    CHECK_EQ(availableTalentPoints(290, skills), 480);
+    CHECK_EQ(skills.spent(), 50);
+    CHECK_EQ(availableTalentPoints(240, skills), 430);
+    CHECK_EQ(availableTalentPoints(290, skills), 530);
     // It multiplies nothing.
     CHECK_NEAR(skills.statScale(SkillId::Damage), 1.0, 1e-12);
     CHECK_NEAR(skills.reloadScale(), 1.0, 1e-12);
@@ -2115,7 +2130,7 @@ TEST(every_authored_prestige_twin_is_loaded_after_the_plain_realms) {
             continue;
         }
         const bool expected = authoredTwins.count(map.id()) > 0;
-        for (int level : {1, 2}) {
+        for (int level : {1, 2, 3}) {
             bool found = false;
             const Realm twin = maps.prestigeRealm(map.realm(), found, level);
             CHECK_EQ(found, expected);
@@ -2125,14 +2140,14 @@ TEST(every_authored_prestige_twin_is_loaded_after_the_plain_realms) {
             if (!other) continue;
             CHECK(worldMapSlot(twin) > worldMapSlot(map.realm()));
             CHECK_EQ(other->prestigeLevel(), level);
-            CHECK_EQ(other->id(), std::string(level == 2 ? kPrestigeTwoMapPrefix : kPrestigeMapPrefix) + map.id());
-            CHECK(other->displayName().rfind(level == 2 ? "Prestige II " : "Prestige ", 0) == 0);
+            CHECK_EQ(other->id(), std::string(prestigeMapPrefix(level)) + map.id());
+            CHECK(other->displayName().rfind(level == 3 ? "Prestige III " : level == 2 ? "Prestige II " : "Prestige ", 0) == 0);
             CHECK_EQ(other->biome(), map.biome());
             CHECK_EQ(other->defaultMobGroup(), map.defaultMobGroup());
             CHECK_EQ(other->elements().size(), map.elements().size());
         }
     }
-    CHECK_EQ(twins, 2 * authoredTwins.size());
+    CHECK_EQ(twins, 3 * authoredTwins.size());
     for (const Realm realm : {Realm::Arena, Realm::Maze}) {
         bool found = true;
         maps.prestigeRealm(realm, found);
@@ -2154,12 +2169,12 @@ TEST(late_biomes_have_both_prestige_twins_after_existing_realms) {
         const Realm ordinary = maps.realmOfId(biomes[i], found);
         CHECK(found);
         if (!found) continue;
-        for (int level : {1, 2}) {
+        for (int level : {1, 2, 3}) {
             const Realm twin = maps.prestigeRealm(ordinary, found, level);
             CHECK(found);
             if (!found) continue;
             CHECK_EQ(maps.forRealm(twin)->prestigeLevel(), level);
-            const std::string prefix = level == 1 ? "prestige_" : "prestige_2_";
+            const std::string prefix = prestigeMapPrefix(level);
             CHECK_EQ(maps.forRealm(twin)->id(), prefix + biomes[i]);
             CHECK(worldMapSlot(twin) > worldMapSlot(ordinary));
         }
@@ -2240,6 +2255,26 @@ TEST(an_empty_prestige_twin_stocks_regular_mobs_and_leaves_its_eternal_on_cooldo
         spawner.latentSites(realm, sites);
         return sites;
     };
+    int hyperStock = 0, eternalStock = 0;
+    for (const auto& map : maps.maps()) {
+        if (map.prestigeLevel() != 3) continue;
+        double deepest = -1;
+        for (const auto& band : map.elements())
+            if (band.isSpawnBand() && !band.singular && band.forceRarity < 0)
+                deepest = std::max(deepest, band.difficulty);
+        for (const auto& site : tiers(map.realm())) {
+            if (site.difficulty != deepest) {
+                CHECK(site.rarity != Rarity::Apex);
+                continue;
+            }
+            hyperStock += site.rarity == Rarity::Apex;
+            eternalStock += site.rarity == Rarity::Unique;
+        }
+    }
+    std::printf("Prestige III natural deep stock: %d Hyper, %d Eternal\n", hyperStock, eternalStock);
+    CHECK(hyperStock > 0 && eternalStock > 0);
+    if (hyperStock + eternalStock > 0)
+        CHECK_NEAR(static_cast<double>(hyperStock) / (hyperStock + eternalStock), 0.125, 0.02);
     const std::vector<SpawnSystem::LatentSite> plainSites = tiers(garden);
     const std::vector<SpawnSystem::LatentSite> twinSites = tiers(prestigeGarden);
     CHECK(!plainSites.empty());
@@ -2265,14 +2300,14 @@ TEST(an_empty_prestige_twin_stocks_regular_mobs_and_leaves_its_eternal_on_cooldo
     // natural stock can reach Eternal, independently of the boss clock.
     for (const MapData& map : maps.maps()) {
         if (!map.prestige()) continue;
-        const Rarity limit = map.prestigeLevel() == 2 ? Rarity::Unique : Rarity::Super;
+        const Rarity limit = prestigeAmbientCap(map.prestigeLevel());
         for (const auto& site : tiers(map.realm())) CHECK(site.rarity <= limit);
     }
     Query<MobTag, Transform, MobType> mobs{world};
     mobs.each([&](Entity, MobTag&, Transform& transform, MobType& type) {
         const auto* map = maps.forRealm(transform.realm);
         if (map && map->prestige()) {
-            const Rarity limit = map->prestigeLevel() == 2 ? Rarity::Unique : Rarity::Super;
+            const Rarity limit = prestigeAmbientCap(map->prestigeLevel());
             CHECK(type.rarity <= limit);
         }
     });
@@ -2545,13 +2580,13 @@ TEST(jungle_refills_near_a_stationary_viewer_after_kills) {
     }
 }
 
-TEST(prestige_ocean_refills_repeated_clears_for_a_stationary_viewer) {
+static void verifyPrestigeOceanRefill(int level) {
     WorldMaps full;
     Terrain terrain;
     std::string error;
     CHECK(full.load(dataDir(), &terrain, error));
     bool found = false;
-    const Realm realm = full.realmOfId("prestige_2_ocean", found);
+    const Realm realm = full.realmOfId(std::string(prestigeMapPrefix(level)) + "ocean", found);
     CHECK(found);
     if (!found) return;
     const MapData& map = *full.forRealm(realm);
@@ -2598,6 +2633,7 @@ TEST(prestige_ocean_refills_repeated_clears_for_a_stationary_viewer) {
     int emptyTicks = 0;
     int longestEmpty = 0;
     int clears = 0;
+    bool sawHyper = false;
     for (int tick = 0; tick < 360; ++tick) {
         const double now = (tick + 1) * 100.0;
         spawn.run(world, terrain, content, viewers, rng, now, 0.1, commands);
@@ -2616,6 +2652,10 @@ TEST(prestige_ocean_refills_repeated_clears_for_a_stationary_viewer) {
         mobs.without<Dead, Pet>();
         mobs.each([&](Entity e, MobTag&, MobType& type, Transform& where, Body& body) {
             if (where.realm != realm || content.mob(type.configIndex).neverAmbient) return;
+            if (level == 3 && type.rarity == Rarity::Apex) {
+                sawHyper = true;
+                CHECK_NEAR(world.get<Health>(e).max, content.mobStats(type.configIndex, Rarity::Apex).health, 1e-6);
+            }
             const double dx = std::max(0.0, std::abs(where.position.x - centre.x) - viewport.x * 0.5);
             const double dy = std::max(0.0, std::abs(where.position.y - centre.y) - viewport.y * 0.5);
             if (dx * dx + dy * dy <= body.radius * body.radius &&
@@ -2630,8 +2670,17 @@ TEST(prestige_ocean_refills_repeated_clears_for_a_stationary_viewer) {
         }
         CHECK(spawn.census().mobs <= spawn.mobCap);
     }
+    if (level == 3) CHECK(sawHyper);
     CHECK(clears >= 4);
     CHECK(longestEmpty <= 60);
+}
+
+TEST(prestige_ocean_refills_repeated_clears_for_a_stationary_viewer) {
+    verifyPrestigeOceanRefill(2);
+}
+
+TEST(prestige_three_deep_ocean_wakes_full_strength_hypers_and_refills_after_kills) {
+    verifyPrestigeOceanRefill(3);
 }
 
 TEST(deep_jungle_refills_a_reachable_empty_room_for_a_stationary_flower) {
@@ -3118,7 +3167,39 @@ TEST(only_a_tree_with_prestige_joins_the_prestige_biome) {
     CHECK(realmOf(world, bodyNamed(world, "climber")) == Realm::Arena);
 }
 
-TEST(prestige_one_is_bought_for_100_points_at_level_240) {
+TEST(prestige_three_purchase_and_join_require_level_305) {
+    Harness h("prestige-three-buy", [](const std::string& path) {
+        for (const int level : {304, 305}) {
+            const auto name = "climber" + std::to_string(level);
+            seedUser(path, name, "password7");
+            seedProgress(path, name, false, level);
+        }
+    }, dataDir(), 0);
+    CHECK(h.ready);
+    if (!h.ready) return;
+    for (const int level : {304, 305}) {
+        const auto name = "climber" + std::to_string(level);
+        NetClient client;
+        CHECK(logIn(h, client, name.c_str()));
+        CHECK(awaitProfile(h, client, [&](const Profile& p) { return p.level == level; }));
+        for (int tier = 0; tier < 2; ++tier) {
+            client.requestUpgradeSkill(SkillId::Prestige, tier);
+            CHECK(awaitProfile(h, client, [&](const Profile& p) { return p.skills.level(SkillId::Prestige) == tier; }));
+        }
+        client.requestUpgradeSkill(SkillId::Prestige, 2);
+        if (level == 304) {
+            CHECK(h.stepUntil({&client}, [&] { return sawText(client, "Requires player level 305"); }, 60));
+            continue;
+        }
+        CHECK(awaitProfile(h, client, [](const Profile& p) { return p.skills.level(SkillId::Prestige) == 2; }));
+        CHECK(join(h, client, name.c_str(), true));
+        bool found = false;
+        const Realm expected = h.server.worldMaps().prestigeRealm(Realm::Overworld, found, 3);
+        CHECK(found && realmOf(h.server.world(), bodyNamed(h.server.world(), name.c_str())) == expected);
+    }
+}
+
+TEST(prestige_one_is_bought_for_50_points_at_level_240) {
     Harness h("prestige-buy",
               [](const std::string& path) {
                   seedUser(path, "rich", "password7");
@@ -3141,7 +3222,7 @@ TEST(prestige_one_is_bought_for_100_points_at_level_240) {
     CHECK(awaitProfile(h, rich, [](const Profile& p) { return p.level == 240; }));
     rich.requestUpgradeSkill(SkillId::Prestige, 0);
     CHECK(awaitProfile(h, rich, [](const Profile& p) {
-        return p.skills.prestigeUnlocked() && p.talentPoints() == 380;
+        return p.skills.prestigeUnlocked() && p.talentPoints() == 430;
     }));
 
     // A reset hands the points back and the next join is an ordinary one.
@@ -3399,18 +3480,19 @@ TEST(pyramid_layouts_have_connected_routes_and_share_the_active_spawn_rules) {
 }
 
 TEST(prestige_pyramid_scrolls_follow_each_active_layout_and_reveal_one_visit) {
-    const std::array<const char*, 3> names{"pyramidwalker", "pyramidclimber", "pyramidveteran"};
+    const std::array<const char*, 4> names{"pyramidwalker", "pyramidclimber", "pyramidveteran", "pyramidscout"};
     Harness h("prestige-pyramid-scrolls", [&](const std::string& path) {
         for (const char* name : names) seedUser(path, name, "password7");
         seedProgress(path, names[1], true);
         Database db;
         std::string error;
         db.load(path, error);
-        if (const Account* account = db.findUser(names[2])) {
-            db.progress(account->id).skills.set(SkillId::Prestige, 1);
-            db.markDirty();
-            db.save();
+        for (std::size_t tier = 2; tier < names.size(); ++tier) {
+            if (const Account* account = db.findUser(names[tier]))
+                db.progress(account->id).skills.set(SkillId::Prestige, static_cast<int>(tier) - 1);
         }
+        db.markDirty();
+        db.save();
     }, dataDir(), 0);
     CHECK(h.ready);
     if (!h.ready) return;
@@ -3426,9 +3508,9 @@ TEST(prestige_pyramid_scrolls_follow_each_active_layout_and_reveal_one_visit) {
     CHECK(entry != choices.end());
     if (!found || entry == choices.end()) return;
 
-    std::array<NetClient, 3> clients;
+    std::array<NetClient, names.size()> clients;
     auto& world = h.server.world();
-    std::array<Entity, 3> bodies;
+    std::array<Entity, names.size()> bodies;
     for (std::size_t i = 0; i < clients.size(); ++i) {
         CHECK(logIn(h, clients[i], names[i]));
         CHECK(join(h, clients[i], names[i], i != 0, entry->id));
@@ -3463,7 +3545,7 @@ TEST(prestige_pyramid_scrolls_follow_each_active_layout_and_reveal_one_visit) {
         const double clock = GameServerPeer::practiceClock(h.server) + cycle * 100000.0;
         GameServerPeer::stagePyramidMaps(h.server, clock);
         auto stock = scrollsByRealm();
-        CHECK_EQ(stock.size(), 3u);
+        CHECK_EQ(stock.size(), clients.size());
         for (std::size_t tier = 0; tier < clients.size(); ++tier) {
             const Realm realm = realmOf(world, bodies[tier]);
             const MapData* map = maps.forRealm(realm);
@@ -3476,8 +3558,10 @@ TEST(prestige_pyramid_scrolls_follow_each_active_layout_and_reveal_one_visit) {
             CHECK(!clients[tier].pyramidMapRevealed);
             CHECK_EQ(stock[realm].size(), 40u);
         }
-        if (stock.size() != 3 || stock[realmOf(world, bodies[1])].empty() ||
-            stock[realmOf(world, bodies[2])].empty()) return;
+        if (stock.size() != clients.size() ||
+            std::any_of(bodies.begin(), bodies.end(), [&](Entity body) {
+                return stock[realmOf(world, body)].empty();
+            })) return;
 
         for (std::size_t tier = 0; tier < clients.size(); ++tier) {
             const Realm realm = realmOf(world, bodies[tier]);

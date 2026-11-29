@@ -148,7 +148,7 @@ TEST(prestige_two_is_bought_on_top_of_the_first_tier) {
     std::printf("  after:  bought %d, points %d, prestige level %d\n", bought ? 1 : 0,
                 veteran.profile().talentPoints(), veteran.profile().skills.level(SkillId::Prestige));
     CHECK(bought);
-    CHECK_EQ(pointsBefore - veteran.profile().talentPoints(), 200);
+    CHECK_EQ(pointsBefore - veteran.profile().talentPoints(), skillTierCost(SkillId::Prestige, 1));
     CHECK(enterPrestige(h, veteran, "veteran"));
     bool found = false;
     const int two = static_cast<int>(h.server.worldMaps().prestigeRealm(Realm::Overworld, found, 2));

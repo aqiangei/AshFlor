@@ -77,7 +77,7 @@ inline constexpr std::array<const char*, kSkillCount> kSkillLabelsZh = {
 
 /// How many buyable tiers each branch has (florrclone costs[].length).
 inline constexpr std::array<int, kSkillCount> kSkillTiers = {
-    9, 5, 5, 3, 9, 9, 9, 9, 3, 9, 8, 2, 2, 4, 1, 1, 9, 10, 10, 3, 2, 10, 9, 3, 9, 5, 3, 5, 2, 2, 2, 4, 7, 3, 3, 4,
+    9, 5, 5, 3, 9, 9, 9, 9, 3, 9, 8, 2, 2, 4, 1, 1, 9, 10, 10, 3, 3, 10, 9, 3, 9, 5, 3, 5, 2, 2, 2, 4, 7, 3, 3, 4,
 };
 
 /// Per-tier point costs from florrclone.
@@ -102,7 +102,7 @@ inline constexpr std::array<std::array<int, 10>, kSkillCount> kSkillCosts = {{
     {{1, 2, 3, 5, 8, 12, 18, 25, 26, 30}},     // reference Damage
     {{1, 2, 3, 5, 8, 12, 18, 25, 26, 30}},     // reference Absorption
     {{4, 8, 14}},                              // movement speed
-    {{100, 200}},                                  // unlock the prestige worlds
+    {{50, 150, 150}},                                  // unlock the prestige worlds
     {{2, 3, 5, 8, 12, 16, 20, 25, 30, 35}},   // pet damage
     {{2, 4, 6, 8, 10, 14, 18, 22, 26}}, // mana regeneration
     {{4, 8, 14}}, // fluid reach
@@ -155,6 +155,7 @@ inline constexpr int skillTierRequiredPlayerLevel(SkillId id, int tier) {
     if (id != SkillId::Prestige) return 0;
     if (tier == 0) return 240;
     if (tier == 1) return 290;
+    if (tier == 2) return 305;
     return 0;
 }
 

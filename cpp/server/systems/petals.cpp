@@ -868,38 +868,6 @@ bool oneConnection(World& world, Entity a, Entity b) {
            first->connection == second->connection;
 }
 
-struct ArcticCombination {
-    int copies = 1;
-    double strength = 1.0;
-};
-
-auto arcticCombinations(const ContentRegistry& registry, const Loadout& loadout, int activeSlots) {
-    std::array<ArcticCombination, kLoadoutActiveSlots> combinations{};
-    for (int slot = 0; slot + 1 < activeSlots; ++slot) {
-        const EquippedPetal modifier = equippedPetal(registry, loadout, slot);
-        if (modifier.empty()) continue;
-        const auto& id = registry.petal(modifier.configIndex).id;
-        if (id != "arctic_fission" && id != "arctic_fusion") continue;
-        const EquippedPetal target = equippedPetal(registry, loadout, slot + 1);
-        if (!arcticCombinationCanAffect(registry, modifier, target)) continue;
-        const int tier = ladderIndex(modifier.rarity);
-        auto& result = combinations[slot + 1];
-        if (id == "arctic_fission") {
-            result.copies = tier < 8 ? 3 : tier == 8 ? 4 : 6;
-            result.strength = 1.0 / result.copies;
-        } else {
-            const int limit = tier < 8 ? 3 : tier == 8 ? 6 : activeSlots;
-            for (int next = slot + 2; next < activeSlots && result.strength < limit; ++next) {
-                const EquippedPetal candidate = equippedPetal(registry, loadout, next);
-                if (!arcticFusionMatches(target, candidate)) break;
-                combinations[next].copies = 0;
-                ++result.strength;
-            }
-        }
-    }
-    return combinations;
-}
-
 void scaleCombination(PetalStats& stats, double strength) {
     stats.health *= strength;
     stats.damage *= strength;
@@ -1241,6 +1209,23 @@ void PetalSystem::run(World& world, const ContentRegistry& registry, double nowM
             }
         }
     }
+    // Rebuild from living Apex wearers each tick. Aura recipients never relay it.
+    struct CorruptionSource { Vec2 position; Realm realm; };
+    std::vector<CorruptionSource> sources;
+    Query<PlayerTag, PlayerVisuals, Transform, PlayerProgress> flowers{world};
+    flowers.each([&](Entity e, PlayerTag&, PlayerVisuals& visuals, Transform& at, PlayerProgress& progress) {
+        visuals.nearbyCorruption = false;
+        if (visuals.apexCorruption && progress.level >= 20 && !playerIsDown(world, e))
+            sources.push_back({at.position, at.realm});
+    });
+    if (!sources.empty()) flowers.each([&](Entity e, PlayerTag&, PlayerVisuals& visuals, Transform& at, PlayerProgress& progress) {
+        if (visuals.optedIntoCorruptionPvp() || progress.level < 20 || playerIsDown(world, e)) return;
+        visuals.nearbyCorruption = std::any_of(sources.begin(), sources.end(), [&](const CorruptionSource& source) {
+            return at.realm == source.realm &&
+                (at.position - source.position).lengthSq() <= kApexCorruptionAuraRadius * kApexCorruptionAuraRadius;
+        });
+    });
+
     // Not left dangling between ticks, for the reason CombatSystem states: the
     // queue is cleared once the snapshot has carried it, and a stray strike
     // from a later system or a test must not write into it afterwards.
@@ -1465,7 +1450,9 @@ void PetalSystem::reconcileSlots(World& world, const ContentRegistry& registry, 
     const double reloadScale = reloadScaleOf(world, registry, player);
     const SkillSet* skills = tree ? &tree->skills : nullptr;
     const int activeSlots=world.has<PlayerTag>(player) && skills ? skills->loadoutSlots() : kLoadoutActiveSlots;
-    const auto combinations = arcticCombinations(registry, loadout, activeSlots);
+    const auto combinations = arcticCombinations(registry, activeSlots, [&](int slot) {
+        return equippedPetal(registry, loadout, slot);
+    });
     double relativity=1.0;
     for(int slot=0;slot<activeSlots;++slot) {
         const auto item=equippedPetal(registry,loadout,slot);
@@ -3158,11 +3145,6 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
         visuals->apexCorruption = apexCorruption;
         visuals->ghostSightTier = ghostSightTier;
     }
-    // Modifier folding runs before movement, so equipping Corruption
-    // while underground surfaces its wearer in the same tick.
-    if (equippedCorruption || (visuals && visuals->optedIntoCorruptionPvp())) {
-        if (auto* burrow = world.tryGet<BurrowState>(player)) burrow->active = false;
-    }
     return aggregate;
 }
 
@@ -3542,7 +3524,9 @@ void PetalSystem::placePetals(World& world, const ContentRegistry& registry, Ent
     int orbitIndex = 0;
     double earReach = 0.0;
     const int activeSlots = world.has<PlayerTag>(player) && skills ? skills->loadoutSlots() : kLoadoutActiveSlots;
-    const auto combinations = arcticCombinations(registry, *loadout, activeSlots);
+    const auto combinations = arcticCombinations(registry, activeSlots, [&](int slot) {
+        return equippedPetal(registry, *loadout, slot);
+    });
     for (int i = 0; i < activeSlots; ++i) {
         orbitForSlot[i] = orbitIndex;
         ordinal[i] = occupied[orbitIndex];
@@ -4407,7 +4391,6 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
             if (auto* visuals = world.tryGet<PlayerVisuals>(player)) {
                 visuals->corrupted = true;
                 visuals->activatedMagicCorruption = true;
-                if (auto* burrow = world.tryGet<BurrowState>(player)) burrow->active = false;
             }
             world.add<Dead>(petal, Dead{player});
             continue;
@@ -4824,9 +4807,7 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
         const auto* hyperShot = hyperShotSpec(world, player, technique);
         if (!hyperShot && !hasTimedAction(config, stats)) continue;
         if (config.burrowDurationMillis > 0) {
-            const auto* visuals = world.tryGet<PlayerVisuals>(player);
-            if (defending && nowMillis >= instance->nextActionMillis &&
-                !(visuals && visuals->optedIntoCorruptionPvp())) {
+            if (defending && nowMillis >= instance->nextActionMillis) {
                 const auto* existing=world.tryGet<BurrowState>(player);
                 if(!existing||!existing->active){
                     const auto slot=instance->slot,sub=instance->subIndex;
@@ -5638,12 +5619,13 @@ void PetalSystem::runBehaviour(World& world, Entity player, Entity petal,
                     emitDamageBurst(world, player, at, radius, config.blastDamage * referenceOffenseScale(config, rarity) * effectStrength, false, nowMillis, true);
                 }
             } else if (behaviour.kind == PetalBehaviourKind::GasBomb) {
-                const double radius = explosionTalentRadius(world,player,(config.blastRadiusPerTier > 0 ? config.blastRadiusPerTier : 50.0) * (ladderIndex(rarity) + 1));
-                emitDamageBurst(world, player, at, radius, std::max(1.0,config.blastDamage) * referenceOffenseScale(config,rarity)*effectStrength, false, nowMillis, true);
+                const double radius = explosionTalentRadius(world, player, gasBombBaseRadius(config, rarity));
+                emitDamageBurst(world, player, at, radius, gasBombBaseBlastDamage(config, rarity) * effectStrength,
+                                false, nowMillis, true);
                 const Entity gas = emitGroundEffect(world, player, at, GroundEffectKind::Poison,
-                    radius, 10.0 * (referenceOffenseScale(config,rarity)*effectStrength), 1.0, rarity, .20);
+                    radius, gasBombBasePoisonPerSecond(config, rarity) * effectStrength, 1.0, rarity, .20);
                 auto& cloud = world.get<GroundEffect>(gas);
-                cloud.poisonDurationMillis = 3000.0;
+                cloud.poisonDurationMillis = kGasBombPoisonDurationMillis;
                 if (config.id == "magic_gas_bomb") cloud.stackedDamageEmitter = gas;
             } else if (behaviour.kind == PetalBehaviourKind::Nuke) {
                 const int tier = ladderIndex(rarity);
@@ -5668,7 +5650,7 @@ void PetalSystem::runBehaviour(World& world, Entity player, Entity petal,
                 }
             } else {
                 explodePetal(world, player, at, stats.size * hyperAmount(technique, HyperTechnique::WideBlast),
-                             30.0, nowMillis);
+                             kFallbackBombBlastDamage, nowMillis);
             }
             // Consumed by its own blast, which is what puts the slot on its
             // reload; the break effect above is guarded against firing again.

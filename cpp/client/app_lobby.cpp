@@ -968,7 +968,7 @@ void App::drawLobby(Canvas& canvas, double time) {
         if (!available) {
             spawnLabel = trEnZh("No Prestige map for this entrance", "这个入口没有声望地图");
         } else {
-            spawnLabel = rank == 2 ? trEnZh("Spawn At (Prestige II):", "出生点（声望 II）：")
+            spawnLabel = rank == 3 ? trEnZh("Spawn At (Prestige III):", "出生点（声望 III）：") : rank == 2 ? trEnZh("Spawn At (Prestige II):", "出生点（声望 II）：")
                                    : trEnZh("Spawn At (Prestige I):", "出生点（声望 I）：");
         }
     } else if (skills.prestigeUnlocked()) {

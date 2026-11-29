@@ -55,7 +55,7 @@ TEST(council_weights_votes_snapshot_and_persistence) {
     CHECK_NEAR(out["polls"][0]["endsAt"].asDouble()-out["polls"][0]["createdAt"].asDouble(),86400000.0,1);
     Json vote=Json::object();vote["action"]="vote";vote["id"]=out["polls"][0]["id"];vote["choice"]="yes";
     const auto pollId=vote["id"].asString();
-    CHECK_EQ(db.storedTable("councilPolls")[pollId]["weightRule"].asInt(),5);
+    CHECK_EQ(db.storedTable("councilPolls")[pollId]["weightRule"].asInt(),8);
     const std::string frozenSnapshot=db.storedTable("councilPolls")[pollId]["weights"].dump();
     // Simulate an existing v2 poll. Changing rankings or casting votes must not migrate it.
     db.rawTable("councilPolls")[pollId]["weightRule"]=2;
@@ -84,36 +84,36 @@ TEST(council_empty_and_failed_save_do_not_accept_vote) {
     CHECK_EQ(db.storedTable("councilPolls")["1"]["votes"].size(),0u);
 }
 
-TEST(council_publish_checks_top_twenty_and_rate_limits) {
+TEST(council_publish_checks_top_thirty_five_and_rate_limits) {
     const std::string path="/tmp/florr-council-ranks-test.json";std::remove(path.c_str());
     Database db;std::string error;CHECK(db.load(path,error));db.setClock(councilClock);councilNow=2000000;
     std::vector<std::string> ids,tokens;
-    for(int i=0;i<21;++i){auto a=db.createUser("rankPlayer"+std::to_string(i),"password123");CHECK(a.ok());a.account->admin=false;ids.push_back(a.account->id);tokens.push_back(db.createSession(a.account->id,a.account->username));db.progress(a.account->id).totalXp=100000000.0 * std::pow(0.8, i);}
+    for(int i=0;i<36;++i){auto a=db.createUser("rankPlayer"+std::to_string(i),"password123");CHECK(a.ok());a.account->admin=false;ids.push_back(a.account->id);tokens.push_back(db.createSession(a.account->id,a.account->username));db.progress(a.account->id).totalXp=100000000.0 * std::pow(0.85, i);}
     Json view=Json::object();view["action"]="view";
-    CHECK(council::request(db,tokens[19],view)["canPublish"].asBool());
-    CHECK(!council::request(db,tokens[20],view)["canPublish"].asBool());
-    Json create=Json::object();create["action"]="create";create["title"]="Top twenty proposal";
-    CHECK(!council::request(db,tokens[20],create)["error"].isNull());
-    CHECK(council::request(db,tokens[19],create)["error"].isNull());
-    CHECK(!council::request(db,tokens[19],create)["error"].isNull());
-    councilNow+=86400000;CHECK(council::request(db,tokens[19],create)["error"].isNull());
-    councilNow+=86400000;CHECK(council::request(db,tokens[19],create)["error"].isNull());
+    CHECK(council::request(db,tokens[34],view)["canPublish"].asBool());
+    CHECK(!council::request(db,tokens[35],view)["canPublish"].asBool());
+    Json create=Json::object();create["action"]="create";create["title"]="Top thirty-five proposal";
+    CHECK(!council::request(db,tokens[35],create)["error"].isNull());
+    CHECK(council::request(db,tokens[34],create)["error"].isNull());
+    CHECK(!council::request(db,tokens[34],create)["error"].isNull());
+    councilNow+=86400000;CHECK(council::request(db,tokens[34],create)["error"].isNull());
+    councilNow+=86400000;CHECK(council::request(db,tokens[34],create)["error"].isNull());
     // Prior daily polls are now closed, so they do not consume active slots.
-    councilNow+=86400000;CHECK(council::request(db,tokens[19],create)["error"].isNull());
-    db.progress(ids[20]).totalXp=100000000;
-    CHECK(!council::request(db,tokens[19],view)["canPublish"].asBool());
-    CHECK(!council::request(db,tokens[19],create)["error"].isNull());
-    CHECK(council::request(db,tokens[20],create)["error"].isNull());
-    auto guest=db.findUserById(ids[20]);guest->guest=true;
-    CHECK(!council::request(db,tokens[20],create)["error"].isNull());
+    councilNow+=86400000;CHECK(council::request(db,tokens[34],create)["error"].isNull());
+    db.progress(ids[35]).totalXp=100000000;
+    CHECK(!council::request(db,tokens[34],view)["canPublish"].asBool());
+    CHECK(!council::request(db,tokens[34],create)["error"].isNull());
+    CHECK(council::request(db,tokens[35],create)["error"].isNull());
+    auto guest=db.findUserById(ids[35]);guest->guest=true;
+    CHECK(!council::request(db,tokens[35],create)["error"].isNull());
 }
 
-TEST(council_cold_start_does_not_give_one_early_visitor_forty_percent) {
+TEST(council_cold_start_matches_public_rule_eight) {
     Database db;std::string error;const std::string path="/tmp/florr-council-cold.json";std::remove(path.c_str());CHECK(db.load(path,error));db.setPasswordCost(4);
     std::string first;
     for(int i=0;i<40;++i){auto a=db.createUser("cold"+std::to_string(i),"password123");CHECK(a.ok());a.account->admin=false;db.progress(a.account->id).totalXp=1000000;if(i==0)first=a.account->id;}
     db.rawTable("councilActivity")[first]=60;
-    auto rows=council::weights(db);int total=0;for(const auto& row:rows.items()){total+=row["units"].asInt();CHECK(row["units"].asInt()<26000);}CHECK_EQ(total,1000000);
+    auto rows=council::weights(db);int total=0;for(const auto& row:rows.items()){total+=row["units"].asInt();CHECK_NEAR(row["units"].asInt(),row["id"].asString()==first?512500:12500,1);}CHECK_EQ(total,1000000);
 }
 
 TEST(council_weights_ignore_archived_legacy_level_credit) {
@@ -181,7 +181,7 @@ TEST(council_level_time_and_apex_budgets) {
         level+=row["levelContribution"].asDouble();time+=row["activityContribution"].asDouble();petals+=row["apexContribution"].asDouble();total+=row["units"].asInt();
         CHECK_NEAR(row["levelScore"].asDouble(),row["level"].asInt()-1,0.00001);
     }
-    CHECK_NEAR(level,.20,0.000001);CHECK_NEAR(time,.50,0.000001);CHECK_NEAR(petals,.30,0.000001);CHECK_EQ(total,1000000);
+    CHECK_NEAR(level,.45,0.000001);CHECK_NEAR(time,.50,0.000001);CHECK_NEAR(petals,.05,0.000001);CHECK_EQ(total,1000000);
 }
 
 TEST(council_activity_credits_real_seconds_at_twenty_tps_and_stops_when_idle) {

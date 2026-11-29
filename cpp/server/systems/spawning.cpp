@@ -816,11 +816,11 @@ Entity SpawnSystem::spawnMobAt(World& world, const Terrain& terrain, const Conte
     // In a prestige twin only the natural promotion can create an Eternal.
     // Body segments inherit the tier of the head which already passed this gate.
     const auto* authored = worldMaps ? worldMaps->forRealm(realm) : nullptr;
-    const bool naturalEternal = authored && authored->prestigeLevel() == 2 &&
-        zone != kInvalidIndex && rarity == Rarity::Unique;
+    const bool naturalPrestigeMob = authored && authored->prestigeLevel() >= 2 && zone < zones_.size() &&
+        (rarity == Rarity::Unique || (zones_[zone].prestigeThreeDeep && rarity == Rarity::Apex));
     if ((rarity == Rarity::Ascendant || barredFromPrestige(rarity)) && prestigeRealm(realm) &&
-        !naturalEternal &&
-        !(rarity == Rarity::Unique && prestigePromotion)) return NULL_ENTITY;
+        !naturalPrestigeMob &&
+        !(prestigePromotion && (rarity == Rarity::Unique || (depth > 0 && authored && authored->prestigeLevel() == 3 && rarity == Rarity::Apex)))) return NULL_ENTITY;
 
     // A wild unique or apex is its biome's clock's to hand out, and nobody
     // else's. One asked for any other way while that clock is still cooling
@@ -831,7 +831,7 @@ Entity SpawnSystem::spawnMobAt(World& world, const Terrain& terrain, const Conte
     // because that is the tier the mob would actually stand at; roots only,
     // as with the announcement, because a centipede's segments carry the
     // head's tier and the head was already let in.
-    if (depth == 0 && clockGated && !naturalEternal && bossCooldownLeft(rarity == Rarity::Ascendant ? Rarity::Apex : rarity, realm, nowMillis) > 0.0) {
+    if (depth == 0 && clockGated && !naturalPrestigeMob && bossCooldownLeft(rarity == Rarity::Ascendant ? Rarity::Apex : rarity, realm, nowMillis) > 0.0) {
         return NULL_ENTITY;
     }
 
@@ -933,7 +933,7 @@ Entity SpawnSystem::spawnMobAt(World& world, const Terrain& terrain, const Conte
     bounty.xp = stats.xp;
     if (prestigeRealm(realm)) {
         const double previous = content.mobStats(mobIndex, prestigeXpRarity(
-            authored && authored->prestigeLevel() == 2 ? prestigeXpRarity(rarity) : rarity)).xp;
+            authored && authored->prestigeLevel() >= 2 ? prestigeXpRarity(rarity) : rarity)).xp;
         // Bounded bonus on the old reward. The authored S/ET XP jumps are
         // too steep to pay the full promoted tier for routine prestige mobs.
         bounty.xp = std::min(stats.xp, previous * 1.5);
@@ -1081,7 +1081,7 @@ void SpawnSystem::spawnBodyChain(World& world, const Terrain& terrain,
         // Segments belong to the animal, not to the band: the head is the one
         // thing the band counted, and the chain is rebuilt from scratch every
         // time that head comes back to life.
-        const bool prestigeEternalSegment = rarity == Rarity::Unique && prestigeRealm(realm);
+        const bool prestigeEternalSegment = (rarity == Rarity::Unique || rarity == Rarity::Apex) && prestigeRealm(realm);
         const Entity segment = spawnMobAt(world, terrain, content, config.segmentBodyIndex, rarity,
                                           at, realm, nowMillis, rng, depth, kInvalidIndex,
                                           std::nullopt, true, true, prestigeEternalSegment);
@@ -2214,11 +2214,13 @@ void SpawnSystem::setActiveJurassicRealms(Realm ordinary, Realm prestige, Realm 
 
 void SpawnSystem::setActiveBiomeRealms(const char* biome, Realm ordinary, Realm prestige, Realm prestigeTwo) {
     if (worldMaps == nullptr) return;
+    bool hasThird = false;
+    const Realm third = worldMaps->prestigeRealm(ordinary, hasThird, 3);
     auto inactive = inactiveLayoutRealms_;
     for (const MapData& map : worldMaps->maps()) {
         const Realm realm = map.realm();
         if (map.biome() == biome)
-            inactive[realmIndex(realm)] = realm != ordinary && realm != prestige && realm != prestigeTwo;
+            inactive[realmIndex(realm)] = realm != ordinary && realm != prestige && realm != prestigeTwo && (!hasThird || realm != third);
     }
     if (inactive == inactiveLayoutRealms_) return;
     inactiveLayoutRealms_ = inactive;
@@ -2276,21 +2278,27 @@ void SpawnSystem::rebuildZones(const ContentRegistry& content) {
     for (const MapData& map : worldMaps->maps()) {
         // Pyramid layouts share a clock within each of their two map families.
         const std::uint16_t biome = bossClockFor(map.prestige()
-            ? std::string(map.prestigeLevel() == 2 ? kPrestigeTwoMapPrefix : kPrestigeMapPrefix) + map.biome() : map.biome());
+            ? std::string(prestigeMapPrefix(map.prestigeLevel())) + map.biome() : map.biome());
         realmBiome_[realmIndex(map.realm())] = biome;
         const bool prestigeJungle = isPrestigeJungle(map);
         const bool ordinaryJungle = !map.prestige() && map.templateId() == "jungle";
         const bool prestigeSewers = map.prestige() && map.templateId() == "sewers";
         const bool prestigeHel = map.prestige() && map.templateId() == "hel" &&
                                  map.usesReferenceSpawnCurve();
-        if (prestigeJungle) prestigeJungleRealm_ = map.realm();
+        if (prestigeJungle && map.prestigeLevel() <= 2) prestigeJungleRealm_ = map.realm();
         if (ordinaryJungle) ordinaryJungleRealm_ = map.realm();
         if (prestigeSewers && map.prestigeLevel() >= 1 && map.prestigeLevel() <= 2)
             prestigeSewersRealms_[map.prestigeLevel() - 1] = map.realm();
-        if (prestigeHel) prestigeHelRealm_ = map.realm();
+        if (prestigeHel && map.prestigeLevel() <= 2) prestigeHelRealm_ = map.realm();
         if (map.templateId() == "computer") {
             if (map.prestigeLevel() == 1) prestigeFactoryRealm_ = map.realm();
             if (map.prestigeLevel() == 2) prestigeTwoFactoryRealm_ = map.realm();
+        }
+        double deepest = -1.0;
+        if (map.prestigeLevel() == 3) {
+            for (const auto& band : map.elements())
+                if (band.isSpawnBand() && !band.singular && band.forceRarity < 0)
+                    deepest = std::max(deepest, band.difficulty);
         }
         for (const MapElement& element : map.elements()) {
             if (!element.isSpawnBand() && !element.isMobRegion()) continue;
@@ -2298,6 +2306,8 @@ void SpawnSystem::rebuildZones(const ContentRegistry& content) {
             zone.bounds = element.bounds;
             zone.polygon = element.polygon;
             zone.difficulty = element.difficulty;
+            zone.prestigeThreeDeep = map.prestigeLevel() == 3 && element.isSpawnBand() &&
+                !element.singular && element.forceRarity < 0 && element.difficulty == deepest;
             if (map.prestigeLevel() == 1 && map.biome() == "pyramid" &&
                 element.isSpawnBand() && !element.singular && element.forceRarity < 0) {
                 zone.difficulty += 15.0;
@@ -2588,7 +2598,7 @@ void SpawnSystem::noteStandingBosses(World& world, const CommandBuffer& commands
         if (world.has<HoleTether>(e) || world.has<WaveEnemy>(e) || world.has<DungeonDweller>(e) ||
             world.has<StemCellOffspring>(e)) return;
         const auto* map = worldMaps ? worldMaps->forRealm(transform.realm) : nullptr;
-        if (map && map->prestigeLevel() == 2 && !ambient.managedPopulation) return;
+        if (map && map->prestigeLevel() >= 2 && !ambient.managedPopulation) return;
         if (!isWorldRealm(transform.realm) || !isWholeAnimal(world, e)) return;
         const Rarity tier = type.rarity == Rarity::Ascendant ? Rarity::Apex : type.rarity;
         topBosses_.push_back(TopBoss{biomeKey(transform.realm), tier, ambient.spawnOrder, e});
@@ -3265,9 +3275,12 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
     const Rarity maximum = rift ? Rarity::Legendary : Rarity::Super;
     if (rarityIndex(rarity) > rarityIndex(maximum)) rarity = maximum;
     if (fixedSuper) rarity = managedTier;
-    const bool prestigeTwo = authoredMap && authoredMap->prestigeLevel() == 2 &&
+    const bool advancedAmbient = authoredMap && authoredMap->prestigeLevel() >= 2 &&
         !fixedSuper && forcedTier < 0 && !zone.singular;
-    if (prestigeTwo) {
+    const bool deepRoll = advancedAmbient && zone.prestigeThreeDeep;
+    if (deepRoll) {
+        rarity = rollDeepPrestigeThree(rng);
+    } else if (advancedAmbient) {
         rarity = static_cast<Rarity>(std::min(rarityIndex(Rarity::Unique), rarityIndex(rarity) + 2));
         // Keep one cleared low slot available when the room otherwise has only
         // Eternals. Lower rolls are still free to follow the normal curve.
@@ -3275,7 +3288,7 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
     }
     const bool managedArcticEternal = fixedSuper && managedTier == Rarity::Unique &&
         authoredMap && hasDeepArcticEternalSlot(*authoredMap);
-    if (!prestigeTwo && zone.prestige && !managedArcticEternal) {
+    if (!advancedAmbient && zone.prestige && !managedArcticEternal) {
         // Authored fixed spawns keep their configured promotion. Natural
         // bands limit the promotion from the top ordinary tier.
         rarity = forcedTier >= 0 ? prestigeRarity(rarity) : rollPrestigeAmbientRarity(rarity, rng);
@@ -3294,7 +3307,7 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
     // slot goes back to the band and is rolled afresh.
     if ((rift && rarityIndex(rarity) > rarityIndex(maximum)) ||
         (zone.prestige && barredFromPrestige(rarity) &&
-         !((prestigeTwo || managedArcticEternal) && rarity == Rarity::Unique))) return false;
+         !(deepRoll && rarity == Rarity::Apex) && !((advancedAmbient || managedArcticEternal) && rarity == Rarity::Unique))) return false;
 
     // Once in a long while the band does not grow what it rolled: a square
     // stands there instead, one spawn in 100,000 and one super in 10,000.
@@ -3324,7 +3337,7 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
     }
 
     const auto& mob = content.mob(type);
-    const bool prestigePromotion = !prestigeTwo && zone.prestige && rarity == Rarity::Super &&
+    const bool prestigePromotion = !advancedAmbient && zone.prestige && rarity == Rarity::Super &&
         mob.id != "ghost" &&
         !fixedSuper && forcedTier < 0 && !zone.singular &&
         !mob.neverAmbient && !mob.dungeon.present && !mob.intangible &&
@@ -3348,7 +3361,7 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
         }
     }
 
-    if ((prestigeTwo && rarity == Rarity::Unique) || !alwaysAwake(content, type, rarity, zone.prestige)) {
+    if (deepRoll || (advancedAmbient && rarity == Rarity::Unique) || !alwaysAwake(content, type, rarity, zone.prestige)) {
         // The ordinary case, and the whole reason the map can be full: a
         // position, a type and a tier. No entity, no components, no wire id.
         //
@@ -3387,7 +3400,7 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
         // Only an existing vacancy is accelerated. Cold stock and returning
         // sleepers remain immediately available, and quotas never grow.
         if (slot == Slot::Killed && authoredMap && authoredMap->prestige() &&
-            rarityIndex(rarity) <= rarityIndex(authoredMap->prestigeLevel() == 2 ? Rarity::Unique : Rarity::Super) && !fixedSuper && !zone.singular && forcedTier < 0 &&
+            rarityIndex(rarity) <= rarityIndex(prestigeAmbientCap(authoredMap->prestigeLevel())) && !fixedSuper && !zone.singular && forcedTier < 0 &&
             liveDensity >= 0.0) {
             delay = std::max(500.0, delay * (lastLowerTier ? 0.15 : clamp(liveDensity, 0.15, 1.0)));
         }
@@ -3429,8 +3442,8 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
     if (census_.mobs >= mobCap) return false;
 
     const Entity spawned = spawnMobAt(world, terrain, content, type, rarity, at, zone.realm,
-                                      nowMillis, rng, 0, zoneIndex, facing, !(prestigeTwo && rarity == Rarity::Unique), true,
-                                      prestigePromotion || (prestigeTwo && rarity == Rarity::Unique));
+                                      nowMillis, rng, 0, zoneIndex, facing, !(advancedAmbient && rarity == Rarity::Unique), true,
+                                      prestigePromotion || (advancedAmbient && rarity == Rarity::Unique));
     if (spawned == NULL_ENTITY) return false;
     if (!zone.singular && forcedTier < 0 && mob.id == "leech")
         protectNewLeech(world, spawned, nowMillis);
@@ -3495,7 +3508,7 @@ void SpawnSystem::bankCasualties(World& world, const Terrain& terrain,
         const auto* map = worldMaps ? worldMaps->forRealm(zone.realm) : nullptr;
         const auto* type = world.tryGet<MobType>(casualty.entity);
         return map && map->prestige() && !zone.singular && zone.forceRarity < 0 &&
-            type && rarityIndex(type->rarity) <= rarityIndex(map->prestigeLevel() == 2 ? Rarity::Unique : Rarity::Super) && !world.has<SuperFarmMob>(casualty.entity);
+            type && rarityIndex(type->rarity) <= rarityIndex(prestigeAmbientCap(map->prestigeLevel())) && !world.has<SuperFarmMob>(casualty.entity);
     };
     // One live-only spatial snapshot per casualty batch, not a full scan per
     // death. Dead bodies and dormant records cannot make a cleared room full.
@@ -3806,7 +3819,7 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
     const auto isRollingRefill = [](const LatentMob& record, const SpawnZone& zone, const MapData* map) {
         return !record.managedPopulation && map && map->prestige() && !zone.singular &&
             zone.forceRarity < 0 && (record.densityRelocated || (record.readyMillis > 0.0 && !record.previouslyAwake)) &&
-            rarityIndex(record.rarity) <= rarityIndex(map->prestigeLevel() == 2 ? Rarity::Unique : Rarity::Super);
+            rarityIndex(record.rarity) <= rarityIndex(prestigeAmbientCap(map->prestigeLevel()));
     };
     for (std::size_t index = 0; index < zones_.size(); ++index) {
         SpawnZone& zone = zones_[index];
@@ -3874,7 +3887,7 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
                         !terrain.segmentBlocked(viewer.position, record.position, zone.realm);
                 })) continue;
             const bool sparseRescue=record.densityRelocated && !record.managedPopulation && map &&
-                rarityIndex(record.rarity)<=rarityIndex(map->prestigeLevel()==2?Rarity::Unique:Rarity::Super);
+                rarityIndex(record.rarity)<=rarityIndex(prestigeAmbientCap(map->prestigeLevel()));
             const std::optional<double> facing = wakingFacing(realmViewers[realmIndex(zone.realm)],zone.realm,record.position,
                 footprint,sparseRescue?120.0:kMinSpawnDistance,rng);
             if(sparseRescue) {
@@ -4161,7 +4174,7 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
                 if((!map->prestige() && record.previouslyAwake) ||
                     record.managedPopulation || record.readyMillis>nowMillis || record.mobIndex>=content.mobCount() ||
                     content.mob(record.mobIndex).neverAmbient ||
-                    rarityIndex(record.rarity)>rarityIndex(map->prestigeLevel()==2?Rarity::Unique:Rarity::Super))continue;
+                    rarityIndex(record.rarity)>rarityIndex(prestigeAmbientCap(map->prestigeLevel())))continue;
                 const bool fillLower = needsLowerTier && !hasLowerTierLiving;
                 const bool substituteLower = fillLower && !hasReadyLower && record.rarity == Rarity::Unique &&
                     !record.previouslyAwake && content.mob(record.mobIndex).minRarity <= Rarity::Super;
@@ -4558,7 +4571,7 @@ void SpawnSystem::announceIfNotable(const ContentRegistry& content, Entity entit
     // A prestige twin's supers are its bands' everyday stock, not events: the
     // server would announce one every few seconds.
     if (const auto* map = worldMaps ? worldMaps->forRealm(realm) : nullptr;
-        map && !ghost && (map->prestigeLevel() == 2 || (map->prestige() && rarity != Rarity::Unique))) return;
+        map && !ghost && (map->prestigeLevel() >= 2 || (map->prestige() && rarity != Rarity::Unique))) return;
     // A permanent fixture is not an event. A dummy reaches this through a band
     // that names it outright, up to unique, or the console's spawn, and
     // announcing those would put a line in chat for a post nobody has to

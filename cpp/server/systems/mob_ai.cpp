@@ -2154,7 +2154,7 @@ MobAiSystem::PetPreyTarget MobAiSystem::readPetPrey(const World& world, Entity c
     const auto* station = world.tryGet<Npc>(candidate);
     const bool dummy = station && station->configIndex < content().mobCount() &&
                        content().mob(station->configIndex).id == "target_dummy";
-    if ((!world.has<MobTag>(candidate) && !dummy) || world.has<Pet>(candidate) ||
+    if ((!world.has<MobTag>(candidate) && !dummy) ||
         !isStanding(world, candidate)) return {};
     const auto* at = world.tryGet<Transform>(candidate);
     if (!at) return {};
@@ -2198,10 +2198,16 @@ MobAiSystem::PetPrey MobAiSystem::acquirePetPrey(const World& world, const Terra
         return !ownerAt || distanceSq(position, ownerAt->position) <= ownerReachSq;
     };
 
+    const auto eligible = [&](Entity candidate) {
+        return !world.has<Pet>(candidate) ||
+               (hasOwner && CombatSystem::creditedPlayer(world, candidate) != NULL_ENTITY &&
+                CombatSystem::canDamage(world, self, candidate));
+    };
+
     if (const auto* input = ownerAt ? world.tryGet<PlayerInput>(pet->owner) : nullptr;
         input && nowMillis < input->summonFocusUntilMillis) {
         const auto target = readPetPrey(world, input->summonFocus);
-        if (target.entity != NULL_ENTITY && target.realm == realm &&
+        if (target.entity != NULL_ENTITY && target.realm == realm && eligible(target.entity) &&
             (!target.ghost || (ownerVisuals && ownerVisuals->ghostSightTier >= target.tier)) &&
             withinLeash(target.position) && distanceSq(from, target.position) < reachSq &&
             !terrain.segmentBlocked(from, target.position, realm))
@@ -2235,7 +2241,7 @@ MobAiSystem::PetPrey MobAiSystem::acquirePetPrey(const World& world, const Terra
         const auto target = frozenTargets ?
             (slot < petPreyTargets_.size() ? petPreyTargets_[slot] : PetPreyTarget{}) :
             readPetPrey(world, candidate);
-        if (target.entity != candidate || target.realm != realm) continue;
+        if (target.entity != candidate || target.realm != realm || !eligible(candidate)) continue;
         if (target.ghost && (!ownerVisuals || ownerVisuals->ghostSightTier < target.tier)) continue;
         const double gapSq = distanceSq(from, target.position);
         if (!(gapSq < reachSq)) continue;

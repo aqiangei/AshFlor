@@ -128,6 +128,7 @@ struct Faction {
     Team team = Team::Hostiles;
     /// In PvP, players are hostile to each other; elsewhere they are not.
     bool friendlyFireEnabled = false;
+    Entity squadRepresentative = NULL_ENTITY; ///< Refreshed on player bodies by the server squad index.
 };
 
 struct Health {
@@ -405,6 +406,7 @@ struct Undead {
     double bodyDamageScale = 1.0;
     int bandageTier = 0;
     bool shortenedByScar = false;
+    bool shortenedByCorruption = false;
 };
 
 /// A mob that is not killed by the blow that empties it but stands Undead
@@ -686,6 +688,7 @@ struct PlayerVisuals {
     bool activatedMagicCorruption = false;
     bool equippedCorruption = false;
     bool hyperCorruption = false;
+    bool nearbyCorruption = false;
     bool hyperCorruptionExposed = false;
     double hyperCorruptionExposureUntilMillis = 0.0;
     int ghostSightTier = -1;
@@ -693,8 +696,8 @@ struct PlayerVisuals {
     bool optedIntoCorruptionPvp() const {
         return equippedCorruption || (corrupted && activatedMagicCorruption);
     }
-    bool corruptionBlocksBandage() const {
-        return corrupted || (equippedCorruption && !apexCorruption);
+    bool corruptionShortensBandage() const {
+        return corrupted || equippedCorruption || nearbyCorruption;
     }
     bool canSeeGhost(Rarity rarity) const { return ghostSightTier >= petalTier(rarity); }
 };

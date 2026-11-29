@@ -7028,7 +7028,7 @@ TEST(wiki_mechanism_shovel_charges_spends_reload_and_expires_without_permanent_i
     CHECK(combat.applyDamage(rig.world, rig.player, worm, 1, rig.now).applied > 0);
 }
 
-TEST(equipped_corruption_blocks_and_ends_burrow_while_passive_corruption_allows_it) {
+TEST(equipped_corruption_allows_burrow_and_equipping_apex_keeps_it_active) {
     Rig rig(testsupport::shippedContent());
     rig.world.add<PlayerVisuals>(rig.player);
     rig.world.get<PlayerProgress>(rig.player).level = 25;
@@ -7036,13 +7036,11 @@ TEST(equipped_corruption_blocks_and_ends_burrow_while_passive_corruption_allows_
     rig.equip(1, "corruption", Rarity::Unique);
     rig.settleEquips();
     rig.setFlags(net::InputDefend);
-    rig.tick(140);
-    CHECK(!rig.world.has<BurrowState>(rig.player));
-    CHECK(!rig.slot(0).broken);
-
-    rig.unequip(1);
-    rig.world.get<PlayerVisuals>(rig.player).corrupted = true;
-    rig.tick();
+    CHECK(rig.tickUntil([&] {
+        const auto* underground = rig.world.tryGet<BurrowState>(rig.player);
+        return underground && underground->active;
+    }, 140));
+    CHECK(rig.world.get<PlayerVisuals>(rig.player).optedIntoCorruptionPvp());
     const auto* underground = rig.world.tryGet<BurrowState>(rig.player);
     CHECK(underground && underground->active);
     if (!underground) return;
@@ -7050,9 +7048,9 @@ TEST(equipped_corruption_blocks_and_ends_burrow_while_passive_corruption_allows_
     rig.equip(1, "corruption", Rarity::Ascendant);
     rig.system.foldModifiers(rig.world, rig.registry, rig.now, net::kTickSeconds);
     CHECK(rig.now < deadline);
-    CHECK(!rig.world.get<BurrowState>(rig.player).active);
+    CHECK(rig.world.get<BurrowState>(rig.player).active);
     rig.tick();
-    CHECK(!rig.world.get<BurrowState>(rig.player).active);
+    CHECK(rig.world.get<BurrowState>(rig.player).active);
     CHECK(rig.world.get<PlayerVisuals>(rig.player).apexCorruption);
 }
 
@@ -7086,7 +7084,7 @@ TEST(shovel_burrow_allows_shipped_desert_centipedes_to_hit) {
     }
 }
 
-TEST(magic_corruption_is_voluntary_and_ends_burrow_until_cleansed) {
+TEST(magic_corruption_is_voluntary_and_preserves_burrow_until_cleansed) {
     Rig rig(testsupport::shippedContent());
     rig.world.ensure<PlayerVisuals>(rig.player);
     rig.world.get<PlayerProgress>(rig.player).level = 25;
@@ -7101,11 +7099,17 @@ TEST(magic_corruption_is_voluntary_and_ends_burrow_until_cleansed) {
     rig.world.ensure<BurrowState>(rig.player) = BurrowState{rig.now + 1000.0, true};
     rig.setFlags(net::InputAttack);
     CHECK(rig.tickUntil([&] { return rig.world.get<PlayerVisuals>(rig.player).optedIntoCorruptionPvp(); }, 10));
-    CHECK(!rig.world.get<BurrowState>(rig.player).active);
+    CHECK(rig.world.get<BurrowState>(rig.player).active);
     rig.setFlags(0);
     rig.unequip(0);
     rig.tick();
     CHECK(rig.world.get<PlayerVisuals>(rig.player).optedIntoCorruptionPvp());
+    rig.world.get<BurrowState>(rig.player).active = false;
+    rig.equip(2, "shovel");
+    rig.settleEquips();
+    rig.setFlags(net::InputDefend);
+    CHECK(rig.tickUntil([&] { return rig.world.get<BurrowState>(rig.player).active; }, 140));
+    rig.setFlags(0);
     rig.world.get<ManaPool>(rig.player).current = rig.world.get<ManaPool>(rig.player).max;
     rig.equip(0, "magic_pill", Rarity::Ultra);
     rig.settleEquips(750);

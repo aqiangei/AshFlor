@@ -420,7 +420,10 @@ TEST(loadout_preserves_current_prestige_and_restores_saved_talents_when_affordab
             record.skills.set(SkillId::Reload, skillTierCount(SkillId::Reload) - 1);
             record.skills.set(SkillId::Medic, skillTierCount(SkillId::Medic) - 1);
             record.skills.set(SkillId::Luck, 0);
-            CHECK_EQ(record.talentPoints(), 302);
+            record.skills.set(SkillId::PetalHealth, skillTierCount(SkillId::PetalHealth) - 1);
+            record.skills.set(SkillId::Rotation, 3);
+            CHECK_EQ(record.talentPoints(), skillTierCost(SkillId::Prestige, 0) +
+                                            skillTierCost(SkillId::Prestige, 1) + 2);
             record.setItemCount(Rarity::Common, bagKey("rose"), 1);
             record.setItemCount(Rarity::Common, bagKey("basic"), 1);
         });

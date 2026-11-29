@@ -2034,6 +2034,27 @@ TEST(an_egg_summon_reaches_a_distant_wild_mob_then_returns) {
     CHECK(sim.velocityOf(pet).x < 0.0);
 }
 
+TEST(summons_target_each_other_outdoors_until_their_owners_team_up) {
+    CHECK(contentReady());
+    Sim sim;
+    const Entity first = sim.spawnPlayer(kOrigin);
+    const Entity second = sim.spawnPlayer(kOrigin + Vec2{100, 0});
+    sim.world.add<Faction>(first, Faction{Team::Players});
+    sim.world.add<Faction>(second, Faction{Team::Players});
+    const Entity a = sim.spawnMob("soldier_ant", kOrigin);
+    const Entity b = sim.spawnMob("soldier_ant", kOrigin + Vec2{80, 0});
+    sim.world.add<Pet>(a, Pet{first});
+    sim.world.add<Pet>(b, Pet{second});
+    sim.tickIntent();
+    CHECK_EQ(sim.brainOf(a).target, b);
+    CHECK_EQ(sim.brainOf(b).target, a);
+    sim.world.get<Faction>(first).squadRepresentative = first;
+    sim.world.get<Faction>(second).squadRepresentative = first;
+    sim.tickIntent();
+    CHECK_EQ(sim.brainOf(a).target, NULL_ENTITY);
+    CHECK_EQ(sim.brainOf(b).target, NULL_ENTITY);
+}
+
 TEST(a_pet_prefers_mobs_nearer_its_owner_at_the_same_tier) {
     CHECK(contentReady());
     Sim sim;

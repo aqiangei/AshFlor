@@ -35,6 +35,12 @@ inline constexpr const char* kPrestigeMapPrefix = "prestige_";
 /// What the title screen's arrow and the minimap caption call the place.
 inline constexpr const char* kPrestigeTwoMapPrefix = "prestige_2_";
 
+inline constexpr const char* kPrestigeThreeMapPrefix = "prestige_3_";
+inline constexpr const char* prestigeMapPrefix(int level) {
+    return level == 3 ? kPrestigeThreeMapPrefix : level == 2 ? kPrestigeTwoMapPrefix :
+           level == 1 ? kPrestigeMapPrefix : "";
+}
+
 inline constexpr const char* kPrestigeLabel = "Prestige";
 
 /// How many tiers a twin's spawn roll adds.
@@ -52,6 +58,14 @@ inline constexpr Rarity prestigeRarity(Rarity rolled) {
     const int raised = rarityIndex(rolled) + kPrestigeRarityStep;
     return raised > rarityIndex(kPrestigeRarityCap) ? kPrestigeRarityCap
                                                     : static_cast<Rarity>(raised);
+}
+
+inline Rarity rollDeepPrestigeThree(Rng& rng) {
+    return rng.chance(0.5 / 4.0) ? Rarity::Apex : Rarity::Unique;
+}
+
+inline constexpr Rarity prestigeAmbientCap(int level) {
+    return level == 3 ? Rarity::Apex : level == 2 ? Rarity::Unique : Rarity::Super;
 }
 
 inline constexpr double kPrestigeUltraPromotionChance = 0.75;
@@ -77,6 +91,8 @@ inline constexpr bool barredFromPrestige(Rarity rarity) {
 
 /// `prestige_garden` -> `garden`; anything else unchanged.
 inline std::string stripPrestigePrefix(const std::string& id) {
+    const std::string third = kPrestigeThreeMapPrefix;
+    if (id.rfind(third, 0) == 0) return id.substr(third.size());
     const std::string second = kPrestigeTwoMapPrefix;
     if (id.rfind(second, 0) == 0) return id.substr(second.size());
     const std::string prefix = kPrestigeMapPrefix;

@@ -2237,6 +2237,9 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
         const auto& item = shown[static_cast<std::size_t>(slot)];
         return {item.petalIndex, item.rarity, item.rarity};
     };
+    const auto combinations = arcticCombinations(content(), inGame_ ? visibleSlots : 0, [&](int slot) {
+        return resolveEquippedPetal(content(), slot, readShownSlot, visibleSlots);
+    });
     const auto drawTile = [&](Canvas& target, const TileDraw& entry) {
         const auto at = static_cast<std::size_t>(entry.slot);
         const LoadoutTileAnim& anim = loadoutTiles_[at];
@@ -2265,18 +2268,20 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
         // An outranked petal wears the wedge whole, as a petal that has just
         // broken does, for as long as the better one is on the bar -- not a
         // sweep, because it is not on its way back.
-        tile.reload = inGame_ && slotOutranked(net, entry.slot)
-                          ? 0.0
-                          : slotReloadProgress(net, entry.slot);
-        tile.health = slotHealthFraction(net, entry.slot);
-        tile.counter = slotCounterLabel(net, entry.slot, tile.petalIndex, inGame_ && expectedLoadout_.empty());
-        if (inGame_ && entry.slot < kLoadoutActiveSlots) {
-            const double left = net.view().self().slotReloadRemainingMillis[static_cast<std::size_t>(entry.slot)];
-            if (left > 0) tile.counter = std::to_string(static_cast<int>(std::ceil(left / 1000.0))) + "s";
+        const bool fusedInput = inGame_ && entry.slot < visibleSlots && combinations[at].copies == 0;
+        if (inGame_ && !fusedInput) {
+            tile.reload = slotOutranked(net, entry.slot) ? 0.0 : slotReloadProgress(net, entry.slot);
+            tile.health = slotHealthFraction(net, entry.slot);
+            tile.counter = slotCounterLabel(net, entry.slot, tile.petalIndex, expectedLoadout_.empty());
+            if (entry.slot < kLoadoutActiveSlots) {
+                const double left = net.view().self().slotReloadRemainingMillis[at];
+                if (left > 0) tile.counter = std::to_string(static_cast<int>(std::ceil(left / 1000.0))) + "s";
+            }
         }
+        if (fusedInput) tile.reload = 0.0;
         // A magic petal forms only by paying mana, and a bar with no mana
         // source has no pool to pay from, so it would never appear at all.
-        if (inGame_ && entry.slot < kLoadoutActiveSlots && tile.petalIndex != kNoPetal &&
+        if (inGame_ && !fusedInput && entry.slot < kLoadoutActiveSlots && tile.petalIndex != kNoPetal &&
             !(net.view().self().maxMana > 0.0) &&
             content().petalStats(tile.petalIndex, tile.rarity).requiredMana > 0.0) {
             tile.reload = 0.0;
@@ -2324,7 +2329,7 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
             return;
         }
         drawItemTile(target, sprites, box, artwork);
-        if (!settings_.showExactValues || !inGame_ || tile.loadoutSlot < 0 || tile.petalIndex == kNoPetal ||
+        if (!settings_.showExactValues || !inGame_ || fusedInput || tile.loadoutSlot < 0 || tile.petalIndex == kNoPetal ||
             slotOutranked(net, entry.slot)) return;
         const auto& stats = content().petalStats(tile.petalIndex, tile.rarity);
         if (!stats.breakable || (stats.requiredMana > 0.0 && net.view().self().maxMana <= 0.0)) return;

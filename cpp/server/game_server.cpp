@@ -2889,14 +2889,13 @@ void GameServer::announceMob(std::uint16_t mobIndex, Rarity rarity,
     const MapData* map = !summoned && rarityIndex(rarity) >= rarityIndex(Rarity::Apex) &&
                          origin && !origin->displayName().empty() ? origin : nullptr;
     const int prestigeLevel = origin ? origin->prestigeLevel() : 0;
-    const char* tier = prestigeLevel == 2 ? "Prestige II" :
+    const char* tier = prestigeLevel == 3 ? "Prestige III" : prestigeLevel == 2 ? "Prestige II" :
                        prestigeLevel == 1 ? "Prestige I" : "Prestige";
     const bool jurassic = map && map->biome() == "jurassic";
     std::string mapId = map ? map->id() : std::string();
     std::string mapName = map ? map->displayName() : std::string();
     if (jurassic) {
-        mapId = std::string(prestigeLevel == 2 ? kPrestigeTwoMapPrefix :
-                            prestigeLevel == 1 ? kPrestigeMapPrefix : "") + "jurassic";
+        mapId = std::string(prestigeMapPrefix(prestigeLevel)) + "jurassic";
         mapName = prestigeLevel ? std::string(tier) + " Jurassic" : "Jurassic";
     }
     const auto opening = [&](bool showMap) {
@@ -7208,7 +7207,8 @@ void GameServer::announceBossDefeat(Entity mob, const MobType& type,
     // Nor does a prestige biome's super, whose spawn was never announced
     // either: there it is the bands' everyday stock (shared/game/prestige.h).
     if (const Transform* at = world_.tryGet<Transform>(mob)) {
-        if (!ghost && worldMaps_.isPrestige(at->realm)) return;
+        const auto* map = worldMaps_.forRealm(at->realm);
+        if (map && map->prestige() && (!ghost || map->prestigeLevel() == 3)) return;
     }
     // The head's death is the animal's. A centipede's beads each carry their
     // own ledger and die one by one, and a line per bead would be ten more
@@ -9828,11 +9828,18 @@ void GameServer::enforceSquadBiome(SquadMemberId member) {
 }
 
 void GameServer::rebuildSquadIndex() {
+    for (const auto& entry : squadIndex_.group) {
+        if (auto* side = world_.tryGet<Faction>(entry.first)) side->squadRepresentative = NULL_ENTITY;
+    }
     squadIndex_.clear();
     const auto addGroup = [this](std::vector<SquadBody> bodies) {
         if (bodies.size() < 2) return;
         const std::size_t group = squadIndex_.groups.size();
-        for (const SquadBody& member : bodies) squadIndex_.group[member.body] = group;
+        for (const SquadBody& member : bodies) {
+            squadIndex_.group[member.body] = group;
+            if (auto* side = world_.tryGet<Faction>(member.body))
+                side->squadRepresentative = bodies.front().body;
+        }
         squadIndex_.groups.push_back(std::move(bodies));
     };
     // A solo player's two bodies still share one loot contender.
@@ -10846,7 +10853,7 @@ std::string GameServer::biomeOfRealm(Realm realm) const {
     // A twin is a biome of its own: nobody in the garden can see a flower in
     // the prestige garden, so the two can no more share a squad than the
     // garden and the desert can.
-    return map->prestige() ? (map->prestigeLevel() == 2 ? kPrestigeTwoMapPrefix : kPrestigeMapPrefix) + map->biome() : map->biome();
+    return map->prestige() ? prestigeMapPrefix(map->prestigeLevel()) + map->biome() : map->biome();
 }
 
 std::string GameServer::biomeLabel(const std::string& biome) const {
@@ -10854,7 +10861,7 @@ std::string GameServer::biomeLabel(const std::string& biome) const {
     const std::string plain = stripPrestigePrefix(biome);
     if (plain != biome) {
         const bool second = biome.rfind(kPrestigeTwoMapPrefix, 0) == 0;
-        return std::string(kPrestigeLabel) + (second ? " II " : " I ") + biomeLabel(plain);
+        return std::string(kPrestigeLabel) + (biome.rfind(kPrestigeThreeMapPrefix, 0) == 0 ? " III " : second ? " II " : " I ") + biomeLabel(plain);
     }
     for (const SpawnChoice& choice : worldMaps_.spawnChoices()) {
         if (biomeOfRealm(choice.realm) == biome) return choice.label;

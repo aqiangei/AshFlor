@@ -69,6 +69,15 @@ Entity ownerOf(const World& world, Entity e) {
     return NULL_ENTITY;
 }
 
+bool isSummonAttack(const World& world, Entity source) {
+    for (int hop = 0; hop < kMaxOwnerHops && source != NULL_ENTITY; ++hop) {
+        if (world.has<Pet>(source)) return true;
+        const auto* shot = world.tryGet<Projectile>(source);
+        source = shot ? shot->owner : ownerOf(world, source);
+    }
+    return false;
+}
+
 bool riftPortalProtected(const World& world, Entity player, double nowMillis) {
     const auto* rift = world.tryGet<RiftPlayer>(player);
     return rift && rift->portalProtected(nowMillis);
@@ -120,7 +129,7 @@ TeamInfo teamOf(const World& world, Entity e) {
 
 bool permitsPeacefulShots(const World& world, Entity player) {
     const auto* visuals = world.tryGet<PlayerVisuals>(player);
-    return !visuals || !(visuals->optedIntoCorruptionPvp() || visuals->hyperCorruptionExposed);
+    return !visuals || !(visuals->optedIntoCorruptionPvp() || visuals->nearbyCorruption || visuals->hyperCorruptionExposed);
 }
 
 bool peacefulPlayerSide(const World& world, Entity entity, Entity player) {
@@ -138,8 +147,19 @@ bool isCorrupted(const World& world, Entity player) {
 bool corruptionAllowsPvp(const World& world, Entity a, Entity b) {
     const auto* av = world.tryGet<PlayerVisuals>(a);
     const auto* bv = world.tryGet<PlayerVisuals>(b);
-    if (!av || !av->optedIntoCorruptionPvp() || !bv ||
-        !(bv->optedIntoCorruptionPvp() || bv->hyperCorruptionExposed)) return false;
+    if (!av || !bv) return false;
+    const bool optedIn = av->optedIntoCorruptionPvp() &&
+        (bv->optedIntoCorruptionPvp() || bv->hyperCorruptionExposed);
+    if (!optedIn) {
+        const bool auraPair = (av->apexCorruption && bv->nearbyCorruption) ||
+                              (bv->apexCorruption && av->nearbyCorruption);
+        if (!auraPair || !isStanding(world, a) || !isStanding(world, b)) return false;
+        const auto* from = world.tryGet<Transform>(a);
+        const auto* to = world.tryGet<Transform>(b);
+        if (!from || !to || from->realm != to->realm ||
+            (from->position - to->position).lengthSq() > kApexCorruptionAuraRadius * kApexCorruptionAuraRadius)
+            return false;
+    }
     const auto* ap = world.tryGet<PlayerProgress>(a);
     const auto* bp = world.tryGet<PlayerProgress>(b);
     return ap && bp && ap->level >= 20 && bp->level >= 20;
@@ -737,6 +757,14 @@ bool CombatSystem::canDamage(const World& world, Entity source, Entity victim) {
     if ((ignoresMobs(world, source) && mobsDoing(world, victim)) ||
         (ignoresMobs(world, victim) && mobsDoing(world, source))) {
         return false;
+    }
+
+    if (sourcePlayer != NULL_ENTITY && victimPlayer != NULL_ENTITY &&
+        world.has<Pet>(victim) && isSummonAttack(world, source)) {
+        const auto* a = world.tryGet<Faction>(sourcePlayer);
+        const auto* b = world.tryGet<Faction>(victimPlayer);
+        return !a || !b || a->squadRepresentative == NULL_ENTITY ||
+               a->squadRepresentative != b->squadRepresentative;
     }
 
     const TeamInfo attacker = teamOf(world, source);
@@ -2195,10 +2223,6 @@ bool CombatSystem::trySecondChance(World& world, Entity victim, double nowMillis
 }
 
 bool CombatSystem::tryUndead(World& world, Entity victim, Entity source, double nowMillis) {
-    if (world.has<PlayerTag>(victim)) {
-        const auto* visuals = world.tryGet<PlayerVisuals>(victim);
-        if (visuals && visuals->corruptionBlocksBandage()) return false;
-    }
     // Already Undead: death is put off until the bandage's time runs out, and
     // no blow brings it nearer. The clock is the first blow's.
     if (world.has<Undead>(victim)) {
@@ -2217,8 +2241,12 @@ bool CombatSystem::tryUndead(World& world, Entity victim, Entity source, double 
     if (!world.has<PlayerTag>(victim)) return false;
     const PlayerModifiers* modifiers = world.tryGet<PlayerModifiers>(victim);
     if (modifiers == nullptr || !(modifiers->undeadMillis > 0.0)) return false;
-    const Undead undead{nowMillis + modifiers->undeadMillis, attributedSource(world, source),
-                        modifiers->unrevivableMillis, modifiers->undeadBodyDamageScale, modifiers->undeadBandageTier};
+    const auto* visuals = world.tryGet<PlayerVisuals>(victim);
+    const bool shortened = visuals && visuals->corruptionShortensBandage();
+    const double duration = modifiers->undeadMillis * (shortened ? 0.5 : 1.0);
+    Undead undead{nowMillis + duration, attributedSource(world, source),
+                  modifiers->unrevivableMillis, modifiers->undeadBodyDamageScale, modifiers->undeadBandageTier};
+    undead.shortenedByCorruption = shortened;
     // `modifiers` dangles from here: adding the component relocates the row.
     world.add<Undead>(victim, undead);
     world.get<Health>(victim).current = 1.0;
@@ -2230,9 +2258,15 @@ void CombatSystem::tickUndead(World& world, double nowMillis) {
     walking.without<Dead>();
     std::vector<Entity> expired;
     walking.each([&](Entity e, Undead& undead) {
-        const auto* visuals = world.tryGet<PlayerVisuals>(e);
-        const bool bandageBlocked = world.has<PlayerTag>(e) && visuals && visuals->corruptionBlocksBandage();
-        if (nowMillis >= undead.untilMillis || bandageBlocked) expired.push_back(e);
+        if (nowMillis >= undead.untilMillis) {
+            expired.push_back(e);
+            return;
+        }
+        const auto* visuals = world.has<PlayerTag>(e) ? world.tryGet<PlayerVisuals>(e) : nullptr;
+        if (!undead.shortenedByCorruption && visuals && visuals->corruptionShortensBandage()) {
+            undead.untilMillis = nowMillis + 0.5 * (undead.untilMillis - nowMillis);
+            undead.shortenedByCorruption = true;
+        }
     });
     for (const Entity e : expired) {
         const Undead undead = world.get<Undead>(e);
@@ -4350,6 +4384,7 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
             // A mob and a loose petal get the slack too: the movement pass
             // eases them apart, and a pair that has stopped pressing settles
             // against each other's skin rather than inside it.
+            const bool summonContact = source.isPet && targetBody.pet;
             const bool flushPair = (source.isNpcBody && targetBody.player) ||
                                    (source.isMobBody && !source.givesWay && targetBody.player) ||
                                    ((source.isPlayerBody || source.isPet) && targetBody.npc) ||
@@ -4364,14 +4399,14 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
             }
             const Vec2 offset = transform->position - contactCentre;
             const double reach = source.radius + targetBody.radius +
-                                 (petPair ? kMobCollisionBuffer : 0.0) +
+                                 ((petPair || summonContact) ? kMobCollisionBuffer : 0.0) +
                                  (flushPair ? kNpcTouchSlack : 0.0);
             const double targetHalf = targetBody.squareHalf;
             if(sourceHalf>0 || targetHalf>0) {
                 const auto* sourceAt=world.tryGet<Transform>(source.attacker);
                 if(shapedBodyContact(contactCentre,source.radius,sourceHalf,sourceAt?sourceAt->angle:0,
                     transform->position,targetBody.radius,targetHalf,transform->angle,
-                    (petPair?kMobCollisionBuffer:0)+(flushPair?kNpcTouchSlack:0)).depth<0) continue;
+                    ((petPair || summonContact)?kMobCollisionBuffer:0)+(flushPair?kNpcTouchSlack:0)).depth<0) continue;
             } else if (offset.lengthSq() > reach * reach) continue;
             const auto insideJet=[&](Entity jet,Vec2 centre,double radius,Vec2 target,double targetRadius) {
                 const auto* instance=world.tryGet<PetalInstance>(jet);
@@ -4394,7 +4429,8 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
             // A summoned firefly discharges on the tick its body reaches a wild
             // mob, as a wild one does on reaching a flower -- above the body's
             // own hit, for the reason given there.
-            if (petPair && source.isPet && source.lightningRadius > 0.0) {
+            if (source.isPet && source.lightningRadius > 0.0 &&
+                (petPair || (summonContact && canDamage(world, source.attacker, victim)))) {
                 sample.mark(Phase::Writeback);
                 dischargeOnContact(world, grid, source, nowMillis);
             }
@@ -5267,7 +5303,8 @@ void CombatSystem::dischargeOnContact(World& world, const SpatialGrid& grid,
 }
 
 bool CombatSystem::strikesAt(World& world, Entity source, Entity victim) {
-    if (world.has<Pet>(source)) return world.has<MobTag>(victim) && !world.has<Pet>(victim);
+    if (world.has<Pet>(source))
+        return world.has<MobTag>(victim) && (!world.has<Pet>(victim) || canDamage(world, source, victim));
     return world.has<PlayerTag>(victim);
 }
 

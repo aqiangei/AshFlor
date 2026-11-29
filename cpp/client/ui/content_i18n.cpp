@@ -1139,7 +1139,12 @@ const char* rarityTr(Rarity r) {
     return zh() ? rarityNameZh(r) : rarityLabel(r);
 }
 
-const char* skillTr(SkillId id, int /*tier*/) {
+const char* skillTr(SkillId id, int tier) {
+    if (id == SkillId::Prestige && tier >= 0 && tier < skillTierCount(id)) {
+        constexpr const char* names[] = {"Prestige I", "Prestige II", "Prestige III"};
+        constexpr const char* chinese[] = {"声望 I", "声望 II", "声望 III"};
+        return zh() ? chinese[tier] : names[tier];
+    }
     // Labels live on skills.h (florrclone tree). Do not keep a second parallel
     // table here — the old flowrix names were indexed wrong after the port.
     const int i = static_cast<int>(id);
@@ -1574,8 +1579,8 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
          "Amplifies both health and mana recovery. The strongest mana bonus applies."},
         {"magic_pill", "蓄力后按防御，解除自己或附近友方花朵的腐化。",
          "After charging, defend to cure your own corruption or that of a nearby ally."},
-        {"magic_corruption", "蓄力后按攻击，主动进入腐化状态，无法遁地。达到 20 级后可和其他主动参加的玩家对战，效果在卸下后仍会持续。",
-         "After charging, attack to opt into Corruption and lose the ability to burrow. At level 20 you can fight other opted-in players. The effect survives unequipping."},
+        {"magic_corruption", "蓄力后按攻击，主动进入腐化状态，仍可遁地。达到 20 级后可和其他主动参加的玩家对战，效果在卸下后仍会持续。",
+         "After charging, attack to opt into Corruption. You can still burrow. At level 20 you can fight other opted-in players. The effect survives unequipping."},
         {"magic_void_scythe", "生成时最多消耗最大法力的 25%，转为花瓣破碎前的额外接触伤害。伤害加成达到上限后，停止耗蓝。",
          "Consumes the mana available when it forms and converts it into contact damage for that life."},
         {"magic_void_blood_scythe", "造成高额接触伤害，每次生成时佩戴者都会中毒并灼烧。",

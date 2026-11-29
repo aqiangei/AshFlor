@@ -8,8 +8,15 @@ const { randomUUID } = require('node:crypto');
 
 const realms = [1, 2, 3];
 const totalUnits = 3_000_000;
+const weightRule = 8;
+const activityWeight = 0.50;
+const levelWeight = 0.45;
+const apexWeight = 0.05;
 const proposalRank = 35;
 const pageSize = 30;
+const commentPageSize = 20;
+const maxCommentLength = 500;
+const commentInterval = 15_000;
 const day = 86_400_000;
 const choices = new Set(['yes', 'no', 'abstain']);
 const accountKey = (realm, id) => `${realm}:${id}`;
@@ -28,23 +35,23 @@ function combineRanking(results) {
     // Older game servers still send historical credits in the combined
     // seconds and timeScore fields. Count recorded play time on every realm.
     return players.filter(row => row.levelScore > 0 || row.recordedSeconds >= 60)
-      .map(({creditedSeconds, creditLevel, ...row}) => ({...row, realm, id: accountKey(realm, row.id),
+      .map(row => ({realm, id: accountKey(realm, row.id), name: row.name, level: row.level,
+        levelScore: row.levelScore, recordedSeconds: row.recordedSeconds, apexCount: row.apexCount,
+        apexScore: Math.sqrt(row.apexCount),
         seconds: row.recordedSeconds, timeScore: Math.log1p(row.recordedSeconds / 3600)}));
   });
   if (!rows.length) return [];
 
   const totals = rows.reduce((sum, row) => ({level: sum.level + row.levelScore,
-    time: sum.time + row.timeScore, apex: sum.apex + row.apexCount}), {level: 0, time: 0, apex: 0});
-  const apexWeight = totals.apex > 0 ? 0.30 : 0;
-  const activityWeight = totals.apex > 0 ? 0.50 : 5 / 7;
-  const levelWeight = 1 - apexWeight - activityWeight;
-  const prior = rows.length * Math.log1p(10);
+    time: sum.time + row.timeScore, apex: sum.apex + row.apexScore}), {level: 0, time: 0, apex: 0});
   let allocated = 0;
   const ranking = rows.map(row => {
     const levelShare = totals.level > 0 ? row.levelScore / totals.level : 1 / rows.length;
     const levelContribution = levelWeight * levelShare;
-    const activityContribution = activityWeight * (row.timeScore + prior * levelShare) / (totals.time + prior);
-    const apexContribution = apexWeight ? apexWeight * row.apexCount / totals.apex : 0;
+    const activityShare = totals.time > 0 ? row.timeScore / totals.time : 1 / rows.length;
+    const activityContribution = activityWeight * activityShare;
+    const apexShare = totals.apex > 0 ? row.apexScore / totals.apex : 1 / rows.length;
+    const apexContribution = apexWeight * apexShare;
     const exact = (levelContribution + activityContribution + apexContribution) * totalUnits;
     const units = Math.floor(exact);
     allocated += units;
@@ -55,7 +62,7 @@ function combineRanking(results) {
   ranking.sort((a, b) => b.remainder - a.remainder || tieBreak(a, b));
   for (let index = 0; index < totalUnits - allocated; ++index) ++ranking[index].units;
   ranking.sort((a, b) => b.units - a.units || tieBreak(a, b));
-  return ranking.map(({remainder, ...row}, index) => ({...row, rank: index + 1}));
+  return ranking.map(({remainder, apexScore, ...row}, index) => ({...row, rank: index + 1}));
 }
 
 function rankingPage(rows, input) {
@@ -88,6 +95,7 @@ function pollView(id, poll, me, now) {
   }
   return {id, title: poll.title, authorName: poll.authorName, realm: poll.realm, scope: poll.scope || 'legacy',
     weightBasis: poll.scope === 'unified' ? poll.weightBasis || 'equal-realms' : 'legacy',
+    commentCount: poll.comments?.length ?? 0,
     createdAt: poll.createdAt, endsAt: poll.endsAt, closed: now >= poll.endsAt,
     legacyWeights: poll.scope !== 'unified' && (poll.weightRule || 0) < 3,
     ...tally, result: tally.yes > tally.no ? 'passed' : tally.no > tally.yes ? 'rejected' : 'tied',
@@ -167,7 +175,17 @@ async function createCouncil({upstreams, stateFile, pageFile, now = Date.now}) {
       if (!match) throw Error('该玩家暂无公开详情');
       return game(Number(match[1]), {action, id: match[2]}, '', address);
     }
-    if (!['view', 'create', 'vote', 'close'].includes(action)) throw Error('未知操作');
+    if (action === 'comments') {
+      if (typeof input.id !== 'string' || !Object.hasOwn(polls, input.id)) throw Error('议题不存在');
+      const comments = polls[input.id].comments ?? [];
+      const end = input.before === undefined ? comments.length : comments.findIndex(row => row.id === input.before);
+      if (end < 0) throw Error('评论分页位置无效');
+      const start = Math.max(0, end - commentPageSize);
+      return {comments: comments.slice(start, end).reverse().map(({id, authorName, realm, createdAt, text}) =>
+        ({id, authorName, realm, createdAt, text})),
+      nextBefore: start > 0 ? comments[start].id : null, commentCount: comments.length};
+    }
+    if (!['view', 'create', 'vote', 'close', 'comment'].includes(action)) throw Error('未知操作');
     const needsRanking = action === 'view' || action === 'create';
     const [rows, account] = await Promise.all([
       needsRanking ? ranking(action === 'create', action === 'view') : cache?.rows || [],
@@ -185,20 +203,33 @@ async function createCouncil({upstreams, stateFile, pageFile, now = Date.now}) {
         if (action === 'create') {
           if (!canPublish) throw Error(`仅综合权重前${proposalRank}名可以发布议题`);
           const own = Object.values(polls).filter(poll => poll.authorId === me);
-          if (own.some(poll => timestamp - poll.createdAt < day)) throw Error('每个账号每24小时最多发布1个议题');
+          if (own.some(poll => poll.publishCooldownWaived !== true && timestamp - poll.createdAt < day))
+            throw Error('每个账号每24小时最多发布1个议题');
           if (own.filter(poll => poll.endsAt > timestamp).length >= 3) throw Error('每个账号最多同时有3个进行中的议题');
           const title = typeof input.title === 'string' ? input.title.trim() : '';
           if (!title || Buffer.byteLength(title) > 240) throw Error('标题为空或过长');
           next[randomUUID()] = {title, authorId: me, authorName: account.accountName, realm,
-            scope: 'unified', weightRule: 5, weightBasis: 'global', createdAt: timestamp, endsAt: timestamp + day,
+            scope: 'unified', weightRule, weightBasis: 'global', createdAt: timestamp, endsAt: timestamp + day,
             weights: Object.fromEntries(rows.map(row => [row.id, row.units])), votes: {}};
         } else {
-          if (!Object.hasOwn(next, input.id)) throw Error('议题不存在');
+          if (typeof input.id !== 'string' || !Object.hasOwn(next, input.id)) throw Error('议题不存在');
           const poll = next[input.id];
           if (action === 'close') {
             if (!canClose || (poll.scope !== 'unified' && poll.realm !== realm)) throw Error('当前账号没有结束该议题的权限');
             if (poll.endsAt <= timestamp) return;
             next[input.id] = {...poll, endsAt: timestamp, closedBy: me};
+          } else if (action === 'comment') {
+            if (poll.endsAt <= timestamp) throw Error('议题已结束，评论区只读');
+            const text = typeof input.text === 'string' ? input.text.trim() : '';
+            if (!text || text.length > maxCommentLength) throw Error('评论须为 1 至 500 字');
+            const comments = poll.comments ?? [];
+            const previous = comments.findLast(row => row.authorId === me);
+            if (previous && timestamp - previous.createdAt < commentInterval) {
+              if (previous.text === text) return;
+              throw Error('请间隔 15 秒再评论');
+            }
+            next[input.id] = {...poll, comments: [...comments,
+              {id: randomUUID(), authorId: me, authorName: account.accountName, realm, createdAt: timestamp, text}]};
           } else {
             if (poll.endsAt <= timestamp) throw Error('投票已结束');
             if (!(poll.weights[me] > 0)) throw Error('本议题开始时你的账号没有投票权重');
@@ -211,6 +242,7 @@ async function createCouncil({upstreams, stateFile, pageFile, now = Date.now}) {
       });
       writes = write.catch(() => {});
       await write;
+      if (action === 'comment') return {ok: true};
     }
     const timestamp = now();
     const realmShares = realms.map(realm => ({realm, players: 0, units: 0}));
@@ -218,7 +250,7 @@ async function createCouncil({upstreams, stateFile, pageFile, now = Date.now}) {
       ++realmShares[row.realm - 1].players;
       realmShares[row.realm - 1].units += row.units;
     }
-    return {...rankingPage(rows, input), totalUnits, playerCount: rows.length, realmShares,
+    return {...rankingPage(rows, input), totalUnits, weightRule, weightShares: {activity: activityWeight, level: levelWeight, apex: apexWeight}, apexWeightCurve: 'sqrt', playerCount: rows.length, realmShares,
       self: rows.find(row => row.id === me) || null, proposalRank, me, realm, canPublish, canClose,
       accountName: me ? account.accountName : '', polls: Object.entries(polls)
         .map(([id, poll]) => pollView(id, poll, me, timestamp))};

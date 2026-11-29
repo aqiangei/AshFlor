@@ -820,6 +820,7 @@ private:
         /// Drawn on a prestige twin (shared/game/prestige.h): every roll
         /// comes out a tier higher, never past super, and is never upgraded.
         bool prestige = false;
+        bool prestigeThreeDeep = false;
         /// This band's share of the world that is not simulated. Held HERE
         /// rather than in one flat list because both hot questions are per
         /// band: "is this band worth walking at all" is one rectangle test

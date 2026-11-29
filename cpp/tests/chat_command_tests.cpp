@@ -3725,6 +3725,7 @@ TEST(a_boss_no_player_killed_is_still_announced) {
 }
 
 TEST(killall_announces_the_bosses_it_removes) {
+    EnglishChat language;
     // killall removes mobs without killing them, so the death path never sees
     // them; it announces the bosses it clears itself, with nobody credited.
     Harness h("cmd-killall-announce", [](const std::string& path) {
@@ -3737,11 +3738,21 @@ TEST(killall_announces_the_bosses_it_removes) {
     client.joinGame(1920, 1080, {}, "Boss");
     CHECK(h.stepUntil({&client}, [&] { return client.status() == NetClient::Status::Playing; }, 200));
 
-    CHECK(say(h, client, "/admin spawn bee super"));
-    CHECK(sawText(client, "Spawned super bee"));
+    World& world = h.server.world();
+    bool found = false;
+    const Realm third = h.server.worldMaps().prestigeRealm(Realm::Overworld, found, 3);
+    CHECK(found);
+    for (const char* id : {"ghost", "bee", "ladybug"}) {
+        const Entity mob = world.create();
+        world.add<MobTag>(mob);
+        world.add<MobType>(mob, MobType{content().mobIndex(id), Rarity::Apex});
+        world.add<Transform>(mob, Transform{{}, 0.0, std::string_view(id) == "ladybug" ? Realm::Overworld : third});
+    }
     CHECK(say(h, client, "/admin killall"));
-    CHECK(h.stepUntil({&client}, [&] { return sawText(client, "Super Bee has been defeated!"); },
+    CHECK(h.stepUntil({&client}, [&] { return sawText(client, "Hyper Ladybug has been defeated!"); },
                       120));
+    CHECK(!sawText(client, "Hyper Ghost has been defeated"));
+    CHECK(!sawText(client, "Hyper Bee has been defeated"));
 }
 
 TEST(a_dead_summon_is_not_announced) {

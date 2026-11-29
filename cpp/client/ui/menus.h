@@ -1480,9 +1480,9 @@ private:
     /// The TP badge's tooltip, and the flower's bulge after a purchase.
     double badgeTip_ = 0;
     double flash_ = 0;
-    /// Close and Reset act on release, florr's buttons; Reset wants a second
-    /// click.
+    // Footer and close buttons act on release. Reset also needs a second click.
     bool closeHeld_ = false;
+    bool prestigeHeld_ = false;
     bool resetHeld_ = false;
     bool confirmingReset_ = false;
     double open_ = 1.0;

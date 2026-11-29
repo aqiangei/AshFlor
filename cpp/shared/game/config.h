@@ -1442,6 +1442,21 @@ inline double referenceOffenseScale(const PetalConfig& config,Rarity rarity) {
     return petalDamageScale(rarity);
 }
 
+inline constexpr double kGasBombPoisonDurationMillis = 3000.0;
+
+inline double gasBombBaseRadius(const PetalConfig& config, Rarity rarity) {
+    const double base = config.blastRadiusPerTier > 0.0 ? config.blastRadiusPerTier : 50.0;
+    return base * (ladderIndex(rarity) + 1);
+}
+
+inline double gasBombBaseBlastDamage(const PetalConfig& config, Rarity rarity) {
+    return std::max(1.0, config.blastDamage) * referenceOffenseScale(config, rarity);
+}
+
+inline double gasBombBasePoisonPerSecond(const PetalConfig& config, Rarity rarity) {
+    return 10.0 * referenceOffenseScale(config, rarity);
+}
+
 inline double fractalBaseLightningDamage(const PetalConfig& config, Rarity rarity) {
     return 70.0 * referenceOffenseScale(config, rarity);
 }
@@ -1695,6 +1710,8 @@ inline double stemCellHealChance(Rarity rarity) {
     return (2.0 + tier * tier / 4.0) / 100.0;
 }
 inline constexpr double kStemCellHealChanceCap = .25;
+inline constexpr double kFallbackBombBlastDamage = 30.0;
+
 inline constexpr double kDnaChancePerSource = .01;
 inline constexpr double kApexDnaStrengthPerSource = .05;
 inline constexpr int kApexDnaStrengthMaxSources = 4;
@@ -2292,6 +2309,40 @@ inline bool arcticCombinationCanAffect(const ContentRegistry& registry,
 inline bool arcticFusionMatches(const EquippedPetal& target, const EquippedPetal& candidate) {
     return candidate.configIndex == target.configIndex && samePetalTier(candidate.rarity, target.rarity);
 }
+
+struct ArcticCombination {
+    int copies = 1;
+    double strength = 1.0;
+};
+
+template<class EquippedAt>
+auto arcticCombinations(const ContentRegistry& registry, int activeSlots, const EquippedAt& equippedAt) {
+    std::array<ArcticCombination, kLoadoutActiveSlots> combinations{};
+    for (int slot = 0; slot + 1 < activeSlots; ++slot) {
+        const EquippedPetal modifier = equippedAt(slot);
+        if (modifier.empty()) continue;
+        const auto& id = registry.petal(modifier.configIndex).id;
+        if (id != "arctic_fission" && id != "arctic_fusion") continue;
+        const EquippedPetal target = equippedAt(slot + 1);
+        if (!arcticCombinationCanAffect(registry, modifier, target)) continue;
+        const int tier = ladderIndex(modifier.rarity);
+        auto& result = combinations[slot + 1];
+        if (id == "arctic_fission") {
+            result.copies = tier < 8 ? 3 : tier == 8 ? 4 : 6;
+            result.strength = 1.0 / result.copies;
+        } else {
+            const int limit = tier < 8 ? 3 : tier == 8 ? 6 : activeSlots;
+            for (int next = slot + 2; next < activeSlots && result.strength < limit; ++next) {
+                const EquippedPetal candidate = equippedAt(next);
+                if (!arcticFusionMatches(target, candidate)) break;
+                combinations[next].copies = 0;
+                ++result.strength;
+            }
+        }
+    }
+    return combinations;
+}
+
 
 /// Slot `slot` of a flower's `loadout` as it is actually equipped. Every gameplay
 /// read of the bar goes through this, so a mimic is the petal it copies to the

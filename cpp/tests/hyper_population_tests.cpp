@@ -117,7 +117,9 @@ TEST(expansion_biomes_stock_natural_hypers_and_share_the_bio_slot) {
     std::vector<Realm> seen;
     bool sawApex = false;
     double now = 2000.0;
-    for (int round = 0; round < 36 && (seen.size() < 3 || !sawApex); ++round) {
+    // The full map list influences the seeded spawn order. Sample enough
+    // cooldowns to reach the less frequent Bio Micro rotation.
+    for (int round = 0; round < 48 && (seen.size() < 3 || !sawApex); ++round) {
         Entity boss = NULL_ENTITY;
         Query<MobTag, MobType, Transform, AmbientMob>{world}.without<Dead>().each(
             [&](Entity e, MobTag&, MobType& mob, Transform& at, AmbientMob& ambient) {

@@ -660,6 +660,36 @@ TEST(a_severed_leech_half_carries_the_pool_it_was_left_with) {
 // Factions
 // ---------------------------------------------------------------------------
 
+TEST(summons_trade_contact_damage_outdoors_and_protect_squadmates) {
+    Arena a;
+    const Entity first = a.player({500, 0}), second = a.player({600, 0});
+    const auto summon = [&](Entity owner, double x) {
+        Entity pet = a.mob({x, 0}, 100);
+        a.world.get<Faction>(pet).team = Team::Players;
+        a.world.add<Pet>(pet, Pet{owner});
+        a.world.add<ContactDamage>(pet, ContactDamage{7});
+        return pet;
+    };
+    const Entity left = summon(first, 0), right = summon(second, 42);
+    a.step(1000);
+    CHECK(a.health(left) < 100 && a.health(right) < 100);
+    CHECK(!CombatSystem::canDamage(a.world, left, second));
+    CHECK(!CombatSystem::canDamage(a.world, first, right));
+    Entity shot = a.world.create();
+    Projectile projectile;
+    projectile.owner = left;
+    projectile.creditTo = first;
+    a.world.add<Projectile>(shot, projectile);
+    CHECK(CombatSystem::canDamage(a.world, shot, right));
+    CHECK(!CombatSystem::canDamage(a.world, shot, left));
+    a.world.get<Faction>(first).squadRepresentative = first;
+    a.world.get<Faction>(second).squadRepresentative = first;
+    a.world.get<Faction>(first).friendlyFireEnabled = true;
+    CHECK(!CombatSystem::canDamage(a.world, left, right));
+    CHECK(!CombatSystem::canDamage(a.world, right, left));
+    CHECK(!CombatSystem::canDamage(a.world, shot, right));
+}
+
 TEST(same_team_damage_is_refused_but_pvp_friendly_fire_lands) {
     Arena a;
     const Entity first = a.player({1000, 1000});
@@ -809,28 +839,38 @@ TEST(a_bandage_holds_a_killing_blow_off_until_its_time_is_up) {
     CHECK(!a.world.has<Unrevivable>(player));
 }
 
-TEST(corruption_disables_bandage_and_ends_existing_undead) {
-    for (int kind=0;kind<2;++kind) {
-        Arena a;const auto player=a.player({1000,1000});const auto mob=a.mob({5000,5000},100);
-        a.world.add<PlayerModifiers>(player).undeadMillis=2000;
-        auto& v=a.world.add<PlayerVisuals>(player);
-        v.corrupted=kind==0;v.equippedCorruption=kind==1;
-        CHECK(a.combat.applyDamage(a.world,player,mob,500,1000).killed);
-        CHECK(!a.world.has<Undead>(player));
+TEST(corruption_halves_bandage_once_per_undead_window) {
+    for (int kind = 0; kind < 3; ++kind) {
+        Arena a;
+        const auto player = a.player({1000, 1000}), mob = a.mob({5000, 5000}, 100);
+        a.world.add<PlayerModifiers>(player).undeadMillis = 2000;
+        auto& visuals = a.world.add<PlayerVisuals>(player);
+        visuals.corrupted = kind == 0;
+        visuals.equippedCorruption = kind == 1;
+        visuals.nearbyCorruption = kind == 2;
+        CHECK(!a.combat.applyDamage(a.world, player, mob, 500, 1000).killed);
+        CHECK_NEAR(a.world.get<Undead>(player).untilMillis, 2000, 1e-9);
+        a.step(1500);
+        CHECK_NEAR(a.world.get<Undead>(player).untilMillis, 2000, 1e-9);
+        a.step(2000);
+        CHECK(a.world.has<Dead>(player));
     }
-    Arena a;const auto player=a.player({1000,1000});const auto mob=a.mob({5000,5000},100);
-    a.world.add<PlayerModifiers>(player).undeadMillis=2000;
-    CHECK(!a.combat.applyDamage(a.world,player,mob,500,1000).killed);
-    a.world.add<PlayerVisuals>(player).corrupted=true;
-    a.step(1001);CHECK(a.world.has<Dead>(player));CHECK(!a.world.has<Undead>(player));
-    Arena b;const auto recovered=b.player({1000,1000});const auto enemy=b.mob({5000,5000},100);
-    b.world.add<PlayerModifiers>(recovered).undeadMillis=2000;
-    b.world.add<PlayerVisuals>(recovered);
-    CHECK(!b.combat.applyDamage(b.world,recovered,enemy,500,1000).killed);
-    CHECK(b.world.has<Undead>(recovered));
+
+    Arena a;
+    const auto player = a.player({1000, 1000}), mob = a.mob({5000, 5000}, 100);
+    a.world.add<PlayerModifiers>(player).undeadMillis = 2000;
+    CHECK(!a.combat.applyDamage(a.world, player, mob, 500, 1000).killed);
+    a.world.add<PlayerVisuals>(player).corrupted = true;
+    a.step(1400);
+    CHECK_NEAR(a.world.get<Undead>(player).untilMillis, 2200, 1e-9);
+    a.world.get<PlayerVisuals>(player).corrupted = false;
+    a.step(1500);
+    a.world.get<PlayerVisuals>(player).equippedCorruption = true;
+    a.step(1600);
+    CHECK_NEAR(a.world.get<Undead>(player).untilMillis, 2200, 1e-9);
 }
 
-TEST(corruption_loadout_only_allows_apex_wearers_to_use_bandage) {
+TEST(corruption_loadout_halves_bandage_at_each_hyper_tier) {
     const auto& content = testsupport::shippedContent();
     for (const auto rarity : {Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant}) {
         Arena a;const auto player=a.player({1000,1000});const auto mob=a.mob({5000,5000},100);
@@ -848,20 +888,10 @@ TEST(corruption_loadout_only_allows_apex_wearers_to_use_bandage) {
         a.commands.flush();
         CHECK(a.world.get<PlayerVisuals>(player).hyperCorruption);
         CHECK(a.world.get<PlayerModifiers>(player).undeadMillis > 0);
-        const bool apex = rarity == Rarity::Ascendant;
         const double lethalDamage = a.health(player) * 100.0;
-        CHECK_EQ(a.combat.applyDamage(a.world, player, mob, lethalDamage, 1000).killed, !apex);
-        CHECK_EQ(a.world.has<Undead>(player), apex);
-        if (apex) {
-            a.step(1001);
-            CHECK(a.world.has<Undead>(player));
-            a.world.get<Loadout>(player).slots[0].rarity = Rarity::PermanentHyper;
-            petals.run(a.world, content, 1002, net::kTickSeconds, a.commands);
-            a.commands.flush();
-            a.step(1003);
-            CHECK(a.world.has<Dead>(player));
-            CHECK(!a.world.has<Undead>(player));
-        }
+        const double duration = a.world.get<PlayerModifiers>(player).undeadMillis;
+        CHECK(!a.combat.applyDamage(a.world, player, mob, lethalDamage, 1000).killed);
+        CHECK_NEAR(a.world.get<Undead>(player).untilMillis, 1000 + duration * 0.5, 1e-9);
     }
 }
 

@@ -556,6 +556,7 @@ std::string localizePlain(std::string text) {
 /// id begins with (termite_mound_t3 is a termite mound); the English name the
 /// server sent when the table has neither.
 std::string mapNameTr(std::string id, const std::string& english) {
+    if (startsWith(id, "prestige_3_")) return "声望 III " + mapNameTr(id.substr(11), english);
     const bool prestigeTwo = startsWith(id, "prestige_2_");
     const bool prestigeOne = !prestigeTwo && startsWith(id, "prestige_");
     const auto base = std::string_view(id).substr(prestigeTwo ? sizeof("prestige_2_") - 1 : prestigeOne ? sizeof("prestige_") - 1 : 0);

@@ -599,7 +599,7 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
     const std::string damageLabel = config.id == "flower"
         ? (language() == Language::Zh ? "花瓣接触伤害：" : "Petal contact damage: ")
         : config.id == "battery" || config.id == "lightning" ||
-        config.id == "mecha_missile" || config.id == "magic_peas" || petalIsLaser(config)
+        config.id == "mecha_missile" || config.id == "magic_peas" || config.id == "bomb" || petalIsLaser(config)
         ? (language() == Language::Zh ? "接触伤害：" : "Contact damage: ") : tipDamage();
     TooltipLine hit{damageLabel + abbreviate(damage), 12.0};
     hit.alpha = 0.56;
@@ -817,7 +817,14 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
         lines.push_back({chinese?"主爆炸约占总伤害的64%，其余由外围子爆炸平分。子爆炸数量增加时，整套总伤害不变。":"The main blast deals about 64% of the total damage. The sub-blasts share the rest. More sub-blasts leave the total damage unchanged.",12.0});
     }
     const double explosionReach = skills.statScale(SkillId::ExplosionReach);
-    if (config.blastRadiusPerTier > 0.0) {
+    if (config.id == "bomb" && config.blastRadiusPerTier <= 0.0)
+        special("单次爆炸基础伤害：", "Base damage per blast: ", kFallbackBombBlastDamage);
+    if (config.id == "gas_bomb" || config.id == "magic_gas_bomb") {
+        special("单次爆炸基础伤害：", "Base damage per blast: ", gasBombBaseBlastDamage(config, rarity));
+        special("毒气基础伤害/秒：", "Base gas poison damage per second: ", gasBombBasePoisonPerSecond(config, rarity));
+        special("中毒持续：", "Poison duration: ", kGasBombPoisonDurationMillis / 1000.0, "s");
+        special("爆炸半径（含天赋）：", "Blast radius with talents: ", gasBombBaseRadius(config, rarity) + explosionReach);
+    } else if (config.blastRadiusPerTier > 0.0) {
         special("单次爆炸基础伤害：", "Base damage per blast: ",
                 config.blastDamage * referenceOffenseScale(config, rarity));
         if (config.blastChance < 1.0)
@@ -1047,8 +1054,8 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
         lines.push_back({chinese ? "按住防御并移动时向该方向冲刺，攻击与防御可以同时按住。" : "Hold defend and move to dash in that direction. You can hold attack at the same time.",12.0});
     }
     if (config.id == "corruption") {
-        lines.push_back({chinese ? "装备期间无法遁地，装备时会立即结束现有遁地。"
-                                 : "While equipped, Corruption prevents burrowing and ends an active burrow.", 12.0});
+        lines.push_back({chinese ? "装备腐化期间仍可遁地。"
+                                 : "You can burrow while Corruption is equipped.", 12.0});
         if (ladderRarity(rarity) == Rarity::Apex) {
             special("卸下后的破绽：", "Exposure after unequipping: ",
                     kHyperCorruptionExposureMillis / 1000.0, "s");
@@ -1056,14 +1063,16 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
                                      : "After unequipping, you briefly remain vulnerable to opted-in opponents.", 12.0});
         }
         if (rarity == Rarity::Ascendant) {
-            lines.push_back({chinese ? "装备 Apex 腐化时仍可使用绷带续命。" : "Bandage can still work while wearing Apex Corruption.",12.0});
-        } else {
-            lines.push_back({chinese ? "装备后无法触发或维持绷带续命。" : "Wearing this prevents and ends Bandage's Undead effect.",12.0});
+            special("腐化光环半径：", "Corruption aura radius: ", kApexCorruptionAuraRadius);
+            lines.push_back({chinese ? "装备 Apex 腐化时，可与光环内达到 20 级的玩家互相攻击。"
+                                     : "While wearing Apex Corruption, you can fight level 20+ players inside the aura.", 12.0});
         }
+        lines.push_back({chinese ? "腐化会使绷带续命时间减半。" :
+                                   "Corruption halves Bandage's Undead duration.",12.0});
     }
     if (config.id == "bandage") {
-        lines.push_back({chinese ? "随机腐化会阻止并终止续命。装备腐化时，只有 Apex 腐化可保持续命。" :
-                                   "Random corruption prevents and ends Undead. Apex Corruption is the only Corruption petal compatible with Bandage.",12.0});
+        lines.push_back({chinese ? "腐化使续命时长减半。若在续命期间陷入腐化，剩余时间减半，每次续命最多一次。" :
+                                   "Corruption halves Undead duration. Becoming corrupted during Undead halves the remaining time once per Undead window.",12.0});
         if (isHyperPetal(rarity)) {
             lines.push_back({chinese ? "同档或更高档的虚空伤疤命中时，剩余续命时间缩短 25%，每次续命最多一次。"
                                      : "A Void Scar of the same tier or higher cuts the remaining Undead time by 25% once per Undead window.", 12.0});
@@ -1924,9 +1933,10 @@ bool InventoryPanel::render(MenuContext& ctx) {
     constexpr double summaryRowHeight = 20.0;
     constexpr double summaryTopPad = 16.0;
     constexpr double summaryHeadingHeight = 24.0;
+    constexpr int summaryTierCount = kRarityCount - 2; // Devine and Admin are retired.
     const bool showSummary = !ctx.net.isSkinAdmin();
     const double summaryHeight = summaryTopPad + summaryHeadingHeight +
-        ((kRarityCount + summaryColumns - 1) / summaryColumns) * summaryRowHeight;
+        ((summaryTierCount + summaryColumns - 1) / summaryColumns) * summaryRowHeight;
     scroll_.contentHeight = grid.contentHeight + (showSummary ? summaryHeight : 0.0);
     scroll_.viewHeight = visibleH;
     const double maxScroll = scroll_.maxOffset();
@@ -2097,12 +2107,15 @@ bool InventoryPanel::render(MenuContext& ctx) {
         count.align = Align::Centre;
         count.baseline = Baseline::Middle;
         const double columnWidth = (gridRight - gridLeft) / summaryColumns;
+        int cell = 0;
         for (int tier = 0; tier < kRarityCount; ++tier) {
             const auto rarity = static_cast<Rarity>(tier);
+            if (rarity == Rarity::Universal || rarity == Rarity::Admin) continue;
             const std::string label = std::string(rarityTr(rarity)) + " × " +
                 std::to_string(layout_->inventoryTotals[tier]);
-            const double x = gridLeft + (tier % summaryColumns + 0.5) * columnWidth;
-            const double y = summaryY + summaryHeadingHeight + (tier / summaryColumns + 0.5) * summaryRowHeight;
+            const double x = gridLeft + (cell % summaryColumns + 0.5) * columnWidth;
+            const double y = summaryY + summaryHeadingHeight + (cell / summaryColumns + 0.5) * summaryRowHeight;
+            ++cell;
             text(canvas, label, x, y, count);
         }
     }
