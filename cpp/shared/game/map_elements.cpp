@@ -1052,6 +1052,13 @@ bool WorldMaps::load(const std::string& dataDir, Terrain* terrain, std::string& 
         slots.push_back(file);
         copyOf.push_back(-2);
     }
+    const auto existingSlots = slots.size();
+    for (std::size_t i = 0; i < existingSlots; ++i) {
+        if (copyOf[i] != -2) continue;
+        const std::string file = slots[i];
+        slots.push_back(file);
+        copyOf.push_back(-3);
+    }
     if (static_cast<int>(slots.size()) > kMaxWorldMaps) {
         errorOut = "the manifest names " + std::to_string(slots.size()) +
                    " maps, copies included; at most " + std::to_string(kMaxWorldMaps) +
@@ -1106,8 +1113,8 @@ bool WorldMaps::load(const std::string& dataDir, Terrain* terrain, std::string& 
                     }
                 }
             }
-            map.setId((map.prestigeLevel() == 2 ? kPrestigeTwoMapPrefix : kPrestigeMapPrefix) + stem);
-            map.displayName_ = std::string(map.prestigeLevel() == 2 ? "Prestige II" : kPrestigeLabel) + " " +
+            map.setId(prestigeMapPrefix(map.prestigeLevel()) + stem);
+            map.displayName_ = std::string(map.prestigeLevel() == 3 ? "Prestige III" : map.prestigeLevel() == 2 ? "Prestige II" : kPrestigeLabel) + " " +
                                (map.displayName_.empty() ? titleCase(stem) : map.displayName_);
         }
     }
@@ -1151,7 +1158,8 @@ std::vector<Realm> WorldMaps::copiesOf(const std::string& templateId) const {
 
 Realm WorldMaps::prestigeRealm(Realm plain, bool& found, int level) const {
     const int slot = worldMapSlot(plain);
-    const auto& twins = twinSlots_[level == 2 ? 1 : 0];
+    if (level < 1 || level > 3) { found = false; return plain; }
+    const auto& twins = twinSlots_[level - 1];
     found = slot >= 0 && slot < static_cast<int>(twins.size()) && twins[slot] >= 0;
     return found ? worldRealm(twins[slot]) : plain;
 }

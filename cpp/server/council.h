@@ -7,7 +7,7 @@
 #include <cmath>
 
 namespace flix::council {
-inline constexpr std::size_t kProposalRankLimit = 20;
+inline constexpr std::size_t kProposalRankLimit = 35;
 inline Json legacyActivitySnapshot(const Database& db) {
     Json table=Json::object();table["version"]=1;table["at"]=static_cast<double>(db.nowMillis());table["accounts"]=Json::object();
     for(const auto& id:db.playerIds()) {
@@ -55,19 +55,16 @@ inline Json weights(const Database& db) {
         row["timeScore"] = timeScore;
         totals[0] += timeScore;
         totals[1] += row["levelScore"].asDouble();
-        totals[2] += row["apexCount"].asDouble();
+        totals[2] += std::sqrt(row["apexCount"].asDouble());
     }
-    // Activity is shrunk toward level shares at cold start.
-    // This is a share prior only: it never modifies recorded or credited seconds.
-    const double apexWeight=totals[2]>0?.30:0;
-    const double activityWeight=totals[2]>0?.50:5.0/7;
-    const double levelWeight=1-apexWeight-activityWeight;
-    const double prior=rows.size()*std::log1p(10.0);
+    constexpr double apexWeight = 0.05;
+    constexpr double activityWeight = 0.50;
+    constexpr double levelWeight = 0.45;
     std::vector<std::pair<double,std::size_t>> remainders; int allocated=0;
     for(std::size_t i=0;i<rows.size();++i) {
         const double levelShare=totals[1]>0?rows[i]["levelScore"].asDouble()/totals[1]:1.0/rows.size();
-        const double apexShare=totals[2]>0?rows[i]["apexCount"].asDouble()/totals[2]:0;
-        const double timeShare=(rows[i]["timeScore"].asDouble()+prior*levelShare)/(totals[0]+prior);
+        const double apexShare=totals[2]>0?std::sqrt(rows[i]["apexCount"].asDouble())/totals[2]:1.0/rows.size();
+        const double timeShare=totals[0]>0?rows[i]["timeScore"].asDouble()/totals[0]:1.0/rows.size();
         rows[i]["activityWeight"]=activityWeight;
         rows[i]["levelContribution"]=levelWeight*levelShare;
         rows[i]["apexContribution"]=apexWeight*apexShare;
@@ -145,7 +142,7 @@ inline Json request(Database& db,const std::string& token,const Json& input,
             bool eligible=false;
             for(std::size_t i=0;i<std::min(kProposalRankLimit,snapshot.size());++i)
                 if(snapshot[i]["id"].asString()==account->id && snapshot[i]["units"].asInt()>0) eligible=true;
-            if(!eligible) return error("仅当前综合权重排行榜前20名可以发布议题");
+            if(!eligible) return error("仅当前综合权重排行榜前35名可以发布议题");
             int active=0;
             for(const auto& entry:polls.members()) if(entry.second["authorId"].asString()==account->id) {
                 if(db.nowMillis()-entry.second["createdAt"].asDouble()<86400000.0) return error("每个账号每24小时最多发布1个议题");
@@ -157,7 +154,7 @@ inline Json request(Database& db,const std::string& token,const Json& input,
             Json poll=Json::object(); poll["title"]=title;
             poll["authorId"]=account->id;poll["authorName"]=account->username;poll["createdAt"]=static_cast<double>(db.nowMillis());
             poll["endsAt"]=static_cast<double>(db.nowMillis())+86400000.0;
-            poll["weights"]=snapshot; poll["votes"]=Json::object();poll["weightRule"]=5;
+            poll["weights"]=snapshot; poll["votes"]=Json::object();poll["weightRule"]=8;
             if(poll["weights"].size()==0) return error("暂无符合条件的玩家");
             polls[std::to_string(db.nowMillis())+"-"+std::to_string(polls.size())]=poll;
         } else if(action=="close") {
@@ -189,6 +186,8 @@ inline Json request(Database& db,const std::string& token,const Json& input,
         }
     }
     Json out=Json::object(); out["players"]=weights(db); out["me"]=account?account->id:"";
+    out["weightRule"]=8;
+    out["apexWeightCurve"]="sqrt";
     out["activityWeight"]=out["players"].size()?out["players"][0]["activityWeight"]:Json(0);
     out["canPublish"]=false;
     for(std::size_t i=0;i<std::min(kProposalRankLimit,out["players"].size());++i)

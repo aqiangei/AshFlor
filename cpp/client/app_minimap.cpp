@@ -857,7 +857,10 @@ void App::drawOnlineRoster(Canvas& canvas) {
             const auto& location = entry.location;
             std::string_view name = location;
             std::string_view prefix;
-            if (name.substr(0, 12) == "Prestige II ") {
+            if (name.substr(0, 13) == "Prestige III ") {
+                prefix = "prestige_3_";
+                name.remove_prefix(13);
+            } else if (name.substr(0, 12) == "Prestige II ") {
                 prefix = "prestige_2_";
                 name.remove_prefix(12);
             } else if (name.substr(0, 9) == "Prestige ") {

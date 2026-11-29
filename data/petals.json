@@ -15429,7 +15429,7 @@
     "requiredMana": 20,
     "name": "Magic Corruption",
     "zh": "魔法腐化",
-    "description": "After charging, attack to opt into Corruption and lose the ability to burrow. At level 20 you can fight other opted-in players. The effect survives unequipping.",
+    "description": "After charging, attack to opt into Corruption. You can still burrow. At level 20 you can fight other opted-in players. The effect survives unequipping.",
     "visual_scale": 2.5
   },
   "magic_void_scythe": {

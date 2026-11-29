@@ -25,8 +25,8 @@ TEST(rift_cooldown_uses_thirty_to_sixty_minutes_and_clamps_old_saves) {
     }
 }
 
-TEST(rift_elimination_ends_the_round_and_champion_claims_all_rewards_once) {
-    Harness h("rift-round", [](const std::string& path) {
+static void verifyRiftEliminationAndPrizes(bool duringAdmission) {
+    Harness h(duringAdmission ? "rift-admission-death" : "rift-round", [](const std::string& path) {
         seedUser(path, "riftwinner", "password7");
         seedUser(path, "riftsecond", "password7");
         seedStack(path, "riftwinner", "petal_basic", Rarity::Super, 5);
@@ -131,8 +131,11 @@ TEST(rift_elimination_ends_the_round_and_champion_claims_all_rewards_once) {
     CHECK(!absorb.reason.empty());
     CHECK_EQ(entrant->arena->itemCount(Rarity::Rare, "petal_rock"), 1);
     CHECK_EQ(h.server.world().get<PlayerProgress>(entrant->entity).totalXp, xpBefore);
-    h.clock += 3.0 * 60 * 1000;
-    CHECK(h.stepUntil(clients, [&] { return !winner.riftOpen(); }));
+    const auto endAdmission = [&] {
+        h.clock += 3.0 * 60 * 1000;
+        CHECK(h.stepUntil(clients, [&] { return !winner.riftOpen(); }));
+    };
+    if (!duringAdmission) endAdmission();
     auto& world = h.server.world();
     Entity secondBody = NULL_ENTITY;
     Query<PlayerTag, NetId>{world}.each([&](Entity body, PlayerTag&, NetId& id) {
@@ -141,8 +144,14 @@ TEST(rift_elimination_ends_the_round_and_champion_claims_all_rewards_once) {
     CHECK(secondBody != NULL_ENTITY);
     if (secondBody == NULL_ENTITY) return;
     world.get<Health>(secondBody).current = 0;
-    world.add<Dead>(secondBody, Dead{NULL_ENTITY});
+    if (!duringAdmission) world.add<Dead>(secondBody, Dead{NULL_ENTITY});
     CHECK(h.stepUntil(clients, [&] { return sawText(second, "你已被淘汰"); }));
+    if (duringAdmission) {
+        CHECK(winner.riftOpen());
+        const auto* eliminated = GameServerPeer::sessionOf(h.server, "riftsecond");
+        CHECK(eliminated && eliminated->riftEliminated);
+        endAdmission();
+    }
     h.clock += 16000;
     second.requestRespawn();
     second.sendChat("/rift revive");
@@ -222,6 +231,14 @@ TEST(rift_elimination_ends_the_round_and_champion_claims_all_rewards_once) {
     const auto* account = GameServerPeer::authorityDb(h.server).findProgress(
         GameServerPeer::sessionOf(h.server, "riftwinner")->userId);
     CHECK(account && account->extra["riftPrizes"].items().empty());
+}
+
+TEST(rift_elimination_ends_the_round_and_champion_claims_all_rewards_once) {
+    verifyRiftEliminationAndPrizes(false);
+}
+
+TEST(rift_zero_health_during_admission_cannot_return_as_a_contender) {
+    verifyRiftEliminationAndPrizes(true);
 }
 
 TEST(ghost_announcements_start_at_hyper) {
@@ -367,11 +384,21 @@ TEST(rift_portal_arrival_blocks_damage_and_repeat_travel_for_three_seconds) {
     if (!entry || !onward || !back) return;
 
     auto& world = h.server.world();
+    double lastTravelMillis = 0.0;
     const auto takePad = [&](const MapElement& pad, Realm target, int ticks) {
+        bool serverArrived = false;
         for (int i = 0; i < ticks; ++i) {
-            if (auto* at = world.tryGet<Transform>(session->entity)) at->position = pad.centre();
+            if (!serverArrived) {
+                if (auto* at = world.tryGet<Transform>(session->entity)) at->position = pad.centre();
+            }
             h.step(1, {&player});
-            if (player.view().realm() == target) return true;
+            // The authoritative arrival can precede the client's realm message.
+            const auto* at = world.tryGet<Transform>(session->entity);
+            if (!serverArrived && at && at->realm == target) {
+                serverArrived = true;
+                lastTravelMillis = GameServerPeer::practiceClock(h.server);
+            }
+            if (serverArrived && player.view().realm() == target) return true;
         }
         return false;
     };
@@ -382,14 +409,14 @@ TEST(rift_portal_arrival_blocks_damage_and_repeat_travel_for_three_seconds) {
     if (!entered) return;
     const Entity flower = session->entity;
     const double entryUntil = world.get<RiftPlayer>(flower).portalProtectedUntilMillis;
-    CHECK_NEAR(entryUntil, GameServerPeer::practiceClock(h.server) + 3000.0, 1e-6);
+    CHECK_NEAR(entryUntil, lastTravelMillis + 3000.0, 1e-6);
     CHECK(!takePad(*onward, sewers, 40));
     CHECK_NEAR(world.get<RiftPlayer>(flower).portalProtectedUntilMillis, entryUntil, 1e-6);
     const bool arrived = takePad(*onward, sewers, 100);
     CHECK(arrived);
     if (!arrived) return;
 
-    const double now = GameServerPeer::practiceClock(h.server);
+    const double now = lastTravelMillis;
     const double until = world.get<RiftPlayer>(flower).portalProtectedUntilMillis;
     CHECK_NEAR(until, now + 3000.0, 1e-6);
     CHECK_NEAR(world.get<Health>(flower).invulnerableUntilMillis, until, 1e-6);
@@ -430,5 +457,5 @@ TEST(rift_portal_arrival_blocks_damage_and_repeat_travel_for_three_seconds) {
     CHECK(!world.get<TeleporterState>(flower).arriving);
     CHECK(takePad(*back, main, 160));
     CHECK_NEAR(world.get<RiftPlayer>(flower).portalProtectedUntilMillis,
-               GameServerPeer::practiceClock(h.server) + 3000.0, 1e-6);
+               lastTravelMillis + 3000.0, 1e-6);
 }

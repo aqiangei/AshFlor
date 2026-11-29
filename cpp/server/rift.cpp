@@ -257,8 +257,10 @@ void GameServer::serviceRift(bool settle) {
     int standing = 0;
     for (auto& entry : sessions_) {
         Session& session = entry.second;
-        if (!session.inRift || session.riftPrizeRoom || !session.playing()) continue;
-        if (!session.riftEliminated && isStanding(world_, session.entity)) {
+        if (!session.inRift || session.riftPrizeRoom || !session.playing() ||
+            !world_.isAlive(session.entity)) continue;
+        const bool inEliminationRoom = helFound && session.realm == hel;
+        if (!session.riftEliminated && !inEliminationRoom && isStanding(world_, session.entity)) {
             const double score = world_.get<ArenaScore>(session.entity).score;
             if (score > highScore) {
                 last = &session;
@@ -270,10 +272,10 @@ void GameServer::serviceRift(bool settle) {
             ++standing;
             continue;
         }
-        if (!helFound || session.realm == hel) continue;
-
-        // A defeated player may look around Hel with an empty kit. Their
-        // original flower stays eliminated even after rebuilding the body.
+        // A flower can reach zero health before the death event is recorded.
+        // Keep its elimination when replacing it with a living spectator body.
+        session.riftEliminated = true;
+        if (!helFound || inEliminationRoom) continue;
         const NetId netId = world_.get<NetId>(session.entity);
         const Vec2 viewport = world_.get<PlayerLocation>(session.entity).viewport;
         destroyBody(session.entity);

@@ -683,7 +683,7 @@ private:
 
     std::vector<MapData> maps_;
     /// Per map slot: the slot of its prestige twin, or -1.
-    std::array<std::vector<int>, 2> twinSlots_;
+    std::array<std::vector<int>, 3> twinSlots_;
     std::vector<SpawnChoice> spawnChoices_;
     std::vector<SpawnChoice> doors_;
     std::vector<std::string> warnings_;

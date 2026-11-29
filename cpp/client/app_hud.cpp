@@ -632,6 +632,8 @@ double App::drawWaveBar(Canvas& canvas) {
 }
 
 double App::drawBossBars(Canvas& canvas, bool altHeld) {
+    const auto* map = worldMaps_.forRealm(net_.view().realm());
+    if (map && map->prestigeLevel() == 3) return 0.0;
     // Hyper and Apex only. Eternal and Super farming mobs keep the ordinary
     // bar under their body, which is also where their name is.
     // A pet is somebody's summon and a target dummy is a permanent DPS-test

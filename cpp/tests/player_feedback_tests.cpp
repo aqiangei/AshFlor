@@ -197,6 +197,74 @@ TEST(feedback_corruption_and_pharaoh_are_worn_and_clear_on_unequip) {
     w.get<PlayerProgress>(other).level=20;
     CHECK(!CombatSystem::canDamage(w,p,other));
 }
+TEST(apex_corruption_aura_is_local_and_does_not_relay) {
+    CHECK(feedbackContent());
+    World world;
+    CommandBuffer commands{world};
+    PetalSystem petals;
+    const auto makePlayer = [&](Vec2 position, int level, Realm realm = Realm::Overworld) {
+        const Entity player = world.create();
+        world.add<PlayerTag>(player);
+        world.add<Transform>(player, Transform{position, 0.0, realm});
+        world.add<Motion>(player);
+        world.add<Body>(player, Body{25, 1});
+        world.add<Health>(player, Health{1000, 1000});
+        world.add<Faction>(player, Faction{Team::Players, false});
+        world.add<PlayerProgress>(player).level = level;
+        world.add<PlayerInput>(player);
+        world.add<PlayerModifiers>(player);
+        world.add<Loadout>(player);
+        world.add<PetalRing>(player);
+        world.add<Afflictions>(player);
+        world.add<HitCooldowns>(player);
+        world.add<PlayerVisuals>(player);
+        return player;
+    };
+    const Vec2 center{10000, 10000};
+    const Entity wearer = makePlayer(center, 25);
+    const Entity near = makePlayer(center + Vec2{599, 0}, 25);
+    const Entity alsoNear = makePlayer(center + Vec2{300, 0}, 25);
+    const Entity outside = makePlayer(center + Vec2{601, 0}, 25);
+    const Entity underleveled = makePlayer(center + Vec2{100, 0}, 19);
+    const Entity otherRealm = makePlayer(center, 25, Realm::Maze);
+    const auto exposed = [&](Entity player) { return world.get<PlayerVisuals>(player).nearbyCorruption; };
+    const auto step = [&](double now) {
+        petals.run(world, content(), now, net::kTickSeconds, commands);
+        commands.flush();
+    };
+    const auto equip = [&](Rarity rarity) {
+        world.get<Loadout>(wearer).slots[0] = {content().petalIndex("corruption"), rarity};
+    };
+    equip(Rarity::Apex);
+    step(1000);
+    CHECK(!exposed(near));
+
+    equip(Rarity::Ascendant);
+    step(1050);
+    CHECK(exposed(near));
+    CHECK(exposed(alsoNear));
+    CHECK(!exposed(outside));
+    CHECK(!exposed(underleveled));
+    CHECK(!exposed(otherRealm));
+    CHECK(!world.get<PlayerVisuals>(near).optedIntoCorruptionPvp());
+    CHECK(world.get<PlayerVisuals>(near).corruptionShortensBandage());
+    CHECK(CombatSystem::canDamage(world, wearer, near));
+    CHECK(CombatSystem::canDamage(world, near, wearer));
+    CHECK(!CombatSystem::canDamage(world, near, alsoNear));
+    CHECK(!CombatSystem::canDamage(world, near, outside));
+    CHECK(!CombatSystem::canDamage(world, wearer, outside));
+
+    world.get<Transform>(near).position = center + Vec2{601, 0};
+    CHECK(!CombatSystem::canDamage(world, wearer, near));
+    step(1100);
+    CHECK(!exposed(near));
+    CHECK(exposed(alsoNear));
+    world.get<Loadout>(wearer).slots[0] = {};
+    world.get<PlayerVisuals>(wearer).corrupted = true;
+    step(1150);
+    CHECK(!exposed(alsoNear));
+    CHECK(!CombatSystem::canDamage(world, wearer, alsoNear));
+}
 TEST(feedback_talent_vision_changes_camera_and_does_not_stack_with_antennae) {
     CHECK(feedbackContent());Profile p;
     CHECK_NEAR(loadoutCameraZoom(p,content()),1,1e-9);
