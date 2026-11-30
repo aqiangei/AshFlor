@@ -366,6 +366,8 @@ namespace {
 int wornOrbTier(const World& world, const ContentRegistry& content, Entity player,
                 std::uint16_t orbIndex) {
     if (orbIndex == kInvalidIndex) return kRarityCount;
+    if (const auto* account = world.tryGet<PlayerAccount>(player); account && account->magicDropConversionOff)
+        return kRarityCount;
     const Loadout* loadout = world.tryGet<Loadout>(player);
     if (loadout == nullptr) return kRarityCount;
     int best = kRarityCount;
@@ -1122,7 +1124,8 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
             trials = std::max(trials, rolls);
         }
         const int baseTrials=baseLootTrialsForRarity(mobRarity);
-        const auto eternalChances=hyperEternalChances(hyperWeights,kHyperEternalDropBudget/baseTrials);
+        const auto eternalChances=hyperEternalChances(hyperWeights,
+            (apexKill ? kAscendantEternalDropBudget : kHyperEternalDropBudget) / baseTrials);
         const bool grouped=std::any_of(table.begin(),table.end(),[](const auto& e){return e.rollGroup!=0;});
         const bool legacy=std::any_of(table.begin(),table.end(),[](const auto& e){return e.rates.empty();});
         for (int trial=0;trial<trials;++trial) {

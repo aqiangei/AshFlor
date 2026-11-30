@@ -584,6 +584,7 @@ private:
     /// died this tick has to stop being part of the session BEFORE the reaper
     /// meets it, or its owner is sent a death card for a body they are not
     /// steering.
+    bool settleSplitDeaths(Session& session, double nowMillis);
     void serviceSplitters(double nowMillis);
     void mergeCorruptedSplitters(double nowMillis);
     bool corruptionBlocksSplitter(Entity body) const;
@@ -655,10 +656,13 @@ private:
     void handleGuildCreate(Session&, net::Connection&, ByteReader&);
     void handleGuildEdit(Session&, net::Connection&, ByteReader&);
     void handleGuildInvite(Session&, net::Connection&, ByteReader&);
+    void handleGuildDirectory(Session&, net::Connection&, ByteReader&);
+    bool socialContactBlocked(const std::string& first, const std::string& second) const;
     void handleGuildAccept(Session&, net::Connection&);
     void handleGuildDecline(Session&, net::Connection&);
     void handleGuildKick(Session&, net::Connection&, ByteReader&);
     void handleGuildLeave(Session&, net::Connection&);
+    bool blocksGuildSquadInvites(const Session&) const;
     void handleGuildSquadAll(Session&, net::Connection&);
     void handleGuildInviteToSquad(Session&, net::Connection&, ByteReader&);
 
@@ -976,7 +980,7 @@ private:
                         const std::string& to, std::string& text);
     /// A Local line, to every player in the speaker's realm whose viewport has
     /// the speaker's flower on it, the speaker included.
-    void sendLocalChat(const Session& speaker, const std::string& text,
+    bool sendLocalChat(const Session& speaker, const std::string& text,
                        std::uint32_t speakerNetId);
     /// The backlog broadcastChat keeps, as one ChatHistory message. Sent once
     /// per authentication, which is the moment broadcastChat starts including
@@ -1640,6 +1644,7 @@ private:
     struct PendingGuildInvite {
         std::string guildName;
         std::int64_t expiresAtMillis = 0;
+        std::string inviterAccount;
     };
     std::unordered_map<std::string, PendingGuildInvite> guildInvites_;
     /// What serviceGuildPresence last saw: every authenticated account, keyed

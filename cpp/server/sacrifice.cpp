@@ -246,6 +246,7 @@ void GameServer::offerSacrifice(Session& session, Entity corpse) {
 
 void GameServer::announceSacrificeSummon(Entity mob, Realm realm) {
     const MobType& type = world_.get<MobType>(mob);
+    if (rarityIndex(type.rarity) <= rarityIndex(Rarity::Unique)) return;
     announceMob(type.configIndex, type.rarity, realm, true);
 }
 
@@ -361,7 +362,7 @@ void GameServer::serviceSacrificeRituals(double nowMillis) {
             if (const Body* body = world_.tryGet<Body>(mob)) {
                 placed.radius = body->radius * kSacrificeRitualRadiusScale;
             }
-            announceSacrificeSummon(mob, at.realm);
+            if (placed.offeredRarity != Rarity::Super) announceSacrificeSummon(mob, at.realm);
             if (Session* session = sessionFor(owner)) {
                 if (net::Connection* connection = listener_.find(session->connection)) {
                     const MobType& type = world_.get<MobType>(mob);

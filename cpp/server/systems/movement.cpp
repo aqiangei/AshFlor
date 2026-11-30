@@ -710,9 +710,8 @@ void MovementSystem::collideLooseBodies(World& world, const Terrain& terrain) {
                              transform->position, entry.wallRadius, !anchored, out,
                              disc.wax ? reach - gap : loosePetalContactPush(reach - gap));
             if (!anchored && !meteorDiscs_[realmIndex(disc.realm)].empty()) {
-                const auto* pet = world.tryGet<Pet>(mob);
                 stopMobAtMeteors(terrain, disc.realm, from, transform->position, entry.radius,
-                                 entry.wallRadius, pet ? pet->owner : NULL_ENTITY);
+                                 entry.wallRadius, NULL_ENTITY);
             }
         }
 
@@ -1306,7 +1305,8 @@ void MovementSystem::buildSeparationSet(World& world, const Terrain& terrain) {
     const ContentRegistry& registry = content();
     queries_->mobBodies.each([&](Entity e, MobTag&, Transform& transform, Body& body,
                                  MobType& type) {
-        if (world.has<GhostTag>(e)) return;
+        // Summons keep their combat body and terrain hull.
+        if (world.has<GhostTag>(e) || world.has<Pet>(e)) return;
         const Vec2 position = transform.position;
         // A degenerate coordinate makes the cell walks non-terminating and
         // would put a NaN into every push the mob takes part in. Such a mob
@@ -1322,7 +1322,6 @@ void MovementSystem::buildSeparationSet(World& world, const Terrain& terrain) {
 
         SeparationEntry entry;
         entry.entity = e;
-        entry.pet = world.has<Pet>(e);
         entry.position = position;
         entry.realm = transform.realm;
         entry.radius = sanitizeCollisionRadius(body.radius);
@@ -1425,17 +1424,10 @@ void MovementSystem::separateMobs(World& world, const Terrain& terrain, WorldPha
                 continue;
             }
             if (other.emergingFrom == self.entity) continue;
-            // A pair of summons can share a centre after following its owner.
-            // Use the stable opposite directions below to separate them.
-            if (!(distance > 0.0) && !self.pet && !other.pet) continue;
-
-            const double pairCap = self.pet != other.pet
-                ? std::max(kMobSeparationMaxPushPerPair, std::min(self.radius, other.radius)*.12)
-                : kMobSeparationMaxPushPerPair;
-            if (self.pet != other.pet) self.petPushCap = std::max(self.petPushCap,pairCap);
-            const double push = std::min((shaped?shape.depth:minDistance-distance) * 0.5, pairCap);
-            const Vec2 direction = distance > 0.0 ? toOther * (1.0 / distance) :
-                Vec2{self.entity < other.entity ? 1.0 : -1.0, 0.0};
+            if (!(distance > 0.0)) continue;
+            const double push = std::min((shaped ? shape.depth : minDistance - distance) * 0.5,
+                                         kMobSeparationMaxPushPerPair);
+            const Vec2 direction = toOther * (1.0 / distance);
             self.push -= (shaped?shape.normal:direction) * push;
         }
     };
@@ -1475,12 +1467,11 @@ void MovementSystem::separateMobs(World& world, const Terrain& terrain, WorldPha
         // push is stepped, not resolved in one go: it can be longer than a
         // point is allowed to plunge into a thin wall in one substep.
         Vec2 position = entry.position;
-        stepCollide(terrain, entry.realm, position, entry.push.clampedLength(std::max(cap, entry.petPushCap)),
+        stepCollide(terrain, entry.realm, position, entry.push.clampedLength(cap),
                     entry.wallRadius, 1.0, true, entry.wallRadius > kMobWallRadius);
         if (!meteorDiscs_[realmIndex(entry.realm)].empty()) {
-            const auto* pet = world.tryGet<Pet>(entry.entity);
             stopMobAtMeteors(terrain, entry.realm, entry.position, position, entry.radius,
-                             entry.wallRadius, pet ? pet->owner : NULL_ENTITY);
+                             entry.wallRadius, NULL_ENTITY);
         }
         transform->position = position;
     }

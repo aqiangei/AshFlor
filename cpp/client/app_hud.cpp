@@ -352,11 +352,12 @@ void App::drawHud(Canvas& canvas, double time) {
            kXpBar, kHudXpPad);
     TextStyle levelLabel = label;
     levelLabel.size = kHudLevelSize;
+    const std::string levelText = std::string(trEnZh("Lvl ", "等级 ")) + std::to_string(progress.level);
     text(canvas,
-         altHeld ? "Lvl " + std::to_string(progress.level) + " - " +
+         altHeld ? levelText + " - " +
                        formatNumber(progress.xpIntoLevel, true) + "/" +
                        formatNumber(progress.xpForNext, true)
-                 : "Lvl " + std::to_string(progress.level),
+                 : levelText,
          kHudXpX + kHudXpWidth * 0.5, kHudXpY + manaOffset + kHudXpHeight * 0.5, levelLabel);
 
     // The flower goes down LAST, so it covers the rounded left cap of the
@@ -396,7 +397,7 @@ void App::drawHud(Canvas& canvas, double time) {
     drawOnlineRoster(canvas);
 
     const double waveBarBottom = drawWaveBar(canvas);
-    const double bossBarsBottom = drawBossBars(canvas, altHeld);
+    const double bossBarsBottom = drawBossBars(canvas, altHeld, std::max(hudBottom, waveBarBottom));
     // Under the boss bars, which share the top of the screen with it and are
     // what the player is fighting.
     drawAdminAnnouncement(canvas, std::max(waveBarBottom, bossBarsBottom));
@@ -485,7 +486,7 @@ void App::drawSquadHud(Canvas& canvas, double time, double hudBottom) {
 
     const Vec2 eye = net_.view().self().position;
     bool wearsSplitter = false;
-    for (int slot = 0; slot < net_.profile().skills.loadoutSlots(); ++slot) {
+    for (int slot = 0; slot < net_.profile().loadoutSlotCount(); ++slot) {
         const auto worn = net_.profile().equipped(content(), slot);
         if (!worn.empty() && content().petal(worn.configIndex).id == "splitter") {
             wearsSplitter = true;
@@ -631,7 +632,7 @@ double App::drawWaveBar(Canvas& canvas) {
     return y + height + 3.0;
 }
 
-double App::drawBossBars(Canvas& canvas, bool altHeld) {
+double App::drawBossBars(Canvas& canvas, bool altHeld, double hudBottom) {
     const auto* map = worldMaps_.forRealm(net_.view().realm());
     if (map && map->prestigeLevel() == 3) return 0.0;
     // Hyper and Apex only. Eternal and Super farming mobs keep the ordinary
@@ -679,7 +680,7 @@ double App::drawBossBars(Canvas& canvas, bool altHeld) {
             return a.entity->netId < b.entity->netId;
         });
 
-    constexpr double kBarWidth = 400.0;
+    constexpr double kPreferredBarWidth = 400.0;
     constexpr double kBarHeight = 34.0;
     /// The plate the bar rides in: a charcoal pill standing this far out past
     /// it on every side, which is what the name and the tier overlap.
@@ -696,6 +697,10 @@ double App::drawBossBars(Canvas& canvas, bool altHeld) {
     /// the name, which is why this is not a plain margin.
     constexpr double kTopMargin = 108.0;
     const double centreX = window_.width() * 0.5;
+    const bool portrait = window_.height() > window_.width();
+    const double barWidth = portrait
+        ? std::clamp(window_.width() - kBarPad * 2.0 - 16.0, 1.0, kPreferredBarWidth)
+        : kPreferredBarWidth;
 
     // One see-through layer, like the block in the corner. ui::healthBar
     // clips the fill apart from its plate so the two never blend into each
@@ -703,7 +708,7 @@ double App::drawBossBars(Canvas& canvas, bool altHeld) {
     canvas.save();
     canvas.setGlobalAlpha(static_cast<float>(kHudLayerAlpha));
 
-    double barY = kTopMargin;
+    double barY = portrait ? std::max(kTopMargin, hudBottom + kNameSize + 8.0) : kTopMargin;
     double bottom = 0.0;
     for (std::size_t i = 0; i < shown; ++i) {
         const RemoteEntity& boss = *bosses[i].entity;
@@ -714,13 +719,13 @@ double App::drawBossBars(Canvas& canvas, bool altHeld) {
         const double maxHealth = content().mobStats(boss.typeIndex, boss.rarity).health;
         const double health = std::max(0.0, clamp(boss.healthFraction, 0.0, 1.0) * maxHealth);
         HealthBar bar;
-        bar.x = centreX - kBarWidth * 0.5;
+        bar.x = centreX - barWidth * 0.5;
         bar.y = barY;
-        bar.width = kBarWidth;
+        bar.width = barWidth;
         bar.height = kBarHeight;
         bar.plateX = bar.x - kBarPad;
         bar.plateY = barY - kBarPad;
-        bar.plateWidth = kBarWidth + kBarPad * 2.0;
+        bar.plateWidth = barWidth + kBarPad * 2.0;
         bar.plateHeight = kBarHeight + kBarPad * 2.0;
         bar.plateRadius = kBarHeight * 0.5 + kBarPad;
         bar.plateColour = kBossTrack;
@@ -763,8 +768,8 @@ double App::drawBossBars(Canvas& canvas, bool altHeld) {
         const double pointsPerUnit = std::max(
             0.1, window_.uiScale() / (window_.devicePixelRatio() * window_.renderScale()));
         const double rankSize = clamp(10.0 / pointsPerUnit, 16.0, 30.0);
-        const double rankWidth = clamp(205.0 / pointsPerUnit, kBarWidth,
-                                       std::max(kBarWidth, window_.width() * .55));
+        const double rankWidth = clamp(205.0 / pointsPerUnit, barWidth,
+                                       std::max(barWidth, window_.width() * .55));
         const double rankHeight = (showOwnLine ? 5.0 : 3.8) * rankSize;
         const double y = bottom + 4.0;
         const double x = centreX - rankWidth * .5;

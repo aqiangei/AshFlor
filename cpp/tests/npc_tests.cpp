@@ -3705,19 +3705,22 @@ TEST(urgent_inventory_messages_do_not_run_bulk_crafting_or_consume_payload) {
         seedAccount(path,"switcher");
         seedStack(path,"switcher","petal_basic",Rarity::Common,100);
         seedWorn(path,"switcher",0,"basic",Rarity::Common);
-        seedWorn(path,"switcher",10,"rose",Rarity::Common);
+        seedWorn(path,"switcher",kLoadoutActiveSlots,"rose",Rarity::Common);
     },dir,0);
     CHECK(h.ready);if(!h.ready){removeDataDir(dir);return;}
     NetClient client;CHECK(joinAs(h,client,"switcher"));
     const auto basic=content().petalIndex("basic"),rose=content().petalIndex("rose");
-    client.saveLoadoutPreset(0);h.step(5,{&client});
-    client.swapLoadoutSlots(0,10);
+    client.saveLoadoutPreset(0);
+    CHECK(awaitProfile(h,client,[](const Profile& p){return p.presets[0].size()==kLoadoutSlots;}));
+    client.setPresetAutosave(false);
+    CHECK(awaitProfile(h,client,[](const Profile& p){return !p.presetAutosave;}));
+    client.swapLoadoutSlots(0,kLoadoutActiveSlots);
     CHECK(awaitProfile(h,client,[&](const Profile& p){return p.loadout[0].petalIndex==rose;}));
     client.swapLoadoutRows();
     CHECK(awaitProfile(h,client,[&](const Profile& p){return p.loadout[0].petalIndex==basic;}));
-    client.swapLoadoutSlots(0,10);h.step(5,{&client});
+    client.swapLoadoutSlots(0,kLoadoutActiveSlots);h.step(5,{&client});
     client.loadLoadoutPreset(0);
-    CHECK(awaitProfile(h,client,[&](const Profile& p){return p.loadout[0].petalIndex==basic && p.loadout[10].petalIndex==rose;}));
+    CHECK(awaitProfile(h,client,[&](const Profile& p){return p.loadout[0].petalIndex==basic && p.loadout[kLoadoutActiveSlots].petalIndex==rose;}));
     client.setLoadoutSlot(1,basic,Rarity::Common);
     CHECK(awaitProfile(h,client,[&](const Profile& p){return p.loadout[1].petalIndex==basic && p.stackCount(basic,Rarity::Common)==99;}));
     CHECK_EQ(client.profile().stackCount(basic,Rarity::Uncommon),0u);
@@ -3849,17 +3852,17 @@ TEST(loadout_preset_k1_manual_save_then_edits_autosave) {
 TEST(row_swap_keeps_primary_when_reserve_is_empty_and_equips_nonempty_reserves){
     const auto dir=titanWorld("row-swap-empty");Harness h("row-swap-empty",[](const std::string& path){
         seedAccount(path,"rows");seedWorn(path,"rows",0,"basic",Rarity::Common);
-        seedWorn(path,"rows",1,"rose",Rarity::Common);seedWorn(path,"rows",11,"leaf",Rarity::Common);
-        seedWorn(path,"rows",12,"stinger",Rarity::Common);
+        seedWorn(path,"rows",1,"rose",Rarity::Common);seedWorn(path,"rows",kLoadoutActiveSlots + 1,"leaf",Rarity::Common);
+        seedWorn(path,"rows",kLoadoutActiveSlots + 2,"stinger",Rarity::Common);
     },dir,0);CHECK(h.ready);if(!h.ready){removeDataDir(dir);return;}
     NetClient c;CHECK(joinAs(h,c,"rows"));
     const auto basic=content().petalIndex("basic"),rose=content().petalIndex("rose"),leaf=content().petalIndex("leaf"),stinger=content().petalIndex("stinger");
     c.swapLoadoutRows();CHECK(awaitProfile(h,c,[&](const Profile& p){return p.loadout[1].petalIndex==leaf&&p.loadout[2].petalIndex==stinger;}));
-    CHECK_EQ(c.profile().loadout[0].petalIndex,basic);CHECK(c.profile().loadout[10].empty());
-    CHECK_EQ(c.profile().loadout[11].petalIndex,rose);CHECK(c.profile().loadout[12].empty());
+    CHECK_EQ(c.profile().loadout[0].petalIndex,basic);CHECK(c.profile().loadout[kLoadoutActiveSlots].empty());
+    CHECK_EQ(c.profile().loadout[kLoadoutActiveSlots + 1].petalIndex,rose);CHECK(c.profile().loadout[kLoadoutActiveSlots + 2].empty());
     c.swapLoadoutRows();CHECK(awaitProfile(h,c,[&](const Profile& p){return p.loadout[1].petalIndex==rose;}));
     CHECK_EQ(c.profile().loadout[0].petalIndex,basic);CHECK_EQ(c.profile().loadout[2].petalIndex,stinger);
-    CHECK_EQ(c.profile().loadout[11].petalIndex,leaf);CHECK(c.profile().loadout[10].empty());CHECK(c.profile().loadout[12].empty());
+    CHECK_EQ(c.profile().loadout[kLoadoutActiveSlots + 1].petalIndex,leaf);CHECK(c.profile().loadout[kLoadoutActiveSlots].empty());CHECK(c.profile().loadout[kLoadoutActiveSlots + 2].empty());
     removeDataDir(dir);
 }
 

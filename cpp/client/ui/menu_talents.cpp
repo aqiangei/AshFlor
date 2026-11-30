@@ -449,7 +449,7 @@ std::vector<TipRow> description(SkillId skill, int tier) {
                  {std::to_string(skillTierRequiredPlayerLevel(skill, tier)), kStatDamage}});
             row({{cn ? "进入地图时按已解锁的声望等级判定。"
                      : "Map access uses your unlocked Prestige tier."}});
-            row({{tier == 2 ? (cn ? "声望 III 最深区：12.5% 超凡、87.5% 永恒。" : "Prestige III deepest bands: 12.5% Hyper, 87.5% Eternal.") : tier == 1 ? (cn ? "解锁二级声望：普通怪物提高两个稀有度，最高永恒。" : "Unlock Prestige II: ordinary enemies rise two rarities, up to Eternal.")
+            row({{tier == 2 ? (cn ? "声望 III 最深区：6.25% 超凡、93.75% 永恒。" : "Prestige III deepest bands: 6.25% Hyper, 93.75% Eternal.") : tier == 1 ? (cn ? "解锁二级声望：普通怪物提高两个稀有度，最高永恒。" : "Unlock Prestige II: ordinary enemies rise two rarities, up to Eternal.")
                             : (cn ? "解锁声望地图：常规升阶提高一档，最高超级。" : "Unlock Prestige worlds: ordinary promotion raises mobs one tier, up to Super.")}});
             if (tier == 0) {
                 row({{cn ? "自然抽到究极时，75% 升为超级，25% 保留究极。"
@@ -572,7 +572,11 @@ std::vector<TipRow> description(SkillId skill, int tier) {
             break;
         }
         case SkillId::Loadout:
-            row({{std::string(cn?"可装备花瓣槽位：":"Active loadout slots: ")+std::to_string(6+tier)}});break;
+            row({{std::string(cn?"可装备花瓣槽位：":"Active loadout slots: ")+std::to_string(6+tier)}});
+            if (tier == kMaxLoadoutSlots - kBaseLoadoutSlots - 1)
+                row({{cn ? "11–13 槽分别在 245、295、310 级解锁。"
+                         : "Slots 11–13 unlock at levels 245, 295 and 310."}});
+            break;
         case SkillId::Rotation:
             std::snprintf(buffer,sizeof buffer,cn?"基础旋转速度：%.1f rad/s":"Base rotation: %.1f rad/s",kRotationRad[tier]);row({{buffer}});break;
         case SkillId::Antennae:

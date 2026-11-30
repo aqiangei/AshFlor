@@ -78,6 +78,7 @@ const char* clientMessageName(std::uint8_t id) {
         case net::ClientMessage::SaveLoadoutPreset:   return "saveLoadoutPreset";
         case net::ClientMessage::SetPresetAutosave:   return "setPresetAutosave";
         case net::ClientMessage::SetPetalPrivacy:     return "setPetalPrivacy";
+        case net::ClientMessage::SetMagicDropConversion: return "setMagicDropConversion";
         case net::ClientMessage::BulkCraftMythicUltra: return "bulkCraftMythicUltra";
         case net::ClientMessage::HelPlinko: return "helPlinko";
         case net::ClientMessage::TraderAccess: return "traderAccess";
@@ -126,6 +127,7 @@ const char* serverMessageName(std::uint8_t id) {
         case net::ServerMessage::Notifications:       return "notifications";
         case net::ServerMessage::SquadUpdate:         return "squadUpdate";
         case net::ServerMessage::GuildUpdate:         return "guildUpdate";
+        case net::ServerMessage::GuildDirectory:      return "guildDirectory";
         case net::ServerMessage::GuildInviteReceived: return "guildInvite";
         case net::ServerMessage::DebugStats:          return "debugStats";
         case net::ServerMessage::MazeInfo:            return "mazeInfo";
@@ -366,6 +368,7 @@ void NetClient::forgetAccount() {
     onlineRoster_.clear();
     view_.setGuildNames({});
     guild_ = GuildState{};
+    guildDirectory_ = {};
     guildInvite_ = GuildInvite{};
     squadInvite_ = SquadInvite{};
     craftOutcome_ = CraftOutcome{};
@@ -501,6 +504,13 @@ void NetClient::setPetalPrivacy(bool hidden) {
     ByteWriter w;
     beginMessage(w, net::ClientMessage::SetPetalPrivacy);
     w.boolean(hidden);
+    send(w);
+}
+
+void NetClient::setMagicDropConversion(bool enabled) {
+    ByteWriter w;
+    beginMessage(w, net::ClientMessage::SetMagicDropConversion);
+    w.boolean(enabled);
     send(w);
 }
 
@@ -887,6 +897,14 @@ void NetClient::requestGuildEdit(const std::string& displayName, const std::stri
     beginMessage(w, net::ClientMessage::GuildEdit);
     w.str(displayName);
     w.str(description);
+    send(w);
+}
+
+void NetClient::requestGuildDirectory(int page, const std::string& application) {
+    ByteWriter w;
+    beginMessage(w, net::ClientMessage::GuildDirectory);
+    w.u16(static_cast<std::uint16_t>(std::clamp(page, 0, static_cast<int>(UINT16_MAX))));
+    w.str(application);
     send(w);
 }
 
@@ -1543,6 +1561,7 @@ void NetClient::onMessage(net::Connection& connection, ByteReader& reader) {
         case net::ServerMessage::Notifications: handleNotifications(reader); break;
         case net::ServerMessage::SquadUpdate:   handleSquadUpdate(reader); break;
         case net::ServerMessage::GuildUpdate:   handleGuildUpdate(reader); break;
+        case net::ServerMessage::GuildDirectory: handleGuildDirectory(reader); break;
         case net::ServerMessage::GuildInviteReceived: handleGuildInviteReceived(reader); break;
         case net::ServerMessage::DebugStats:    handleDebugStats(reader); break;
         case net::ServerMessage::MazeInfo:      handleMazeInfo(reader); break;
@@ -1709,6 +1728,7 @@ void NetClient::handleProfile(ByteReader& reader) {
     next.hasPassword = (accountFlags & net::kAccountNoPassword) == 0;
     next.presetAutosave = (accountFlags & net::kAccountPresetAutosaveOff) == 0;
     next.hidePetalTypes = (accountFlags & net::kAccountPetalTypesHidden) != 0;
+    next.magicDropConversionOff = (accountFlags & net::kAccountMagicDropConversionOff) != 0;
     next.totalXp = reader.f64();
     next.level = reader.u16();
     next.stars = reader.f64();
@@ -2220,6 +2240,26 @@ void NetClient::handleSquadUpdate(ByteReader& reader) {
     if (changedSquad && squad_.inSquad) squadInvite_ = {};
 }
 
+void NetClient::handleGuildDirectory(ByteReader& reader) {
+    GuildDirectory next;
+    next.page = reader.u16();
+    next.pages = reader.u16();
+    const auto count = reader.u8();
+    if (count > net::kGuildDirectoryPageSize || next.page >= next.pages) return;
+    for (unsigned i = 0; i < count; ++i) {
+        GuildDirectory::Row row;
+        row.tag = reader.str();
+        row.title = reader.str();
+        row.members = reader.u16();
+        row.xp = reader.f64();
+        const auto flags = reader.u8();
+        row.open = (flags & 1u) != 0;
+        row.applied = (flags & 2u) != 0;
+        next.rows.push_back(std::move(row));
+    }
+    if (reader.ok() && reader.remaining() == 0) guildDirectory_ = std::move(next);
+}
+
 void NetClient::handleGuildUpdate(ByteReader& reader) {
     GuildState next;
     next.joined = reader.boolean();
@@ -2420,7 +2460,7 @@ void NetClient::pushChat(net::ChatChannel channel, std::string author, std::stri
                          std::uint32_t speakerNetId) {
     // System / squad notices arrive in English; localize at display time so
     // one broadcast still serves every client language.
-    if (channel == net::ChatChannel::System || channel == net::ChatChannel::Squad ||
+    if (text == "[Auto] I will speak respectfully." || channel == net::ChatChannel::System || channel == net::ChatChannel::Squad ||
         author.empty() || author == "System") {
         text = ui::localizeChatText(std::move(text));
     }
@@ -2548,7 +2588,7 @@ void NetClient::handleChatHistory(ByteReader& reader) {
         line.channel = static_cast<net::ChatChannel>(reader.u8());
         line.author = reader.str();
         line.text = reader.str();
-        if (line.channel == net::ChatChannel::System || line.channel == net::ChatChannel::Squad ||
+        if (line.text == "[Auto] I will speak respectfully." || line.channel == net::ChatChannel::System || line.channel == net::ChatChannel::Squad ||
             line.author.empty() || line.author == "System")
             line.text = ui::localizeChatText(std::move(line.text));
         // Stamped with when it was SAID. No bubble and no speaker: whoever

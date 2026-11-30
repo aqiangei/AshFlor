@@ -645,10 +645,10 @@ bool CraftingPanel::render(MenuContext& ctx) {
     const Rect blacklistButton{bulkPrev.x, bulkPrev.y + 36,
                                panel.w - 24 - (editingBlacklist_ ? 100.0 : mythicUltraEntry.w + 6.0), 30};
     const Rect clearBlacklist{blacklistButton.right() + 5, blacklistButton.y, 95, 30};
-    const std::string blacklistLabel = (bulkChinese ? "合成黑名单（" : "Excluded types (") +
+    const std::string blacklistLabel = (bulkChinese ? "批量合成黑名单（" : "Bulk exclusions (") +
         std::to_string(ctx.settings.craftBlacklist.size()) + (bulkChinese ? "）：" : "): ") +
-        (editingBlacklist_ ? (bulkChinese ? "点击花瓣切换，点此完成 · 自动保存" : "Click petals to toggle · Done")
-                           : (bulkChinese ? "点击设置" : "Edit"));
+        (editingBlacklist_ ? (bulkChinese ? "点击花瓣切换，点此完成" : "Click petals to toggle · Done")
+                           : (bulkChinese ? "手动合成仍可选" : "Manual crafting still allowed"));
     const auto blacklistTint = inRift ? std::nullopt
         : std::optional<std::uint32_t>{editingBlacklist_ ? 0xCC6644u : 0x5A9FDBu};
     drawSlotButton(canvas, blacklistButton, blacklistLabel.c_str(), blacklistTint,
@@ -712,7 +712,7 @@ bool CraftingPanel::render(MenuContext& ctx) {
             // A lone petal carries no badge; "x1" is noise on every cell of a
             // fresh account.
             if (cell.count > 1) cell.badge = "x" + stackCountText(cell.count);
-            if (isExcluded(petalIndex)) cell.badge = bulkChinese ? "排除" : "Skip";
+            if (isExcluded(petalIndex)) cell.badge = bulkChinese ? "批量跳过" : "Bulk skip";
             return cell;
         }, true, &inspected, {}, &query, expanded_);
 

@@ -66973,5 +66973,82 @@
     ],
     "highTierPolicy": "restore-super-tail-0.5pct-eternal-1.5pct",
     "fillPolicy": "fill-to-certain-with-lower-rarity-up-to-mythic"
+  },
+  "gift": {
+    "referenceMob": "Gift",
+    "autoEggDrops": false,
+    "drops": [
+      {
+        "type": "petal",
+        "itemType": "clover",
+        "rarity": "common",
+        "probability": 1,
+        "minQuantity": 2,
+        "maxQuantity": 2,
+        "rollGroup": 0,
+        "rarityChances": [
+          [
+            [
+              0,
+              100
+            ]
+          ],
+          [
+            [
+              0,
+              100
+            ]
+          ],
+          [
+            [
+              0,
+              100
+            ]
+          ],
+          [
+            [
+              0,
+              100
+            ]
+          ],
+          [
+            [
+              0,
+              100
+            ]
+          ],
+          [
+            [
+              0,
+              100
+            ]
+          ],
+          [
+            [
+              0,
+              100
+            ]
+          ],
+          [
+            [
+              0,
+              100
+            ]
+          ],
+          [
+            [
+              0,
+              100
+            ]
+          ],
+          [
+            [
+              0,
+              100
+            ]
+          ]
+        ]
+      }
+    ]
   }
 }

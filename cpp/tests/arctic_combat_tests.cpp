@@ -1353,7 +1353,8 @@ TEST(magic_variant_mimic_uses_left_neighbor_without_recursing_or_creating_items)
     CHECK_EQ(equippedPetal(rig.registry, loadout, 0).configIndex, rig.registry.petalIndex("magic_eye"));
     rig.equip(0, "magic_mimic", Rarity::Common);
     rig.equip(left, "corn", Rarity::Rare);
-    CHECK_EQ(equippedPetal(rig.registry, loadout, 0).configIndex, rig.registry.petalIndex("magic_mimic"));
+    CHECK_EQ(equippedPetal(rig.registry, loadout, 0).configIndex, rig.registry.petalIndex("corn"));
+    CHECK_EQ(equippedPetal(rig.registry, loadout, 0).rarity, Rarity::Common);
     rig.equip(left, "magic_claw", Rarity::Rare);
     CHECK_EQ(equippedPetal(rig.registry, loadout, 0).configIndex, rig.registry.petalIndex("magic_claw"));
     CHECK_EQ(equippedPetal(rig.registry, loadout, 0).rarity, Rarity::Common);
@@ -1495,6 +1496,52 @@ TEST(arctic_plutonium_burn_lingers_and_accelerates_after_leaving_cloud) {
     const double beforeExpiry=rig.world.get<Health>(near).current;
     rig.combatTick(9100);
     CHECK_NEAR(rig.world.get<Health>(near).current,beforeExpiry,1e-6);
+}
+
+TEST(arctic_fusion_plutonium_mimics_amplify_actual_radiation_burn) {
+    std::string error;
+    if (!loadContent(testsupport::dataDir(), error)) { CHECK(false); return; }
+    for (auto tier : {Rarity::Unique, Rarity::PermanentHyper}) {
+        const auto sample = [&](bool fused, Rarity mimicTier) {
+            ArcticBlast rig(fused ? "arctic_fusion" : "basic", tier);
+            rig.equip(1, "arctic_plutonium", tier);
+            if (fused) {
+                rig.equip(2, "mimic", mimicTier);
+                rig.equip(3, "mimic", mimicTier);
+            }
+            constexpr double hp = 1e12;
+            const auto target = rig.mob({5350, 5000});
+            const auto dummy = rig.dummy({5000, 5350});
+            rig.world.get<Health>(target) = {hp, hp};
+            for (int now = 4050; now <= 13500; now += 50) {
+                rig.tickPetals(now);
+                rig.combatTick(now);
+            }
+            const auto lead = rig.liveIn(1);
+            CHECK_EQ(lead.size(), 1u);
+            const bool absorbs = fused && mimicTier == tier;
+            if (fused) CHECK_EQ(rig.liveIn(2).empty(), absorbs);
+            if (!lead.empty())
+                CHECK_NEAR(rig.world.get<PetalInstance>(lead.front()).combinationStrength, absorbs ? 3.0 : 1.0, 1e-9);
+            const auto* burn = rig.world.tryGet<Burn>(target);
+            CHECK(burn && burn->damage > 0.0);
+            const double delta = hp - rig.world.get<Health>(target).current;
+            double meter = 0.0;
+            for (const auto& hit : rig.combat.practiceDamage(rig.player, 13500, dummy))
+                meter += hit.amount;
+            CHECK(meter > 0.0);
+            return std::array<double, 3>{burn ? burn->damage : 0.0, delta, meter};
+        };
+        const auto solo = sample(false, tier);
+        const auto fused = sample(true, tier);
+        for (std::size_t i = 0; i < solo.size(); ++i) {
+            CHECK(solo[i] > 0.0);
+            CHECK_NEAR(fused[i], 3.0 * solo[i], std::max(0.01, fused[i] * 1e-5));
+        }
+        std::printf("plutonium %s burn %.1f -> %.1f, mob %.1f -> %.1f, dummy %.1f -> %.1f\n",
+                    rarityName(tier), solo[0], fused[0], solo[1], fused[1], solo[2], fused[2]);
+        sample(true, tier == Rarity::Unique ? Rarity::PermanentHyper : Rarity::Unique);
+    }
 }
 
 TEST(arctic_nuke_kill_and_pickup_use_the_arctic_splitter_drop) {
@@ -3945,6 +3992,83 @@ TEST(magic_latrine_forms_for_two_mana_and_poisons_its_new_edge) {
     CHECK_EQ(rig.world.get<Health>(outside).current, 1000.0);
 }
 
+TEST(apex_magic_latrine_stacks_each_overlapping_pool_from_one_equipped_petal) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    if (!error.empty()) return;
+    ArcticBlast rig("magic_latrine", Rarity::Ascendant, "mana_orb");
+    rig.equip(1, "mana_orb", Rarity::Ascendant);
+    rig.tickPetals(4050);
+    auto& mana = rig.world.get<ManaPool>(rig.player);
+    const auto index = rig.registry.petalIndex("magic_latrine");
+    CHECK(mana.max >= 2.0 * rig.registry.petalStats(index, Rarity::Ascendant).requiredMana);
+    mana.current = mana.max;
+    for (int now = 4100; now <= 9000; now += 50) {
+        rig.tickPetals(now);
+        rig.combatTick(now);
+    }
+    const auto pools = Query<GroundEffect, Transform>{rig.world}.without<Dead>().collect();
+    CHECK(pools.size() >= 2);
+    if (pools.size() < 2) return;
+
+    const Vec2 at = rig.world.get<Transform>(rig.player).position;
+    const Entity wild = rig.mob(at);
+    const Entity dummy = rig.dummy(at);
+    for (Entity target : {wild, dummy}) rig.world.get<Health>(target) = {1e9, 1e9};
+
+    rig.combatTick(9050);
+    double expectedDps = 0.0;
+    std::size_t overlapping = 0;
+    for (Entity pool : pools) {
+        const auto& field = rig.world.get<GroundEffect>(pool);
+        const auto position = rig.world.get<Transform>(pool).position;
+        if (distance(at, position) >= field.radius + rig.world.get<Body>(wild).radius) continue;
+        CHECK_EQ(field.owner, rig.player);
+        CHECK_EQ(field.rarity, Rarity::Ascendant);
+        CHECK_NEAR(field.damagePerSecond, 775018.125, 1e-5);
+        expectedDps += field.damagePerSecond;
+        ++overlapping;
+    }
+    CHECK(overlapping >= 2);
+    const auto* poison = rig.world.tryGet<Afflictions>(wild);
+    CHECK(poison != nullptr);
+    if (!poison) return;
+    CHECK_EQ(poison->poisonStacks.size(), overlapping);
+    CHECK_NEAR(poison->poisonPerSecond, expectedDps, 1e-5);
+    const double damage = expectedDps * net::kTickSeconds;
+    rig.combatTick(9100);
+    CHECK_NEAR(1e9 - rig.world.get<Health>(wild).current, damage, 1e-5);
+    double recordedPoison = 0.0;
+    for (const auto& row : rig.combat.practiceDamage(rig.player, 9100, dummy)) {
+        if (row.source == CombatSystem::PracticeSource::Poison) recordedPoison += row.amount;
+    }
+    CHECK_NEAR(recordedPoison, damage, 1e-5);
+    std::printf("    Apex magic wastewater: %zu overlapping pools, %.3f damage per tick\n",
+                overlapping, damage);
+}
+
+TEST(magic_latrine_tooltip_names_the_per_pool_poison_rate) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    if (!error.empty()) return;
+    const auto index = content().petalIndex("magic_latrine");
+    const auto previous = ui::language();
+    for (const auto language : {ui::Language::Zh, ui::Language::En}) {
+        ui::setLanguage(language);
+        const auto lines = ui::petalTooltipLines(index, Rarity::Ascendant, {}, 1.0);
+        const std::string prefix = language == ui::Language::Zh
+            ? "单滩基础毒伤/秒：" : "Base poison per second per pool: ";
+        CHECK(std::any_of(lines.begin(), lines.end(), [&](const auto& line) {
+            return line.text.find(prefix) == 0;
+        }));
+        const std::string contactLabel = ui::tipDamage();
+        CHECK(std::none_of(lines.begin(), lines.end(), [&](const auto& line) {
+            return line.text.find(contactLabel) == 0;
+        }));
+    }
+    ui::setLanguage(previous);
+}
+
 TEST(reference_dark_matter_creates_three_empty_common_orbit_seats) {
  ArcticBlast r("basic");r.equip(1,"void_dark_matter");r.equip(2,"basic");r.tickPetals(5000);r.tickPetals(10000);
  auto first=r.liveIn(0),last=r.liveIn(2);CHECK(!first.empty()&&!last.empty());CHECK(r.liveIn(1).empty());if(first.empty()||last.empty())return;
@@ -4456,7 +4580,15 @@ TEST(reference_recipe_petals_render_distinct_icons_and_localize_names) {
         CHECK(std::string(ui::petalNameTr(id, config.name.c_str())) != config.name);
         CHECK(std::string(ui::petalDescTr(id, config.description.c_str())) != config.description);
         ui::setLanguage(ui::Language::En);
-        CHECK_EQ(std::string(ui::petalDescTr(id, config.description.c_str())), config.description);
+        const std::string description = ui::petalDescTr(id, config.description.c_str());
+        const std::string_view petalId{id};
+        if (petalId == "bubble_bomb") {
+            CHECK(description.find("Base radius starts at 32 and gains 6 per tier") != std::string::npos);
+        } else if (petalId == "fractal") {
+            CHECK(description.find("2 layers at Common, 4 at Super and 5 at Apex") != std::string::npos);
+        } else {
+            CHECK_EQ(description, config.description);
+        }
     }
     ui::setLanguage(previous);
 }
@@ -5519,7 +5651,7 @@ TEST(void_powder_restores_the_original_flat_and_percentage_speed_stack) {
     ArcticBlast rig("void_powder", Rarity::Ascendant);
     rig.equip(1, "void_powder", Rarity::Ascendant);
     rig.tickPetals(5000);
-    const double expected = ((1.0 + 16000.0 / kPlayerMaxSpeed) * 1.175 + 16000.0 / kPlayerMaxSpeed) * 1.175;
+    const double expected = ((1.0 + 17600.0 / kPlayerMaxSpeed) * 1.175 + 17600.0 / kPlayerMaxSpeed) * 1.175;
     CHECK_NEAR(rig.world.get<PlayerModifiers>(rig.player).speedScale, expected, 1e-8);
     Terrain terrain;
     MovementSystem movement;
@@ -5539,8 +5671,8 @@ TEST(void_powder_restores_the_original_flat_and_percentage_speed_stack) {
     for (const auto language : {ui::Language::Zh, ui::Language::En}) {
         ui::setLanguage(language);
         const auto lines = ui::petalTooltipLines(id, Rarity::Ascendant, {}, 1.0);
-        const char* number = language == ui::Language::Zh ? "单枚移速加成：+2245.6%" :
-            "Speed bonus with one equipped: +2245.6%";
+        const char* number = language == ui::Language::Zh ? "单枚移速加成：+2468.5%" :
+            "Speed bonus with one equipped: +2468.5%";
         CHECK(std::any_of(lines.begin(), lines.end(), [&](const auto& line) { return line.text == number; }));
     }
     ui::setLanguage(originalLanguage);

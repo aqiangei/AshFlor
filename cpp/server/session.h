@@ -223,7 +223,7 @@ struct Session {
     /// between bodies, so a title-screen session reads as ordinary ground.
     Realm realm = Realm::Overworld;
     bool hasDeathSite = false;
-    bool respawnAtDoor = false;
+    double corruptionRespawnReadyMillis = 0.0;
     Realm deathRealm = Realm::Overworld;
     Vec2 deathPosition{};
 

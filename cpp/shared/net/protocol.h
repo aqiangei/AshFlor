@@ -27,7 +27,9 @@ using ConnectionId = std::uint32_t;
 // Version 128: snapshot update records are smaller. The mask is a varint with
 // the common fields in its low seven bits, a short move is two bytes, and the
 // state byte carries only the bits a client draws from.
-inline constexpr std::uint16_t kProtocolVersion = 159; // Clients must recognize the Prestige III realm IDs and talent tier.
+inline constexpr std::uint8_t kLevelLeaderboardRows = 100;
+inline constexpr std::uint8_t kGuildDirectoryPageSize = 8;
+inline constexpr std::uint16_t kProtocolVersion = 161; // Expanded equipment and reserve rows.
 inline constexpr std::size_t kBossDamageRows = 3;
 inline constexpr std::size_t kBossDamageTargets = 6;
 inline constexpr std::uint32_t kBossDamageOwnUnavailable = UINT32_MAX;
@@ -260,6 +262,8 @@ enum class ClientMessage : std::uint8_t {
     HelPlinko,          ///< u32 request ID, u8 HelPlinkoAction, u8 chip rarity.
     ReservedCraftLock, ///< Retired shopping-lock request ID.
     TraderAccess,       ///< u32 request, str password (empty closes authorization).
+    SetMagicDropConversion, ///< bool enabled.
+    GuildDirectory,     ///< u16 page, str application target, empty when browsing only.
 };
 
 enum class ServerMessage : std::uint8_t {
@@ -503,6 +507,7 @@ enum class ServerMessage : std::uint8_t {
     BulkCraftTicket,    ///< u32 request, u64 ticket (zero on refusal).
     HelPlinko,          ///< u32 request ID, u8 HelPlinkoStatus, u16 path bits.
     TraderAccess,       ///< u32 request, bool accepted.
+    GuildDirectory,     ///< u16 page, u16 pages, u8 count; rows of str tag, str title, u16 members, f64 xp, u8 flags.
 };
 
 // ---------------------------------------------------------------------------
@@ -569,6 +574,7 @@ enum AccountFlags : std::uint8_t {
     kAccountNoPassword = 1u << 1,
     kAccountPresetAutosaveOff = 1u << 2,
     kAccountPetalTypesHidden = 1u << 3,
+    kAccountMagicDropConversionOff = 1u << 4,
 };
 
 /// Which shop action a ShopResult answers.
@@ -604,6 +610,7 @@ enum class ChatChannel : std::uint8_t {
                        ///< admin's account name. Every client raises a banner
                        ///< for it as well as filing it under its Admin tab.
                        ///< (Version 50.)
+    FriendEntry = 8,  ///< private friend-list row; author is the listed player.
 };
 enum class NoticeSeverity : std::uint8_t { Info = 0, Good = 1, Warning = 2, Bad = 3, WaveResult = 4 };
 
@@ -748,7 +755,7 @@ struct InputFrame {
 /// It is STREAMED STATE, not one-shot break and damage events: a dropped event
 /// would leave the wedge stuck on a slot that reloaded long ago, or the tile
 /// drained on a petal back at full health, and the client has no way to notice.
-inline constexpr std::uint8_t kMaxReportedSlots = 10;
+inline constexpr std::uint8_t kMaxReportedSlots = 13;
 
 /// A slot entry's `counter` when the petal in it has no number to print.
 /// Sentinel rather than zero, because zero is a number a sponge really does
@@ -827,7 +834,7 @@ enum PrivatePetalCue : std::uint8_t {
 };
 
 enum SpawnFlags : std::uint8_t {
-    SpawnHasName    = 1 << 0,   ///< a player name follows
+    SpawnHasName    = 1 << 0,   ///< a str follows: player name, or summoner name for a Mob with SpawnIsPet
     SpawnIsSelf     = 1 << 1,   ///< this is the viewer's own body
     /// A summoned ally, drawn with an owner tint. Also set on a Projectile
     /// record a pet fired, so the client can file the shot with its shooter

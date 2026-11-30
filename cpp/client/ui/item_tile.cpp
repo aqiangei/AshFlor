@@ -372,7 +372,8 @@ ClusterShape clusterShape(const SpriteCache* sprites, std::uint16_t petalIndex, 
         out.ring = count > 1 ? (gardn->clump > 0 ? gardn->clump : kClusterRing) : 0.0;
         const auto* pose = byArtwork[petalIndex];
         out.tilt = pose ? pose->degrees * kPi / 180.0 : gardn->tilt;
-        out.keepFanPose = pose || gardn->id == "stick" || gardn->id == "mysterious_stick" || gardn->id == "rice";
+        const std::string_view artId = gardn->id;
+        out.keepFanPose = pose || artId == "stick" || artId == "mysterious_stick" || artId == "rice";
         if (gardn->radius > kGardnShrinkAbove) out.shrink = kGardnShrinkAbove / gardn->radius;
         return out;
     }
@@ -517,12 +518,37 @@ constexpr int kTightClusterCount = 5;
 void drawPetalCluster(Canvas& canvas, const SpriteCache& sprites, std::uint16_t petalIndex,
                       Rarity rarity, double sizeStat, int count, double cx, double cy,
                       double maxDiameter, double timeSeconds, bool facesInward, bool equipmentFan) {
-    if (petalIndex == kNoPetal || !sprites.petalDrawable(petalIndex)) return;
+    if (petalIndex == kNoPetal) return;
+    const auto& iconId = content().petal(petalIndex).id;
+    // Air has no world sprite because it does not orbit. The tile still
+    // needs a mark so it can be spotted in inventory and equipment.
+    if (iconId == "air" || iconId == "magic_air") {
+        const double diameter = maxDiameter > 0.0 ? std::min(maxDiameter, 30.0) : 30.0;
+        canvas.save();
+        canvas.translate(cx, cy);
+        canvas.scale(diameter / 30.0, diameter / 30.0);
+        canvas.setLineCap("round");
+        canvas.beginPath();
+        canvas.moveTo(-12, -3);
+        canvas.lineTo(6, -3);
+        canvas.bezierCurveTo(13, -3, 14, -12, 8, -12);
+        canvas.moveTo(-7, 4);
+        canvas.lineTo(8, 4);
+        canvas.bezierCurveTo(15, 4, 14, 12, 9, 12);
+        canvas.setLineWidth(5);
+        setStroke(canvas, 0x354C61u);
+        canvas.stroke();
+        canvas.setLineWidth(2.5f);
+        setStroke(canvas, iconId == "magic_air" ? 0x95BFEFu : 0xDDECEFu);
+        canvas.stroke();
+        canvas.restore();
+        return;
+    }
+    if (!sprites.petalDrawable(petalIndex)) return;
 
     // A configured count below one means "not a stack" -- third eye, antennae
     // and the observer all declare zero and are drawn as a single icon.
     const int drawCount = count >= 1 ? count : 1;
-    const auto& iconId = content().petal(petalIndex).id;
     const bool egg = iconId == "egg";
     const bool beetleEgg = iconId == "beetle_egg";
     const bool battery = iconId == "battery";
@@ -841,7 +867,7 @@ void drawItemTile(Canvas& canvas, const SpriteCache& sprites, Rect rect, const I
         const auto nameIndex = tile.namePetalIndex == kNoPetal ? tile.petalIndex : tile.namePetalIndex;
         const PetalConfig& named = content().petal(nameIndex);
         const std::string enName = titleCase(named.name);
-        const std::string name = petalNameTr(named.id, enName.c_str());
+        const std::string name = named.id == "dna" ? "DNA" : petalNameTr(named.id, enName.c_str());
         if (!name.empty()) {
             TextStyle label;
             label.size = kNameSize;

@@ -29,7 +29,7 @@ inline const HyperTechniqueInfo* wornHyperTechnique(const World& world, const Co
     const auto* loadout = world.tryGet<Loadout>(owner);
     if (!loadout || !world.has<PlayerTag>(owner)) return nullptr;
     const auto* tree = world.tryGet<PlayerSkillTree>(owner);
-    const int active = tree ? tree->skills.loadoutSlots() : kLoadoutActiveSlots;
+    const int active = tree ? slotCountForPlayer(world, owner, tree->skills) : kLoadoutActiveSlots;
     const auto index = registry.petalIndex(std::string(id));
     if (index == kInvalidIndex) return nullptr;
     for (int i = 0; i < active; ++i) {

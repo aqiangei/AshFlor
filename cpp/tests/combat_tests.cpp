@@ -660,34 +660,37 @@ TEST(a_severed_leech_half_carries_the_pool_it_was_left_with) {
 // Factions
 // ---------------------------------------------------------------------------
 
-TEST(summons_trade_contact_damage_outdoors_and_protect_squadmates) {
+TEST(player_summons_cannot_damage_other_player_summons) {
     Arena a;
     const Entity first = a.player({500, 0}), second = a.player({600, 0});
     const auto summon = [&](Entity owner, double x) {
-        Entity pet = a.mob({x, 0}, 100);
+        const Entity pet = a.mob({x, 0}, 100);
         a.world.get<Faction>(pet).team = Team::Players;
         a.world.add<Pet>(pet, Pet{owner});
         a.world.add<ContactDamage>(pet, ContactDamage{7});
         return pet;
     };
-    const Entity left = summon(first, 0), right = summon(second, 42);
+    const Entity left = summon(first, 0), right = summon(second, 20);
     a.step(1000);
-    CHECK(a.health(left) < 100 && a.health(right) < 100);
-    CHECK(!CombatSystem::canDamage(a.world, left, second));
-    CHECK(!CombatSystem::canDamage(a.world, first, right));
-    Entity shot = a.world.create();
+    CHECK_NEAR(a.health(left), 100, 1e-9);
+    CHECK_NEAR(a.health(right), 100, 1e-9);
+
+    const Entity shot = a.world.create();
     Projectile projectile;
     projectile.owner = left;
     projectile.creditTo = first;
     a.world.add<Projectile>(shot, projectile);
-    CHECK(CombatSystem::canDamage(a.world, shot, right));
-    CHECK(!CombatSystem::canDamage(a.world, shot, left));
-    a.world.get<Faction>(first).squadRepresentative = first;
-    a.world.get<Faction>(second).squadRepresentative = first;
+    CHECK(!CombatSystem::canDamage(a.world, shot, right));
     a.world.get<Faction>(first).friendlyFireEnabled = true;
     CHECK(!CombatSystem::canDamage(a.world, left, right));
     CHECK(!CombatSystem::canDamage(a.world, right, left));
     CHECK(!CombatSystem::canDamage(a.world, shot, right));
+
+    const Entity wild = a.mob({10, 0}, 100);
+    a.world.add<ContactDamage>(wild, ContactDamage{5});
+    a.step(2000);
+    CHECK(a.health(wild) < 100);
+    CHECK(a.health(left) < 100);
 }
 
 TEST(same_team_damage_is_refused_but_pvp_friendly_fire_lands) {

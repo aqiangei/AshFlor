@@ -4,6 +4,7 @@
 #include "server/squads.h"
 #include "server/systems/combat.h"
 #include "server/systems/loot.h"
+#include "server/systems/mob_ai.h"
 #include "server/systems/spawning.h"
 
 #include <unistd.h>
@@ -618,6 +619,47 @@ TEST(a_direct_spawn_below_min_rarity_is_raised_to_it) {
     CHECK_EQ(sim.world.get<MobType>(high).rarity, Rarity::Legendary);
 }
 
+TEST(square_moves_right_and_gift_uses_a_low_tier_clover_reward) {
+    std::string error;
+    if (!loadContent(testsupport::dataDir(), error)) {
+        CHECK(false);
+        return;
+    }
+    Sim sim;
+    const auto square = shipped().mobIndex("square");
+    const auto gift = shipped().mobIndex("gift");
+    CHECK(square != kInvalidIndex);
+    CHECK(gift != kInvalidIndex);
+    if (square == kInvalidIndex || gift == kInvalidIndex) return;
+    const Entity entity = sim.spawner.spawnMob(sim.world, sim.terrain, shipped(), square,
+        Rarity::Common, kCentre, Realm::Overworld, 0.0, sim.rng);
+    CHECK(entity != NULL_ENTITY);
+    if (entity == NULL_ENTITY) return;
+    MobAiSystem ai{sim.world, 1234};
+    SpatialGrid grid;
+    for (int i = 0; i < 8; ++i)
+        ai.run(sim.world, sim.terrain, grid, Sim::overworld({kCentre}),
+               i * net::kTickMillis, net::kTickSeconds, sim.commands);
+    const auto velocity = sim.world.get<Motion>(entity).velocity;
+    CHECK(velocity.x > 0.0);
+    CHECK_NEAR(velocity.y, 0.0, 1e-9);
+
+    const auto& config = shipped().mob(gift);
+    CHECK_NEAR(config.replaceChance[ladderIndex(Rarity::Common)], 0.000025, 1e-12);
+    CHECK_NEAR(config.replaceChance[ladderIndex(Rarity::Super)], 0.0, 1e-12);
+    const auto clover = shipped().petalIndex("clover");
+    const auto tables = shippedTables();
+    const auto& rewards = tables.guaranteedForMob(gift);
+    const auto row = std::find_if(rewards.begin(), rewards.end(), [clover](const auto& entry) {
+        return entry.petalIndex == clover;
+    });
+    CHECK(row != rewards.end());
+    if (row == rewards.end()) return;
+    CHECK_EQ(row->minCount, 2);
+    CHECK_EQ(row->maxCount, 2);
+    CHECK_EQ(rollDropRates(row->rates, Rarity::Ultra, 0.9), rarityIndex(Rarity::Common));
+}
+
 TEST(a_stand_in_takes_the_place_of_band_rolls_at_the_chance_its_tier_states) {
     // The square's rule on invented figures big enough to measure: a quarter
     // of every roll below super, and every super. The stand-in is in no group
@@ -806,6 +848,21 @@ TEST(a_broken_tomb_lies_open_a_while_and_lets_a_mummy_out_a_third_of_the_time) {
                              sim.commands);
     sim.commands.flush();
     for (const Entity e : shells) CHECK(!sim.world.isAlive(e));
+}
+
+TEST(apex_spawn_protection_blocks_both_directions_until_ten_seconds) {
+    Sim sim;
+    const auto mob = shipped().mobIndex("bee");
+    const Entity player = makePlayer(sim.world, kCentre + Vec2{5000, 0});
+    constexpr double now = 1000.0;
+    const Entity boss = sim.spawner.spawnMob(sim.world, sim.terrain, shipped(), mob,
+        Rarity::Ascendant, kCentre, Realm::Overworld, now, sim.rng);
+    CHECK(boss != NULL_ENTITY);
+    if (boss == NULL_ENTITY) return;
+    CHECK(!CombatSystem::canHit(sim.world, boss, player, now + 9999.0));
+    CHECK(!CombatSystem::canHit(sim.world, player, boss, now + 9999.0));
+    CHECK(CombatSystem::canHit(sim.world, boss, player, now + 10000.0));
+    CHECK(CombatSystem::canHit(sim.world, player, boss, now + 10000.0));
 }
 
 TEST(a_mob_asked_for_at_universal_spawns_an_apex) {
@@ -1018,53 +1075,93 @@ TEST(ground_a_player_has_just_cleared_does_not_refill_in_front_of_them) {
     CHECK(sim.mobsIn(screen) >= (cleared + 1) / 2);
 }
 
-TEST(nothing_ever_wakes_in_a_flowers_lap) {
-    // The report this pins: "a mob spawned on top of me and killed me".
-    //
-    // The placement test a record was written under was made against where the
-    // players were AT THE TIME. A replacement then waits out its in-view delay
-    // -- up to twelve seconds -- and a flower moves 300 units a second, so by
-    // the time the record may wake, the player who cleared that ground can be
-    // standing exactly on it. Waking it there materialises a body already
-    // touching the flower, and body damage is dealt on the very next tick.
-    //
-    // So the clearance is re-tested at the moment the ENTITY appears, and a
-    // record that fails it can wait until the flower leaves.
+TEST(stationary_flower_gets_wild_replacements_on_its_side_of_a_wall) {
+    const Vec2 end = Terrain::tileCenter(100, 100);
+    const double wallLeft = end.x - kTileSize / 2.0;
+    const Vec2 player{wallLeft - 650.0, end.y};
+    const Rect band{wallLeft - 1500.0, end.y - 2400.0, 3600.0, 4800.0};
+    const Rect clearedGround{wallLeft - 1200.0, end.y - 650.0, 1200.0, 1300.0};
+    WorldMaps maps;
+    makeBandedWorld(maps, {band}, "bee 100%");
+    const std::vector<Vec2> flowers{player};
+    int cleared = 0;
+    int refilled = 0;
+    for (std::uint32_t seed = 1; seed <= 24; ++seed) {
+        Sim sim;
+        sim.rng = Rng{seed};
+        sim.spawner.worldMaps = &maps;
+        for (int tile = 85; tile <= 115; ++tile) sim.terrain.setTile(100, tile, Tile::Solid);
+        sim.tick(flowers);
+        std::vector<Entity> dead;
+        const auto localPopulation = [&] {
+            int count = 0;
+            Query<MobTag, Transform, AmbientMob>{sim.world}.each(
+                [&](Entity, MobTag&, Transform& at, AmbientMob& ambient) {
+                    if (!ambient.managedPopulation && clearedGround.contains(at.position)) ++count;
+                });
+            return count;
+        };
+        // Managed wild quotas replace casualties across eligible habitats. This
+        // check measures ordinary vacancies that should return to the cleared side.
+        Query<MobTag, Transform, AmbientMob>{sim.world}.each(
+            [&](Entity entity, MobTag&, Transform& at, AmbientMob& ambient) {
+                if (!ambient.managedPopulation && clearedGround.contains(at.position)) dead.push_back(entity);
+            });
+        for (const Entity entity : dead) sim.world.add<Dead>(entity, Dead{NULL_ENTITY});
+        sim.tick(flowers);
+        for (const Entity entity : dead) sim.world.destroy(entity);
+        CHECK_EQ(localPopulation(), 0);
+        sim.jump(9000.0, flowers);
+        sim.tick(flowers);
+        cleared += static_cast<int>(dead.size());
+        refilled += localPopulation();
+        CHECK(sim.populationIn(band) <= bandTarget(band));
+    }
+    std::printf("    stationary wild refill: %d replacements after %d deaths\n", refilled, cleared);
+    CHECK(cleared >= 25);
+    CHECK(refilled * 3 >= cleared * 2);
+}
+
+TEST(ready_wild_stock_wakes_under_a_stationary_flower) {
     const Rect band{kCentre.x - 3000.0, kCentre.y - 3000.0, 6000.0, 6000.0};
     WorldMaps maps;
     makeBandedWorld(maps, {band}, "bee 100%");
     Sim sim;
     sim.spawner.worldMaps = &maps;
-
-    // Stock it cold, from the far side of the map: every one of these records
-    // is ready the instant it exists, so nothing below is waiting on a delay.
-    const std::vector<Vec2> away{Vec2{kCentre.x + 40000.0, kCentre.y + 40000.0}};
-    for (int i = 0; i < 400; ++i) sim.tick(away);
-    const std::vector<SpawnSystem::LatentSite> stocked = sim.latent();
-    CHECK(stocked.size() > 10);
-
-    // Now stand a flower ON one of them -- the worst case the moving player
-    // above arrives at -- and leave it there.
+    const Vec2 away = kCentre + Vec2{20000.0, 20000.0};
+    sim.tick({away});
+    const auto stocked = sim.latent();
+    CHECK(!stocked.empty());
+    if (stocked.empty()) return;
     const Vec2 underfoot = stocked.front().position;
-    const std::vector<Vec2> standing{underfoot};
-    for (int i = 0; i < 200; ++i) sim.tick(standing);
-
-    // The band woke: this is not a test that passes because nothing happened.
-    CHECK(sim.mobsWithin(underfoot, kSpawnViewportHalfWidth) > 0);
-    // And not one of them is in the flower's lap.
-    CHECK_EQ(sim.mobsWithin(underfoot, kMinSpawnDistance), 0);
-
-    // The ready record is still asleep under the flower.
-    bool held = false;
-    for (const SpawnSystem::LatentSite& site : sim.latent()) {
-        if (distanceSq(site.position, underfoot) == 0.0) held = true;
-    }
-    CHECK(held);
-    CHECK(sim.populationIn(band) >= static_cast<int>(stocked.size()));
-    const Vec2 movedTo = underfoot + Vec2{kMinSpawnDistance + 400.0, 0.0};
-    for (int i = 0; i < 200; ++i) sim.tick({movedTo});
+    sim.jump(1000, {underfoot});
     CHECK_EQ(sim.mobsWithin(underfoot, 1e-6), 1);
-    CHECK_EQ(sim.mobsWithin(movedTo, kMinSpawnDistance), 0);
+}
+
+TEST(player_and_summon_do_not_fill_a_wild_spawn_slot) {
+    const Rect band{kCentre.x - 10.0, kCentre.y - 10.0, 20.0, 20.0};
+    WorldMaps maps;
+    makeBandedWorld(maps, {band}, "bee 100%");
+    Sim sim;
+    sim.spawner.worldMaps = &maps;
+    const Entity player = makePlayer(sim.world, kCentre);
+    const Entity summon = sim.world.create();
+    sim.world.add<MobTag>(summon);
+    sim.world.add<Pet>(summon, Pet{player});
+    sim.world.add<Transform>(summon, Transform{kCentre, 0.0});
+    sim.world.add<Body>(summon, Body{500.0, 1.0});
+    sim.world.add<MobType>(summon, MobType{shipped().mobIndex("bee"), Rarity::Common});
+    AmbientMob ambient;
+    ambient.zone = 0;
+    sim.world.add<AmbientMob>(summon, ambient);
+    sim.tick({kCentre});
+    Query<MobTag, Transform> wild{sim.world};
+    wild.without<Pet>();
+    CHECK_EQ(wild.count(), std::size_t(1));
+    wild.each([&](Entity, MobTag&, Transform& at) {
+        CHECK(band.contains(at.position));
+        CHECK(!sim.terrain.blocked(at.position, at.realm));
+    });
 }
 
 namespace {
@@ -1359,11 +1456,7 @@ TEST(an_operators_killall_refills_the_screen_it_cleared_within_a_second) {
     CHECK(refilledTotal >= awakeTotal * 3 / 4);
 }
 
-TEST(no_part_of_a_waking_animal_lands_in_a_flowers_lap) {
-    // The lap test has to measure what actually appears. Not the nominal
-    // radius -- the size roll comes after the test -- and not the head alone:
-    // a centipede brings nine more bodies trailing behind it, and laid out at
-    // a random bearing they cross whatever flower is standing beside the head.
+TEST(wild_chains_can_wake_near_flowers) {
     const Rect band{kCentre.x - 2000.0, kCentre.y - 2000.0, 4000.0, 4000.0};
     WorldMaps maps;
     makeBandedWorld(maps, {band}, "centipede 100%", 100.0);
@@ -1402,7 +1495,7 @@ TEST(no_part_of_a_waking_animal_lands_in_a_flowers_lap) {
         }
     });
     CHECK(woke > 20);
-    CHECK_EQ(inALap, 0);
+    CHECK(inALap > 0);
 }
 
 TEST(a_killed_mob_is_replaced_where_it_died_rather_than_anywhere_in_its_band) {
@@ -2249,8 +2342,6 @@ TEST(a_band_stocks_its_own_outline_and_never_the_open_ground_beside_it) {
                                          std::to_string(t.position.x) + "," +
                                          std::to_string(t.position.y));
         }
-        // Still nobody's lap, whoever the band filled for.
-        CHECK(distance(t.position, kCentre) >= kMinSpawnDistance);
     });
     CHECK(checked > 0);
     // The rest of the viewport -- the same screen, one step outside the band --
@@ -4107,6 +4198,28 @@ TEST(a_worn_orb_converts_every_drop_that_has_a_magic_form) {
     }
     CHECK_EQ(magic, 40 * baseLootTrialsForRarity(Rarity::Uncommon));
     CHECK(roots > 0);
+}
+
+TEST(an_orb_with_conversion_disabled_preserves_normal_drops) {
+    World world;
+    CommandBuffer commands{world};
+    SpatialGrid grid;
+    ShippedLoot loot;
+    EventQueue events;
+    Rng rng(42);
+
+    const Entity player = makePlayer(world, kCentre + Vec2{5000, 0});
+    wear(world, player, "mana_orb", Rarity::Ultra);
+    world.ensure<PlayerAccount>(player).magicDropConversionOff = true;
+    const auto leaf = shipped().petalIndex("leaf");
+    const auto magicLeaf = shipped().petalIndex("magic_leaf");
+    int leaves = 0;
+    for (const Entity drop : farmLeafbugs(world, loot, commands, grid, events, rng, player)) {
+        const auto& item = world.get<DropItem>(drop);
+        CHECK(item.configIndex != magicLeaf);
+        if (item.configIndex == leaf) leaves += item.quantity;
+    }
+    CHECK_EQ(leaves, 40 * baseLootTrialsForRarity(Rarity::Uncommon));
 }
 
 TEST(a_common_orb_gatekeeps_every_conversion_to_common) {

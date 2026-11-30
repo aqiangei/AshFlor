@@ -133,6 +133,7 @@ struct PlayerRecord {
 
     /// Unspent talent points, from the level this record's XP buys.
     int talentPoints() const;
+    int loadoutSlotCount() const;
     /// The same, on the maze track.
     int mazeTalentPoints() const;
 };

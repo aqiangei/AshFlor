@@ -42,8 +42,9 @@ constexpr TutorialStep kSteps[Tutorial::kStepCount] = {
      TutorialGesture::ExtendPetals},
     {"Loadout Bar",
      "This is your <strong>Loadout Bar</strong> at the bottom of the screen. Here you can equip "
-     "petals and items to use in battle.<br><br>Each slot can be accessed using keys "
-     "<strong>1-9 and 0</strong>.",
+     "petals and items to use in battle.<br><br>Press "
+     "<strong>1–9 and 0</strong> to swap it with the reserve slot below. "
+     "Hold <strong>K</strong> or <strong>L</strong> and press a number to load that preset.",
      TutorialGesture::None},
     {"Inventory",
      "Press <strong>Z</strong> to open your inventory. This is where all your collected petals and "

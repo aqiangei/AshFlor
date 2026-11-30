@@ -55,7 +55,8 @@ std::uint32_t rankColor(int rank) {
 /// browser.
 std::string formatXp(double xp) {
     char buffer[32];
-    if (xp >= 1e6) std::snprintf(buffer, sizeof buffer, "%.1fM", xp / 1e6);
+    if (xp >= 1e9) std::snprintf(buffer, sizeof buffer, "%.2fB", xp / 1e9);
+    else if (xp >= 1e6) std::snprintf(buffer, sizeof buffer, "%.1fM", xp / 1e6);
     else if (xp >= 1e3) std::snprintf(buffer, sizeof buffer, "%.1fK", xp / 1e3);
     else std::snprintf(buffer, sizeof buffer, "%.0f", xp);
     return buffer;

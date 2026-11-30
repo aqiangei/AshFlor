@@ -218,6 +218,8 @@ bool App::start(const AppConfig& config, std::string& errorOut) {
     spawnChoices_.push_back(
         SpawnChoice{kArenaSpawnChoice, "Rift", 0xDC3C3Cu, Realm::Arena, -1, {}, {}});
     spawnChoices_.push_back(
+        SpawnChoice{kClassicArenaSpawnChoice, "Classic PvP", 0xB44363u, Realm::Arena, -1, {}, {}});
+    spawnChoices_.push_back(
         SpawnChoice{kMazeSpawnChoice, "Maze", 0x573D80u, Realm::Maze, -1, {}, {}});
     for (const SpawnChoice& choice : worldMaps_.spawnChoices()) spawnChoices_.push_back(choice);
 
@@ -728,7 +730,7 @@ void App::frame(double dt) {
         const EquippedPetal petal = profile.equipped(content(), slot);
         return !petal.empty() && equippedCameraZoom(content(), petal) < kDesynchronizedZoomMin;
     };
-    for (int i = 0; coarsePointer_ && desynchronized && i < profile.skills.loadoutSlots(); ++i) {
+    for (int i = 0; coarsePointer_ && desynchronized && i < profile.loadoutSlotCount(); ++i) {
         desynchronized = !needsFullFrame(i) && !needsFullFrame(kLoadoutBarPrimary + i);
     }
     window_.setDesynchronized(desynchronized);
@@ -770,7 +772,7 @@ void App::frame(double dt) {
     // placed.
     mobile_.layout(window_.width(), window_.height(),
                    inGameLoadoutBarHeight(menus_.settings().classicLoadoutBar,
-                                          window_.width(), net_.profile().skills.loadoutSlots()),
+                                          window_.width(), net_.profile().loadoutSlotCount()),
                    !menus_.settings().hudPanelsCollapsed);
     // This frame's contacts, before any screen reads them. Here rather than in
     // updatePlaying because the frames the controls are NOT up for are the
@@ -825,7 +827,7 @@ void App::frame(double dt) {
         Vec2 focus = selfDrawn;
         if (screen_ == Screen::Playing && net_.view().self().mana >= 1) {
             const auto& profile = net_.profile();
-            for (int i = 0; i < profile.skills.loadoutSlots(); ++i) {
+            for (int i = 0; i < profile.loadoutSlotCount(); ++i) {
                 const auto item = profile.equipped(content(),i);
                 if (item.empty() || content().petal(item.configIndex).id != "magic_antennae") continue;
                 focus += Vec2::fromAngle(lastAimAngle_,80.0);
@@ -1421,6 +1423,11 @@ void App::updateTextSelection(Canvas& canvas) {
             if (!chatContextPlayer_.empty()) {
                 items.push_back({ui::ContextAction::InvitePlayer,"邀请组队",chatContextPlayer_!=net_.profile().username});
                 items.push_back({ui::ContextAction::WhisperPlayer,"私聊",chatContextPlayer_!=net_.profile().username});
+                const bool other = chatContextPlayer_ != net_.profile().username;
+                items.push_back({ui::ContextAction::AddFriend, "加好友", other});
+                items.push_back({ui::ContextAction::FriendProfile, "好友资料", other});
+                items.push_back({ui::ContextAction::ReportPlayer, ui::trEnZh("Report chat", "举报发言"), other});
+                items.push_back({ui::ContextAction::BlockPlayer, "拉黑", other});
                 items.push_back({ui::ContextAction::CopyPlayer,"复制玩家名",true});
             }
             if (editable) {
@@ -1448,6 +1455,18 @@ void App::updateTextSelection(Canvas& canvas) {
                 chatSuggestion_ = -1;
                 chatField_.focusAtEnd(chatDraft_, timeSeconds_);
             }
+            break;
+        case ui::ContextAction::AddFriend:
+            if (!chatContextPlayer_.empty()) net_.sendChat("/friend add " + chatContextPlayer_);
+            break;
+        case ui::ContextAction::FriendProfile:
+            if (!chatContextPlayer_.empty()) net_.sendChat("/friend profile " + chatContextPlayer_);
+            break;
+        case ui::ContextAction::ReportPlayer:
+            if (!chatContextPlayer_.empty()) net_.sendChat("/report " + chatContextPlayer_);
+            break;
+        case ui::ContextAction::BlockPlayer:
+            if (!chatContextPlayer_.empty()) net_.sendChat("/block " + chatContextPlayer_);
             break;
         case ui::ContextAction::CopyPlayer:
             window_.setClipboardText(chatContextPlayer_);
@@ -1863,7 +1882,9 @@ void App::drawStatsCounters(Canvas& canvas, bool titleScreen) {
     struct Line { std::string text; std::uint32_t fill; };
     std::vector<Line> lines;
 
-    if (titleScreen) {
+    if (!config_.showStats && !menus_.settings().showDetailedStats) {
+        lines.push_back({"FPS: " + std::to_string(framesPerSecond_), 0x00FF00u});
+    } else if (titleScreen) {
         // The title screen's overlay is the frame counter alone. There is no
         // world behind this screen to report on. The reference's
         // renderStatsCounters (src/title_screen/index.ts:1228-1232, in git

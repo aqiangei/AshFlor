@@ -181,12 +181,14 @@ std::vector<bool> mapDropTypes(const MapData& map) {
 void layoutRun(Grid& grid, const std::vector<Cell>& entries, double left, double innerWidth,
                double& y) {
     if (entries.empty()) return;
-    const int rows = static_cast<int>((entries.size() + kColumns - 1) / kColumns);
+    const double pitch = kCellSize + kCellGap;
+    const int columns = std::max(1, static_cast<int>((innerWidth + kCellGap) / pitch));
+    const int rows = static_cast<int>((entries.size() + columns - 1) / columns);
 
     for (std::size_t i = 0; i < entries.size(); ++i) {
-        const int row = static_cast<int>(i) / kColumns;
-        const int column = static_cast<int>(i) % kColumns;
-        const int rowCount = std::min(kColumns, static_cast<int>(entries.size()) - row * kColumns);
+        const int row = static_cast<int>(i) / columns;
+        const int column = static_cast<int>(i) % columns;
+        const int rowCount = std::min(columns, static_cast<int>(entries.size()) - row * columns);
         const double rowWidth = rowCount * kCellSize + (rowCount - 1) * kCellGap;
         const double rowStart = left + (innerWidth - rowWidth) * 0.5;
         Cell cell = entries[i];
@@ -372,6 +374,10 @@ std::string colourMarkup(const std::string& text, std::uint32_t rgb) {
 
 namespace ui {
 
+static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t petalIndex, Rarity rarity,
+        const SkillSet& skills, double reloadScale, int slot, double triangleBonus,
+        bool showHyperTechnique, std::optional<double> baseReloadMillis, ArcticCombination combination);
+
 void showTimedHammerExpiry(std::vector<TooltipLine>& lines, const Profile& profile, int slot) {
     const double now = renderClockMillis();
     double soonest = 0.0;
@@ -398,13 +404,15 @@ void showTimedHammerExpiry(std::vector<TooltipLine>& lines, const Profile& profi
 /// `reloadScale` -- the Reload talent and the bar's golden leaves -- for the
 /// same reason.
 std::vector<TooltipLine> equippedPetalTooltipLines(std::uint16_t originalIndex,
-        const EquippedPetal& equipped, const SkillSet& skills, double reloadScale, int slot, double triangleBonus, double slotCounter) {
+        const EquippedPetal& equipped, const SkillSet& skills, double reloadScale, int slot,
+        double triangleBonus, double slotCounter, const ArcticCombination* combination) {
     const auto effectiveStats = equippedPetalStats(content(), equipped);
     const auto& config = content().petal(equipped.configIndex);
     const bool copiedSawblade = originalIndex != equipped.configIndex && config.id == "sawblade";
     const bool showHyperTechnique = samePetalTier(equipped.reloadRarity, equipped.rarity) && !copiedSawblade;
-    auto lines = petalTooltipLines(equipped.configIndex, equipped.rarity, skills, reloadScale,
-                                   slot, triangleBonus, showHyperTechnique, effectiveStats.reloadMillis);
+    auto lines = petalTooltipLinesForCombination(equipped.configIndex, equipped.rarity, skills, reloadScale,
+        slot, triangleBonus, showHyperTechnique, effectiveStats.reloadMillis,
+        combination ? *combination : ArcticCombination{});
     if (slotCounter >= 0 && config.id == "magic_bone") {
         TooltipLine bonus{trEnZh("Current bone multiplier (wild mobs / training dummies): ",
                                 "当前骨头倍率（野怪／训练木桩）：") +
@@ -433,6 +441,13 @@ std::vector<TooltipLine> equippedPetalTooltipLines(std::uint16_t originalIndex,
 std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rarity,
                                            const SkillSet& skills, double reloadScale, int slot, double triangleBonus,
                                            bool showHyperTechnique, std::optional<double> baseReloadMillis) {
+    return petalTooltipLinesForCombination(petalIndex, rarity, skills, reloadScale, slot, triangleBonus,
+                                          showHyperTechnique, baseReloadMillis, {});
+}
+
+static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t petalIndex, Rarity rarity,
+        const SkillSet& skills, double reloadScale, int slot, double triangleBonus, bool showHyperTechnique,
+        std::optional<double> baseReloadMillis, ArcticCombination combination) {
     const PetalConfig& config = content().petal(petalIndex);
     const PetalStats stats = content().petalStats(petalIndex, rarity);
     const bool fragment = config.id == "fragment";
@@ -476,6 +491,16 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
         // {0:rarity} is: a champion's crown hands out a Basic of whatever tier
         // the crown is.
         std::string description = petalDescTr(config.id, config.description.c_str());
+        if (config.id == "corruption") {
+            const bool cn = language() == Language::Zh;
+            description = cn
+                ? "达到 20 级后，装备可主动参加腐化对战。对其他玩家造成的腐化伤害降低 20%。腐化对战倒地后，等待 15 秒可手动就近复活。"
+                : "Equip at level 20 or above to opt into Corruption PvP. Deals 20% less damage to players in Corruption combat. When downed in that combat, you can respawn nearby after 15 seconds.";
+        } else if (config.id == "magic_corruption") {
+            description += language() == Language::Zh
+                ? " 对其他玩家造成的腐化伤害降低 20%。"
+                : " Deals 20% less damage to players in Corruption combat.";
+        }
         if (config.id == "mjolnir" && rarity == Rarity::Ascendant) {
             const std::string cost = std::to_string(kApexHammerForgeCost);
             const std::string refund = std::to_string(hyperForgeRefund(kApexHammerForgeCost));
@@ -621,7 +646,7 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
         hit.altText = label + " " + exactNumber(damage) + note;
         hit.markup = true;
     }
-    lines.push_back(hit);
+    if (config.spill.kind != SpillKind::Latrine || damage > 0.0) lines.push_back(hit);
 
     // Wiki Laser: beam DPS is lightning, separate from emitter contact, 10×.
     if (petalIsLaser(config)) {
@@ -683,16 +708,16 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
         line.altText = std::string(tipShield()) + exactNumber(shield);
         lines.push_back(line);
     }
-    if (stats.poisonPerSecond > 0.0) {
-        const double pps = std::round(stats.poisonPerSecond);
+    if (stats.poisonPerSecond > 0.0 && stats.poisonDurationMillis > 0.0) {
+        const double pps = stats.poisonPerSecond;
         const double secs = stats.poisonDurationMillis / 1000.0;
         const char* sep = language() == Language::Zh ? "/秒 · " : "/s · ";
-        TooltipLine line{std::string(tipPoison()) + abbreviate(pps) + sep + exactNumber(secs) + "s",
+        TooltipLine line{std::string(tipPoison()) + (pps < 1.0 ? tooltipStatNumber(pps) : abbreviate(pps)) + sep + tooltipStatNumber(secs) + "s",
                          12.0};
         line.alpha = 0.56;
         line.labelColor = kStatPoison;
         line.altText =
-            std::string(tipPoison()) + exactNumber(pps) + sep + exactNumber(secs) + "s";
+            std::string(tipPoison()) + tooltipStatNumber(pps) + sep + tooltipStatNumber(secs) + "s";
         lines.push_back(line);
         const bool zh = language() == Language::Zh;
         const bool stacks = contactPoisonStacksByPetal(config.id);
@@ -700,6 +725,13 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
             ? (zh ? "接触毒对怪：不同瓣体可叠加，同一瓣体续时。" : "Contact poison on mobs stacks across petals. The same petal refreshes.")
             : (zh ? "接触毒对怪：同一玩家共用一层，持续更久的替换。" : "Contact poison on mobs shares a layer per player. A later expiry replaces it."), 12.0});
         lines.push_back({zh ? "对玩家：新毒替换旧毒。" : "On players, new poison replaces existing poison.", 12.0});
+    }
+
+    if (config.id == "magic_grapes") {
+        const char* label = language() == Language::Zh ? "连锁电击中毒持续：" : "Chain lightning poison duration: ";
+        TooltipLine line{std::string(label) + tooltipStatNumber(kLightningPoisonDurationMillis / 1000.0) + "s", 12.0};
+        line.labelColor = kStatPoison;
+        lines.push_back(line);
     }
 
     // Report the same effective numbers the server uses, including passive
@@ -716,6 +748,19 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
         special("持续法力消耗：", "Mana upkeep: ", upkeep, "/s", "%.8g");
         lines.push_back({chinese ? "装备时持续生效，破碎期间也会耗蓝。蓝量不足时暂停效果。"
                                  : "Works while equipped, including during reload. Pauses when mana is too low.", 12.0});
+    }
+    if (config.id == "magic_arctic_splitter") {
+        special("后续轨道内拉偏移：", "Inward offset for following orbit: ",
+                arcticOrbitSeparation(rarity), "", "%.1f");
+        lines.push_back({chinese ? "装备时调整右侧花瓣的轨道，无需消耗法力。"
+                                 : "Adjusts the orbit of petals to its right while equipped. Costs no mana.", 12.0});
+    } else if (config.id == "arctic_splitter") {
+        special("后续轨道外推偏移：", "Outward offset for following orbit: ",
+                arcticOrbitSeparation(rarity), "", "%.1f");
+    }
+    if (config.id == "void_horn") {
+        special("当前召唤物伤害：+", "Summon damage at this rarity: +",
+                4.0 + 1.2 * ladderIndex(rarity), "%", "%.1f");
     }
     if (config.id == "magic_marble") {
         special("每颗弹珠最多承受的命中次数：", "Maximum hits before shattering: ",
@@ -762,6 +807,10 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
         special("每次跨生命阈值的基础回血概率：", "Base heal chance per HP threshold: ",
                 stemCellHealChance(rarity) * 100.0, "%");
         special("回血概率上限：", "Heal chance cap: ", kStemCellHealChanceCap * 100.0, "%");
+    }
+    if (config.id == "magic_starfish") {
+        special("魔力低于一半时每秒回魔：", "Mana per second below half mana: ",
+                magicStarfishManaPerSecond(rarity));
     }
     if (config.id == "magic_dna") {
         lines.push_back({language() == Language::Zh
@@ -810,7 +859,7 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
     if(config.burrowDurationMillis>0){
         special("潜地准备：", "Burrow charge: ",config.burrowChargeMillis/1000.0,"s");
         special("潜地持续：", "Burrow duration: ",config.burrowDurationMillis/1000.0,"s");
-        lines.push_back({chinese?"准备后按防御潜地；沙漠蜈蚣仍可命中你。墙体依然阻挡移动。":"Defend after charging to burrow. Desert Centipedes can still hit you. Walls remain solid.",12.0});
+        lines.push_back({chinese?"准备后按防御潜地。墙体依然阻挡移动。":"Defend after charging to burrow. Walls remain solid.",12.0});
     }
     if(config.id=="arctic_nuke") {
         special("整套爆炸基础总预算：", "Total base blast budget: ",210.0 * referenceOffenseScale(config, rarity));
@@ -891,7 +940,15 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
             const double scale = config.spill.onHit || config.spill.kind == SpillKind::Nitrogen
                 ? petalStrengthScale(rarity) : referenceOffenseScale(config, rarity);
             const double basePoolDamage = config.spill.strength * scale * fluidDamageScale(config.spill.kind);
-            special("液池基础伤害/秒：", "Base pool damage per second: ", basePoolDamage);
+            if (config.spill.kind == SpillKind::Latrine) {
+                special("单滩基础毒伤/秒：", "Base poison per second per pool: ", basePoolDamage);
+            } else if (config.spill.kind == SpillKind::Acid) {
+                special("酸池基础毒伤/秒：", "Base acid pool poison damage per second: ", basePoolDamage);
+            } else if (config.spill.kind == SpillKind::Lava) {
+                special("熔岩基础灼烧/秒：", "Base lava pool burn damage per second: ", basePoolDamage);
+            } else {
+                special("液池基础伤害/秒：", "Base pool damage per second: ", basePoolDamage);
+            }
             if (technique && technique->technique == HyperTechnique::AcidPoolBoost) {
                 special("专属酸池伤害/秒：", "Pool damage per second with technique: ",
                         basePoolDamage * technique->amount);
@@ -902,6 +959,14 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
                 lines.push_back(duration);
             }
         }
+    }
+    if (config.id == "void_dizzy") {
+        special("直接伤害与溢出伤害：+", "Direct and spill damage: +",
+                voidDizzyDamageBonus(rarity) * 100.0, "%", "%.0f");
+    }
+    if (config.id == "wound") {
+        special("未破损时直接伤害：+", "Direct damage while intact: +",
+                woundDirectDamageBonus(rarity) * 100.0, "%", "%.0f");
     }
     if (config.id == "void_soap") {
         special("前两块各自增加液池半径：+", "Pool radius per soap for the first two: +", soapCoverageBonus(rarity) * 100.0, "%");
@@ -916,6 +981,14 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
         special("每次散射针数：", "Needles per burst: ", spikeballNeedleCount(config));
         special("单针伤害：", "Damage per needle: ", burst / spikeballNeedleCount(config));
         special("全针命中合计：", "All needles combined: ", burst);
+    }
+    if (config.id == "opal" || config.id == "void_opal") {
+        special("同档花瓣接触暴击率：", "Equal-tier petal contact crit chance: ",
+                opalGrantedCritChance(rarity) * 100.0, "%", "%.2f");
+        TooltipLine rule{chinese ? "同档或更低档的花瓣可获得暴击。低档按命中花瓣的档位计算，自带暴击的效果沿用原规则。"
+                                 : "Applies to equal or lower tiers. Lower tiers use the striking petal's tier. Existing crit effects keep their own rules.", 12.0};
+        rule.maxWidth = kTooltipWrapWidth;
+        lines.push_back(std::move(rule));
     }
     if (config.id == "opal" || config.id == "void_opal" || config.id == "ruby") {
         lines.push_back({chinese ? "主栏被动：破碎装填时仍生效，移出主栏后结束。"
@@ -959,6 +1032,9 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
     }
     if (config.id == "pharaoh_s_crown") {
         const auto summonRarity = pharaohCrownSummonLabelRarity(rarity);
+        const auto seconds = std::to_string(pharaohCrownSummonSeconds(rarity));
+        lines.push_back({chinese ? "存活／致命伤后续命：各 " + seconds + " 秒"
+                                 : "Lifetime / after lethal damage: " + seconds + " s each", 12.0});
         lines.push_back({std::string(chinese ? "召唤物稀有度：" : "Summon rarity: ") +
                          rarityTr(summonRarity), 12.0, rarityColor(summonRarity)});
         const auto mummy = content().mobIndex("mummy_beetle");
@@ -1154,7 +1230,7 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
         special("怪物警觉范围变化：", "Mob detection range: ", (stats.modifiers.aggroRange - 1.0) * 100.0, "%");
     if (config.id == "bulb") {
         special("单片召唤物索敌范围：", "Summon targeting range with one Bulb: ",
-                (bulbSummonTargetRangeScale(stats.modifiers.aggroRange - 1.0) - 1.0) * 100.0, "%");
+                (bulbSummonTargetRangeScale(stats.modifiers.aggroRange - 1.0, rarity == Rarity::Ascendant) - 1.0) * 100.0, "%");
         special("额外灯泡的引怪增量生效比例：", "Extra bulb aggro bonus retained: ",
                 kAdditionalBulbAggroScale * 100.0, "%");
         special("叠加上限（基础警觉范围）：", "Stack cap (base aggro range): ",
@@ -1210,21 +1286,30 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
     if (config.radiation.present) {
         const double radiationReach = skills.effectScale(SkillId::RadiationReach);
         const double radiationPower = skills.effectScale(SkillId::RadiationPower);
+        const double radiationStrength = combination.strength;
+        if (combination.copies == 0) {
+            lines.emplace_back(trEnZh("Included in the fusion to the left. This slot emits no radiation on its own.",
+                                      "已并入左侧聚变，此槽不会单独释放辐射。"), 12.0);
+        } else if (radiationStrength > 1.0) {
+            special("聚变辐射强度倍率：", "Fusion radiation strength: ", radiationStrength, "x");
+        } else if (combination.copies > 1) {
+            special("裂变单瓣辐射倍率：", "Fission radiation per piece: ", radiationStrength, "x");
+        }
         if (config.id == "uranium")
-            special("基础辐射伤害/秒：", "Base radiation damage per second: ", uraniumRadiationDps(content(), rarity) * kRadiationDamageScale);
+            special("基础辐射伤害/秒：", "Base radiation damage per second: ", uraniumRadiationDps(content(), rarity) * kRadiationDamageScale * radiationStrength);
         if(config.id=="uranium")
             special("辐射自伤上限（每秒最大生命）：", "Self-radiation cap (% max HP/s): ", 4.0, "%");
         const double poison = config.radiation.burnDamage > 0.0 ? config.radiation.poisonDamage :
             config.radiation.poisonPerSecond;
         if (poison > 0.0)
-            special("基础辐射毒伤/秒：", "Base radiation poison per second: ", poison * referenceOffenseScale(config, rarity) * kRadiationDamageScale);
+            special("基础辐射毒伤/秒：", "Base radiation poison per second: ", poison * referenceOffenseScale(config, rarity) * kRadiationDamageScale * radiationStrength);
         if (poison > 0.0 || config.id == "uranium") {
             lines.push_back({chinese ? "辐射毒对怪：同一玩家共用一层，不同玩家可叠加。"
                                      : "Radiation poison on mobs shares a layer per player. Different players stack.", 12.0});
         }
         if (config.radiation.burnDamage > 0.0) {
             const double baseBurn = config.radiation.burnDamage * referenceOffenseScale(config, rarity) *
-                kRadiationDamageScale;
+                kRadiationDamageScale * radiationStrength;
             if (config.id == "pyrite") {
                 const double rate = baseBurn * (2000.0 / kFireBombBurnMillis);
                 special("基础灼烧伤害/秒：", "Base burn damage per second: ", rate);
@@ -1239,8 +1324,11 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
             if (config.id == "arctic_plutonium") {
                 special("辐射灼烧强度（含伤害天赋）：", "Radiation burn strength with talents: ",
                         baseBurn * damageScale * radiationPower * fireScale);
-                lines.push_back({chinese ? "离开辐射区后灼烧最多持续 3 秒，伤害随灼烧时间上升。"
-                                         : "Burn lasts up to 3 seconds after leaving the field. Damage ramps up over time.", 12.0});
+                TooltipLine burnRule{chinese
+                    ? "钚与堆芯的辐射灼烧共用一层，取最强。离开辐射区后最多持续 3 秒，伤害随灼烧时间上升。"
+                    : "Plutonium and Corium share the strongest radiation burn on each target. It lasts up to 3 seconds after leaving the field and ramps up over time.", 12.0};
+                burnRule.maxWidth = kTooltipWrapWidth;
+                lines.push_back(std::move(burnRule));
             }
         }
         if (config.id == "void_stardust")
@@ -1262,6 +1350,12 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
         if (config.radiation.selfPoisonScale > 0)
             special("自身中毒倍率：", "Self-poison multiplier: ", config.radiation.selfPoisonScale);
     }
+    if (config.id == "magic_candlestick") {
+        const double success = magicCandlestickSuccessChance(rarity) * 100.0;
+        special("回满法力概率：", "Full mana chance: ", success, "%");
+        special("扣血概率：", "Health loss chance: ", 100.0 - success, "%");
+        special("失败扣除最大生命：", "Max health lost on failure: ", 15.0, "%");
+    }
     if(config.id=="void_balloon")
         special("向上漂移速度：","Upward drift speed: ",balloonDriftSpeed(rarity));
     if(config.id=="arctic_nitro") {
@@ -1279,6 +1373,12 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
     }
     if (config.id == "fractal")
         special("单目标基础闪电伤害：", "Base lightning damage per target: ", fractalBaseLightningDamage(config, rarity));
+    if (stats.wildContactDamageScale > 1.0) {
+        special("对野怪接触伤害：+", "Contact damage against wild mobs: +",
+                (stats.wildContactDamageScale - 1.0) * 100.0, "%");
+        special("野怪接触反伤减免：", "Wild contact recoil reduction: ",
+                (1.0 - stats.wildRecoilScale) * 100.0, "%");
+    }
     if (stats.lightningDamagePerHit > 0) {
         if (config.id == "magic_peas") {
             lines.push_back({chinese ? "四颗蓝莓分别造成闪电伤害，不会连锁跳跃。" :
@@ -1302,8 +1402,8 @@ std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rari
             special("每轮放电次数：", "Discharges per reload: ", stats.batteryCharges);
             lines.push_back({chinese ? "装备槽数字显示当前剩余放电次数。"
                                      : "The loadout counter shows remaining discharges.", 12.0});
-            TooltipLine mechanism{chinese ? "花朵实际掉血时触发。两次放电至少间隔 0.5 秒，期间受到的有效伤害最多保留一次，等间隔结束再放电。3 次用完才开始重装；重装天赋只缩短回满时间。仅接触、护盾全吸收、自伤和无敌不触发。" :
-                "Triggers on actual HP loss. Discharges are at least 0.5s apart, and one qualifying hit can wait until the interval ends. Reload talent only shortens the refill after all 3 charges are spent. Touching alone, fully shielded hits, self-damage and invulnerability do not trigger it.",12.0};
+            TooltipLine mechanism{chinese ? "花朵实际掉血时触发。海绵延后野怪直接伤害时，原击可触发，分摊扣血不重复触发。两次放电至少间隔 0.5 秒，期间受到的有效伤害最多保留一次，等间隔结束再放电。3 次用完才开始重装；重装天赋只缩短回满时间。仅接触、护盾全吸收、自伤和无敌不触发。" :
+                "Triggers on actual HP loss. When Sponge defers a direct hit from a wild mob, the original hit can trigger it; repayments cannot. Discharges are at least 0.5s apart, and one qualifying hit can wait until the interval ends. Reload talent only shortens the refill after all 3 charges are spent. Touching alone, fully shielded hits, self-damage and invulnerability do not trigger it.",12.0};
             mechanism.maxWidth=kTooltipWrapWidth; lines.push_back(mechanism);
         }
     }
@@ -2260,7 +2360,7 @@ bool InventoryPanel::render(MenuContext& ctx) {
         // Equip it into the first free slot, which is what a player wants nine
         // times out of ten and saves the trip to the bar.
         for (std::size_t slot = 0; slot < kLoadoutSlots; ++slot) {
-            if (slot % kLoadoutActiveSlots >= static_cast<std::size_t>(profile.skills.loadoutSlots())) continue;
+            if (slot % kLoadoutActiveSlots >= static_cast<std::size_t>(profile.loadoutSlotCount())) continue;
             if (slot < profile.loadout.size() && !profile.loadout[slot].empty()) continue;
             ctx.net.setLoadoutSlot(static_cast<int>(slot), ctx.drag.petalIndex, ctx.drag.rarity);
             break;

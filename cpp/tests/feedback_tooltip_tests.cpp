@@ -6,6 +6,38 @@
 #include "client/ui/content_i18n.h"
 #include "shared/game/config.h"
 using namespace flix;
+
+TEST(fusion_radiation_tooltip_matches_fused_plutonium_and_marks_absorbed_mimics) {
+    std::string error;
+    if (!loadContent(testsupport::dataDir(), error)) { CHECK(false); return; }
+    const auto oldLanguage = ui::language();
+    const auto plutonium = content().petalIndex("arctic_plutonium");
+    const auto mimic = content().petalIndex("mimic");
+    const EquippedPetal petal{plutonium, Rarity::Unique, Rarity::Unique};
+    const ArcticCombination fused{1, 3.0};
+    const ArcticCombination absorbed{0, 1.0};
+    for (auto language : {ui::Language::En, ui::Language::Zh}) {
+        ui::setLanguage(language);
+        const bool zh = language == ui::Language::Zh;
+        const std::string label = zh ? "辐射灼烧强度（含伤害天赋）：" : "Radiation burn strength with talents: ";
+        const auto readBurn = [&](const auto& lines) {
+            for (const auto& line : lines)
+                if (line.text.rfind(label, 0) == 0) return std::stod(line.text.substr(label.size()));
+            return 0.0;
+        };
+        const auto base = ui::equippedPetalTooltipLines(plutonium, petal, {}, 1.0);
+        const auto combined = ui::equippedPetalTooltipLines(plutonium, petal, {}, 1.0, 1, 0, -1, &fused);
+        const auto consumed = ui::equippedPetalTooltipLines(mimic, petal, {}, 1.0, 2, 0, -1, &absorbed);
+        CHECK(readBurn(base) > 0.0);
+        CHECK_NEAR(readBurn(combined), 3 * readBurn(base), 2.0);
+        const std::string note = zh ? "不会单独释放辐射" : "emits no radiation on its own";
+        CHECK(std::any_of(consumed.begin(), consumed.end(), [&](const auto& line) {
+            return line.text.find(note) != std::string::npos;
+        }));
+    }
+    ui::setLanguage(oldLanguage);
+}
+
 TEST(laser_and_void_tooltips_explain_the_available_effects) {
     std::string error;
     CHECK(loadContent(testsupport::dataDir(), error));

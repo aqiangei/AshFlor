@@ -62,14 +62,14 @@ TEST(the_leaderboard_carries_the_account_count_beside_its_rows) {
     CHECK_EQ(client.dailyActiveUsers(), 0u);
 }
 
-TEST(the_leaderboard_returns_my_rank_beyond_the_top_fifty) {
+TEST(the_level_leaderboard_shows_one_hundred_and_returns_rank_beyond_them) {
     Harness h("board-own-rank", [](const std::string& path) {
         seedUser(path, "reader", "password7");
         Database db;
         std::string error;
         if (!db.load(path, error)) return;
         db.setPasswordCost(4);
-        for (int i = 0; i < 50; ++i) {
+        for (int i = 0; i < 100; ++i) {
             auto created = db.createUser("larger" + std::to_string(i), "password7");
             if (!created.ok()) continue;
             auto& record = db.progress(created.account->id);
@@ -85,11 +85,114 @@ TEST(the_leaderboard_returns_my_rank_beyond_the_top_fifty) {
     CHECK(loginAs(h, client, "reader", "password7"));
     client.requestLeaderboard();
     CHECK(h.stepUntil({&client}, [&] { return !client.leaderboardPending(); }, 200));
-    CHECK_EQ(client.leaderboard().size(), std::size_t{50});
-    CHECK_EQ(client.leaderboard().front().name, "larger49");
-    CHECK_EQ(client.ownLeaderboardRank(false, false), 51u);
-    CHECK_EQ(client.ownLeaderboardRank(true, false), 51u);
+    CHECK_EQ(client.leaderboard().size(), std::size_t{100});
+    CHECK_EQ(client.leaderboard().front().name, "larger99");
+    CHECK_EQ(client.leaderboard().back().name, "larger0");
+    CHECK_EQ(client.ownLeaderboardRank(false, false), 101u);
+    CHECK_EQ(client.ownLeaderboardRank(true, false), 101u);
     CHECK_EQ(client.ownLeaderboardRank(false, true), 0u);
+}
+
+TEST(guild_directory_is_ranked_and_supports_an_application_and_leader_review) {
+    Harness h("guild-directory", [](const std::string& path) {
+        seedUser(path, "leader", "password7");
+        seedUser(path, "otherlead", "password7");
+        seedUser(path, "applicant", "password7");
+        Database db;
+        std::string error;
+        if (!db.load(path, error)) return;
+        auto& high = db.rawTable("guilds")["HIGH"];
+        high["name"] = "HIGH";
+        high["leaderUsername"] = "leader";
+        high["memberUsernames"].push("leader");
+        high["applicationsOpen"] = true;
+        auto& low = db.rawTable("guilds")["LOW"];
+        low["name"] = "LOW";
+        low["leaderUsername"] = "otherlead";
+        low["memberUsernames"].push("otherlead");
+        const auto* leader = std::as_const(db).findUser("leader");
+        if (leader) db.progress(leader->id).totalXp = 100000;
+        db.markDirty();
+        db.save();
+    });
+    CHECK(h.ready);
+    if (!h.ready) return;
+    NetClient leader, applicant;
+    CHECK(loginAs(h, leader, "leader", "password7"));
+    CHECK(loginAs(h, applicant, "applicant", "password7"));
+    applicant.requestGuildDirectory(0);
+    CHECK(h.stepUntil({&leader, &applicant}, [&] { return applicant.guildDirectory().rows.size() == 2; }, 200));
+    if (applicant.guildDirectory().rows.size() != 2) return;
+    CHECK_EQ(applicant.guildDirectory().rows[0].tag, "HIGH");
+    CHECK(applicant.guildDirectory().rows[0].open);
+    CHECK(!applicant.guildDirectory().rows[1].open);
+    applicant.requestGuildDirectory(0, "HIGH");
+    CHECK(h.stepUntil({&leader, &applicant}, [&] { return applicant.guildDirectory().rows[0].applied; }, 200));
+    CHECK(!applicant.guild().joined);
+    leader.sendChat("/guild-review accept applicant");
+    CHECK(h.stepUntil({&leader, &applicant}, [&] { return applicant.guild().joined; }, 200));
+    CHECK_EQ(applicant.guild().tag, "HIGH");
+}
+
+TEST(friend_requests_are_mutual_and_blocking_stops_whispers_and_squad_invites) {
+    Harness h("friend-block", [](const std::string& path) {
+        seedUser(path, "sender", "password7");
+        seedUser(path, "receiver", "password7");
+        Database db;
+        std::string error;
+        if (!db.load(path, error)) return;
+        const auto* account = std::as_const(db).findUser("receiver");
+        if (!account) return;
+        db.progress(account->id).addItem(Rarity::Rare, "petal_rose", 7);
+        db.markDirty();
+        db.save();
+    });
+    CHECK(h.ready);
+    if (!h.ready) return;
+    NetClient sender, receiver;
+    CHECK(loginAs(h, sender, "sender", "password7"));
+    CHECK(loginAs(h, receiver, "receiver", "password7"));
+    const auto saw = [](const NetClient& client, const std::string& fragment) {
+        return std::any_of(client.chat().begin(), client.chat().end(),
+            [&](const ChatLine& line) { return line.text.find(fragment) != std::string::npos; });
+    };
+    sender.sendChat("/friend add receiver");
+    CHECK(h.stepUntil({&sender, &receiver}, [&] { return saw(receiver, "/friend accept sender"); }, 200));
+    receiver.sendChat("/friend accept sender");
+    CHECK(h.stepUntil({&sender, &receiver}, [&] { return saw(receiver, "好友设置已更新"); }, 200));
+    sender.sendChat("/friend profile receiver");
+    CHECK(h.stepUntil({&sender, &receiver}, [&] { return saw(sender, "@receiver · Lv."); }, 200));
+    sender.sendChat("/friend bag receiver");
+    CHECK(h.stepUntil({&sender, &receiver}, [&] { return saw(sender, "尚未开放背包"); }, 200));
+    CHECK(!saw(sender, "Rose ×7"));
+    receiver.sendChat("/friend inventory on");
+    CHECK(h.stepUntil({&sender, &receiver}, [&] { return saw(receiver, "已向好友开放背包"); }, 200));
+    sender.sendChat("/friend bag receiver 2");
+    CHECK(h.stepUntil({&sender, &receiver}, [&] { return saw(sender, "Rose ×7"); }, 200));
+    receiver.sendChat("/block sender");
+    CHECK(h.stepUntil({&sender, &receiver}, [&] { return saw(receiver, "已拉黑"); }, 200));
+    sender.sendChat("/friend bag receiver");
+    CHECK(h.stepUntil({&sender, &receiver}, [&] { return saw(sender, "只能查看好友资料"); }, 200));
+    sender.sendChat("/w receiver should-not-arrive");
+    CHECK(h.stepUntil({&sender, &receiver}, [&] { return saw(sender, "无法接收私聊"); }, 200));
+    CHECK(!saw(receiver, "should-not-arrive"));
+    sender.sendChat("/squad invite receiver");
+    CHECK(h.stepUntil({&sender, &receiver}, [&] { return saw(sender, "无法接收组队邀请"); }, 200));
+}
+
+TEST(the_magic_drop_setting_round_trips_through_the_player_profile) {
+    Harness h("magic-drop-settings", [](const std::string& path) {
+        seedUser(path, "reader", "password7");
+    });
+    CHECK(h.ready);
+    if (!h.ready) return;
+    NetClient client;
+    CHECK(loginAs(h, client, "reader", "password7"));
+    CHECK(!client.profile().magicDropConversionOff);
+    client.setMagicDropConversion(false);
+    CHECK(h.stepUntil({&client}, [&] { return client.profile().magicDropConversionOff; }, 200));
+    client.setMagicDropConversion(true);
+    CHECK(h.stepUntil({&client}, [&] { return !client.profile().magicDropConversionOff; }, 200));
 }
 
 TEST(the_notification_feed_arrives_newest_first_and_pages_backwards) {
@@ -302,6 +405,10 @@ TEST(guild_panel_can_invite_a_squad_and_fill_the_last_seat) {
     CHECK(h.stepUntil(clients, [&] { return wing.squadInvite().waiting; }));
     CHECK(say(h, wing, "/squad-accept"));
     CHECK(h.stepUntil(clients, [&] { return member.squad().members.size() == 2; }));
+    CHECK(say(h, member, "/squad-guild-invites off"));
+    leader.requestGuildInviteToSquad("member");
+    CHECK(!h.stepUntil(clients, [&] { return member.squadInvite().waiting; }, 40));
+    CHECK(say(h, member, "/squad-guild-invites on"));
     leader.requestGuildInviteToSquad("member");
     CHECK(h.stepUntil(clients, [&] { return member.squadInvite().waiting; }));
     CHECK(say(h, member, "/squad-accept"));

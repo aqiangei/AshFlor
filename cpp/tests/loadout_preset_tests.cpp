@@ -78,6 +78,40 @@ const PlayerRecord* keeperRecord(Harness& h) {
 
 } // namespace
 
+TEST(late_loadout_slots_unlock_in_order_and_swap_through_the_network) {
+    SkillSet skills;
+    CHECK_EQ(skills.loadoutSlots(310), 5);
+    skills.setFlorrLevel(SkillId::Loadout, 5);
+    CHECK_EQ(skills.loadoutSlots(244), 10);
+    CHECK_EQ(skills.loadoutSlots(245), 11);
+    CHECK_EQ(skills.loadoutSlots(294), 11);
+    CHECK_EQ(skills.loadoutSlots(295), 12);
+    CHECK_EQ(skills.loadoutSlots(309), 12);
+    CHECK_EQ(skills.loadoutSlots(310), 13);
+
+    Harness h("late-loadout", [](const std::string& path) {
+        seedKeeper(path, [](PlayerRecord& record) {
+            record.skills.setFlorrLevel(SkillId::Loadout, 5);
+            for (int level = 1; level < 295; ++level) record.totalXp += xpForNextLevel(level);
+            record.loadout[kLoadoutActiveSlots + 11] = petal("rose", Rarity::Rare);
+            record.addItem(Rarity::Common, "petal_basic", 1);
+        });
+    }, dataDir(), 0);
+    CHECK(h.ready);
+    if (!h.ready) return;
+    NetClient client;
+    CHECK(login(h, client));
+    CHECK_EQ(client.profile().loadoutSlotCount(), 12);
+    client.setLoadoutSlot(12, content().petalIndex("basic"), Rarity::Common);
+    client.swapLoadoutRows();
+    CHECK(h.stepUntil({&client}, [&] { return slotIs(client, 11, "rose", Rarity::Rare); }));
+    CHECK(slotEmpty(client, 12));
+    CHECK_EQ(client.profile().stackCount(content().petalIndex("basic"), Rarity::Common), 1u);
+    client.saveLoadoutPreset(9);
+    CHECK(h.stepUntil({&client}, [&] { return client.profile().presets[9].size() == kLoadoutSlots; }));
+    CHECK_EQ(client.profile().presets[9][11].petalIndex, content().petalIndex("rose"));
+}
+
 TEST(loadout_preset_names_follow_the_keys_that_load_them) {
     CHECK_EQ(loadoutPresetName(0), std::string("K1"));
     CHECK_EQ(loadoutPresetName(8), std::string("K9"));
@@ -93,8 +127,8 @@ TEST(r_swaps_unlocked_nonempty_reserve_slots_and_keeps_the_other_slots) {
         seedKeeper(path, [](PlayerRecord& record) {
             record.loadout[0] = petal("rose", Rarity::Rare);
             record.loadout[3] = petal("basic", Rarity::Common);
-            record.loadout[13] = petal("light", Rarity::Epic);
-            record.loadout[19] = petal("stinger", Rarity::Common);
+            record.loadout[kLoadoutActiveSlots + 3] = petal("light", Rarity::Epic);
+            record.loadout[kLoadoutActiveSlots + 9] = petal("stinger", Rarity::Common);
         });
     }, dataDir(), 0);
     if (!h.ready) { CHECK(false); return; }
@@ -105,10 +139,10 @@ TEST(r_swaps_unlocked_nonempty_reserve_slots_and_keeps_the_other_slots) {
     CHECK(h.stepUntil({&client}, [&] { return slotIs(client, 3, "light", Rarity::Epic); }));
 
     CHECK(slotIs(client, 0, "rose", Rarity::Rare));
-    CHECK(slotEmpty(client, 10));
-    CHECK(slotIs(client, 13, "basic", Rarity::Common));
+    CHECK(slotEmpty(client, kLoadoutActiveSlots));
+    CHECK(slotIs(client, kLoadoutActiveSlots + 3, "basic", Rarity::Common));
     CHECK(slotEmpty(client, 9));
-    CHECK(slotIs(client, 19, "stinger", Rarity::Common));
+    CHECK(slotIs(client, kLoadoutActiveSlots + 9, "stinger", Rarity::Common));
 }
 
 TEST(a_clump_swapped_onto_the_bar_reloads_instead_of_arriving_whole) {
@@ -117,7 +151,7 @@ TEST(a_clump_swapped_onto_the_bar_reloads_instead_of_arriving_whole) {
     Harness h("preset-row-swap-reload", [](const std::string& path) {
         seedKeeper(path, [](PlayerRecord& record) {
             record.loadout[0] = petal("rose", Rarity::Common);
-            record.loadout[10] = petal("sand", Rarity::Common);
+            record.loadout[kLoadoutActiveSlots] = petal("sand", Rarity::Common);
         });
     }, dataDir(), 0);
     if (!h.ready) { CHECK(false); return; }
@@ -237,7 +271,7 @@ TEST(a_saved_loadout_loads_back_out_of_the_bag_and_the_bar_alike) {
         seedKeeper(path, [](PlayerRecord& record) {
             record.loadout[0] = petal("rose", Rarity::Rare);
             record.loadout[1] = petal("basic", Rarity::Common);
-            record.loadout[12] = petal("light", Rarity::Epic);
+            record.loadout[kLoadoutActiveSlots + 2] = petal("light", Rarity::Epic);
         });
     }, dataDir(), 0);
     if (!h.ready) { CHECK(false); return; }
@@ -254,7 +288,7 @@ TEST(a_saved_loadout_loads_back_out_of_the_bag_and_the_bar_alike) {
     if (k1.size() == static_cast<std::size_t>(kLoadoutSlots)) {
         CHECK_EQ(k1[0].petalIndex, content().petalIndex("rose"));
         CHECK(k1[0].rarity == Rarity::Rare);
-        CHECK_EQ(k1[12].petalIndex, content().petalIndex("light"));
+        CHECK_EQ(k1[kLoadoutActiveSlots + 2].petalIndex, content().petalIndex("light"));
         CHECK(k1[5].empty());
     }
     CHECK(client.profile().presets[1].empty());
@@ -268,7 +302,7 @@ TEST(a_saved_loadout_loads_back_out_of_the_bag_and_the_bar_alike) {
     // loadout-slot talent and is rejected on a fresh account.
     client.swapLoadoutSlots(0, 3);
     client.setLoadoutSlot(1, kNoPetal, Rarity::Common);
-    client.swapLoadoutSlots(12, 2);
+    client.swapLoadoutSlots(kLoadoutActiveSlots + 2, 2);
     CHECK(h.stepUntil({&client}, [&] {
         return slotIs(client, 3, "rose", Rarity::Rare) && slotEmpty(client, 1) &&
                slotIs(client, 2, "light", Rarity::Epic);
@@ -278,7 +312,7 @@ TEST(a_saved_loadout_loads_back_out_of_the_bag_and_the_bar_alike) {
     client.loadLoadoutPreset(0);
     CHECK(h.stepUntil({&client}, [&] { return slotIs(client, 0, "rose", Rarity::Rare); }));
     CHECK(slotIs(client, 1, "basic", Rarity::Common));
-    CHECK(slotIs(client, 12, "light", Rarity::Epic));
+    CHECK(slotIs(client, kLoadoutActiveSlots + 2, "light", Rarity::Epic));
     CHECK(slotEmpty(client, 3));
     CHECK(slotEmpty(client, 2));
     // Every petal is accounted for: the basic came out of the bag, and
@@ -359,7 +393,7 @@ TEST(loading_a_preset_that_was_never_saved_empties_the_loadout) {
     Harness h("preset-empty", [](const std::string& path) {
         seedKeeper(path, [](PlayerRecord& record) {
             record.loadout[0] = petal("rose", Rarity::Rare);
-            record.loadout[14] = petal("basic", Rarity::Common);
+            record.loadout[kLoadoutActiveSlots + 4] = petal("basic", Rarity::Common);
         });
     }, dataDir(), 0);
     if (!h.ready) { CHECK(false); return; }

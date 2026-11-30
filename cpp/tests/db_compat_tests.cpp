@@ -141,6 +141,35 @@ TEST(a_legacy_database_loads_with_its_accounts_intact) {
     std::remove(path.c_str());
 }
 
+TEST(legacy_loadout_rows_and_presets_migrate_once_without_refunding_worn_petals) {
+    const std::string path = scratchPath("expanded-loadout");
+    const std::string rose = R"({"type":"petal","rarity":"common","petalType":"rose"})";
+    const std::string legacy = "[null,null,null,null,null,null,null,null,null,null," + rose + "]";
+    writeFile(path, R"({"players":{"u-alpha":{"loadoutInInventory":true,"inventory":{"common":{"petal_rose":3}},"loadout":)"
+        + legacy + R"(,"loadoutPresets":{"K1":)" + legacy + "}}}}");
+    const auto verify = [](const PlayerRecord& player) {
+        CHECK_EQ(player.loadout.size(), static_cast<std::size_t>(kLoadoutActiveSlots + 1));
+        CHECK(!player.loadout[kLegacyLoadoutRowWidth]);
+        if (player.loadout.size() <= kLoadoutActiveSlots) return;
+        CHECK(player.loadout[kLoadoutActiveSlots].has_value());
+        if (!player.loadout[kLoadoutActiveSlots]) return;
+        CHECK_EQ(player.loadout[kLoadoutActiveSlots]->petalType, std::string("rose"));
+        CHECK_EQ(player.loadoutPresets.at("K1")[kLoadoutActiveSlots]->petalType, std::string("rose"));
+        CHECK_EQ(player.itemCount(Rarity::Common, "petal_rose"), 2u);
+    };
+    std::string error;
+    {
+        Database db;
+        CHECK(db.load(path, error));
+        verify(db.progress("u-alpha"));
+        db.markDirty();
+        CHECK(db.save());
+    }
+    Database reopened;
+    CHECK(reopened.load(path, error));
+    verify(reopened.progress("u-alpha"));
+}
+
 TEST(a_save_cycle_loses_nothing_including_unknown_fields) {
     const std::string path = scratchPath("roundtrip");
     writeFile(path, kLegacyDatabase);

@@ -250,7 +250,7 @@ inline HyperForgePlan planHyperForge(const Database& db,const std::string& userI
         // materials only, and a capped stack may not have received a refund.
         if (materialTier == Rarity::Unique && previousInput != "fragment" &&
             vacatedSlot >= 0 && vacatedSlot < kLoadoutSlots &&
-            vacatedSlot % kLoadoutActiveSlots < changed.skills.loadoutSlots() &&
+            vacatedSlot % kLoadoutActiveSlots < changed.loadoutSlotCount() &&
             changed.itemCount(materialTier, refundMaterial) > beforeRefund) {
             StoredItem replacement;
             replacement.petalType = previousInput;

@@ -2,6 +2,7 @@
 #include "server/db.h"
 #include "server/hyper_history.h"
 #include "server/hyper_board.h"
+#include "server/playtime_board.h"
 #include "shared/game/constants.h"
 #include <algorithm>
 #include <cmath>
@@ -31,8 +32,7 @@ inline Json weightInputs(const Database& db) {
     for(const auto& id:db.playerIds()) {
         const auto* a=db.findUserById(id); const auto* p=db.findProgress(id);
         if(!a||a->guest||a->admin||!p) continue;
-        const double seconds=std::max(0.0,db.storedTable("councilActivity")[id].asDouble())+
-            std::max(0.0,p->extra["councilActiveSeconds"].asDouble());
+        const double seconds=accountPlaytimeSeconds(db,id,*p);
         int level=levelFromTotalXp(p->totalXp).level;
         if(level<2 && seconds<60) continue;
         Json row=Json::object(); row["id"]=id; row["name"]=a->username;

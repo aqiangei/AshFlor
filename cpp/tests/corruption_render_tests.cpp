@@ -97,13 +97,13 @@ TEST(magic_eye_replaces_both_eyes_and_keeps_the_third_eye_independent) {
     CHECK(changes(render(EquipMagicEye), both, 78, 83, 57, 68) > 0);
 }
 
-TEST(a_mecha_wasp_only_draws_the_missile_while_loaded) {
+TEST(a_mecha_wasp_only_draws_the_gray_stinger_while_loaded) {
     const auto& content = testsupport::shippedContent();
     SpriteCache sprites;
     CHECK(sprites.build(content, testsupport::dataDir()));
     const auto index = content.mobIndex("mecha_wasp");
     if (index == kInvalidIndex) { CHECK(false); return; }
-    const auto draw = [&](bool loaded, double angle) {
+    const auto draw = [&](bool loaded, double angle, double radius) {
         WorldRenderer renderer;
         renderer.setContent(&content);
         renderer.setSprites(&sprites);
@@ -113,7 +113,7 @@ TEST(a_mecha_wasp_only_draws_the_missile_while_loaded) {
         wasp.netId = 211;
         wasp.kind = net::EntityKind::Mob;
         wasp.typeIndex = index;
-        wasp.radius = 48.0;
+        wasp.radius = radius;
         wasp.angle = angle;
         wasp.state = loaded ? 0 : net::StateUnloaded;
         wasp.needsSnap = false;
@@ -122,16 +122,29 @@ TEST(a_mecha_wasp_only_draws_the_missile_while_loaded) {
         renderer.draw(canvas, view, testsupport::frameCamera(240, {}), {}, 0.0);
         return canvas.getImageData(0, 0, 240, 240);
     };
-    const auto redPixels = [](const auto& image) {
+    const auto pixels = [](const auto& image, auto matches) {
         int count = 0;
-        for (std::size_t i = 0; i + 3 < image.size(); i += 4) {
-            if (image[i] > 145 && image[i + 1] < 80 && image[i + 2] < 80) ++count;
-        }
+        for (std::size_t i = 0; i + 3 < image.size(); i += 4)
+            count += matches(image[i], image[i + 1], image[i + 2]);
         return count;
     };
-    for (double angle : {0.0, kPi}) {
-        CHECK_EQ(redPixels(draw(false, angle)), 0);
-        CHECK(redPixels(draw(true, angle)) > 5);
+    const auto darkGray = [](int r, int g, int b) { return r == 68 && g == 68 && b == 68; };
+    const auto missileRed = [](int r, int g, int b) { return r > 145 && g < 80 && b < 80; };
+    for (double radius : {32.0, 48.0}) {
+        for (double angle : {0.0, kPi}) {
+            const auto loaded = draw(true, angle, radius);
+            const auto unloaded = draw(false, angle, radius);
+            CHECK(pixels(loaded, darkGray) > pixels(unloaded, darkGray) + 5);
+            CHECK_EQ(pixels(loaded, missileRed), 0);
+            CHECK_EQ(pixels(unloaded, missileRed), 0);
+        }
+    }
+    const auto missile = content.petalIndex("mecha_missile");
+    CHECK(missile != kInvalidIndex);
+    if (missile != kInvalidIndex) {
+        Canvas canvas = Canvas::createVirtual(96, 96);
+        sprites.drawPetal(canvas, missile, Rarity::Common, 48, 48, 70, 0, 0);
+        CHECK(pixels(canvas.getImageData(0, 0, 96, 96), missileRed) > 5);
     }
 }
 

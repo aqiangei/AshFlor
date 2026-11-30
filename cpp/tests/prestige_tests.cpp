@@ -1848,7 +1848,7 @@ TEST(guild_deputies_can_invite_but_cannot_manage_or_transfer) {
     CHECK(h.stepUntil(clients, [&] { return boss.guild().deputies.empty(); }));
 }
 
-TEST(hyper_corruption_exposure_allows_retaliation_and_continue_returns_to_spawn) {
+TEST(hyper_corruption_exposure_allows_retaliation_and_delays_in_place_continue) {
     Harness h("corruption-continue", [](const std::string& path) {
         seedUser(path, "attacker", "password7");
         seedUser(path, "survivor", "password7");
@@ -1888,14 +1888,20 @@ TEST(hyper_corruption_exposure_allows_retaliation_and_continue_returns_to_spawn)
     world.add<Dead>(victim, Dead{aggressor});
     CHECK(h.stepUntil({&attacker, &survivor}, [&] { return survivor.dead(); }));
     survivor.requestRespawn();
+    h.step(10, {&attacker, &survivor});
+    CHECK(survivor.dead());
+    CHECK_EQ(bodyNamed(world, "survivor"), victim);
+    h.clock += 15000.0;
+    h.step(1, {&attacker, &survivor});
+    survivor.requestRespawn();
     CHECK(h.stepUntil({&attacker, &survivor}, [&] {
         return !survivor.dead() && bodyNamed(world, "survivor") != victim;
     }));
     const Entity reborn = bodyNamed(world, "survivor");
     CHECK(reborn != NULL_ENTITY);
     if (reborn != NULL_ENTITY) {
-        CHECK(distance(world.get<Transform>(reborn).position, spawn) < 1800.0);
-        CHECK(distance(world.get<Transform>(reborn).position, deathAt) > 4000.0);
+        CHECK(distance(world.get<Transform>(reborn).position, deathAt) < 1800.0);
+        CHECK(distance(world.get<Transform>(reborn).position, spawn) > 4000.0);
     }
 }
 
@@ -1945,7 +1951,7 @@ TEST(only_active_corruption_affects_pvp_respawn) {
         GameServerPeer::reportDeaths(h.server);
         const auto* session = GameServerPeer::sessionOf(h.server, "survivor");
         if (!session) { CHECK(false); return; }
-        CHECK(!session->respawnAtDoor);
+        CHECK_EQ(session->corruptionRespawnReadyMillis, 0.0);
         CHECK(session->hasDeathSite);
         CHECK(h.stepUntil(clients, [&] { return survivor.dead(); }));
         survivor.requestRespawn();
@@ -2076,7 +2082,7 @@ TEST(prestige_three_deep_roll_matches_existing_hyper_and_eternal_tiers) {
         CHECK(tier == Rarity::Unique || tier == Rarity::Apex);
         hyper += tier == Rarity::Apex;
     }
-    CHECK(hyper > 3500 && hyper < 4000);
+    CHECK(hyper > 1650 && hyper < 2100);
 }
 
 TEST(prestige_tiers_keep_a_shared_root_and_use_level_gates) {
@@ -2274,7 +2280,7 @@ TEST(an_empty_prestige_twin_stocks_regular_mobs_and_leaves_its_eternal_on_cooldo
     std::printf("Prestige III natural deep stock: %d Hyper, %d Eternal\n", hyperStock, eternalStock);
     CHECK(hyperStock > 0 && eternalStock > 0);
     if (hyperStock + eternalStock > 0)
-        CHECK_NEAR(static_cast<double>(hyperStock) / (hyperStock + eternalStock), 0.125, 0.02);
+        CHECK_NEAR(static_cast<double>(hyperStock) / (hyperStock + eternalStock), 0.0625, 0.01);
     const std::vector<SpawnSystem::LatentSite> plainSites = tiers(garden);
     const std::vector<SpawnSystem::LatentSite> twinSites = tiers(prestigeGarden);
     CHECK(!plainSites.empty());

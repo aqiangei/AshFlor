@@ -1456,6 +1456,77 @@ TEST(eternal_lightning_keeps_the_sub_tick_reload_reduction_of_each_golden_leaf) 
     CHECK(two < three);
 }
 
+TEST(battery_sponge_counts_one_original_wild_hit_and_preserves_output) {
+    const auto& registry = testsupport::shippedContent();
+    for (const auto rarity : {Rarity::Rare, Rarity::Unique, Rarity::Ascendant}) {
+        const auto index = registry.petalIndex("battery");
+        const auto li = registry.petalIndex("lightning");
+        const auto stats=registry.petalStats(index,rarity);
+        const auto lightning=registry.petalStats(li,rarity);
+        CHECK_NEAR(stats.lightningDamagePerHit,lightning.lightningDamagePerHit,1e-9);
+        CHECK_EQ(stats.lightningBounces,lightning.lightningBounces);
+        for (bool sponge : {false,true}) {
+            Rig rig(registry);
+            rig.equip(0,"battery",rarity);
+            if (sponge) rig.equip(1,"sponge",rarity);
+            rig.settleEquips();
+            auto source=ramMob(rig);
+            CombatSystem combat;
+            const auto hit=combat.applyDamage(rig.world,rig.player,source,5.0,rig.now);
+            CHECK(!hit.refused);
+            CHECK_NEAR(hit.applied,sponge?0.0:5.0,1e-9);
+            if (sponge) CHECK_EQ(rig.world.get<SpongeDamageState>(rig.player).effects.size(),1u);
+            rig.tick();
+            CHECK_EQ(batteryCharges(rig),2);
+            CHECK_EQ(countStrikes(rig),1u);
+            CHECK_NEAR(lastStrikeDamage(rig),stats.lightningDamagePerHit,1e-9);
+            const Entity noTarget=source;
+            rig.world.destroy(noTarget);
+            double repaid=0.0;
+            for(int i=0;i<210;++i) {
+                rig.tick();
+                const double prior = rig.world.get<Health>(rig.player).current;
+                ricochetCombatTick(rig,combat);
+                repaid += prior - rig.world.get<Health>(rig.player).current;
+            }
+            CHECK_NEAR(repaid,sponge?5.0:0.0,1e-6);
+            CHECK_EQ(batteryCharges(rig),2);
+            CHECK_EQ(countStrikes(rig),1u);
+            std::printf("battery %s sponge=%d dmg=%.6g arc=%u repaid=%.4f\n",rarityName(rarity),sponge,stats.lightningDamagePerHit,static_cast<unsigned>(stats.lightningBounces),repaid);
+        }
+    }
+}
+TEST(battery_sponge_keeps_full_shield_and_pvp_out_of_the_new_path) {
+    const auto& registry = testsupport::shippedContent();
+    Rig rig(registry);
+    rig.equip(0,"battery",Rarity::Unique);
+    rig.equip(1,"sponge",Rarity::Unique);
+    rig.settleEquips();
+    CombatSystem combat;
+    const auto wild=ramMob(rig);
+    auto& shield=rig.world.add<ShieldState>(rig.player);
+    shield.amount=10.0;
+    CHECK_NEAR(combat.applyDamage(rig.world,rig.player,wild,5.0,rig.now).applied,0.0,1e-9);
+    rig.tick();
+    CHECK_EQ(batteryCharges(rig),3);
+    CHECK(!rig.world.has<SpongeDamageState>(rig.player));
+    rig.world.get<ShieldState>(rig.player).amount=0.0;
+    rig.world.get<Health>(rig.player).hitCooldownUntilMillis=0.0;
+    rig.world.get<Faction>(rig.player).friendlyFireEnabled=true;
+    const Entity hostile=rig.world.create();
+    rig.world.add<PlayerTag>(hostile);
+    rig.world.add<Faction>(hostile,Faction{Team::Players,true});
+    rig.world.add<Transform>(hostile,Transform{rig.position(rig.player)+Vec2{80,0},0.0});
+    rig.world.add<Body>(hostile,Body{10,1});
+    rig.world.add<Health>(hostile,Health{1000,1000});
+    const auto hit=combat.applyDamage(rig.world,rig.player,hostile,5.0,rig.now);
+    CHECK(!hit.refused);
+    CHECK_EQ(rig.world.get<SpongeDamageState>(rig.player).effects.size(),1u);
+    rig.tick();
+    CHECK_EQ(batteryCharges(rig),3);
+    CHECK_EQ(countStrikes(rig),0u);
+}
+
 TEST(a_battery_arrives_with_three_charges_and_spends_only_on_damage) {
     CHECK(contentLoaded()); Rig rig; rig.equip(0,"battery");rig.settleEquips();
     CHECK_EQ(batteryCharges(rig),3);const auto source=ramMob(rig);rig.tick(40);
@@ -2422,6 +2493,24 @@ TEST(bulb_extra_slots_stack_a_small_share_and_stop_at_the_base_range_cap) {
     rig.tick();
     CHECK(rig.slot(3).broken);
     CHECK_NEAR(rig.modifiers().aggroRangeScale, scale(Rarity::Apex) + 0.132, 1e-9);
+}
+
+TEST(apex_bulb_improves_notice_and_summon_targeting_while_lit) {
+    Rig rig(testsupport::shippedContent());
+    rig.equip(0, "bulb", Rarity::PermanentHyper);
+    rig.settleEquips();
+    const double permanentHyper = std::pow(1.33, 10);
+    CHECK_NEAR(rig.modifiers().aggroRangeScale, permanentHyper, 1e-9);
+    CHECK_NEAR(rig.modifiers().petTargetRangeScale, 1.20, 1e-9);
+
+    rig.equip(0, "bulb", Rarity::Ascendant);
+    rig.settleEquips();
+    CHECK_NEAR(rig.modifiers().aggroRangeScale, 1.0 + (permanentHyper - 1.0) * 1.15, 1e-9);
+    CHECK_NEAR(rig.modifiers().petTargetRangeScale, 1.25, 1e-9);
+    rig.damage(rig.petals(0).front(), 1e12);
+    rig.tick();
+    CHECK_NEAR(rig.modifiers().aggroRangeScale, 1.0, 1e-9);
+    CHECK_NEAR(rig.modifiers().petTargetRangeScale, 1.0, 1e-9);
 }
 
 TEST(aggro_modifiers_work_only_while_the_petal_is_on_the_ring) {
@@ -7021,8 +7110,8 @@ TEST(wiki_mechanism_shovel_charges_spends_reload_and_expires_without_permanent_i
     CHECK(!canNoticeBurrowed(rig.world, worm, rig.player));
     CHECK(combat.applyDamage(rig.world, rig.player, worm, 10, rig.now).refused);
     CHECK_NEAR(rig.world.get<Health>(rig.player).current,hp,1e-8);
-    CHECK(canNoticeBurrowed(rig.world, centipede, rig.player));
-    CHECK(combat.applyDamage(rig.world, rig.player, centipede, 1, rig.now).applied > 0);
+    CHECK(!canNoticeBurrowed(rig.world, centipede, rig.player));
+    CHECK(combat.applyDamage(rig.world, rig.player, centipede, 1, rig.now).refused);
     rig.setFlags(0);rig.tick(65);CHECK(!rig.world.get<BurrowState>(rig.player).active);
     CHECK(canNoticeBurrowed(rig.world, worm, rig.player));
     CHECK(combat.applyDamage(rig.world, rig.player, worm, 1, rig.now).applied > 0);
@@ -7054,7 +7143,7 @@ TEST(equipped_corruption_allows_burrow_and_equipping_apex_keeps_it_active) {
     CHECK(rig.world.get<PlayerVisuals>(rig.player).apexCorruption);
 }
 
-TEST(shovel_burrow_allows_shipped_desert_centipedes_to_hit) {
+TEST(shovel_burrow_blocks_shipped_desert_centipedes) {
     const auto& registry = testsupport::shippedContent();
     Rig rig(registry);
     rig.equip(0, "shovel", Rarity::Common);
@@ -7069,9 +7158,8 @@ TEST(shovel_burrow_allows_shipped_desert_centipedes_to_hit) {
     for (const char* id : {"desert_centipede", "desert_centipede_body"}) {
         CHECK(registry.mobIndex(id) != kInvalidIndex);
         const auto enemy = addMob(rig, rig.position(rig.player) + Vec2{60, 0}, id);
-        CHECK(canNoticeBurrowed(rig.world, enemy, rig.player));
-        rig.world.get<Health>(rig.player).hitCooldownUntilMillis = 0.0;
-        CHECK(combat.applyDamage(rig.world, rig.player, enemy, 1.0, rig.now).applied > 0.0);
+        CHECK(!canNoticeBurrowed(rig.world, enemy, rig.player));
+        CHECK(combat.applyDamage(rig.world, rig.player, enemy, 1.0, rig.now).refused);
     }
 
     for (const char* id : {"worm", "digger", "void_alien_digger", "void_grave_digger",
@@ -7224,8 +7312,10 @@ TEST(large_black_hole_egg_hatches_in_a_corridor_crowded_by_moving_crabs) {
 TEST(water_stick_hatches_graded_waterspouts_on_its_own_clock) {
     const auto& registry = testsupport::shippedContent();
     const auto waterspout = registry.mobIndex("waterspout");
-    for (const auto& [tier, count] : std::array<std::pair<Rarity, std::size_t>, 3>{{
+    for (const auto& entry : std::array<std::pair<Rarity, std::size_t>, 3>{{
              {Rarity::Common, 4}, {Rarity::Super, 4}, {Rarity::Ascendant, 6}}}) {
+        const auto tier = entry.first;
+        const auto count = entry.second;
         Rig rig(registry);
         rig.equip(0, "water_stick", tier);
         rig.tick(6 * net::kTicksPerSecond);
@@ -7383,7 +7473,7 @@ TEST(feedback_3691_crowded_hatch_uses_nearby_landing_before_distant_empty_ground
         });
 }
 
-TEST(large_black_hole_egg_still_needs_room_away_from_a_fixed_summon) {
+TEST(large_black_hole_egg_can_hatch_beside_a_fixed_summon) {
     const auto& registry = testsupport::shippedContent();
     Rig rig(registry);
     rig.useHatchTerrain = true;
@@ -7403,7 +7493,7 @@ TEST(large_black_hole_egg_still_needs_room_away_from_a_fixed_summon) {
 
     rig.equip(0, "void_black_hole_egg", Rarity::Unique);
     rig.tick(1500);
-    CHECK_EQ(rig.petCount(), std::size_t(1));
+    CHECK_EQ(rig.petCount(), std::size_t(2));
     CHECK_NEAR(distance(rig.position(whiteHole), owner + Vec2{90, 0}), 0.0, 1e-9);
 }
 
@@ -7491,33 +7581,27 @@ TEST(mobile_summons_use_a_safe_fallback_inside_a_wall_bounded_pocket) {
     crowded.world.add<Pet>(fixed);
     crowded.world.add<Motion>(fixed);
     crowded.world.get<Body>(fixed).radius = 145.0;
-    crowded.equip(0, "beetle_egg", Rarity::PermanentHyper);
-    crowded.tick(100);
-    CHECK_EQ(crowded.petCount(), std::size_t(1));
-
-    crowded.world.destroy(fixed);
     const Entity mobile = addMob(crowded, owner, "crab");
     crowded.world.add<Motion>(mobile);
     crowded.world.get<Body>(mobile).radius = 130.0;
+    crowded.equip(0, "beetle_egg", Rarity::PermanentHyper);
     const int expected = configuredSummonCount(registry.petal(registry.petalIndex("beetle_egg")),
                                                Rarity::PermanentHyper, nullptr, 0);
     CHECK(expected > 1);
-    CHECK(crowded.tickUntil([&] { return crowded.petCount() == static_cast<std::size_t>(expected); }, 40));
+    CHECK(crowded.tickUntil([&] { return crowded.petCount() == static_cast<std::size_t>(expected + 1); }, 100));
     CHECK_NEAR(distance(crowded.position(crowded.player), owner), 0.0, 1e-9);
-    Query<Pet, Transform, MobType>{crowded.world}.each([&](Entity, Pet& pet, Transform& at, MobType& type) {
+    Query<Pet, Transform, MobType>{crowded.world}.each([&](Entity entity, Pet& pet, Transform& at, MobType& type) {
+        if (entity == fixed) return;
         CHECK_EQ(pet.owner, crowded.player);
         CHECK_EQ(type.configIndex, registry.mobIndex("beetle"));
         CHECK_NEAR(distance(owner, at.position), 0.0, 1e-9);
         CHECK(!crowded.terrain.resolveWall(at.position, kMobWallRadius, at.realm).collided);
     });
     crowded.movement.runWorldPhase(crowded.world, crowded.terrain, crowded.now, net::kTickSeconds);
-    bool movedApart = false;
     Query<Pet, Transform>{crowded.world}.each([&](Entity, Pet&, Transform& at) {
-        movedApart |= distance(at.position, crowded.position(mobile)) > 0.01;
+        CHECK_NEAR(distance(at.position, crowded.position(mobile)), 0.0, 1e-9);
         CHECK(!crowded.terrain.resolveWall(at.position, kMobWallRadius, at.realm).unresolved);
     });
-    CHECK(movedApart);
-
 }
 
 TEST(pharaoh_crown_summons_in_a_room_narrower_than_a_beetle) {
@@ -7547,7 +7631,7 @@ TEST(pharaoh_crown_summons_in_a_room_narrower_than_a_beetle) {
         });
 }
 
-TEST(pharaoh_crown_summons_in_a_crowd_without_stacking_or_extending_duration) {
+TEST(pharaoh_crown_uses_the_strongest_duration_without_stacking_in_a_crowd) {
     const auto& registry = testsupport::shippedContent();
     Rig rig(registry);
     const auto blocker = addMob(rig, rig.position(rig.player), "ladybug");
@@ -7572,8 +7656,11 @@ TEST(pharaoh_crown_summons_in_a_crowd_without_stacking_or_extending_duration) {
     CHECK_EQ(rig.petCount(), 1u);
     rig.tick();
     CHECK_EQ(rig.petCount(), 2u);
-    rig.tick(100);
-    CHECK_EQ(rig.petCount(), 6u);
+    rig.tick(139);
+    CHECK_EQ(rig.petCount(), 8u);
+    CHECK(rig.world.isAlive(first));
+    rig.tick();
+    CHECK_EQ(rig.petCount(), 8u);
     CHECK(!rig.world.isAlive(first));
 }
 
@@ -7589,9 +7676,7 @@ TEST(pharaoh_crown_permanent_hyper_promotes_tier_without_increasing_combat_budge
     CHECK_EQ(type.configIndex, registry.mobIndex("mummy_beetle"));
     CHECK(type.rarity == Rarity::Apex);
     CHECK(rig.world.get<Replicated>(pet).rarity == Rarity::Apex);
-    const auto& mummy = registry.mob(type.configIndex);
-    // Health and contact match the ordinary Hyper crown; undead duration
-    // still uses the Eternal body tier.
+    // Health, contact and duration match the ordinary Hyper crown.
     Rig ordinary(registry);
     ordinary.equip(0, "pharaoh_s_crown", Rarity::Apex);
     CHECK(ordinary.tickUntil([&] { return ordinary.petCount() == 1; }, 140));
@@ -7600,18 +7685,17 @@ TEST(pharaoh_crown_permanent_hyper_promotes_tier_without_increasing_combat_budge
     CHECK_NEAR(rig.world.get<Health>(pet).max, ordinary.world.get<Health>(peers.front()).max, 1e-6);
     CHECK_NEAR(rig.world.get<ContactDamage>(pet).amount,
                ordinary.world.get<ContactDamage>(peers.front()).amount, 1e-6);
-    CHECK_NEAR(rig.world.get<RisesUndead>(pet).millis, mobUndeadMillis(mummy, Rarity::Unique), 1e-6);
-    CHECK_NEAR(rig.world.get<Pet>(pet).expiresAtMillis, rig.now + 6000.0, 1e-6);
+    CHECK_NEAR(rig.world.get<RisesUndead>(pet).millis, 8000.0, 1e-6);
+    CHECK_NEAR(rig.world.get<Pet>(pet).expiresAtMillis, rig.now + 8000.0, 1e-6);
 
     CombatSystem combat;
     const Entity enemy = addMob(rig, rig.position(rig.player), "ladybug");
     const double lethal = 2.0 * rig.world.get<Health>(pet).max;
     combat.applyDamage(rig.world, pet, enemy, lethal, rig.now);
     CHECK(rig.world.has<Undead>(pet));
-    rig.tick(119);
+    CHECK_NEAR(rig.world.get<Undead>(pet).untilMillis, rig.now + 8000.0, 1e-6);
+    rig.tick(160);
     CHECK(rig.world.isAlive(pet));
-    rig.tick();
-    CHECK(!rig.world.isAlive(pet));
 }
 
 TEST(pharaoh_crown_apex_summons_hyper_tier_beetles) {

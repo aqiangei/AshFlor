@@ -2984,7 +2984,8 @@ TEST(a_local_line_reaches_only_the_players_who_can_see_the_speaker) {
         transform.position = Terrain::tileCenter(tx, ty);
         transform.realm = from.realm;
     };
-    placeNear(bobBody, {from.position.x + 150.0, from.position.y});
+    placeNear(aliceBody, from.position);
+    world.get<Transform>(bobBody)=world.get<Transform>(aliceBody);
     placeNear(carolBody, {from.position.x + 4000.0, from.position.y});
     h.step(3, {&alice, &bob, &carol, &dave});
     const Vec2 here = world.get<Transform>(aliceBody).position;
@@ -3026,6 +3027,16 @@ TEST(a_local_line_reaches_only_the_players_who_can_see_the_speaker) {
     const ChatLine* global = lineReading(dave, "hello everyone");
     CHECK(global != nullptr && global->channel == net::ChatChannel::Global);
     CHECK(lineReading(carol, "hello everyone") != nullptr);
+    world.get<Transform>(bobBody).position=world.get<Transform>(carolBody).position;
+    auto beforeNoListener=alice.chat().size();
+    alice.sendChat("/l nearby-empty-after-bob-leaves");
+    CHECK(h.stepUntil({&alice,&bob,&carol},[&] {
+        return alice.chat().size()>=beforeNoListener+2;
+    },120));
+    CHECK(std::any_of(alice.chat().begin(),alice.chat().end(),[](const auto& msg) {
+        return msg.channel==net::ChatChannel::System && msg.text==ui::trEnZh("No other players are nearby.","附近没有其他玩家。");
+    }));
+
 }
 
 TEST(delete_guests_keeps_a_guest_that_actually_played) {

@@ -156,7 +156,8 @@ int chatTabOf(net::ChatChannel channel) {
         case net::ChatChannel::Guild:       return kTabGuild;
         case net::ChatChannel::Whisper:
         case net::ChatChannel::WhisperSent: return kTabWhisper;
-        case net::ChatChannel::System:      break;
+        case net::ChatChannel::System:
+        case net::ChatChannel::FriendEntry: break;
     }
     return -1;
 }
@@ -280,6 +281,7 @@ constexpr ChatCommand kChatCommands[] = {
     {"/squad-create", "Create a new squad ([public|private])", false},
     {"/squad-invite", "Invite a player to your squad", false},
     {"/squad-find-public", "List joinable public squads", false},
+    {"/squad-guild-invites", "接收或屏蔽公会组队邀请：/squad-guild-invites on|off", false},
     {"/squad-auto", "自动组队：/squad-auto on 开启，off 取消", false},
     {"/squad-join", "Join a public squad by its ID", false},
     {"/squad-code", "获取组队码，或输入 /squad-code 代码 加入队伍", false},
@@ -603,7 +605,8 @@ std::vector<ChatToken> chatLineTokens(const ChatLine& line) {
             if (!part.empty()) {
                 word(part, fill);
                 // Only the server-provided author is actionable, never body markup.
-                if (tab >= 0 && tab != kTabAdmin) tokens.back().playerTarget = line.author;
+                if ((tab >= 0 && tab != kTabAdmin) || line.channel == net::ChatChannel::FriendEntry)
+                    tokens.back().playerTarget = line.author;
             }
             if (space == std::string::npos) break;
             at = space + 1;
@@ -1042,7 +1045,7 @@ Rect App::titleChatBox(int viewWidth, int viewHeight, double visibleBottom) {
     if (touchControlsVisible() && mobile_.stickHitRadius() > 0.0) {
         constexpr double kGap = 12.0;
         const bool classic = menus_.settings().classicLoadoutBar;
-        const int slots = net_.profile().skills.loadoutSlots();
+        const int slots = net_.profile().loadoutSlotCount();
         const double left = inGameLoadoutBarLeft(classic, viewWidth, slots);
         const double available = left - field.x - kGap;
         if (available >= 120.0) {
@@ -1303,7 +1306,8 @@ void App::drawChat(Canvas& canvas, double time, bool compact) {
         // press that landed ON a line and for the drag that follows it. Only
         // that press: the bands are tight around the glyphs, so hovering over
         // the chat still shoots.
-        ui::TextCaptureScope capture(true);
+        const MenuId open = menus_.open();
+        ui::TextCaptureScope capture(open != MenuId::Talents && open != MenuId::Crafting);
 
         // The lines stack UP from the newest, whose last row sits just above
         // the panel's bottom; the offset the wheel builds moves the whole

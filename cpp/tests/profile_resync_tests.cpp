@@ -305,7 +305,7 @@ TEST(a_profile_check_that_agrees_is_answered_with_nothing) {
             record.addItem(Rarity::Legendary, "petal_light", 1);
             record.loadout[0] = petal("rose", Rarity::Epic);
             record.loadout[4] = petal("basic", Rarity::Common);
-            record.loadout[13] = petal("light", Rarity::Rare);
+            record.loadout[kLoadoutActiveSlots + 3] = petal("light", Rarity::Rare);
         });
     }, dataDir(), 0);
     if (!h.ready) { CHECK(false); return; }

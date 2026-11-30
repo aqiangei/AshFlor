@@ -200,7 +200,11 @@ EM_JS(double, c2d_measure, (int id,const char* text), { return Module.cppCanvasC
 EM_JS(int, c2d_get_pixels, (int id,int x,int y,int w,int h,std::uint8_t* out), { const d=Module.cppCanvasContexts[id].ctx.getImageData(x,y,w,h).data; HEAPU8.set(d,out); return d.length; });
 EM_JS(void, c2d_put_pixels, (int id,const std::uint8_t* data,int sw,int sh,int dx,int dy), { const d=new ImageData(new Uint8ClampedArray(HEAPU8.slice(data,data+sw*sh*4)),sw,sh); Module.cppCanvasContexts[id].ctx.putImageData(d,dx,dy); });
 EM_JS(int, c2d_image_is_cached, (int key), {
-  return Module.cppCanvasImages?.has(key) ? 1 : 0;
+  const cache = Module.cppCanvasImages;
+  const image = cache?.get(key);
+  if (!image) return 0;
+  image.cppCanvasLastUsed = ++Module.cppCanvasImageClock;
+  return 1;
 });
 EM_JS(void, c2d_image, (int id,int key,const std::uint8_t* data,int iw,int ih,double dx,double dy,double dw,double dh,double alpha), {
   // putImageData ignores the transform, so the pixels go to a scratch surface
@@ -211,19 +215,39 @@ EM_JS(void, c2d_image, (int id,int key,const std::uint8_t* data,int iw,int ih,do
   // drawn -- and a glitch flower draws five of them, every frame, per mob on
   // screen. Keyed by raster and mip level, the upload happens once per level and
   // every later frame is one drawImage of a surface the browser already holds.
-  let cache = Module.cppCanvasImages;
-  if (!cache) { cache = new Map(); Module.cppCanvasImages = cache; }
+  if (!Module.cppCanvasImages) {
+    Module.cppCanvasImages = new Map();
+    Module.cppCanvasImageBytes = 0;
+    Module.cppCanvasImageClock = 0;
+  }
+  const cache = Module.cppCanvasImages;
+  const budget = 64 * 1024 * 1024;
+  const bytes = iw * ih * 4;
   let scratch = key ? cache.get(key) : undefined;
   if (scratch === undefined) {
+    // The caller flushed every queued draw before entering this upload path.
+    // Drop the least recently used pixel storage explicitly while its size is
+    // still known. Large uploads can be drawn without retaining them.
+    if (key && bytes <= budget) {
+      while (cache.size >= 512 || Module.cppCanvasImageBytes + bytes > budget) {
+        let oldestKey;
+        let oldest;
+        for (const [candidateKey, candidate] of cache) {
+          if (!oldest || candidate.cppCanvasLastUsed < oldest.cppCanvasLastUsed) {
+            oldestKey = candidateKey;
+            oldest = candidate;
+          }
+        }
+        cache.delete(oldestKey);
+        Module.cppCanvasImageBytes -= oldest.width * oldest.height * 4;
+        oldest.width = 0;
+        oldest.height = 0;
+      }
+    }
     const pixels=new ImageData(new Uint8ClampedArray(HEAPU8.slice(data,data+iw*ih*4)),iw,ih);
     scratch = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(iw,ih) : document.createElement('canvas');
     scratch.width=iw; scratch.height=ih; scratch.getContext('2d').putImageData(pixels,0,0);
-    if (key) {
-      // Bounded, oldest-first: a Map iterates in insertion order, and a client
-      // that draws thousands of distinct bitmaps must not grow the page's
-      // memory without limit. Sized well above the sprite sheet a frame
-      // touches, so an image drawn every frame is never the one evicted.
-      if (cache.size >= 512) cache.delete(cache.keys().next().value);
+    if (key && bytes <= budget) {
       if (iw <= 32 && ih <= 32 && Module.cppCanvasRasterBatch) {
         // Transparent borders avoid a difference in polygon edge antialiasing.
         let clear = true;
@@ -236,8 +260,10 @@ EM_JS(void, c2d_image, (int id,int key,const std::uint8_t* data,int iw,int ih,do
         scratch.cppCanvasClearBorder = clear;
       }
       cache.set(key, scratch);
+      Module.cppCanvasImageBytes += bytes;
     }
   }
+  if (key && bytes <= budget) scratch.cppCanvasLastUsed = ++Module.cppCanvasImageClock;
   const ctx=Module.cppCanvasContexts[id].ctx, was=ctx.globalAlpha;
   ctx.globalAlpha=was*alpha; ctx.drawImage(scratch,dx,dy,dw,dh); ctx.globalAlpha=was;
 });

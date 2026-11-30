@@ -298,6 +298,7 @@ public:
         /// draw it. Hidden things still collide and still hurt -- this is a
         /// view of the world, not a change to it.
         bool hideOtherPetals = false;
+        bool hideOwnPetals = false;
         bool hideOtherPets = false;
         bool hideOwnPets = false;
         bool disableUltraPetalParticles = false;

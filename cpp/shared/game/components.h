@@ -128,7 +128,6 @@ struct Faction {
     Team team = Team::Hostiles;
     /// In PvP, players are hostile to each other; elsewhere they are not.
     bool friendlyFireEnabled = false;
-    Entity squadRepresentative = NULL_ENTITY; ///< Refreshed on player bodies by the server squad index.
 };
 
 struct Health {
@@ -622,6 +621,7 @@ struct PlayerAccount {
     net::ConnectionId connection = 0;
     bool admin = false;
     bool hidePetalTypes = false;
+    bool magicDropConversionOff = false;
 };
 
 /// The talent tree as the simulation sees it.
@@ -689,6 +689,7 @@ struct PlayerVisuals {
     bool equippedCorruption = false;
     bool hyperCorruption = false;
     bool nearbyCorruption = false;
+    bool inApexHuntTruce = false;
     bool hyperCorruptionExposed = false;
     double hyperCorruptionExposureUntilMillis = 0.0;
     int ghostSightTier = -1;
@@ -2018,6 +2019,11 @@ namespace flix {
 /// target, a nest of whoever last hit it, a dungeon of its brood, the petal
 /// pass of each flower and the splitter of both halves. Below the
 /// registrations, because it names Dead and Health to the World.
+inline int slotCountForPlayer(const World& world, Entity player, const SkillSet& skills) {
+    const auto* progress = world.tryGet<PlayerProgress>(player);
+    return skills.loadoutSlots(progress ? progress->level : 1);
+}
+
 inline bool isStanding(const World& world, Entity e) {
     if (!world.isAlive(e) || world.has<Dead>(e)) return false;
     const Health* health = world.tryGet<Health>(e);

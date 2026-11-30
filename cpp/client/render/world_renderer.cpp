@@ -835,7 +835,10 @@ bool WorldRenderer::hiddenByOptions(const RemoteEntity& entity) const {
     // Pet and projectile visibility follows the projectile's owner.
     if ((entity.spawnFlags & net::SpawnIsPet) != 0)
         return foreign ? options.hideOtherPets : options.hideOwnPets;
-    return foreign && options.hideOtherPetals;
+    if (foreign) return options.hideOtherPetals;
+    return options.hideOwnPetals && entity.kind == net::EntityKind::Petal &&
+           entity.ownerNetId != 0 && !entity.isRingPetal() && !entity.isLoosePetal() &&
+           entity.petalVariant != net::kAttachedMarkVariant;
 }
 
 void WorldRenderer::ingestEvents(WorldView& view) {
@@ -1067,7 +1070,7 @@ void WorldRenderer::ingestEvents(WorldView& view) {
                 const bool foreign = (event.flag & net::LightningForeign) != 0;
                 if ((event.flag & net::LightningFromPet)
                       ? (foreign ? options.hideOtherPets : options.hideOwnPets)
-                      : (foreign && options.hideOtherPetals)) break;
+                      : (foreign ? options.hideOtherPetals : options.hideOwnPetals)) break;
                 // One arm per mob the strike hit. The endpoints are the
                 // server's, not the entity table's: the strike's damage lands a
                 // tick later, so some of these mobs are already dead and gone
@@ -2799,7 +2802,7 @@ void WorldRenderer::drawPlayerPlate(Canvas& canvas, const RemoteEntity& entity,
         // Tinted with the best rarity anywhere in that flower's loadout, which
         // is how a passing flower advertises what it is carrying.
         level.fill = rarityColor(entity.bestRarity);
-        const std::string label = "Lv. " + std::to_string(entity.level);
+        const std::string label = std::string(ui::trEnZh("Lv. ", "等级 ")) + std::to_string(entity.level);
         ui::text(canvas, label, right, detailY, level);
         if (!entity.guildName.empty())
             guildRoom -= ui::textWidth(canvas, label, level.size) + 4.0 * zoom;
@@ -4116,11 +4119,25 @@ void WorldRenderer::drawMobBody(Canvas& canvas, const Camera& camera, const MobD
             const double distance = stingerMuzzleDistance(mob.radius, radius) * diameter /
                                     (mob.radius * 2.0);
             const Vec2 muzzle = art + Vec2::fromAngle(heading, distance);
-            const double angle = heading -
-                (petal.id == "mecha_missile" ? std::atan2(1124.0, 747.0) : 0.0);
-            sprites_->drawPetal(canvas, ammo, mob.rarity, muzzle.x, muzzle.y,
-                                radius * kProjectileArtPerRadius * petalArtScale(&petal) * zoom,
-                                angle, timeSeconds);
+            if (id == "mecha_wasp") {
+                // The loaded tail is part of the silhouette at every mob tier.
+                const double length = diameter * 0.28;
+                canvas.save();
+                canvas.translate(muzzle.x, muzzle.y);
+                canvas.rotate(heading);
+                ui::setFill(canvas, 0x444444u);
+                canvas.beginPath();
+                canvas.moveTo(length * .60, 0);
+                canvas.lineTo(-length * .40, -length * .23);
+                canvas.lineTo(-length * .40, length * .23);
+                canvas.closePath();
+                canvas.fill();
+                canvas.restore();
+            } else {
+                sprites_->drawPetal(canvas, ammo, mob.rarity, muzzle.x, muzzle.y,
+                                    radius * kProjectileArtPerRadius * petalArtScale(&petal) * zoom,
+                                    heading, timeSeconds);
+            }
         }
     }
     if (id == "arctic_centipede" && config->segmentCount == 0) {
@@ -4372,10 +4389,8 @@ void WorldRenderer::drawMobLabel(Canvas& canvas, const Camera& camera, const Mob
               lineY - kMobNameRaise);
     }
 
-    // The row under the bar: "Summon" from the track's left end and the tier
-    // flush with its right one. florr keeps "Summon" left of the middle and
-    // starts the tier at least one unit after it, pushing it past the end of
-    // the track rather than letting the two words run together.
+    // The summon caption sits to the left of the tier on the row under the
+    // bar. Leave room for both even if the caption extends past the track.
     //
     // A summon looks exactly like the wild animal it was hatched from, so its
     // plate is the one place that can tell a player which of two ladybugs is
@@ -4385,11 +4400,16 @@ void WorldRenderer::drawMobLabel(Canvas& canvas, const Camera& camera, const Mob
     const double rowY = lineY + kMobTierDrop;
     double tierFloor = -1e300;
     if (labelled && mob.pet && (options.healthBars || options.names)) {
-        const std::string summon = ui::tipSummon();
+        std::string_view owner;
+        if (view && options.names) {
+            const auto entity = view->entities().find(mob.netId);
+            if (entity != view->entities().end()) owner = entity->second.name;
+        }
+        const std::string summon = ui::tipSummon(owner);
         const double box = boxWidth(summon, kMobTierSize);
         const double left = std::min(-halfSpan, -1.0 - box);
         label(summon, kMobTierSize, gilded ? kDerivativeGold : kPetLabelColor, left, rowY);
-        tierFloor = left + box + (gilded ? 6.0 : 1.0);
+        tierFloor = left + box + (gilded || !owner.empty() ? 6.0 : 1.0);
     }
     const bool iceDragonSummon = mob.pet && config && config->id == "arctic_ice_dragon";
     if (labelled && (options.names || (iceDragonSummon && options.healthBars))) {
@@ -4674,6 +4694,20 @@ void WorldRenderer::drawEntity(Canvas& canvas, const RemoteEntity& entity, const
                 canvas.fillRect(static_cast<float>(screen.x - size * 0.5),
                                 static_cast<float>(screen.y - size * 0.5),
                                 static_cast<float>(size), static_cast<float>(size));
+            } else if (options.simplifyCombatEffects && type && !mob.pet && !mob.chasing &&
+                       !options.hitboxes && mob.rarity <= Rarity::Mythic &&
+                       (entity.state & net::StateDead) == 0 && hitTint(mob.netId).a == 0 &&
+                       (type->id == "ladybug" || type->id == "worker_ant" || type->id == "baby_ant" ||
+                        type->id == "worker_fire_ant" || type->id == "baby_fire_ant")) {
+                // Keep the actual collision radius and leave combat-ready or special mobs in full art.
+                canvas.beginPath();
+                canvas.arc(static_cast<float>(screen.x), static_cast<float>(screen.y),
+                           static_cast<float>(radius), 0.0f, static_cast<float>(kTau));
+                ui::setFill(canvas, 0x22272Bu);
+                canvas.fill();
+                ui::setStroke(canvas, rarityColor(mob.rarity));
+                canvas.setLineWidth(1.0f);
+                canvas.stroke();
             } else {
                 drawMobBody(canvas, camera, mob, timeSeconds);
             }
@@ -5271,7 +5305,7 @@ void WorldRenderer::drawLightning(Canvas& canvas, const Camera& camera) const {
         const bool foreign = (bolt.ownership & net::LightningForeign) != 0;
         if ((bolt.ownership & net::LightningFromPet)
               ? (foreign ? options.hideOtherPets : options.hideOwnPets)
-              : (foreign && options.hideOtherPetals)) continue;
+              : (foreign ? options.hideOtherPetals : options.hideOwnPetals)) continue;
         if (bolt.points.size() < 2) continue;
         const double t = clamp(bolt.ageSeconds / kLightningLifeSeconds, 0.0, 1.0);
         canvas.setGlobalAlpha(static_cast<float>(1.0 - t));

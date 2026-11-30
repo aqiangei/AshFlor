@@ -47,6 +47,7 @@ constexpr double kTradeSpinMs = 1000.0;
 constexpr double kTradeTimeoutSeconds = 8.0;
 constexpr double kRefusalSeconds = 3.0;
 constexpr double kTradeConfirmDelay = 0.35;
+constexpr double kTradeSearchHeight = 30.0;
 
 bool tradable(std::uint16_t petalIndex) {
     if (!knownPetal(petalIndex)) return false;
@@ -62,12 +63,14 @@ std::uint32_t tileKey(std::uint16_t petalIndex, Rarity rarity) {
 
 Vec2 TradePanel::size(const Profile& profile) {
     return {slotCardWidth(SlotGridTiers::Trader),
-            slotCardHeight(SlotGrid::rows(profile, SlotGridTiers::Trader))};
+            slotCardHeight(SlotGrid::rows(profile, SlotGridTiers::Trader), kTradeSearchHeight)};
 }
 
 void TradePanel::reset() {
     password_.clear();
     passwordField_.blur();
+    search_.clear();
+    searchField_.blur();
     ingredients_.clear();
     drawMode_ = true;
     grid_.reset();
@@ -144,7 +147,7 @@ bool TradePanel::render(MenuContext& ctx) {
     const bool coin = phase_ == Phase::Result && knownPetal(resultPetal_);
     motion_.stepRoll(dtMs, trading, coin, kSpinTarget, kSpinRate, kSpinRate);
 
-    const SlotCardLayout card =
+    SlotCardLayout card =
         drawSlotCard(canvas, ctx.bounds, kTraderSkin, trEnZh("Trader", "商人"),
                      trEnZh("Trade", "兑换"), mouse);
     const Rect panel = card.panel;
@@ -192,6 +195,12 @@ bool TradePanel::render(MenuContext& ctx) {
             return true;
         }
     }
+    const Rect searchRect{panel.x + 16.0, card.listView.y, panel.w - 32.0, 26.0};
+    if (editSlotSearch(ctx, searchRect, search_, searchField_)) grid_.reset();
+    card.listView.y += kTradeSearchHeight;
+    card.listView.h = std::max(0.0, card.listView.h - kTradeSearchHeight);
+    const CraftSearchQuery filter{search_, std::nullopt, 0};
+
     if (drawMode_ && phase_ == Phase::Idle) {
         constexpr auto tier = Rarity::Ascendant;
         const auto selected = [&](auto index) {
@@ -229,7 +238,7 @@ bool TradePanel::render(MenuContext& ctx) {
                     cell.count == 0 || ingredients_.size() == kTraderApexDrawCost;
                 if (cell.count > 1) cell.badge = "x" + stackCountText(cell.count);
                 return cell;
-            }, true, nullptr, {}, nullptr, true);
+            }, true, nullptr, {}, &filter, true);
         if (!ctx.pressed()) return true;
         if (card.close.contains(mouse)) return false;
         if (picked) {
@@ -322,7 +331,7 @@ bool TradePanel::render(MenuContext& ctx) {
             // A lone petal carries no badge, as in the inventory.
             if (cell.count > 1) cell.badge = "x" + stackCountText(cell.count);
             return cell;
-        }, true);
+        }, true, nullptr, {}, &filter);
 
     // Tiles on their way out go over everything but the words.
     motion_.drawVanishing(canvas, ctx.sprites, dtMs);
