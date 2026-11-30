@@ -299,7 +299,7 @@ private:
     /// the ordinary bar under the body like every other mob. Returns the y
     /// under the last row, or 0 when there are none.
     double drawWaveBar(Canvas&);
-    double drawBossBars(Canvas&, bool altHeld);
+    double drawBossBars(Canvas&, bool altHeld, double hudBottom);
     /// An admin's announcement as a banner at the top of the screen, starting
     /// below `clearOf` when something is already there, for eight seconds
     /// after it arrives (kAnnouncementSeconds, app_hud.cpp). The game's HUD and

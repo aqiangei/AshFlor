@@ -531,6 +531,10 @@ std::optional<SlotGrid::Pick> SlotGrid::render(
         return searchRarity ? rarity == *searchRarity : slotGridShows(tiers, rarity);
     });
     filterSlotTypes(types, craftSearch ? craftSearch->name : search, craftSearch != nullptr);
+    if (tiers == SlotGridTiers::Trader || tiers == SlotGridTiers::ApexOnly) {
+        const auto coin = std::find(types.begin(), types.end(), content().petalIndex(kTraderCoinPetal));
+        if (coin != types.end()) std::rotate(types.begin(), coin, coin + 1);
+    }
     // Index the bag once. Each visible row previously scanned the entire
     // inventory again for every tier it displayed.
     std::vector<std::array<std::uint32_t, kRarityCount>> counts(content().petalCount());

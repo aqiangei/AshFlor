@@ -404,6 +404,12 @@ const Canvas* App::minimapStatic(bool rarityGlow) {
         const bool pad = element.kind == MapElementKind::Teleporter;
         const bool npc = element.kind == MapElementKind::Npc;
         if ((!pad && !npc) || element.padId == "rift") continue;
+        // Gates with a loaded destination are drawn by the live marker and label pass.
+        if (pad && !element.targetMap.empty()) {
+            bool found = false;
+            const Realm destination = worldMaps_.realmOfId(element.targetMap, found);
+            if (found && worldMaps_.forRealm(destination)) continue;
+        }
         // An area's NPC stands somewhere in it that the server picks: there
         // is no one spot to mark, and its middle would be a lie.
         if (npc && element.npcRoams()) continue;
@@ -752,6 +758,14 @@ bool App::scrollOnlineRoster() {
     return true;
 }
 
+namespace {
+double rosterLocationWidth(Canvas& canvas, const std::string& location,
+                           double textSize, double rowWidth) {
+    const double identityMinimum = std::min(48.0, rowWidth * 0.33);
+    return std::min(textWidth(canvas, location, textSize) + 2.0, rowWidth - identityMinimum);
+}
+} // namespace
+
 void App::drawOnlineRoster(Canvas& canvas) {
     onlineRosterBox_ = {};
     const auto& settings = menus_.settings();
@@ -853,6 +867,7 @@ void App::drawOnlineRoster(Canvas& canvas) {
             listTop + (static_cast<double>(i) + 0.5) * kRosterRow - onlineRosterScroll_.offset;
         std::string line = entry.name + "  Lv" + std::to_string(entry.level);
         if (!entry.guild.empty()) line += "  [" + entry.guild + "]";
+        std::string locationLabel;
         if (!entry.location.empty()) {
             const auto& location = entry.location;
             std::string_view name = location;
@@ -873,15 +888,21 @@ void App::drawOnlineRoster(Canvas& canvas) {
                 name == "Bio" ? "bio" :
                 name == "Micro" ? "bio_micro" :
                 name == "Lab" ? "bio_lab" : nullptr;
-            line += "  ";
-            line += biome ? ui::biomeTr(std::string(prefix) + biome, location.c_str()) : location.c_str();
+            locationLabel = location == "Rift" && zh ? "裂隙" :
+                biome ? ui::biomeTr(std::string(prefix) + biome, location.c_str()) : location;
+        } else {
+            locationLabel = tr(Msg::LobbyParen);
         }
-        else {
-            line += "  ";
-            line += tr(Msg::LobbyParen);
-        }
-        const double badgeWidth=entry.shard?42.0:0.0;
-        text(canvas, ellipsize(line, rowStyle.size, rows.w - 14.0 - badgeWidth), x + 8.0, cy, rowStyle);
+        const double badgeWidth = entry.shard ? 42.0 : 0.0;
+        const double rowWidth = rows.w - 14.0 - badgeWidth;
+        constexpr double columnGap = 8.0;
+        const double locationWidth = rosterLocationWidth(canvas, locationLabel, rowStyle.size, rowWidth);
+        const double identityWidth = std::max(0.0, rowWidth - locationWidth - columnGap);
+        text(canvas, ellipsize(line, rowStyle.size, identityWidth), rows.x + 7.0, cy, rowStyle);
+        TextStyle locationStyle = rowStyle;
+        locationStyle.align = Align::Right;
+        text(canvas, ellipsize(locationLabel, rowStyle.size, locationWidth),
+             rows.right() - 7.0 - badgeWidth, cy, locationStyle);
         if(entry.shard) {
             TextStyle badge=rowStyle;badge.align=Align::Right;
             badge.fill=entry.shard==1?0xA8DBFFu:0xE4BEFFu;

@@ -557,7 +557,7 @@ private:
     /// `lightning` marks the burst with LightningBurst, which changes nothing
     /// about who it hits or how hard -- only the colour of the number combat
     /// reports for it.
-    void emitDamageBurst(World& world, Entity player, Vec2 at, double radius, double damage,
+    Entity emitDamageBurst(World& world, Entity player, Vec2 at, double radius, double damage,
                          bool lightning = false, double activatesAtMillis = 0, bool showExplosion = false);
     /// One strike. `damage` is the petal's own stat, already up the rarity
     /// ladder; `rarity` is the tier it came from, which is what puts the
@@ -566,7 +566,8 @@ private:
     bool strikeLightning(World& world, Entity player, Vec2 at, double damage, Rarity rarity,
                          double nowMillis, int bounces = -1, double reachScale = 1.0,
                          bool magicEye = false, Entity firstTarget = NULL_ENTITY,
-                         bool fromBattery = false, double burnPerSecond = 0.0, bool multiHit = false, double poisonPerSecond = 0.0);
+                         bool fromBattery = false, double burnPerSecond = 0.0, bool multiHit = false, double poisonPerSecond = 0.0,
+                         std::uint16_t practicePetal = kNoPetal);
     /// The strike's visual half: one event carrying the bolts' endpoints. The
     /// damage half is a field, and a field has nothing on the wire the client
     /// could draw a strike from.

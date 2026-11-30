@@ -265,11 +265,17 @@ PlayerRecord playerFromJson(const Json& value) {
     readSkills(value["skills"], record.skills, nullptr);
     record.mazeTotalXp = value["mazeTotalXP"].asDouble(0);
     readSkills(value["mazeSkills"], record.mazeSkills, &record.mazeSkillsExtra);
-    const auto readSlots = [](const Json& slots) {
+    const bool legacyRows = value["loadoutRowWidth"].asInt(kLegacyLoadoutRowWidth) ==
+                            kLegacyLoadoutRowWidth;
+    const auto readSlots = [legacyRows](const Json& slots) {
         std::vector<std::optional<StoredItem>> out;
         for (const Json& slot : slots.items()) {
             if (slot.isObject()) out.push_back(StoredItem::fromJson(slot));
             else out.push_back(std::nullopt);
+        }
+        if (legacyRows && out.size() > kLegacyLoadoutRowWidth && out.size() <= 2 * kLegacyLoadoutRowWidth) {
+            out.insert(out.begin() + kLegacyLoadoutRowWidth,
+                       kLoadoutActiveSlots - kLegacyLoadoutRowWidth, std::nullopt);
         }
         return out;
     };
@@ -299,7 +305,7 @@ PlayerRecord playerFromJson(const Json& value) {
 
     collectExtras(value, {"totalXP", "stars", "dailyStreak", "lastStreakDate", "renderFlags",
                           "equippedSkinId", "inventory", "mobKills", "loadout",
-                          "loadoutInInventory", "loadoutPresets", "skills", "tp", "talentPointBonus", "mazeTotalXP", "mazeSkills", "mazeTp"},
+                          "loadoutInInventory", "loadoutRowWidth", "loadoutPresets", "skills", "tp", "talentPointBonus", "mazeTotalXP", "mazeSkills", "mazeTp"},
                   record.extra);
     record.extra.erase("craftLocks");
     compactTitanForgeCounts(record.extra);
@@ -330,6 +336,7 @@ Json playerToJson(const PlayerRecord& record) {
     if (includesLoadout) out["inventory"] = std::move(stored.inventory);
     else out["inventory"] = record.inventory;
     out["loadoutInInventory"] = includesLoadout;
+    out["loadoutRowWidth"] = kLoadoutActiveSlots;
     const auto writeSlots = [](const std::vector<std::optional<StoredItem>>& slots) {
         Json out = Json::array();
         for (const std::optional<StoredItem>& slot : slots) {
@@ -578,6 +585,10 @@ void PlayerRecord::recordKill(const std::string& mobType, Rarity rarity) {
 
 int PlayerRecord::talentPoints() const {
     return availableTalentPoints(levelFromTotalXp(totalXp).level, skills, talentPointBonus);
+}
+
+int PlayerRecord::loadoutSlotCount() const {
+    return skills.loadoutSlots(levelFromTotalXp(totalXp).level);
 }
 
 int PlayerRecord::mazeTalentPoints() const {

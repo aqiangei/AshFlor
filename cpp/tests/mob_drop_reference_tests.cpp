@@ -343,8 +343,9 @@ TEST(daily_bonus_adds_independent_trials_and_reduced_super_bonus){
     CHECK_EQ(total(kills("sandstorm",Rarity::Super,20,false,2),"sand"),total(base,"sand")*3/2);
     CHECK_EQ(total(kills("sandstorm",Rarity::Super,20,false,3),"sand"),total(base,"sand")*2);
     const auto eternal=kills("sandstorm",Rarity::Unique,20);
-    CHECK_EQ(total(kills("sandstorm",Rarity::Unique,20,false,2),"sand")*10,total(eternal,"sand")*16);
-    CHECK_EQ(total(kills("sandstorm",Rarity::Unique,20,false,3),"sand")*10,total(eternal,"sand")*22);
+    CHECK_EQ(total(eternal,"sand"),20*38);
+    CHECK_EQ(total(kills("sandstorm",Rarity::Unique,20,false,2),"sand"),20*(38*16/10));
+    CHECK_EQ(total(kills("sandstorm",Rarity::Unique,20,false,3),"sand"),20*(38*22/10));
 }
 TEST(daily_bonus_mixed_claimants_keep_only_their_own_super_eternal_and_hyper_trials){
     const auto& c=registry();
@@ -445,11 +446,16 @@ TEST(super_and_eternal_actual_kills_restore_super_petals_without_quantity_inflat
     const auto eternal=kills("ladybug",Rarity::Unique,1000);
     int superS=0,eternalS=0;
     for(const auto&[key,n]:super)if(key.second==7)superS+=n;
-    for(const auto&[key,n]:eternal){if(key.second==7)eternalS+=n;CHECK(key.second<=7);}
+    for(const auto&[key,n]:eternal){if(key.second==7)eternalS+=n;CHECK(key.second<=rarityIndex(Rarity::Unique));}
     CHECK(superS>0);CHECK(eternalS>superS*2);
     CHECK_NEAR(static_cast<double>(superS)/(1000*baseLootTrialsForRarity(Rarity::Super)*2),.643*.005,.0008);
-    CHECK_NEAR(static_cast<double>(eternalS)/(1000*kLootFeelCopies*2),.643*.015,.0015);
-    CHECK_EQ(total(super,"light")*3,total(eternal,"light")*2);CHECK_EQ(total(super,"rose")*3,total(eternal,"rose")*2);
+    CHECK_NEAR(static_cast<double>(eternalS)/(1000*38*2),.643*.015,.0015);
+    for (const char* id : {"light", "rose"}) {
+        const auto extra = eternal.find({id, rarityIndex(Rarity::Unique)});
+        const int sharedRewards = extra == eternal.end() ? 0 : extra->second;
+        CHECK_EQ(total(super, id), 1000 * 20);
+        CHECK_EQ(total(eternal, id) - sharedRewards, 1000 * 38);
+    }
 }
 TEST(every_restored_super_table_retains_a_positive_same_tier_tail){
     Json json;std::string error;CHECK(Json::parseFile(testsupport::dataFile("mob_drops.json"),json,error));int checked=0;
@@ -550,10 +556,11 @@ TEST(centipede_body_kills_award_loot_without_soul_splitter) {
         const auto body=w.get<BodySegment>(head).behind;CHECK(body!=NULL_ENTITY);if(body==NULL_ENTITY)continue;
         CHECK(w.get<MobType>(body).rarity == rarity);
         CHECK(!w.get<BodySegment>(body).sharedHealth);
-        const auto hit=combat.applyDamage(w,body,player,w.get<Health>(body).max*2,1000);
+        const double afterProtection = 11000;
+        const auto hit=combat.applyDamage(w,body,player,w.get<Health>(body).max*2,afterProtection);
         CHECK(hit.killed);CHECK(w.has<Dead>(body));CHECK(!w.has<Dead>(head));
         CHECK(!w.get<Bounty>(body).contributors.empty());
-        loot.run(w,grid,c,rng,1000,net::kTickSeconds,commands,events);commands.flush();
+        loot.run(w,grid,c,rng,afterProtection,net::kTickSeconds,commands,events);commands.flush();
         std::uint32_t quantity=0;Query<DropTag,DropItem> drops{w};drops.each([&](Entity,DropTag&,DropItem& drop){if(LootSystem::mayPickUp(drop,player,77))quantity+=drop.quantity;});
         CHECK(quantity>0);
     }

@@ -384,6 +384,17 @@ TEST(rift_portal_arrival_blocks_damage_and_repeat_travel_for_three_seconds) {
     if (!entry || !onward || !back) return;
 
     auto& world = h.server.world();
+    // Exercise the portal and its damage protection with the controlled
+    // opponents below. Ambient rift mobs can otherwise eliminate the player
+    // while the test waits on a pad after protection expires.
+    const auto clearAmbientRiftMobs = [&] {
+        std::vector<Entity> mobs;
+        Query<MobTag, Transform>{world}.without<Pet>().each(
+            [&](Entity entity, MobTag&, Transform& at) {
+                if (at.realm == main || at.realm == sewers) mobs.push_back(entity);
+            });
+        for (const Entity entity : mobs) world.destroy(entity);
+    };
     double lastTravelMillis = 0.0;
     const auto takePad = [&](const MapElement& pad, Realm target, int ticks) {
         bool serverArrived = false;
@@ -391,6 +402,7 @@ TEST(rift_portal_arrival_blocks_damage_and_repeat_travel_for_three_seconds) {
             if (!serverArrived) {
                 if (auto* at = world.tryGet<Transform>(session->entity)) at->position = pad.centre();
             }
+            clearAmbientRiftMobs();
             h.step(1, {&player});
             // The authoritative arrival can precede the client's realm message.
             const auto* at = world.tryGet<Transform>(session->entity);

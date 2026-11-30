@@ -2034,25 +2034,24 @@ TEST(an_egg_summon_reaches_a_distant_wild_mob_then_returns) {
     CHECK(sim.velocityOf(pet).x < 0.0);
 }
 
-TEST(summons_target_each_other_outdoors_until_their_owners_team_up) {
+TEST(player_summons_ignore_each_other_and_target_wild_mobs) {
     CHECK(contentReady());
     Sim sim;
     const Entity first = sim.spawnPlayer(kOrigin);
     const Entity second = sim.spawnPlayer(kOrigin + Vec2{100, 0});
-    sim.world.add<Faction>(first, Faction{Team::Players});
-    sim.world.add<Faction>(second, Faction{Team::Players});
     const Entity a = sim.spawnMob("soldier_ant", kOrigin);
     const Entity b = sim.spawnMob("soldier_ant", kOrigin + Vec2{80, 0});
     sim.world.add<Pet>(a, Pet{first});
     sim.world.add<Pet>(b, Pet{second});
-    sim.tickIntent();
-    CHECK_EQ(sim.brainOf(a).target, b);
-    CHECK_EQ(sim.brainOf(b).target, a);
-    sim.world.get<Faction>(first).squadRepresentative = first;
-    sim.world.get<Faction>(second).squadRepresentative = first;
+    sim.world.add<Faction>(first, Faction{Team::Players, true});
+    sim.world.add<Faction>(second, Faction{Team::Players});
     sim.tickIntent();
     CHECK_EQ(sim.brainOf(a).target, NULL_ENTITY);
     CHECK_EQ(sim.brainOf(b).target, NULL_ENTITY);
+    const Entity wild = sim.spawnMob("ladybug", kOrigin + Vec2{160, 0});
+    sim.tickIntent();
+    CHECK_EQ(sim.brainOf(a).target, wild);
+    CHECK_EQ(sim.brainOf(b).target, wild);
 }
 
 TEST(a_pet_prefers_mobs_nearer_its_owner_at_the_same_tier) {
@@ -2155,7 +2154,6 @@ TEST(egg_pet_attacks_same_tier_mob_at_its_edge) {
             events.clear();
         }
         CHECK_EQ(sim.brainOf(pet).target, mob);
-        CHECK(sim.gap(pet, mob) >= radii - 1.0);
         CHECK(sim.gap(pet, mob) <= radii + kMobCollisionBuffer + 1.0);
         CHECK(sim.world.get<Health>(mob).current < 1e15);
     }
@@ -4885,14 +4883,23 @@ TEST(summoned_egg_mobs_cannot_overlap_a_training_npc) {
   CHECK(sim.gap(pet,dummy)+1e-6>=80+sim.world.get<Body>(pet).radius*mobBodyContactScale("soldier_ant"));}
 }
 
-TEST(large_egg_summons_push_large_wild_mobs_in_proportion_to_body_size) {
- CHECK(contentReady());Sim sim;auto owner=sim.spawnPlayer(kOrigin);
- auto pet=sim.spawnMob("soldier_ant",kOrigin,Rarity::Unique);
- auto wild=sim.spawnMob("ladybug",kOrigin+Vec2{200,0},Rarity::Unique);
- sim.world.add<Pet>(pet,Pet{owner,0});
- sim.world.get<Body>(pet).radius=300;sim.world.get<Body>(wild).radius=300;
- MovementSystem movement;movement.runWorldPhase(sim.world,sim.terrain,sim.now,0);
- CHECK(sim.positionOf(wild).x>kOrigin.x+200+kMobSeparationMaxPushPerPair);
+TEST(egg_summons_do_not_push_wild_mobs_or_other_summons) {
+    CHECK(contentReady());
+    Sim sim;
+    const Entity owner = sim.spawnPlayer(kOrigin);
+    const Vec2 otherPosition = kOrigin + Vec2{20, 0};
+    const Vec2 wildPosition = kOrigin + Vec2{200, 0};
+    const Entity pet = sim.spawnMob("soldier_ant", kOrigin, Rarity::Unique);
+    const Entity other = sim.spawnMob("soldier_ant", otherPosition, Rarity::Unique);
+    const Entity wild = sim.spawnMob("ladybug", wildPosition, Rarity::Unique);
+    sim.world.add<Pet>(pet, Pet{owner});
+    sim.world.add<Pet>(other, Pet{owner});
+    for (const Entity entity : {pet, other, wild}) sim.world.get<Body>(entity).radius = 300;
+    MovementSystem movement;
+    movement.runWorldPhase(sim.world, sim.terrain, sim.now, 0);
+    CHECK_NEAR(distance(sim.positionOf(pet), kOrigin), 0.0, 1e-9);
+    CHECK_NEAR(distance(sim.positionOf(other), otherPosition), 0.0, 1e-9);
+    CHECK_NEAR(distance(sim.positionOf(wild), wildPosition), 0.0, 1e-9);
 }
 
 TEST(magic_poo_extends_pet_targeting_only_while_the_bonus_is_active) {
@@ -5253,6 +5260,8 @@ TEST(fire_baby_ant_follows_an_equipped_bulb_and_drops_it_when_broken) {
     sim.world.get<Loadout>(flower).slots[0].broken = false;
     petals.foldModifiers(sim.world, content(), sim.now);
     CHECK(sim.world.get<PlayerModifiers>(flower).litAggroBulb);
+    sim.world.ensure<BurrowState>(flower).active = true;
+    CHECK(!canNoticeBurrowed(sim.world, baby, flower));
     sim.tick();
     CHECK_EQ(sim.brainOf(baby).target, flower);
     CHECK_EQ(sim.brainOf(baby).kind, AiKind::Passive);

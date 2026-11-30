@@ -522,7 +522,7 @@ TEST(board_4630_lobby_number_key_swaps_only_the_selected_loadout_slot) {
         if (!account) return;
         auto& record = db.progress(account->id);
         record.loadout.resize(kLoadoutSlots);
-        for (const auto& [slot, id] : {std::pair{0, "rose"}, std::pair{10, "leaf"}, std::pair{1, "rock"}}) {
+        for (const auto& [slot, id] : {std::pair{0, "rose"}, std::pair{kLoadoutActiveSlots, "leaf"}, std::pair{1, "rock"}}) {
             StoredItem item;
             item.petalType = id;
             item.rarity = Rarity::Common;
@@ -537,7 +537,7 @@ TEST(board_4630_lobby_number_key_swaps_only_the_selected_loadout_slot) {
     CHECK(loginAs(h, client, "lobbyplayer", "Fixture42!"));
     CHECK(awaitProfile(h, client, [](const Profile& p) {
         return p.loadout.size() == kLoadoutSlots && p.loadout[0].petalIndex == content().petalIndex("rose") &&
-               p.loadout[10].petalIndex == content().petalIndex("leaf");
+               p.loadout[kLoadoutActiveSlots].petalIndex == content().petalIndex("leaf");
     }));
 
     Window window;
@@ -558,7 +558,7 @@ TEST(board_4630_lobby_number_key_swaps_only_the_selected_loadout_slot) {
     menus.render(canvas, window, client, sprites, renderer, 1.5, 0.02);
     CHECK(awaitProfile(h, client, [](const Profile& p) {
         return p.loadout[0].petalIndex == content().petalIndex("leaf") &&
-               p.loadout[10].petalIndex == content().petalIndex("rose") &&
+               p.loadout[kLoadoutActiveSlots].petalIndex == content().petalIndex("rose") &&
                p.loadout[1].petalIndex == content().petalIndex("rock");
     }));
 }

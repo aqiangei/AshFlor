@@ -61,7 +61,7 @@ inline constexpr Rarity prestigeRarity(Rarity rolled) {
 }
 
 inline Rarity rollDeepPrestigeThree(Rng& rng) {
-    return rng.chance(0.5 / 4.0) ? Rarity::Apex : Rarity::Unique;
+    return rng.chance(1.0 / 16.0) ? Rarity::Apex : Rarity::Unique;
 }
 
 inline constexpr Rarity prestigeAmbientCap(int level) {

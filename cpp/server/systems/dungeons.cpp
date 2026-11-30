@@ -234,6 +234,14 @@ constexpr double kWaveBatchMillis = 2000.0;
 constexpr int kWaveExtraEnemies = 4;
 constexpr int kWaveCleanupThreshold = 4;
 constexpr double kWaveCleanupMillis = 15000.0;
+constexpr std::uint64_t kWaveLevelGateRound = 400;
+constexpr int kWaveLevelGateMinimum = 250;
+
+bool meetsWaveLevelGate(const World& world, Entity player, std::uint64_t round) {
+    if (round < kWaveLevelGateRound) return true;
+    const auto* progress = world.tryGet<PlayerProgress>(player);
+    return progress && progress->level >= kWaveLevelGateMinimum;
+}
 
 std::uint32_t waveRoundDurationMillis(std::uint64_t round) {
     if (round == 0) return kWaveLobbyMillis;
@@ -441,6 +449,7 @@ std::string DungeonSystem::waveCommand(World& world, const Terrain& terrain, Ent
             return !room.code.empty() && action.compare(5, std::string::npos, room.code) == 0;
         });
         if (selected == waveRooms_.end()) return "试炼房号无效。";
+        if (!meetsWaveLevelGate(world, player, selected->round)) return "第 400 波起需要达到 250 级。";
         const bool lobbyClosed = selected->round != 0 || nowMillis >= selected->readyAtMillis;
         if (lobbyClosed && (selected->resume || selected->largePartyStarted ||
                             selected->members.size() > kWaveStandardPlayers))
@@ -642,14 +651,17 @@ void DungeonSystem::runWave(WaveRoom& room, World& world, const Terrain& terrain
             closeWave(room, world, commands, "队伍已结束挑战");
             return;
         }
-        WaveRound next;
-        if (room.round == 0) {
-            room.largePartyStarted = players > kWaveStandardPlayers;
-            room.round = firstWave(world, room);
-        } else {
-            ++room.round;
+        const auto nextRound = room.round == 0 ? firstWave(world, room) : room.round + 1;
+        if (std::any_of(room.members.begin(), room.members.end(), [&](const WaveMember& member) {
+                return !meetsWaveLevelGate(world, member.player, nextRound);
+            })) {
+            closeWave(room, world, commands, "第 400 波起，全队需达到 250 级。");
+            return;
         }
-        next.number = room.round;
+        WaveRound next;
+        if (room.round == 0) room.largePartyStarted = players > kWaveStandardPlayers;
+        room.round = nextRound;
+        next.number = nextRound;
         if (players > kWaveStandardPlayers) next.largePartySize = players;
         next.size = room.round % 5 == 0 ? 1 : 12 + kWaveExtraEnemies + (budgetPlayers - 1) * 4 +
             2 * static_cast<int>(std::min<std::uint64_t>(room.round - 1, 8));
@@ -675,7 +687,7 @@ void DungeonSystem::runWave(WaveRoom& room, World& world, const Terrain& terrain
         liveEnemies >= liveLimit || spawning.census().mobs >= spawning.mobCap) return;
     room.nextBatchMillis = nowMillis + kWaveBatchMillis;
 
-    constexpr Rarity tiers[] = {Rarity::Rare, Rarity::Epic, Rarity::Legendary, Rarity::Mythic, Rarity::Ultra};
+    constexpr Rarity tiers[] = {Rarity::Epic, Rarity::Legendary, Rarity::Mythic, Rarity::Ultra, Rarity::Ultra};
     const auto tier = tiers[std::min<std::uint64_t>(round.number - 1, 4)];
     const double healthScale = 1.12 + 0.09 * static_cast<double>(
         std::min<std::uint64_t>(round.number - 1, 24));

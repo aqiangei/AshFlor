@@ -149,6 +149,7 @@ inline double cursorMoveStrength(double distance) {
 }
 
 inline constexpr double kRespawnInvulnerabilitySeconds = 3.0;
+inline constexpr double kApexArrivalProtectionMillis = 10000.0;
 
 // -- teleporters -------------------------------------------------------------
 //
@@ -246,16 +247,10 @@ inline constexpr double kMaxPlayerSizeScale = 6.0;
 // Petals
 // ---------------------------------------------------------------------------
 
-/// Loadout slots an account holds and the wire carries. Twenty, matching the
-/// TypeScript build, which padded every profile's loadout to that width.
-inline constexpr int kLoadoutSlots = 20;
-
-/// How many of those slots are ACTUALLY equipped -- the ring, the modifiers,
-/// the passive heals. The rest is storage a player carries and swaps from.
-/// The TypeScript build drew the same two rows and stopped every gameplay loop
-/// at ten (`PRIMARY_LOADOUT_SLOTS`, src/server/shared/playerModifiers.ts:36); a
-/// ring built from all twenty would give a second row of petals for free.
-inline constexpr int kLoadoutActiveSlots = 10;
+/// Each equipped slot has a corresponding reserve slot.
+inline constexpr int kLegacyLoadoutRowWidth = 10;
+inline constexpr int kLoadoutActiveSlots = 13;
+inline constexpr int kLoadoutSlots = 2 * kLoadoutActiveSlots;
 
 /// The most of one petal at one tier an account can hold: a stack is an
 /// `int` on every path it takes, and the wire carries it in a u32. Anything
@@ -422,6 +417,7 @@ inline constexpr double kPetalReloadFeelScale = 0.5;
 inline constexpr int kLootFeelCopies = 30;
 /// Shared Eternal budget per H corpse and entitled account, before drop bonuses.
 inline constexpr double kHyperEternalDropBudget = 0.35;
+inline constexpr double kAscendantEternalDropBudget = 0.525;
 inline constexpr int kLootFeelSuperMultiplier = 1;
 
 // -- ring physics ------------------------------------------------------------

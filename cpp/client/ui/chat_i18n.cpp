@@ -454,6 +454,7 @@ std::string localizePlain(std::string text) {
         {"You have left the squad.", "你已离开小队。"},
         {"You are not in a squad.", "你不在小队中。"},
         {"You cannot invite yourself.", "不能邀请自己。"},
+        {"No other players are nearby.", "附近没有其他玩家。"},
         {"You are not in a guild.", "你不在公会中。"},
         {"You were revived.", "你已复活。"},
         {"Rift is entered through the portals in Garden, Desert or Jungle. /rift shows the schedule.",
@@ -733,7 +734,7 @@ std::string localizeMarkupAware(std::string text) {
                     }
                 } else if (std::string(enVerb) == " has been defeated") {
                     if (startsWith(rest, " by ")) {
-                        zhBody = entity + " 已被 " + rest.substr(4) + " 击败";
+                        zhBody = entity + " 已被 " + rest.substr(4) + " 击败！";
                     } else {
                         zhBody = entity + " 已被击败！";
                     }
@@ -822,6 +823,12 @@ std::string localizeMarkupAware(std::string text) {
 
 std::string localizeChatText(std::string text) {
     if (!zh() || text.empty()) return text;
+    if (text == "Chat report received.") return "已收到发言举报。";
+    if (text == "This report has already been counted.") return "本次举报已计入。";
+    if (text == "This player cannot receive another report now.") return "该玩家当前无法再次被举报。";
+    if (text == "Select another player who recently spoke on this server.") return "请选择最近在本服发言的其他玩家。";
+    if (text == "You have been temporarily muted after multiple chat reports.") return "你的发言被多人举报，已被临时禁言。";
+    if (text == "[Auto] I will speak respectfully.") return "【禁言自动回复】我会注意言辞，尊重其他玩家。";
     if (text == "This entrance has no Prestige map. Switch to Ordinary or choose another entrance.")
         return "这个入口没有声望地图。请切换到普通，或选择其他入口。";
     for (const auto& pair : {Pair{"crafted x", "合成 ×"}, Pair{"forged x", "锻造 ×"}, Pair{"consumed x", "消耗 ×"}}) {

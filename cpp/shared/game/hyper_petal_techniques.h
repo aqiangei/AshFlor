@@ -16,7 +16,12 @@ inline constexpr Rarity pharaohCrownSummonLabelRarity(Rarity crown) {
     return crown == Rarity::Ascendant ? Rarity::Ascendant : pharaohCrownSummonRarity(crown);
 }
 
-// Permanent Hyper keeps the Eternal hull, armor, and undead duration.
+inline constexpr int pharaohCrownSummonSeconds(Rarity crown) {
+    if (crown == Rarity::Ascendant) return 10;
+    return isHyperPetal(crown) ? 8 : 6;
+}
+
+// Permanent Hyper keeps the Eternal hull tier for armor and native mob stats.
 inline constexpr Rarity pharaohCrownSummonStatsRarity(Rarity crown) {
     return crown == Rarity::PermanentHyper ? Rarity::Unique : pharaohCrownSummonRarity(crown);
 }
@@ -518,7 +523,8 @@ inline double voidPowderFlatSpeed(Rarity rarity) {
     constexpr std::array<double, kLadderRarityCount> speed{
         25, 50, 100, 200, 400, 800, 1600, 3200, 6400, 12800};
     return speed[ladderIndex(rarity)] *
-        hyperAmount(hyperTechniqueInfo("void_powder", rarity), HyperTechnique::PowderRush);
+        hyperAmount(hyperTechniqueInfo("void_powder", rarity), HyperTechnique::PowderRush) *
+        (rarity == Rarity::Ascendant ? 1.10 : 1.0);
 }
 
 inline const char* hyperMysteryHint(HyperTechnique technique, bool chinese) {

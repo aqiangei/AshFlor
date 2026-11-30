@@ -767,7 +767,7 @@ TEST(separation_cannot_shove_a_mob_into_a_wall) {
     CHECK(fx.positionOf(a).x - fx.positionOf(b).x > 20.0);
 }
 
-TEST(egg_pet_can_separate_from_a_mob_spawned_at_the_exact_same_position) {
+TEST(egg_pet_and_wild_mob_can_share_a_position) {
     std::string error;
     CHECK(loadContent(testsupport::dataDir(), error));
     Fixture fx;
@@ -779,11 +779,10 @@ TEST(egg_pet_can_separate_from_a_mob_spawned_at_the_exact_same_position) {
     fx.world.add<MobType>(mob, MobType{type, Rarity::Apex, 1});
     fx.world.add<Pet>(pet, Pet{owner, 0});
     fx.step(16);
-    const double contact = 120 * mobBodyContactScale("soldier_ant");
-    CHECK_NEAR(distance(fx.positionOf(pet), fx.positionOf(mob)), contact + kMobCollisionBuffer, 1e-6);
+    CHECK_NEAR(distance(fx.positionOf(pet), fx.positionOf(mob)), 0.0, 1e-6);
 }
 
-TEST(feedback_3621_coincident_roach_and_friendly_summon_separate) {
+TEST(friendly_egg_summons_can_share_a_position) {
     std::string error;
     CHECK(loadContent(testsupport::dataDir(), error));
     if (!error.empty()) return;
@@ -796,9 +795,7 @@ TEST(feedback_3621_coincident_roach_and_friendly_summon_separate) {
     fx.world.add<Pet>(roach, Pet{owner, 0});
     fx.world.add<Pet>(ant, Pet{owner, 1});
     fx.step(40);
-    const double reach = 55 * (mobBodyContactScale("roach") + mobBodyContactScale("soldier_ant"));
-    CHECK_NEAR(distance(fx.positionOf(roach), fx.positionOf(ant)),
-               reach + kMobCollisionBuffer, 1e-5);
+    CHECK_NEAR(distance(fx.positionOf(roach), fx.positionOf(ant)), 0.0, 1e-6);
 }
 
 TEST(a_centipede_collides_with_its_own_beads_everywhere_but_its_joints) {

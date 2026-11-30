@@ -35,6 +35,7 @@
 namespace flix {
 inline constexpr int baseLootTrialsForRarity(Rarity rarity, bool garbageBag = false) {
     if (garbageBag) return 20;
+    if (rarity == Rarity::Unique) return 38;
     return rarity == Rarity::Super ? 20 : kLootFeelCopies *
         (rarityIndex(rarity) >= rarityIndex(Rarity::Super) ? kLootFeelSuperMultiplier : 1);
 }
@@ -502,8 +503,8 @@ inline constexpr double kAdditionalBulbAggroScale = 0.20;
 inline constexpr double kAdditionalBulbAggroCap = 0.30;
 
 /// Convert a share of the working Bulbs' existing notice bonus into pet reach.
-inline double bulbSummonTargetRangeScale(double bulbBonus) {
-    return 1.0 + std::clamp(0.08 * bulbBonus, 0.0, 0.20);
+inline double bulbSummonTargetRangeScale(double bulbBonus, bool hasApexBulb = false) {
+    return 1.0 + std::clamp(0.08 * bulbBonus, 0.0, hasApexBulb ? 0.25 : 0.20);
 }
 
 struct PetalModifiers {
@@ -1284,6 +1285,7 @@ struct PetalStats {
     double totemHealPerSecond = 0;
     double lightningDamagePerHit = 0;
     double wildLightningScale = 1.0;
+    double wildContactDamageScale = 1.0;
     double wildRecoilScale = 1.0;
     int lightningBounces = 0;
     double lightningRange = 240.0;
@@ -1358,6 +1360,10 @@ struct PetalStats {
 /// server/systems/petals.cpp -- rather than by a flag in the JSON, because the
 /// mechanic lives in code and a flag would only be a second place to forget.
 inline constexpr const char* kSplitterPetalId = "splitter";
+
+inline double arcticOrbitSeparation(Rarity rarity) {
+    return 30.0 + 500.0 * std::pow((ladderIndex(rarity) + 1) / 9.0, 5);
+}
 
 inline double petalContactDamage(const PetalConfig& config, const PetalStats& stats, Rarity rarity) {
     const double damage = config.lightningDamage && stats.lightningDamagePerHit > 0.0
@@ -1658,6 +1664,12 @@ inline bool petalBoostsHealing(const PetalConfig& config) { return config.id == 
 /// "seems to allow you to use your other petals even more", and its tooltip's
 /// "Reload: -X%". Its own and other golden leaves' too (user's rule).
 inline constexpr double kMagicGoldenLeafReloadShare = 0.65;
+inline double magicCandlestickSuccessChance(Rarity rarity) {
+    constexpr std::array<double, kLadderRarityCount> chance{
+        .01, .02, .05, .12, .21, .34, .51, .71, .96, .99};
+    return chance[ladderIndex(rarity)];
+}
+
 inline bool petalCutsReload(const PetalConfig& config) { return config.id == "golden_leaf" || config.id == "magic_golden_leaf"; }
 
 /// A disc blunts the collisions its flower takes -- florr's "Reduces damage
@@ -1785,6 +1797,35 @@ inline double soapCoverageWeight(int strongerCopies) {
 inline double soapSpillRateBonus(Rarity rarity) {
     const int tier = ladderIndex(rarity);
     return (10.0 + 1.2 * tier * tier) / 100.0;
+}
+
+inline double opalGrantedCritChance(Rarity rarity) {
+    const int tier = std::min(petalTier(rarity), rarityIndex(Rarity::Apex));
+    return 1.0 / (12.0 - tier);
+}
+
+inline constexpr double kLightningPoisonDurationMillis = 1500.0;
+
+inline constexpr double magicHemoglobinManaRegenScale(Rarity rarity) {
+    return 1.05 + .07 * ladderIndex(rarity);
+}
+
+inline constexpr double magicHemoglobinHealBonus(Rarity rarity) {
+    return .025 + .025 * ladderIndex(rarity);
+}
+
+inline constexpr double voidDizzyDamageBonus(Rarity rarity) {
+    constexpr std::array<double, kLadderRarityCount> bonuses{
+        .04, .05, .06, .07, .09, .12, .15, .18, .22, .25
+    };
+    return bonuses[ladderIndex(rarity)];
+}
+
+inline constexpr double woundDirectDamageBonus(Rarity rarity) {
+    constexpr std::array<double, kLadderRarityCount> bonuses{
+        .03, .04, .05, .06, .08, .10, .13, .16, .20, .22
+    };
+    return bonuses[ladderIndex(rarity)];
 }
 
 inline double bloodSpillRate(Rarity rarity) {
@@ -2180,6 +2221,10 @@ inline double importedManaRecoveryApexScale(std::string_view id, Rarity rarity) 
             id == "magic_lily_pad" || id == "magic_vampire_fang") ? 1.40 : 1.0;
 }
 
+inline double magicStarfishManaPerSecond(Rarity rarity) {
+    return 6.0 * petalManaScale(rarity) * importedManaRecoveryApexScale("magic_starfish", rarity);
+}
+
 inline double uraniumRadiationDps(const ContentRegistry& registry, Rarity rarity) {
     const auto plutonium = registry.petalIndex("arctic_plutonium");
     if (plutonium == kInvalidIndex) return (196.0 * 2.0 / 3.0) * petalDamageScale(rarity);
@@ -2244,6 +2289,14 @@ EquippedPetal resolveEquippedPetal(const ContentRegistry& registry, int slot, Sl
             ? left.configIndex : registry.magicMimicFormOf(left.configIndex);
         if (magic != kInvalidIndex && registry.petal(magic).id != "magic_mimic" &&
             petalComesAt(registry.petal(magic), self.rarity)) return {magic, self.rarity, left.rarity};
+        if (magic == kInvalidIndex) {
+            const auto& normal = registry.petal(left.configIndex);
+            const bool canFallback = !normal.isAdminPetal && !petalMimicsLeft(normal) &&
+                normal.id != "magic_mimic" && normal.id != "mjolnir" && normal.id != "timed_mjolnir" &&
+                normal.id != "splitter" && !petalIsSacrifice(normal) && !petalLendsBasic(normal);
+            if (canFallback && petalComesAt(normal, self.rarity))
+                return {left.configIndex, self.rarity, left.rarity};
+        }
         return self;
     }
     if (self.empty() || !petalMimicsLeft(registry.petal(self.configIndex))) return self;

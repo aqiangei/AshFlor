@@ -399,6 +399,7 @@ void App::updateLobby() {
                 // back to the default rather than staying selected behind a
                 // tab that is not there.
                 if (settings.prestige && (settings.spawnChoice == kArenaSpawnChoice ||
+                                          settings.spawnChoice == kClassicArenaSpawnChoice ||
                                           settings.spawnChoice == kMazeSpawnChoice)) {
                     settings.spawnChoice.clear();
                 }
@@ -586,7 +587,7 @@ void App::drawTitleBackground(Canvas& canvas, double time) {
     std::string petalBiome;
     for (const SpawnChoice& choice : spawnChoices_) {
         if (choice.id != menus_.settings().spawnChoice) continue;
-        if (choice.id == kArenaSpawnChoice) backdrop = "pvp";
+        if (choice.id == kArenaSpawnChoice || choice.id == kClassicArenaSpawnChoice) backdrop = "pvp";
         else if (!choice.backdrop.empty()) backdrop = choice.backdrop;
         else if (!choice.biome.empty()) backdrop = choice.biome;
         petalBiome = choice.biome;
@@ -761,11 +762,17 @@ std::vector<App::PickerTab> App::pickerTabs() const {
     std::vector<PickerTab> tabs;
     const std::string arcticGroup = "zorr_arctic";
     PickerTab arena{kArenaSpawnChoice, tipPvpArena(), 0xDC3C3Cu, {}};
+    PickerTab classicArena{kClassicArenaSpawnChoice,
+                           trEnZh("Classic PvP", "经典对战"), 0xB44363u, {}};
     for (std::size_t i = 0; i < spawnChoices_.size(); ++i) {
         const SpawnChoice& choice = spawnChoices_[i];
         if (choice.id == "default") continue;
         if (choice.id == kArenaSpawnChoice) {
             arena.choices.push_back(i);
+            continue;
+        }
+        if (choice.id == kClassicArenaSpawnChoice) {
+            classicArena.choices.push_back(i);
             continue;
         }
         // Maze is a generated realm, not a florrclone lobby biome button.
@@ -792,8 +799,11 @@ std::vector<App::PickerTab> App::pickerTabs() const {
         }
         tab->choices.push_back(i);
     }
-    // Arena has no prestige twin, so it is only offered while the arrow is down.
-    if (!prestigeOn()) tabs.push_back(std::move(arena));
+    // Neither PvP entry has a prestige variant.
+    if (!prestigeOn()) {
+        tabs.push_back(std::move(arena));
+        tabs.push_back(std::move(classicArena));
+    }
     return tabs;
 }
 

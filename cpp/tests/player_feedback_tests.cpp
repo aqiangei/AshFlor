@@ -253,6 +253,28 @@ TEST(apex_corruption_aura_is_local_and_does_not_relay) {
     CHECK(!CombatSystem::canDamage(world, near, alsoNear));
     CHECK(!CombatSystem::canDamage(world, near, outside));
     CHECK(!CombatSystem::canDamage(world, wearer, outside));
+    CombatSystem combat;
+    EventQueue events;
+    combat.beginTick(world, content(), 1050, net::kTickSeconds, events);
+    const auto outward = combat.applyDamage(world, near, wearer, 100.0, 1050.0);
+    const auto reply = combat.applyDamage(world, wearer, near, 100.0, 1050.0);
+    CHECK_NEAR(outward.applied, 80.0, 1e-9);
+    CHECK_NEAR(reply.applied, 100.0, 1e-9);
+
+    const auto boss = world.create();
+    world.add<MobTag>(boss);
+    world.add<MobType>(boss, MobType{content().mobIndex("bee"), Rarity::Ascendant, 1.0});
+    world.add<Transform>(boss, Transform{center, 0.0, Realm::Overworld});
+    step(1075);
+    CHECK(world.get<PlayerVisuals>(wearer).inApexHuntTruce);
+    CHECK(world.get<PlayerVisuals>(near).inApexHuntTruce);
+    CHECK(!exposed(near));
+    CHECK(!CombatSystem::canDamage(world, wearer, near));
+    CHECK(!CombatSystem::canDamage(world, near, wearer));
+    world.destroy(boss);
+    step(1090);
+    CHECK(exposed(near));
+    CHECK(CombatSystem::canDamage(world, wearer, near));
 
     world.get<Transform>(near).position = center + Vec2{601, 0};
     CHECK(!CombatSystem::canDamage(world, wearer, near));

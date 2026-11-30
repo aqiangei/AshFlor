@@ -165,6 +165,7 @@ bool operator==(WidgetId a, WidgetId b) { return a.kind == b.kind && a.index == 
 enum Toggle : int {
     kShowHitboxes,
     kShowStats,
+    kShowDetailedStats,
     kShowExactValues,
     kPetalRarityGlow,
     kDynamicSkybox,
@@ -187,12 +188,16 @@ enum Toggle : int {
     kInvertAttack,
     kInvertDefend,
     kHideOtherPetals,
+    kHideOwnPetals,
+    kShowNotificationBadge,
+    kShowDamageNumbers,
     kHideGamblerPetals,
     kHideOtherPets,
     kHideOutsideSquad,
     kHideOwnPets,
     kDesynchronizedCanvas,
     kScreenShake,
+    kShowChat,
     kHideMobAnnouncements,
     kHideCraftAnnouncements,
     kToggleCount,
@@ -204,6 +209,7 @@ enum Button : int {
     kSaveControls,
     kPresetAutosave,
     kPetalPrivacy,
+    kMagicDropConversion,
     kResetControls,
     kResetTutorial,
     kGrantAdmin,
@@ -212,6 +218,8 @@ enum Button : int {
     kZoomLess,
     kZoomDefault,
     kZoomMore,
+    kAutoSquadOn,
+    kAutoSquadOff,
 };
 
 /// The Controls tab's rows are ControlAction's own order, and every binding
@@ -299,6 +307,7 @@ bool* toggleValue(PanelState& st, ClientSettings& settings, int id) {
     switch (id) {
         case kShowHitboxes: return &settings.render.hitboxes;
         case kShowStats: return &settings.showStats;
+        case kShowDetailedStats: return &settings.showDetailedStats;
         case kShowExactValues: return &settings.showExactValues;
         case kPetalRarityGlow: return &settings.render.rarityGlow;
         case kDebugMenuEnabled: return &settings.showDebugButton;
@@ -309,10 +318,14 @@ bool* toggleValue(PanelState& st, ClientSettings& settings, int id) {
         case kInvertAttack: return &settings.invertAttack;
         case kInvertDefend: return &settings.invertDefend;
         case kHideOtherPetals: return &settings.render.hideOtherPetals;
+        case kHideOwnPetals: return &settings.render.hideOwnPetals;
+        case kShowNotificationBadge: return &settings.showNotificationBadge;
+        case kShowDamageNumbers: return &settings.render.damageNumbers;
         case kHideGamblerPetals: return &settings.render.hideGamblerPetals;
         case kHideOtherPets: return &settings.render.hideOtherPets;
         case kHideOutsideSquad: return &settings.hideOutsideSquad;
         case kHideOwnPets: return &settings.render.hideOwnPets;
+        case kShowChat: return &settings.showChat;
         case kHideMobAnnouncements: return &settings.hideMobAnnouncements;
         case kHideCraftAnnouncements: return &settings.hideCraftAnnouncements;
         case kDisableUltraParticles: return &settings.render.disableUltraPetalParticles;
@@ -537,28 +550,29 @@ struct CreditLine {
     bool centred;
     double offset;   ///< baseline, relative to the cursor
     double advance;  ///< how far the cursor moves afterwards
+    const char* chinese = nullptr;
 };
 
 constexpr std::array<CreditLine, 16> kCredits = {{
     {"Flowrix.pro", 18.0, kPaper, true, 10.0, 30.0},
-    {"Developers", 14.0, kGoldHeading, false, 10.0, 24.0},
+    {"Developers", 14.0, kGoldHeading, false, 10.0, 24.0, "开发者"},
     {"• sussybite8888", 12.0, kPaper, false, 8.0, 20.0},
     {"• Cookery", 12.0, kPaper, false, 8.0, 20.0},
     {"• Codelinkd203", 12.0, kPaper, false, 8.0, 20.0},
     {"• NachoFrenchFry", 12.0, kPaper, false, 8.0, 20.0},
     {"• Arras Guard YT", 12.0, kPaper, false, 8.0, 20.0},
-    {"Inspired By", 14.0, kGoldHeading, false, 10.0, 24.0},
-    {"• florr.io by M28", 12.0, kPaper, false, 8.0, 28.0},
-    {"Assets & Libraries", 14.0, kGoldHeading, false, 10.0, 24.0},
-    {"• Icons from game-icons.net and svgrepo.com", 12.0, kPaper, false, 8.0, 20.0},
-    {"• Ubuntu font by Canonical", 12.0, kPaper, false, 8.0, 28.0},
+    {"Inspired By", 14.0, kGoldHeading, false, 10.0, 24.0, "灵感来源"},
+    {"• florr.io by M28", 12.0, kPaper, false, 8.0, 28.0, "• florr.io（M28 制作）"},
+    {"Assets & Libraries", 14.0, kGoldHeading, false, 10.0, 24.0, "素材与工具库"},
+    {"• Icons from game-icons.net and svgrepo.com", 12.0, kPaper, false, 8.0, 20.0, "• 图标来自 game-icons.net 和 svgrepo.com"},
+    {"• Ubuntu font by Canonical", 12.0, kPaper, false, 8.0, 28.0, "• Ubuntu 字体由 Canonical 提供"},
     {"• Assets extracted by Bismuth(https://github.com/trigonal-bacon/gardn)",
-     12.0, kPaper, false, 8.0, 20.0},
+     12.0, kPaper, false, 8.0, 20.0, "• 素材提取：Bismuth（github.com/trigonal-bacon/gardn）"},
     {"• UI style by Bismuth(https://github.com/trigonal-bacon/gardn)",
-     12.0, kPaper, false, 8.0, 20.0},
+     12.0, kPaper, false, 8.0, 20.0, "• 界面风格：Bismuth（github.com/trigonal-bacon/gardn）"},
     {"• Some SVG images from FreeSVG.org(https://freesvg.org)",
-     12.0, kPaper, false, 8.0, 20.0},
-    {"Thanks for playing!", 13.0, kFooterGrey, true, 8.0, 20.0},
+     12.0, kPaper, false, 8.0, 20.0, "• 部分 SVG 图像来自 FreeSVG.org"},
+    {"Thanks for playing!", 13.0, kFooterGrey, true, 8.0, 20.0, "感谢游玩！"},
 }};
 
 } // namespace
@@ -762,6 +776,18 @@ bool SettingsPanel::render(MenuContext& ctx) {
             }
             p.cy += 40.0;
 
+            if (ctx.net.status() == NetClient::Status::Playing) {
+                p.label(trEnZh("Auto squad", "自动组队"), p.cy + 8.0, 13.0, kPaper, kInk);
+                p.cy += 22.0;
+                const Rect start{contentX, p.cy, btnW, 30.0};
+                const Rect cancel{contentX + btnW + 10.0, p.cy, btnW, 30.0};
+                if (p.button(start, trEnZh("Start matching", "开始匹配"), kActionFill, 13.0, kAutoSquadOn))
+                    ctx.net.sendChat("/squad-auto on");
+                if (p.button(cancel, trEnZh("Cancel matching", "取消匹配"), kNeutralFill, 13.0, kAutoSquadOff))
+                    ctx.net.sendChat("/squad-auto off");
+                p.cy += 40.0;
+            }
+
             p.checkbox(kNumberKeysUseItems, tr(Msg::NumberKeysUseItems));
             p.checkbox(kUseMouseControls, tr(Msg::UseMouseControls));
             p.checkbox(kRequestMobile, tr(Msg::RequestMobile));
@@ -815,6 +841,7 @@ bool SettingsPanel::render(MenuContext& ctx) {
             p.checkbox(kClassicLoadoutBar, tr(Msg::ClassicLoadoutBar));
             p.checkbox(kShowHitboxes, tr(Msg::ShowHitboxes));
             p.checkbox(kHideOtherPetals, tr(Msg::HideOtherPetals));
+            p.checkbox(kHideOwnPetals, trEnZh("Hide Own Orbiting Petals", "隐藏自己的环绕花瓣"));
             p.checkbox(kHideGamblerPetals, trEnZh("Hide Gambler's Orbiting Petals", "隐藏赌徒环绕花瓣"));
             if (ctx.net.haveSession()) {
                 const bool hidden = ctx.net.profile().hidePetalTypes;
@@ -824,13 +851,24 @@ bool SettingsPanel::render(MenuContext& ctx) {
                 if (p.button(Rect{p.x, p.cy, p.w, 26.0}, label, kNeutralFill, 12.0, kPetalPrivacy))
                     ctx.net.setPetalPrivacy(!hidden);
                 p.cy += kRowStride;
+
+                const bool magicDrops = !ctx.net.profile().magicDropConversionOff;
+                const char* magicDropLabel = magicDrops
+                    ? trEnZh("Orb magic drops: On", "法力宝珠转换魔法掉落：开")
+                    : trEnZh("Orb magic drops: Off", "法力宝珠转换魔法掉落：关");
+                if (p.button(Rect{p.x, p.cy, p.w, 26.0}, magicDropLabel, kNeutralFill, 12.0, kMagicDropConversion))
+                    ctx.net.setMagicDropConversion(!magicDrops);
+                p.cy += kRowStride;
             }
             p.checkbox(kHideOtherPets, tr(Msg::HideOtherPets));
             p.checkbox(kHideOutsideSquad, trEnZh("Hide Petals and Summons Outside Your Squad",
                                                  "隐藏队外玩家的花瓣和召唤物"));
+            p.checkbox(kHideOwnPetals, trEnZh("Hide Own Petals", "隐藏自己的花瓣"));
             p.checkbox(kHideOwnPets, trEnZh("Hide Own Summons", "隐藏自己的召唤物"));
             p.checkbox(kScreenShake, tr(Msg::ScreenShake));
             p.checkbox(kShowStats, tr(Msg::ShowStats));
+            if (settings.showStats)
+                p.checkbox(kShowDetailedStats, trEnZh("Detailed performance stats", "详细性能统计"));
             p.checkbox(kShowExactValues, tr(Msg::ShowExactValues));
             p.checkbox(kPetalRarityGlow, trEnZh("Show petal rarity glow", "显示花瓣稀有度光晕"));
             {
@@ -851,8 +889,9 @@ bool SettingsPanel::render(MenuContext& ctx) {
                 p.label(language()==Language::Zh?"移动端：完整帧显示，减少闪屏":"Mobile: complete-frame display",p.cy+10,12,kPaper,kInk);
                 p.cy+=kRowStride;
             }else p.checkbox(kDesynchronizedCanvas, tr(Msg::DesynchronizedCanvas));
+            p.checkbox(kShowDamageNumbers, trEnZh("Show damage numbers", "显示伤害飘字"));
             p.checkbox(kDisableUltraParticles, tr(Msg::DisableUltraParticles));
-            p.checkbox(kSimplifyCombatEffects, trEnZh("Simplify combat effects", "简化战斗特效"));
+            p.checkbox(kSimplifyCombatEffects, trEnZh("Simplify effects and idle mobs", "简化特效和闲置小怪"));
             p.checkbox(kShowConsoleLogs, tr(Msg::ShowConsoleLogs));
 
             p.cy += 5.0;
@@ -885,8 +924,24 @@ bool SettingsPanel::render(MenuContext& ctx) {
             if (p.over(field)) ctx.window.setCursorShape(CursorShape::Text);
             p.cy += kFieldHeight + 15.0;
 
+            p.checkbox(kShowChat, trEnZh("Show chat box", "显示聊天框"));
+            p.checkbox(kShowNotificationBadge, trEnZh("Show notification badge", "显示通知红点"));
             p.checkbox(kHideMobAnnouncements, trEnZh("Hide mob announcements", "屏蔽怪物播报"));
             p.checkbox(kHideCraftAnnouncements, trEnZh("Hide crafting and forging announcements", "屏蔽合成及锻造播报"));
+            if (ctx.net.haveSession()) {
+                const double buttonWidth = (contentW - 8.0) * 0.5;
+                if (p.button(Rect{contentX, p.cy, buttonWidth, 26.0},
+                             trEnZh("Block guild squad invites", "屏蔽公会组队邀请"),
+                             kNeutralFill, 12.0, 9904)) {
+                    ctx.net.sendChat("/squad-guild-invites off");
+                }
+                if (p.button(Rect{contentX + buttonWidth + 8.0, p.cy, buttonWidth, 26.0},
+                             trEnZh("Allow guild squad invites", "接收公会组队邀请"),
+                             kNeutralFill, 12.0, 9905)) {
+                    ctx.net.sendChat("/squad-guild-invites on");
+                }
+                p.cy += kRowStride;
+            }
             p.checkbox(kShowConsoleLogs, tr(Msg::ShowConsoleLogsOnScreen));
             p.checkbox(kShowAdminCommands, tr(Msg::ShowAdminCommands));
             p.checkbox(kShowAdminsOnLeaderboard, tr(Msg::ShowAdminsOnLeaderboard));
@@ -943,7 +998,7 @@ bool SettingsPanel::render(MenuContext& ctx) {
         case Tab::Credits: {
             // Not hit-testable: the browser draws the credits and nothing else.
             for (const CreditLine& line : kCredits) {
-                p.label(line.body, p.cy + line.offset, line.size, line.fill, kInk,
+                p.label(line.chinese != nullptr ? trEnZh(line.body, line.chinese) : line.body, p.cy + line.offset, line.size, line.fill, kInk,
                         line.centred ? Align::Centre : Align::Left);
                 p.cy += line.advance;
             }

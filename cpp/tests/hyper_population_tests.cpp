@@ -219,7 +219,7 @@ TEST(super_farm_health_and_loot_budget_change_without_touching_eternal_or_hyper_
         CHECK_NEAR(data().mobStats(i,Rarity::Super).health,mob.health*1187000.0,std::max(1e-6,mob.health*.001));
         CHECK_NEAR(data().mobStats(i,Rarity::Unique).health,mob.health*14244000.0,std::max(1e-6,mob.health*.001));
     }
-    CHECK_EQ(baseLootTrialsForRarity(Rarity::Super),20);CHECK_EQ(baseLootTrialsForRarity(Rarity::Unique),30);CHECK_EQ(baseLootTrialsForRarity(Rarity::Apex),30);
+    CHECK_EQ(baseLootTrialsForRarity(Rarity::Super),20);CHECK_EQ(baseLootTrialsForRarity(Rarity::Unique),38);CHECK_EQ(baseLootTrialsForRarity(Rarity::Apex),30);
     CHECK(kAnnouncedRarity==Rarity::Unique);
 }
 

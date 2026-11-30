@@ -45,9 +45,11 @@ struct Profile {
     bool hasPassword = true;
     bool presetAutosave = true;
     bool hidePetalTypes = false;
+    bool magicDropConversionOff = false;
     double totalXp = 0;
     int talentPointBonus = 0;
     int level = 1;
+    int loadoutSlotCount() const { return skills.loadoutSlots(level); }
     double stars = 0;   ///< see PlayerProgress::stars
 
     struct Stack {
@@ -82,7 +84,7 @@ struct Profile {
             if (i < 0 || static_cast<std::size_t>(i) >= loadout.size()) return EquippedPetal{};
             const Slot& at = loadout[static_cast<std::size_t>(i)];
             return at.empty() ? EquippedPetal{} : EquippedPetal{at.petalIndex, at.rarity, at.rarity};
-        }, skills.loadoutSlots());
+        }, loadoutSlotCount());
     }
 
     /// The cosmetic bit currently worn, or PlayerRenderNone.
@@ -178,6 +180,17 @@ struct NotificationEntry {
 ///
 /// `joined` false is the browser's `guildUpdate null`: the panel's no-guild
 /// view, not merely "not fetched yet".
+struct GuildDirectory {
+    struct Row {
+        std::string tag, title;
+        std::uint16_t members = 0;
+        double xp = 0.0;
+        bool open = false, applied = false;
+    };
+    int page = 0, pages = 1;
+    std::vector<Row> rows;
+};
+
 struct GuildState {
     struct Member {
         std::string name;
@@ -700,6 +713,7 @@ public:
     void saveLoadoutPreset(int preset, int rotationStep = 4);
     void setPresetAutosave(bool enabled);
     void setPetalPrivacy(bool hidden);
+    void setMagicDropConversion(bool enabled);
     void loadLoadoutPreset(int preset, int rotationStep = 4);
     /// A successful preset load may restore its saved speed. Zero means that
     /// an old preset has no saved speed, or there is no unconsumed response.
@@ -833,6 +847,7 @@ public:
     void requestGuildCreate(const std::string& tag, const std::string& displayName = {});
     void requestGuildEdit(const std::string& displayName, const std::string& description);
     void requestGuildInvite(const std::string& username);
+    void requestGuildDirectory(int page, const std::string& application = {});
     void requestGuildAccept();
     void requestGuildDecline();
     void requestGuildKick(const std::string& username);
@@ -1118,6 +1133,7 @@ public:
     const std::vector<OnlineRosterEntry>& onlineRoster() const { return onlineRoster_; }
 
     const GuildState& guild() const { return guild_; }
+    const GuildDirectory& guildDirectory() const { return guildDirectory_; }
     /// Mutable because the panel answers an invite locally the moment it sends
     /// the reply, exactly as the reference clears `pendingInvite` on click.
     GuildInvite& guildInvite() { return guildInvite_; }
@@ -1270,6 +1286,7 @@ private:
 
     void handleSquadUpdate(ByteReader&);
     void handleGuildUpdate(ByteReader&);
+    void handleGuildDirectory(ByteReader&);
     void handleGuildInviteReceived(ByteReader&);
     void handleSquadInviteReceived(ByteReader&);
     /// `arrivedMillis` is when the pong's bytes reached the page, on
@@ -1378,6 +1395,7 @@ private:
     SquadState squad_;
     std::vector<OnlineRosterEntry> onlineRoster_;
     GuildState guild_;
+    GuildDirectory guildDirectory_;
     GuildInvite guildInvite_;
     SquadInvite squadInvite_;
     CraftOutcome craftOutcome_;

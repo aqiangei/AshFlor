@@ -2,6 +2,8 @@
 
 #include "client/interpolation.h"
 #include "client/render/world_renderer.h"
+#include "client/ui/content_i18n.h"
+#include "client/ui/i18n.h"
 #include "client/world_view.h"
 #include "server/replication.h"
 #include "server/systems/loot.h"
@@ -14,6 +16,7 @@
 #include <vector>
 
 #include "fixture_content.h"
+#include "render_rig.h"
 #include "test_data.h"
 
 using namespace flix;
@@ -2229,6 +2232,80 @@ bool petFlagged(const WorldView& client, World& world, Entity e) {
 }
 
 } // namespace
+
+TEST(summon_owner_name_renders_in_the_summon_plate) {
+    CHECK(testsupport::fontsReady());
+    const auto previousLanguage = ui::language();
+    ui::setLanguage(ui::Language::Zh);
+    CHECK_EQ(ui::tipSummon("AKING"), "由 AKING 召唤");
+    CHECK_EQ(ui::tipSummon(""), "召唤");
+    ui::setLanguage(ui::Language::En);
+    CHECK_EQ(ui::tipSummon("AKING"), "Summoned by AKING");
+
+    RemoteEntity pet;
+    pet.netId = 1;
+    pet.kind = net::EntityKind::Mob;
+    pet.rarity = Rarity::Rare;
+    pet.radius = 28;
+    pet.healthFraction = 0.5;
+    pet.spawnFlags = net::SpawnIsPet;
+    constexpr int size = 384;
+    const auto render = [&](const char* name, bool showNames) {
+        pet.name = name;
+        WorldView view;
+        view.seedForTest(pet);
+        WorldRenderer renderer;
+        renderer.options.names = showNames;
+        Canvas canvas = Canvas::createVirtual(size, size);
+        renderer.draw(canvas, view, testsupport::frameCamera(size, {}), {}, 0);
+        return canvas.getImageData(0, 0, size, size);
+    };
+    const auto generic = render("", true);
+    const auto named = render("AKING", true);
+    const auto otherName = render("BOB", true);
+    CHECK(testsupport::differingPixels(generic, named) > 10);
+    CHECK(testsupport::differingPixels(named, otherName) > 10);
+    CHECK_EQ(testsupport::differingPixels(render("", false), render("AKING", false)), 0);
+    ui::setLanguage(previousLanguage);
+}
+
+TEST(summon_owner_name_survives_offscreen_owner_and_snapshot_updates) {
+    Fixture f;
+    WorldView client;
+    const Entity owner = f.addPlayer("AKING", {100000, 100000});
+    f.world.get<PlayerAccount>(owner).connection = 2;
+    const Entity foreignPet = addPet(f, owner, {1050, 1000});
+    const Entity ownPet = addPet(f, f.viewer, {950, 1000});
+    const Entity wild = f.addMob({1000, 1050});
+    const Entity ownerless = addPet(f, NULL_ENTITY, {1000, 950});
+    const Entity shot = addShot(f, foreignPet, owner, Team::Players, {1050, 1050});
+    const auto id = [&](Entity e) { return netIdOf(f.world, e); };
+    client.setGuildNames({{"AKING", "Guild"}});
+    f.tick(client, 1, 1000);
+
+    CHECK(client.entities().count(id(owner)) == 0);
+    CHECK(foreign(client, f.world, foreignPet));
+    CHECK(!foreign(client, f.world, ownPet));
+    CHECK_EQ(client.entities().at(id(foreignPet)).name, "AKING");
+    CHECK_EQ(client.entities().at(id(ownPet)).name, "bob");
+    CHECK(client.entities().at(id(foreignPet)).guildName.empty());
+    CHECK(client.entities().at(id(wild)).name.empty());
+    CHECK(client.entities().at(id(ownerless)).name.empty());
+    CHECK(petFlagged(client, f.world, shot));
+    CHECK(client.entities().at(id(shot)).name.empty());
+
+    f.world.get<Health>(foreignPet).current = 30;
+    f.tick(client, 2, 1050);
+    CHECK_EQ(client.entities().at(id(foreignPet)).name, "AKING");
+    f.visibility = net::InputHideForeignPets;
+    f.tick(client, 3, 1100);
+    CHECK(client.entities().count(id(foreignPet)) == 0);
+    CHECK_EQ(client.entities().at(id(ownPet)).name, "bob");
+    f.visibility = 0;
+    f.tick(client, 4, 1150);
+    CHECK_EQ(client.entities().at(id(foreignPet)).name, "AKING");
+}
+
 
 TEST(foreign_equipped_petal_privacy_replaces_visible_types_and_keeps_laser_cues) {
     std::string error;

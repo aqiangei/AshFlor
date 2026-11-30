@@ -100,7 +100,7 @@ bool alwaysAwake(const ContentRegistry& content, const MobType& type, bool prest
 }
 
 /// What a band's roll of `type` at `rarity` comes out as once the stand-ins --
-/// the mobs with a `replace_chance`, which is to say the square -- have had
+/// the mobs with a `replace_chance` -- have had
 /// their chance to take its place. One draw however many stand-ins there are,
 /// and none at all when the content has none, so a roster without a square
 /// rolls exactly the stream it always did.
@@ -260,7 +260,7 @@ bool inBorderBand(Vec2 position, Vec2 extent) {
            position.y > extent.y - kWorldBoundaryThreshold;
 }
 
-/// No spawn lands in anyone's lap, whoever asked for it.
+/// Minimum clearance for spawns that require an open space around each flower.
 ///
 /// `gap` is the clear ground between the two BODIES: the flower's hitbox and
 /// the one the spawn will have are both added to it, so the rule means the
@@ -374,10 +374,11 @@ bool clearOfEveryLap(const std::vector<SpawnSystem::Viewer>& viewers, Realm real
 /// keep that flower's distance, rather than the record staying asleep for as
 /// long as anyone stands within a body's length of it.
 std::optional<double> wakingFacing(const std::vector<SpawnSystem::Viewer>& viewers, Realm realm,
-                                   Vec2 at, const SpawnFootprint& footprint, double gap, Rng& rng) {
+                                   Vec2 at, const SpawnFootprint& footprint, double gap, Rng& rng,
+                                   bool allowOverlap = false) {
     if (!(footprint.tail > 0.0)) return std::nullopt;
     const double rolled = rng.angle();
-    if (clearOfEveryLap(viewers, realm, at, footprint, rolled, gap)) return rolled;
+    if (allowOverlap || clearOfEveryLap(viewers, realm, at, footprint, rolled, gap)) return rolled;
     const std::optional<double> towards = facingNearestFlower(viewers, realm, at);
     return towards ? towards : std::optional<double>(rolled);
 }
@@ -460,10 +461,11 @@ void SpawnSystem::bind(World& world) {
     // before the server has one. Rebinding also covers a test that runs the
     // same system over a second world.
     ambient_.emplace(world);
-    ambient_->without<Dead>();
+    ambient_->without<Dead, Pet>();
     ambientChains_.emplace(world);
-    ambientChains_->without<Dead>();
+    ambientChains_->without<Dead, Pet>();
     casualties_.emplace(world);
+    casualties_->without<Pet>();
     escorts_.emplace(world);
     escorts_->without<Dead>();
     dependents_.emplace(world);
@@ -475,7 +477,7 @@ void SpawnSystem::bind(World& world) {
     allMobs_->without<Dead>();
     playerBodies_.emplace(world);
     ambushNests_.emplace(world);
-    ambushNests_->without<Dead>();
+    ambushNests_->without<Dead, Pet>();
     // A corpse lying at a hole's rim is nobody for the brood to come out at.
     livingFlowers_.emplace(world);
     livingFlowers_->without<Dead>();
@@ -867,7 +869,7 @@ Entity SpawnSystem::spawnMobAt(World& world, const Terrain& terrain, const Conte
     // occupies space when placing another nest.
     if (config.ambush.present) {
         bool overlapsNest = false;
-        Query<AmbushNest, Transform, Body>{world}.without<Dead>().each(
+        Query<AmbushNest, Transform, Body>{world}.without<Dead, Pet>().each(
             [&](Entity, AmbushNest&, Transform& other, Body& otherBody) {
                 const double gap = radius + otherBody.radius;
                 if (other.realm == realm && distanceSq(at, other.position) < gap * gap)
@@ -893,7 +895,9 @@ Entity SpawnSystem::spawnMobAt(World& world, const Terrain& terrain, const Conte
     world.add<Body>(e, body);
     world.add<Knockback>(e);
     world.add<Faction>(e, Faction{Team::Hostiles, false});
-    world.add<Health>(e, Health{stats.health, stats.health, 0.0, 0.0});
+    const double protectionUntil = rarity == Rarity::Ascendant
+        ? nowMillis + kApexArrivalProtectionMillis : 0.0;
+    world.add<Health>(e, Health{stats.health, stats.health, 0.0, protectionUntil});
     // Every mob is armoured, so this is unconditional: added at spawn even at
     // zero, the archetype is the same one a stripped mob sits in and a bur
     // costs no row move to land on.
@@ -1786,6 +1790,11 @@ bool SpawnSystem::crowdedWakingBody(const Terrain& terrain,const ContentRegistry
     return false;
 }
 
+bool SpawnSystem::allowsUnderfootSpawn(const SpawnZone& zone, bool managed, Rarity rarity) const {
+    return !zone.singular && zone.forceRarity < 0 && !riftRealms_[realmIndex(zone.realm)] &&
+           (!managed || rarity <= Rarity::Super);
+}
+
 double SpawnSystem::naturalSpawnGap(const SpawnZone& zone,const Viewer& viewer,double radius) const {
     if(!zone.prestige||zone.singular||zone.forceRarity>=0 || viewer.realm!=zone.realm || viewer.identity==NULL_ENTITY)
         return kMinSpawnDistance;
@@ -1906,7 +1915,7 @@ void SpawnSystem::addLatent(std::uint16_t zoneIndex, LatentMob record, const Con
 
 void SpawnSystem::noteLiveBandMob(World& world, Entity e, std::uint16_t zone, const ContentRegistry& content) {
     const Transform* transform = world.tryGet<Transform>(e);
-    if (transform == nullptr) return;
+    if (transform == nullptr || world.has<Pet>(e)) return;
     const Body* body = world.tryGet<Body>(e);
     const auto* type=world.tryGet<MobType>(e);
     const double contactScale=type?spawnSpacingScale(content.mob(type->configIndex)):1.0;
@@ -3188,12 +3197,18 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
     // hunt across the map into a farm at one coordinate.
     const double scatter = slot != Slot::TopUp && !zone.singular ? kRespawnScatter : 0.0;
 
-    // In narrow authored rooms, the usual scatter can refill the other side
-    // of a wall. Try the cleared side first, with the same vacancy clock.
-    const bool preferLocalRefill = slot == Slot::Killed && !fixedSuper && !zone.singular &&
-        zone.forceRarity < 0 && authoredMap && hasFrontierSpawnBands(*authoredMap);
-    constexpr double nearbyRefillRadius = 380.0;
-    constexpr int nearbyRefillAttempts = 8;
+    // Return ordinary wild vacancies to the ground that was cleared first.
+    // This works without a player nearby and avoids shifting a stationary
+    // player's kills into the next room. Preserve the broad fallback for
+    // cramped terrain or a crowded death site.
+    const bool rift = riftRealms_[realmIndex(zone.realm)];
+    const bool frontier = authoredMap && hasFrontierSpawnBands(*authoredMap);
+    const bool naturalDeath = slot == Slot::Killed && !fixedSuper && !zone.singular &&
+        zone.forceRarity < 0;
+    const bool ordinaryLocalRefill = naturalDeath && authoredMap && !frontier && !zone.prestige && !rift;
+    const bool preferLocalRefill = ordinaryLocalRefill || (naturalDeath && frontier);
+    const double nearbyRefillRadius = ordinaryLocalRefill ? 260.0 : 380.0;
+    const int nearbyRefillAttempts = ordinaryLocalRefill ? 24 : 8;
 
     Vec2 at;
     bool placed = false;
@@ -3203,7 +3218,9 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
         // between a band that is evenly full and one that is full on paper.
         const bool tryNearby = (lastLowerTier.has_value() || preferLocalRefill) &&
             attempt < nearbyRefillAttempts;
-        const Vec2 candidate = lastLowerTier && attempt == 0 ? lostAt :
+        const bool reuseDeathSite = (lastLowerTier && attempt == 0) ||
+            (ordinaryLocalRefill && attempt == nearbyRefillAttempts - 1);
+        const Vec2 candidate = reuseDeathSite ? lostAt :
             scatter > 0.0
                 ? samplePointNear(lostAt, tryNearby ? nearbyRefillRadius : scatter, extent, rng)
                 : samplePointInRect(zone.bounds, extent, rng);
@@ -3215,7 +3232,9 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
         if (!zoneContains(zone.bounds, zone.polygon, candidate)) continue;
         if (inBorderBand(candidate, extent)) continue;
         if (terrain.blocked(candidate, zone.realm)) continue;
-        if (preferLocalRefill && tryNearby && terrain.segmentBlocked(lostAt, candidate, zone.realm)) continue;
+        const bool preferReachable = preferLocalRefill &&
+            (tryNearby || (ordinaryLocalRefill && attempt < kZonePlacementAttempts / 2));
+        if (preferReachable && terrain.segmentBlocked(lostAt, candidate, zone.realm)) continue;
         if (reuseSpecies && !acceptsReplacement(rosterAt(candidate))) continue;
         // The nominal body, because the type is not rolled until a point has
         // been chosen. Whatever this places is measured again against its real
@@ -3223,7 +3242,7 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
         // A dormant prestige record is not an entity. Actual full-body
         // clearance is checked when it wakes; rejecting its invisible stock
         // here can permanently starve a tiny occupied authored cell.
-        if ((!zone.prestige || fixedSuper || zone.singular || zone.forceRarity>=0) &&
+        if (!allowsUnderfootSpawn(zone, fixedSuper, managedTier) &&
             nearAnyPlayer(viewers, zone.realm, candidate, kMinSpawnDistance,kPreliminarySpawnRadius)) {
             continue;
         }
@@ -3258,7 +3277,6 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
     // Species-only overlays retain the band's threat while overriding its roster.
     const SpawnZone* roster = &rosterAt(at);
     const int forcedTier = roster->forceRarity >= 0 ? roster->forceRarity : zone.forceRarity;
-    const bool rift = riftRealms_[realmIndex(zone.realm)];
     double rollDifficulty = zone.difficulty;
     if (rift) rollDifficulty = std::min(83.0, rollDifficulty + riftDifficulty_);
     // The band before the deepest one gets a mix of its own curve and the
@@ -3426,9 +3444,11 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
         rarity = Rarity::Ascendant;
     }
     const SpawnFootprint footprint = spawnFootprint(content, type, rarity);
-    const std::optional<double> facing =
-        wakingFacing(viewers, zone.realm, at, footprint, kMinSpawnDistance, rng);
-    if (!clearOfEveryLap(viewers, zone.realm, at, footprint, facing, kMinSpawnDistance)) {
+    const bool allowOverlap = forcedTier < 0 && !mob.neverAmbient && rarity <= Rarity::Super &&
+        allowsUnderfootSpawn(zone, fixedSuper, managedTier);
+    const auto facing = wakingFacing(viewers, zone.realm, at, footprint,
+                                     kMinSpawnDistance, rng, allowOverlap);
+    if (!allowOverlap && !clearOfEveryLap(viewers, zone.realm, at, footprint, facing, kMinSpawnDistance)) {
         return false;
     }
 
@@ -3849,8 +3869,7 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
         // walking, and on a map with two dozen bands almost none of them are.
         if (!zoneInView(zone.bounds, zone.realm, realmSeers[realmIndex(zone.realm)], bodyReach + (reserveExhausted ? 0.0 : wakeMargin))) continue;
 
-        // Wake the pre-stocked positions. If a player occupies one, keep
-        // the resting record there until the body can safely wake.
+        // Wake stocked positions. Protected spawns wait for player clearance.
         const auto* map = worldMaps ? worldMaps->forRealm(zone.realm) : nullptr;
         for (std::size_t i = 0; i < zone.latent.size(); ++i) {
             const LatentMob& record = zone.latent[i];
@@ -3865,17 +3884,6 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
             const double visibleReach=std::max(physicalFootprint.radius,physicalFootprint.tail+physicalFootprint.tailRadius);
             if (!seenBy(realmSeers[realmIndex(zone.realm)], zone.realm, record.position,
                         visibleReach + (reserveExhausted ? 0.0 : wakeMargin))) continue;
-            // Nobody's lap, at the moment the body actually appears.
-            //
-            // The record's own placement test was made against where the
-            // players were when it was WRITTEN, which for a replacement is up
-            // to twelve seconds and three thousand units ago, and for a record
-            // stocked cold is before anybody had arrived at all. Waking one on
-            // the spot a flower is standing on materialises a mob already
-            // touching it, and body damage is dealt on the tick after that --
-            // which is the "a mob spawned on me and killed me" report.
-            //
-            // Allow for the largest body and for the whole length of a chain.
             const SpawnFootprint& footprint = physicalFootprint;
             // A timed replacement behind a wall or just beyond the view stays
             // available to refill the player's cleared room. Cold stock and
@@ -3888,11 +3896,16 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
                 })) continue;
             const bool sparseRescue=record.densityRelocated && !record.managedPopulation && map &&
                 rarityIndex(record.rarity)<=rarityIndex(prestigeAmbientCap(map->prestigeLevel()));
-            const std::optional<double> facing = wakingFacing(realmViewers[realmIndex(zone.realm)],zone.realm,record.position,
-                footprint,sparseRescue?120.0:kMinSpawnDistance,rng);
-            if(sparseRescue) {
-                if(!clearNaturalSpawn(zone,realmViewers[realmIndex(zone.realm)],record.position,footprint.radius,footprint.tail,footprint.tailRadius,facing))continue;
-            } else if(!clearOfEveryLap(realmViewers[realmIndex(zone.realm)],zone.realm,record.position,footprint,facing,kMinSpawnDistance))continue;
+            const auto& observers = realmViewers[realmIndex(zone.realm)];
+            const bool allowOverlap = !content.mob(record.mobIndex).neverAmbient &&
+                allowsUnderfootSpawn(zone, record.managedPopulation, record.rarity);
+            const auto facing = wakingFacing(observers, zone.realm, record.position, footprint,
+                                             sparseRescue ? 120.0 : kMinSpawnDistance, rng, allowOverlap);
+            if (!allowOverlap && sparseRescue) {
+                if(!clearNaturalSpawn(zone, observers, record.position, footprint.radius, footprint.tail,
+                                       footprint.tailRadius, facing))continue;
+            } else if (!allowOverlap &&
+                       !clearOfEveryLap(observers, zone.realm, record.position, footprint, facing, kMinSpawnDistance)) continue;
             if(!content.mob(record.mobIndex).neverAmbient && nearTrainingDummy(zone.realm,record.position,
                     footprint.radius,footprint.tail,footprint.tailRadius,facing))continue;
             double nearestSq = 0.0;
@@ -3953,10 +3966,12 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
         if (census_.mobs >= ambientBudget && isDeepPrestigeFactory(zone) && !inViewedRoom(zone.realm, at))
             continue;
         const WakeClearance wakeClearance{realmViewers[realmIndex(zone.realm)], candidate.sparseRescue};
+        const bool allowOverlap = !content.mob(record.mobIndex).neverAmbient &&
+            allowsUnderfootSpawn(zone, record.managedPopulation, record.rarity);
         const Entity spawned =
             spawnMobAt(world, terrain, content, record.mobIndex, record.rarity, at,
                        zone.realm, nowMillis, rng, 0, candidate.zone, facing, true,
-                       !record.ghostAlreadyAnnounced, false, &wakeClearance);
+                       !record.ghostAlreadyAnnounced, false, allowOverlap ? nullptr : &wakeClearance);
         if (spawned == NULL_ENTITY) continue;
         wakeList_[attempted++] = candidate;
         if (gate) ++gate->admitted;
@@ -4249,8 +4264,13 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
                         continue;
                     }
                     if(crowdedAt(zone.realm,point,placementFootprint.radius*spawnSpacingScale(config),kMinMobSpawnSpacing,static_cast<std::uint16_t>(zi),recordIndex,&terrain,false))continue;
-                    const auto facing=wakingFacing(realmViewers[realmIndex(zone.realm)],zone.realm,point,placementFootprint,120.0,rng);
-                    if(!clearNaturalSpawn(zone,realmViewers[realmIndex(zone.realm)],point,placementFootprint.radius,placementFootprint.tail,placementFootprint.tailRadius,facing)){
+                    const auto& observers = realmViewers[realmIndex(zone.realm)];
+                    const bool allowOverlap = !config.neverAmbient &&
+                        allowsUnderfootSpawn(zone, record.managedPopulation, record.rarity);
+                    const auto facing = wakingFacing(observers, zone.realm, point, placementFootprint,
+                                                     120.0, rng, allowOverlap);
+                    if (!allowOverlap && !clearNaturalSpawn(zone, observers, point, placementFootprint.radius,
+                            placementFootprint.tail, placementFootprint.tailRadius, facing)) {
 #ifdef FLIX_DENSITY_DIAGNOSTICS
                         ++safetyRejected;
 #endif

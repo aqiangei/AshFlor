@@ -550,7 +550,7 @@ constexpr Pair kPetals[] = {
     {"void_ufo_egg", "飞碟蛋"},
     {"void_unabomber_egg", "炸弹客蛋"},
     {"void_white_hole_egg", "白洞蛋"},
-    {"void_zatan_egg", "撒旦蛋"},
+    {"void_zatan_egg", "扎坦蛋"},
     {"magic_blood_stinger", "魔法血刺"},
     {"magic_bone", "魔法骨头"},
     {"magic_crystal_leaf", "魔法水晶叶"},
@@ -729,14 +729,13 @@ constexpr Pair kMobs[] = {
     {"void_ufo", "飞碟"},
     {"void_unabomber", "炸弹客"},
     {"void_white_hole", "白洞"},
-    {"void_zatan", "撒旦"},
+    {"void_zatan", "扎坦"},
 };
 constexpr Pair kPetalDescs[] = {
     {"arctic_snowball", "攻击时发射雪球，命中会减速。神话起2枚、超级3枚、永恒及以上5枚。"},
     {"arctic_snowflake", "雪花破碎时向六个方向射出碎晶，命中会减速。"},
     {"arctic_blueberries", "四颗蓝莓可发射冰冻弹，短暂减缓目标。"},
     {"arctic_frozen_mark", "靠近倒下的花朵时附着到遗体上。读条结束后将其复活并送到极地。"},
-    {"arctic_ears", "极地花瓣。"},
     {"arctic_amethyst", "重装时间较长，命中时造成高额伤害。"},
     {"arctic_sapphire", "极地花瓣。"},
     {"arctic_icicle", "发射冰锥，命中后短暂冻结敌怪；冻结时长随稀有度增长。"},
@@ -912,7 +911,7 @@ constexpr Pair kPetalDescs[] = {
     {"magic_bubble_bomb", "接触野怪时爆炸，造成少量伤害并击退附近野怪。"},
     {"magic_cactus", "提高你的最大魔力容量。"},
     {"magic_cotton", "消耗当前法力吸收花朵受到的伤害。魔法棉花不会被摧毁。"},
-    {"pharaoh_s_crown", "每秒召唤一只亡灵木乃伊甲虫，存活 6 秒。重复佩戴不叠加。"},
+    {"pharaoh_s_crown", "每秒召唤一只亡灵木乃伊甲虫，持续时间随王冠品质提升。甲虫受致命伤后还能撑过一段时间。重复佩戴不叠加。"},
     {"magic_firefly_egg", "孵化一个魔法萤火虫宠物"},
     {"magic_leaf", "从环境中收集能量为你的花朵提供魔力。"},
     {"magic_missile", "你可以将其发射出去……但要用魔法。"},
@@ -1037,7 +1036,7 @@ constexpr Pair kPetalDescs[] = {
     {"tooth", "脆弱的牙齿，按接触伤害的一部分回复生命。"},
     {"torch", "点燃野怪，并持续清除自身花朵的寒霜。"},
     {"wind", "接触时推开敌人。"},
-    {"wound", "牺牲自身生命，提高花瓣直接伤害。仅最强的伤口生效。"},
+    {"wound", "牺牲自身生命，提高花瓣直接伤害。与虚空眩晕的直接伤害加成取较高值。"},
     {"magic_bone", "生成时消耗法力。每多装备一个魔法骨头，所有已装备的魔法骨头对野怪伤害加算 +50%。"},
     {"magic_crystal_leaf", "治疗自己的召唤物。最强的魔法水晶叶会消耗法力，为召唤物抵挡野怪伤害。"},
     {"magic_fang", "按此花瓣造成的伤害回复生命，每次咬中怪物还会回复法力。"},
@@ -1057,7 +1056,7 @@ constexpr Pair kPetalDescs[] = {
     {"void_cryo_bomb", "碰撞或破碎时爆炸，短暂冻结范围内的敌人。"},
     {"void_cyanide", "命中同级或更低稀有度的野怪时，延长已有中毒。自身不施加毒伤。"},
     {"void_dark_matter", "产自虚空的花瓣。"},
-    {"void_dizzy", "提高其他花瓣的直接接触伤害。与伤口同时装备时取较高增益。"},
+    {"void_dizzy", "提高其他花瓣的直接接触伤害。与创伤的直接伤害加成取较高值。"},
     {"void_dvd", "带护甲，接触敌人时使其燃烧 3 秒。普通每秒 3 点，品质每高一档乘 3，超凡为永恒的 1.5 倍。多个花瓣可叠火。"},
     {"void_elemental", "命中施加中毒、燃烧和冰霜。装备时恢复生命、护盾与魔力，提升移速和花瓣伤害。"},
     {"void_fan", "降低受到的持续燃烧伤害，多件风扇只取最高减伤。"},
@@ -1087,20 +1086,20 @@ constexpr Pair kPetalDescs[] = {
     {"void_angel_egg", "孵化出天使协助战斗。"},
     {"void_black_hole_egg", "孵化出黑洞协助战斗。"},
     {"void_cicada_3301_egg", "孵化出蝉 3301协助战斗。"},
-    {"void_eye_egg", "孵化出眼球协助战斗。"},
+    {"void_eye_egg", "孵化出眼睛协助战斗。"},
     {"void_ghost_egg", "孵化出幽灵协助战斗。"},
-    {"void_grave_digger_egg", "孵化出掘墓者协助战斗。"},
+    {"void_grave_digger_egg", "孵化出掘墓人协助战斗。"},
     {"void_gravestone_egg", "孵化出墓碑协助战斗。"},
-    {"void_illuminati_egg", "孵化出光照会协助战斗。"},
-    {"void_momy_egg", "基础孵化数量为两只，永恒三只，Hyper 档及以上六只。"},
+    {"void_illuminati_egg", "孵化出光明会协助战斗。"},
+    {"void_momy_egg", "孵化出妈咪协助战斗。基础孵化数量为两只，永恒三只，超凡及以上六只。"},
     {"void_rain_frog_egg", "孵化出雨蛙协助战斗。"},
     {"void_tesla_coil_egg", "孵化出特斯拉线圈协助战斗。"},
     {"void_troll_egg", "孵化出巨魔协助战斗。"},
     {"void_ufo_egg", "孵化出飞碟协助战斗。"},
     {"void_unabomber_egg", "孵化出炸弹客协助战斗。"},
     {"void_white_hole_egg", "孵化出白洞协助战斗。"},
-    {"void_zatan_egg", "孵化出撒坦协助战斗。"},
-    {"jurassic_acid_bubble_egg", "孵化出酸液泡泡协助战斗。"},
+    {"void_zatan_egg", "孵化出扎坦协助战斗。"},
+    {"jurassic_acid_bubble_egg", "孵化出酸液泡协助战斗。"},
     {"jurassic_ankylosaurus_egg", "孵化出甲龙协助战斗。"},
     {"jurassic_bush_egg", "孵化出灌木协助战斗。"},
     {"jurassic_dodo_egg", "孵化出渡渡鸟协助战斗。"},
@@ -1171,7 +1170,7 @@ const char* petalSearchAliases(const std::string& id) {
         {"magic_bloom", "魔法绽放"},
         {"magic_void_mask", "魔法口罩"},
         {"magic_arctic_nitrogen", "魔法氮"},
-        {"magic_arctic_fission", "魔法裂变"},
+        {"magic_arctic_fission", "魔法北极裂变"},
         {"magic_void_zodiac", "魔法星座"},
         {"magic_mysterious_relic", "魔法遗物"},
         {"arctic_fusion", "融合"},
@@ -1245,7 +1244,7 @@ constexpr Pair kMobDescs[] = {
     {"assembler", "Combine specific petals to assemble a new petal."},
     {"bio_assembler", "按当前整点配方合成花瓣。"},
     {"baby_ant", "虽软弱无力，却有远大的梦想。"},
-    {"baby_fire_ant", "很弱，但还是会蜇人"},
+    {"baby_fire_ant", "个头小，碰到它也会受伤。"},
     {"baby_termite", "Weak and defenseless, but big dreams.\nThese creatures appear to be connected somehow."},
     {"bee", "会蜇人，别碰它。"},
     {"beetle", "它饿了，而花是它最喜欢的食物。"},
@@ -1260,8 +1259,8 @@ constexpr Pair kMobDescs[] = {
     {"cube", "©¥∫∂ç∆ˆßµ∑ππœ"},
     {"dandelion", "蓬松。"},
     {"dark_ladybug", "没那么可爱无害"},
-    {"desert_centipede", "A swift desert crawler leading a chain of body segments"},
-    {"desert_centipede_body", "A segment of a desert centipede"},
+    {"desert_centipede", "沙漠里行动迅速的蜈蚣，后面连着多节身体。"},
+    {"desert_centipede_body", "沙漠蜈蚣的一节身体。"},
     {"digger", "兄弟，走错游戏了。"},
     {"dust", "尘埃粒子"},
     {"evil_centipede", "This one loves flowers"},
@@ -1275,6 +1274,8 @@ constexpr Pair kMobDescs[] = {
     {"glitch_flower", "电脑自己写出来的花，还带着花瓣"},
     {"golden_leafbug", "干枯的叶虫，但还活着"},
     {"hel_beetle", "来自另一位面的甲虫"},
+    {"hel_centipede", "在地狱游走的多节蜈蚣。"},
+    {"hel_centipede_body", "地狱蜈蚣的一节身体。"},
     {"hornet", "不像小蜜蜂那么友善。"},
     {"item_spawner", "你是怎么杀掉这个的？？？"},
     {"javascript", "这是什么？？？"},
@@ -1287,15 +1288,16 @@ constexpr Pair kMobDescs[] = {
     {"magic_firefly", "被苍蝇拍拍了两次还在飞"},
     {"mantis", "你最好祈祷你不会成为它的晚餐。"},
     {"moth", "容易受惊，请对它们好点。"},
-    {"mummy_beetle", "This one seems like it shouldn't be alive..."},
+    {"mummy_beetle", "它看起来早就不该活着了……"},
+    {"nazar_beetle", "这只甲虫背上的邪眼仿佛一直盯着你。"},
     {"oracle", "It has already seen what you will craft"},
-    {"pharaoh_beetle", "That thing on its head looks valuable... We should steal it."},
+    {"pharaoh_beetle", "它头上的东西看起来很值钱……要不我们把它偷走吧。"},
     {"queen_ant", "如果她在追你，你肯定是做了什么天大的坏事。"},
     {"roach", "要 加 速 了……直到它累了。"},
     {"rock", "一块石头，干不了什么事情。"},
     {"sandstorm", "达鲁德（1999年）"},
     {"scorpion", "它！会！蜇！人！"},
-    {"server", "Many glitches are inside"},
+    {"server", "里面有许多故障粒子。"},
     {"shell", "这可不是在打广告。"},
     {"shiny_ladybug", "闪闪发光"},
     {"soldier_ant", "它有翅膀，并时刻准备着使用它们。"},
@@ -1305,7 +1307,7 @@ constexpr Pair kMobDescs[] = {
     {"sponge", "海绵-宝宝"},
     {"square", "这个形状……看起来很熟悉……"},
     {"starfish", "它的名字叫派大星。"},
-    {"sun", "Very bright and hot"},
+    {"sun", "又亮又热。"},
     {"sun_pet", "How did you kill this???"},
     {"target_dummy", "你是怎么杀掉这个的？？？"},
     {"termite_egg", "还不是一只白蚁，但是可能快了。"},
@@ -1316,11 +1318,23 @@ constexpr Pair kMobDescs[] = {
     {"trader", "One petal, one coin. Come back tomorrow"},
     {"wasp", "它们 生 气 了。"},
     {"worker_ant", "脾气有点暴躁，可能是一直在工作的缘故。"},
-    {"worker_fire_ant", "只有你先打它，它才会蜇你"},
+    {"worker_fire_ant", "受到攻击时会反击。"},
     {"worker_termite", "It's a bit temperamental, probably from working all the time.\nThese creatures appear to be connected somehow."},
 };
 
 const char* petalDescTr(const std::string& id, const char* fallback) {
+    if (id == "arctic_ears")
+        return trEnZh("Widens the orbit of other orbiting petals, including while resting. "
+                      "Higher rarities give more reach. Only the strongest pair applies.",
+                      "扩大其他环绕花瓣的活动半径，待机时也生效。品质越高范围越大，多枚取最强。");
+    if (id == "bubble_bomb")
+        return trEnZh("Explodes and knocks nearby mobs away. Base radius starts at 32 and gains 6 per tier "
+                      "before talents. Heavier mobs are pushed less.",
+                      "爆炸时击退附近野怪。基础半径为 32，每升一档增加 6，爆炸范围天赋另计。目标越重越难击退。");
+    if (id == "fractal")
+        return trEnZh("Bursts into branching lightning that only hits each target once. "
+                      "After the first hit, branches extend up to 2 layers at Common, 4 at Super and 5 at Apex.",
+                      "爆裂时释放分叉闪电，同次闪电只击中每个目标一次。首击后最多延伸：普通 2 层、超级 4 层、Apex 5 层。");
     if (!zh()) {
         static constexpr Pair kEnglishFallbacks[] = {
             {"ankh", "Teleports your flower to its position when destroyed."},
@@ -1349,7 +1363,7 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
             {"paranormal_goggles", "Lets you see and damage ghosts. Reduces view range by 20%."},
             {"poker_chip", "The chip independently has a 90% chance to dodge ordinary damage. It does not protect your flower or dodge lightning, and is immune to poison."},
             {"ruby", "Lightning can strike the same target again. Each extra strike rolls separately, with a limit. Only the strongest Ruby applies."},
-            {"shovel", "Defend once ready to burrow for four seconds. One Super or higher shovel can keep burrowing while you defend. Desert Centipedes can still hit you."},
+            {"shovel", "Defend once ready to burrow for four seconds. One Super or higher shovel can keep burrowing while you defend."},
             {"talisman_of_evasion", "Has a chance to dodge enemy attacks."},
             {"timed_mjolnir", "Trade 15 Super Fragments for a Timed Eternal Hammer. It expires one hour after redemption, including time offline. Each copy has its own timer. It cannot enter Hyper contests."},
             {"totem", "Killing a mob grants health regeneration for ten seconds."},
@@ -1376,14 +1390,12 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
         {"ring", "接触野怪时点燃目标，燃烧持续 5 秒。"},
         {"ring_magnet", "缓慢拉近可拾取的同图掉落，不能穿墙。多枚取最强。"},
         {"gas_bomb", "接触或破碎时爆开，对范围内的敌人施毒。"},
-        {"bubble_bomb", "爆开时击退附近的野怪。"},
         {"hel_missile", "攻击时发射，每发导弹命中时独立施加燃烧。"},
         {"viper", "攻击时发射，命中后使目标中毒。"},
         {"golden_cactus", "增加装备花瓣的最大生命，多枚取最强。"},
         {"hel_honey", "使你的蜂蜜诱饵灼烧附近敌人。"},
         {"irey", "使你的蜂蜜诱饵对附近敌人施毒。"},
         {"toilet_paper", "基础伤害 75。装备时生命曾达到 90% 后，若一次受伤使生命降至 10% 或以下且自然存活，卫生纸自身伤害变为 10 倍，持续 8 秒。治疗、卸下或之后的救护不会中断爆发。再次达到 90% 生命可重新武装。单件即可生效。"},
-        {"fractal", "爆裂时释放分叉闪电，同次闪电不会重复选择目标。"},
         {"marble", "攻击时放出弹珠。弹珠撞墙反弹，对同一目标最多每秒命中一次。"},
         {"magic_marble", "消耗法力形成，遇墙反弹。命中会磨损弹珠，破碎时放出三枚玻璃碎片。"},
         {"silk", "接触野怪后脱环黏附，只持续伤害被黏住的目标，原装备槽可重新装填。"},
@@ -1413,8 +1425,8 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
          "Control component. Your lower-rarity summons follow the mouse pointer. On touch screens, push the movement stick to direct them and release it to return to automatic behavior."},
         {"cube", "几何组件，靠碰撞造成伤害。与二十面体、五边形同属一类。",
          "Geometry component that deals contact damage. Shares its part type with Icosahedron and Pentagon."},
-        {"icosahedron", "几何组件，带护甲。撞击后弹向其他目标，随后返回。",
-         "Armored geometry component. Ricochets to other targets after impact, then returns."},
+        {"icosahedron", "带护甲。首击后最多弹到另外三只不同野怪，每次弹跳伤害为上一次的 75%。没有可弹的目标时返回。若已锁定第二只野怪，首击不会让它碎裂，直到完成第二击或目标失效。",
+         "Armored. After the first hit, ricochets to up to three other distinct mobs, dealing 75% of the previous hit's damage each bounce. Returns if no target is available. With a second target locked, it survives the opening hit until the second hit lands or that target is lost."},
         {"pentagon", "几何组件，靠碰撞造成伤害。与立方体、二十面体同属一类。",
          "Geometry component that deals contact damage. Shares its part type with Cube and Icosahedron."},
         {"spaceship", "攻击时发射飞碟，出手时瞄准前方目标。飞碟可召唤故障花协战。",
@@ -1559,10 +1571,10 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
          "Shoots poisonous grapes. Hits chain a venomous lightning arc."},
         {"magic_arctic_blueberries", "发射冰冻蓝莓，命中时减速，并释放带灼烧的连锁闪电。",
          "Fires chilled berries that slow on impact and chain burning lightning."},
-        {"magic_shovel", "按住防御可钻入地下。魔法铁铲蓄力更快，生成时消耗法力。",
-         "Hold defend to burrow under the ground. The magic shovel arms faster and costs mana to form."},
-        {"magic_latrine", "持续释放在地面扩散的污水。多滩污水可叠加毒伤。",
-         "Continuously releases poisonous wastewater. Overlapping pools stack their poison."},
+        {"magic_shovel", "按住防御可钻入地下。普通碰撞不会击碎魔法铁铲，发动遁地会进入装填，重新生成时消耗法力。比普通铲子蓄力更快。",
+         "Hold defend to burrow. Ordinary hits do not break the magic shovel. Burrowing starts its reload, and forming again costs mana. It arms faster than a normal shovel."},
+        {"magic_latrine", "污水向外扩散。同一滩刷新毒伤，多滩对野怪分别计伤；对玩家只保留一份毒伤。",
+         "Wastewater spreads on the ground. One pool refreshes poison. Separate pools stack on mobs; players take one poison effect."},
         {"magic_void_stardust", "发射三颗星尘，飞行中对附近敌人施加辐射毒伤和灼烧。",
          "Fires three fragments that irradiate nearby enemies with poison and fire."},
         {"magic_pollen", "攻击或防御时落下长效花粉，到达场上数量上限后替换最旧的花粉。",
@@ -1635,14 +1647,16 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
          "Living relic bearers in the same squad and realm share petal mana costs when they can afford their share."},
         {"magic_arctic_nitrogen", "洒出液氮，让经过的野怪暂时失去仇恨。",
          "Leaves a spill that makes wild mobs temporarily forget their target."},
-        {"magic_arctic_fission", "右侧花瓣破碎时散成碎片，适用于不高于裂变自身品质的花瓣。",
-         "When the petal to its right breaks, it splits into fragments if its rarity is no higher."},
+        {"magic_arctic_fission", "使右侧紧邻且品质不高于自身的花瓣在破碎后依次分成两批碎片，再恢复原状。召唤类花瓣和魔法北极裂变无法成为目标。",
+         "After the eligible petal immediately to its right breaks, it reloads as two successive groups of fragments before returning to normal. The target must be no higher rarity. Summoning petals and Magic Arctic Fission are excluded."},
         {"magic_void_antimatter", "受到直接伤害时在花朵周围引发爆炸。",
          "Taking a direct hit triggers a blast around your flower."},
         {"magic_agarbatti", "部分治疗量和实际支付的花瓣法力可转为护盾，多份的收益递减。",
          "Converts part of healing and petal mana payments to shielding. Additional copies give diminishing returns."},
         {"magic_coral", "破碎时分裂成小碎片，每片有 20% 的概率获得火焰和毒素。",
          "Breaks into smaller shards. Each shard has a 20% chance to gain fire and poison."},
+        {"blood_sacrifice", "主栏装备时，死亡可消耗一枚血祭，在死亡地点召唤当地同品质的野怪。刷怪区等级过低、地图限制或同档首领名额被占用时保留花瓣。",
+         "Equip it in the active bar. Death can consume one Blood Sacrifice to summon a local wild mob of its rarity. The petal is kept if the spawn zone is too low, the map disallows the ritual, or that boss slot is occupied."},
         {"magic_blood_sacrifice", "在稀有或更高难度的刷怪区完成蓄力后按攻击。每片召唤两只与花瓣同品质的当地宠物，持续 15 秒。享受召唤师生命和宠物伤害天赋。裂变增加片数。",
          "Attack after charging in a Rare or harder spawn zone. Each copy summons two pets of its rarity from the local roster for 15 seconds. Fission adds copies. Summoner and Pet Damage talents improve the pets."},
         {"magic_claw", "生成时消耗法力。接触伤害随当前法力比例变化：空蓝为零，半蓝为基础伤害的 2.5 倍，满蓝为 5 倍。",
@@ -1718,6 +1732,37 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
     return lookup(kPetalDescs, sizeof(kPetalDescs) / sizeof(kPetalDescs[0]), id, fallback);
 }
 const char* mobDescTr(const std::string& id, const char* fallback) {
+    static constexpr struct {
+        const char* id;
+        const char* chinese;
+        const char* english;
+    } bioDescriptions[] = {
+        {"bio_atom", "生化地图的近战怪物，会追逐靠近的花朵。",
+         "A close-range Bio enemy that pursues nearby flowers."},
+        {"bio_bacteria", "会追逐花朵，接触攻击附带中毒。",
+         "Pursues flowers and poisons on contact."},
+        {"bio_bacteriophage", "在生化地图追逐花朵，接触攻击附带中毒。",
+         "Pursues flowers in Bio and poisons on contact."},
+        {"bio_barrel", "固定在原地，靠太近会受到带毒的接触攻击。",
+         "Stays in place and poisons flowers on contact."},
+        {"bio_biologist", "会追逐花朵，接触攻击附带中毒。有时会在干细胞被击败后出现。",
+         "Pursues and poisons flowers. It can appear when a Stem Cell is defeated."},
+        {"bio_cancer", "移动缓慢，接触攻击附带中毒，并会成组三连发射弹。",
+         "Moves slowly, poisons on contact, and fires volleys of three projectiles."},
+        {"bio_parasite", "接近后会追逐花朵，接触攻击附带中毒。",
+         "Pursues nearby flowers and poisons on contact."},
+        {"bio_red_blood_cell", "会朝目标成组发射三颗泡泡。",
+         "Fires three bubbles in a spread toward its target."},
+        {"bio_stem_cell", "接触攻击附带中毒。被击败后有概率生成生物学家。",
+         "Poisons on contact and may spawn a Biologist when defeated."},
+        {"bio_virus", "固定在原地，接触攻击附带中毒。",
+         "A stationary Bio enemy that poisons on contact."},
+        {"bio_white_blood_cell", "接触攻击附带中毒，也会朝目标发射四枚抗体。",
+         "Poisons on contact and fires four antibodies toward its target."},
+    };
+    for (const auto& description : bioDescriptions)
+        if (id == description.id) return zh() ? description.chinese : description.english;
+
     if (!zh() && id == "jurassic_fossil")
         return "Three bones orbit the fossil. The fossil itself has armor.";
     if (id == "void_black_hole")
@@ -1726,6 +1771,8 @@ const char* mobDescTr(const std::string& id, const char* fallback) {
     if (id == "void_white_hole")
         return zh() ? "虚空生物。推开附近目标，并发射伽马射线。"
                     : "A Void creature that pushes nearby targets away and fires gamma rays.";
+    if (zh() && id.rfind("void_", 0) == 0 && std::string_view(fallback) == "An inhabitant of the Void.")
+        return "生活在虚空中的生物。";
     return lookup(kMobDescs, sizeof(kMobDescs) / sizeof(kMobDescs[0]), id, fallback);
 }
 constexpr Pair kBiomes[] = {
@@ -1808,7 +1855,11 @@ const char* tipAccept() { return zh() ? "接受" : "Accept"; }
 const char* tipDecline() { return zh() ? "拒绝" : "Decline"; }
 const char* tipContinue() { return zh() ? "继续" : "Continue"; }
 const char* tipRefresh() { return zh() ? "刷新" : "Refresh"; }
-const char* tipSummon() { return zh() ? "召唤" : "Summon"; }
+std::string tipSummon(std::string_view owner) {
+    if (owner.empty()) return zh() ? "召唤" : "Summon";
+    if (zh()) return "由 " + std::string(owner) + " 召唤";
+    return "Summoned by " + std::string(owner);
+}
 const char* tipDefaultSpawn() { return zh() ? "默认" : "Default"; }
 const char* tipPvpArena() { return zh() ? "裂隙 Rift" : "Rift"; }
 const char* tipMaze() { return zh() ? "迷宫" : "Maze"; }

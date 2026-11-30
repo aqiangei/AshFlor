@@ -322,7 +322,7 @@
             <path d="M-6 10Q0 14.5 6 10" fill="none" stroke="#222" stroke-width="1.5" stroke-linecap="round"/>
           </g>
         </svg>
-        <h1 class="loading-wordmark">flowrix beta</h1>
+        <h1 class="loading-wordmark">AshFlor</h1>
         <div class="loading-card">
           <div role="status">
             <h2 id="loading-stage">准备进入花园</h2>
@@ -410,10 +410,15 @@
     const council=document.getElementById('council-link');
     council.target='_self';
   }
-  let clicked=false,hideTimer;
+  let clicked=false,hideTimer,hintTimer;
   const active=()=>!!(document.fullscreenElement||document.webkitFullscreenElement);
   const landscape=()=>innerWidth>innerHeight;
-  function message(text){hint.querySelector('span').textContent=text;hint.hidden=false;}
+  function message(text){
+    hint.querySelector('span').textContent=text;
+    hint.hidden=false;
+    clearTimeout(hintTimer);
+    hintTimer=setTimeout(()=>{hint.hidden=true;},5000);
+  }
   hint.querySelector('button').onclick=()=>{hint.hidden=true;};
   async function enter(){
     const root=document.documentElement;
@@ -441,9 +446,9 @@
   };
   window.florrMobileReady=function(){
     document.body.classList.add('florr-game-ready');
-    if(mobile&&!clicked){btn.hidden=false;clearTimeout(hideTimer);hideTimer=setTimeout(()=>{btn.hidden=true;},10000);}
+    if(mobile&&!clicked){btn.hidden=false;clearTimeout(hideTimer);hideTimer=setTimeout(()=>{btn.hidden=true;},5000);}
   };
-  // Keep the shortcut visible while loading, then for ten seconds in the game.
+  // Keep the shortcut visible while loading, then for five seconds in the game.
   if(mobile)btn.hidden=false;
   addEventListener('resize',()=>{if(landscape())hint.hidden=true;});
 })();
@@ -544,9 +549,9 @@
   const settingsKey = 'flowrix/session-settings';
   const settingsFragment = '#flix-settings=';
   const transferSettingKeys = new Set([
-    'names','healthBars','damageNumberUnit','damageNumbers','hitboxes','hideOtherPetals',
+    'names','healthBars','damageNumberUnit','damageNumbers','hitboxes','hideOtherPetals','hideOwnPetals',
     'hideOtherPets','hideOwnPets','hideGamblerPetals','disableUltraPetalParticles','simplifyCombatEffects',
-    'screenShake','chat','hudPanelsCollapsed','chatTabs','chatChannels','stats','exactValues',
+    'screenShake','chat','hudPanelsCollapsed','chatTabs','chatChannels','stats','detailedStats','exactValues',
     'hideMobAnnouncements','hideCraftAnnouncements','petalRarityGlow','debugButton',
     'adminsOnBoard','zoom','interp','renderScale','uiScale','desynchronized','mouseControls',
     'movementHelper','invertAttack','invertDefend','classicLoadout','rotationStep',
@@ -606,7 +611,15 @@
   const isIPad = /iPad/i.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const legacyIPad = isIPad && typeof CanvasRenderingContext2D.prototype.roundRect !== 'function';
-  const qualityOverride = query.get('quality');
+  let qualityOverride = query.get('quality');
+  try {
+    const qualityKey = 'florr-graphics-quality';
+    if (qualityOverride === 'low' || qualityOverride === 'standard') {
+      localStorage.setItem(qualityKey, qualityOverride);
+    } else {
+      qualityOverride = localStorage.getItem(qualityKey);
+    }
+  } catch (_) {}
   const lowGraphics = qualityOverride === 'low' || (qualityOverride !== 'standard' && legacyIPad);
   window.flixLowMemoryGraphics = lowGraphics;
   status.toggleAttribute('data-static', lowGraphics);

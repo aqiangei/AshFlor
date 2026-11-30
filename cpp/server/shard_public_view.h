@@ -3,6 +3,7 @@
 #include "server/hyper_forge.h"
 #include "server/playtime_board.h"
 #include "server/practice_board.h"
+#include "shared/net/protocol.h"
 namespace flix::shards {
 inline Json publicShardView(const Database& db,const Json& input) {
     Json result=Json::object();const auto action=input["kind"].asString();
@@ -38,7 +39,7 @@ inline Json publicShardView(const Database& db,const Json& input) {
             if(user->admin&&!input["includeAdmins"].asBool())continue;
             const auto* record=db.findProgress(user->id);rows.emplace_back(name,record?record->totalXp:0.);
         }
-        const auto shown=std::min<std::size_t>(50,rows.size());
+        const auto shown=std::min<std::size_t>(net::kLevelLeaderboardRows,rows.size());
         std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
             return a.second != b.second ? a.second > b.second : a.first < b.first;
         });

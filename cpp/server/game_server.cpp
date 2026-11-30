@@ -121,7 +121,7 @@ Vec2 claimableViewport(World& world, Entity body, const ContentRegistry& content
     const auto* talents = world.tryGet<PlayerSkillTree>(body);
     double zoom = talents ? 1.0 / (1.0 + talents->skills.antennaeFovBonus()) : 1.0;
     if (const Loadout* loadout = world.tryGet<Loadout>(body)) {
-        for (int i = 0; i < (world.has<PlayerTag>(body)&&talents?talents->skills.loadoutSlots():kLoadoutActiveSlots); ++i) {
+        for (int i = 0; i < (world.has<PlayerTag>(body)&&talents?slotCountForPlayer(world, body, talents->skills):kLoadoutActiveSlots); ++i) {
             // Resolved, as the client resolves it: a mimic beside a third eye
             // pulls the camera out as one at the mimic's tier.
             const EquippedPetal slot = equippedPetal(content, *loadout, i);
@@ -684,14 +684,14 @@ Json transferableProgress(const PlayerRecord& record) {
     const Json source = playerRecordJson(record);
     Json result = Json::object();
     for (const char* field : {"totalXP", "stars", "inventory", "mobKills", "loadout",
-            "loadoutInInventory", "loadoutPresets", "skills", "tp", "talentPointBonus",
+            "loadoutInInventory", "loadoutRowWidth", "loadoutPresets", "skills", "tp", "talentPointBonus",
             "mazeTotalXP", "mazeSkills", "mazeTp", "dailyStreak", "lastStreakDate",
             "lastStreakReward", "loadoutPresetSkills", "presetAutosaveOff",
             "titanForgeCounts", "lockedShopRotation", "lockedShopOffers",
             "lockedShopOffersRotation", "shopTierLocks", "dailyDropBonus",
             "titanHammerLeases", "titanHammerExpiresAt", "temporaryHyperHammer",
             "waveBonusHammerDay", "waveStars", "waveBestCleared", "riftPrizes", "practiceRecords",
-            "bioAssemblerReadyAt", "traderReadyAt", "hidePetalTypes", "activeLoadoutPreset",
+            "bioAssemblerReadyAt", "traderReadyAt", "hidePetalTypes", "magicDropConversionOff", "social", "activeLoadoutPreset",
             "activeLoadoutPresetSkillsLocked", "loadoutPresetRotation", "hyperHistory"}) {
         if (source.contains(field)) result[field] = source[field];
     }
@@ -2581,7 +2581,7 @@ void GameServer::applyVoidGravity(double dt, bool mobsOnly) {
         [&](Entity e, PlayerTag&, Transform& at, Motion& motion, Loadout& loadout) {
             if (!isStanding(world_, e)) return;
             const auto* tree = world_.tryGet<PlayerSkillTree>(e);
-            const int activeSlots = tree ? tree->skills.loadoutSlots() : kLoadoutActiveSlots;
+            const int activeSlots = tree ? slotCountForPlayer(world_, e, tree->skills) : kLoadoutActiveSlots;
             double gravityScale = 1.0;
             if (resist != kNoPetal) {
                 for (int i = 0; i < activeSlots; ++i) {
@@ -2809,6 +2809,12 @@ void GameServer::runSystems(double nowMillis, double dt, double excessVolleyMill
                                 net::kTickSeconds, commands_, &squadIndex_);
     }
     markTickPhase("spawning");
+    // Combat can down a Wave participant after the regular splitter pass.
+    // Transfer the slot to the standing half before Wave checks for defeat.
+    for (auto& [_, session] : sessions_) {
+        if (session.playing() && session.split() && world_.has<WavePlayer>(session.entity))
+            settleSplitDeaths(session, nowMillis);
+    }
     // After combat, so a dungeon cleared this tick drops its nest this tick,
     // and before loot, so the nest's drops are rolled in the same pass.
     dungeons_->run(world_, *terrain_, content(), *spawning_, *combat_, rng_, nowMillis,
@@ -2859,8 +2865,7 @@ void GameServer::announceBossSpawns() {
         // place a boss becomes news and no way to add a spawn path that
         // produces one the server says nothing about.
         noteBossSighting(boss.entity, clockMillis_);
-        // A sacrifice's mob was announced as summoned by the ritual that
-        // brought it (announceSacrificeSummon), at any tier.
+        // Rituals have their own summon announcement rules.
         const Replicated* replicated = world_.tryGet<Replicated>(boss.entity);
         if (replicated != nullptr && (replicated->spawnFlags & net::SpawnSacrificed) != 0) {
             continue;
@@ -3046,8 +3051,10 @@ void GameServer::reapDead() {
                 session->deathReported = true;
                 const Entity killer = CombatSystem::creditedPlayer(world_, world_.get<Dead>(e).killer);
                 const auto* visuals = world_.tryGet<PlayerVisuals>(e);
-                session->respawnAtDoor = killer != NULL_ENTITY && killer != e && visuals &&
+                const bool corruptionDeath = !session->arena && !session->inRift &&
+                    killer != NULL_ENTITY && killer != e && visuals &&
                     (visuals->optedIntoCorruptionPvp() || visuals->hyperCorruptionExposed);
+                session->corruptionRespawnReadyMillis = corruptionDeath ? clockMillis_ + 15000.0 : 0.0;
                 if (const auto* at = world_.tryGet<Transform>(e)) {
                     session->hasDeathSite = true;
                     session->deathRealm = at->realm;
@@ -3712,6 +3719,20 @@ void GameServer::onMessage(net::Connection& connection, ByteReader& reader) {
             sendProfile(*session, connection);
             break;
         }
+        case net::ClientMessage::SetMagicDropConversion: {
+            const bool enabled = reader.boolean();
+            if (!session->authenticated() || !reader.ok() || reader.remaining() != 0) break;
+            auto& extra = database_.progress(session->userId).extra;
+            if (enabled) extra.erase("magicDropConversionOff");
+            else extra["magicDropConversionOff"] = true;
+            database_.markDirty();
+            for (Entity entity : bodiesOf(*session)) {
+                if (auto* account = world_.tryGet<PlayerAccount>(entity))
+                    account->magicDropConversionOff = !enabled;
+            }
+            sendProfile(*session, connection);
+            break;
+        }
         case net::ClientMessage::SetPresetAutosave: {
             const bool enabled = reader.boolean();
             if (!reader.ok() || reader.remaining() != 0) break;
@@ -3782,6 +3803,9 @@ void GameServer::onMessage(net::Connection& connection, ByteReader& reader) {
         case net::ClientMessage::GuildCreate:   handleGuildCreate(*session, connection, reader); break;
         case net::ClientMessage::GuildEdit:     handleGuildEdit(*session, connection, reader); break;
         case net::ClientMessage::GuildInvite:   handleGuildInvite(*session, connection, reader); break;
+        case net::ClientMessage::GuildDirectory:
+            if (spend(session->inventoryAllowance)) handleGuildDirectory(*session, connection, reader);
+            break;
         case net::ClientMessage::GuildAccept:   handleGuildAccept(*session, connection); break;
         case net::ClientMessage::GuildDecline:  handleGuildDecline(*session, connection); break;
         case net::ClientMessage::GuildKick:     handleGuildKick(*session, connection, reader); break;
@@ -4538,6 +4562,7 @@ void GameServer::sendProfile(Session& session, net::Connection& connection) {
     if (const auto* settings = std::as_const(database_).findProgress(session.userId)) {
         if (settings->extra["presetAutosaveOff"].asBool()) accountFlags |= net::kAccountPresetAutosaveOff;
         if (settings->extra["hidePetalTypes"].asBool()) accountFlags |= net::kAccountPetalTypesHidden;
+        if (settings->extra["magicDropConversionOff"].asBool()) accountFlags |= net::kAccountMagicDropConversionOff;
     }
     w.u8(accountFlags);
     w.f64(trackXp);
@@ -4919,7 +4944,9 @@ void GameServer::handleJoin(Session& session, net::Connection& connection, ByteR
     session.spawnChoice.clear();
     const bool riftRequested = where == kArenaSpawnChoice;
     sendRiftStatus(connection);
-    if (where == kMazeSpawnChoice) {
+    if (where == kClassicArenaSpawnChoice) {
+        session.spawnChoice = kArenaSpawnChoice;
+    } else if (where == kMazeSpawnChoice) {
         // The two destinations that are not on any map at all: each is a realm
         // of its own (realm.h), generated rather than authored, so there is no
         // spawn rectangle to look up.
@@ -5195,13 +5222,15 @@ void GameServer::sayInPublic(Session& session, net::Connection& connection,
 
     // Everything from here reaches other players, which is exactly what a
     // mute blocks.
-    if (speakerMuted(session, connection)) return;
+
 
     std::string said = text;
     if (!screenChatLine(session, connection, channel, "", said)) return;
 
     if (channel == net::ChatChannel::Local) {
-        sendLocalChat(session, said, speakerNetId);
+        if (!sendLocalChat(session, said, speakerNetId)) {
+            sendSystem(connection, "No other players are nearby.");
+        }
     } else {
         broadcastChat(net::ChatChannel::Global, session.username, said, speakerNetId);
     }
@@ -5220,6 +5249,10 @@ bool GameServer::screenChatLine(Session& session, net::Connection& speaker,
     // host whoever posted it, so letting one through here would only send a
     // picture nobody can see -- and a full admin's line reaches the same
     // players a guest's does.
+    if (speakerMuted(session, speaker)) return false;
+    const auto* account = std::as_const(database_).findUserById(session.userId);
+    if (account && account->extra["reportMuteUntil"].asDouble() > database_.nowMillis())
+        text = "[Auto] I will speak respectfully.";
     ChatImageFilter filtered = filterChatImages(text);
     if (filtered.removed != 0) {
         sendSystem(speaker, "<span style=\"color: #ff8866;\">" +
@@ -5273,10 +5306,10 @@ bool GameServer::screenChatLine(Session& session, net::Connection& speaker,
     return true;
 }
 
-void GameServer::sendLocalChat(const Session& speaker, const std::string& text,
+bool GameServer::sendLocalChat(const Session& speaker, const std::string& text,
                                std::uint32_t speakerNetId) {
     const Transform* from = world_.tryGet<Transform>(speaker.entity);
-    if (from == nullptr) return;
+    if (from == nullptr) return false;
     // Seen at all is enough, not seen whole: a flower half off the edge of a
     // screen is still one its player can see talking.
     const Body* body = world_.tryGet<Body>(speaker.entity);
@@ -5288,6 +5321,7 @@ void GameServer::sendLocalChat(const Session& speaker, const std::string& text,
     w.str(speaker.username);
     w.str(text);
     w.u32(speakerNetId);
+    bool hasListener = false;
     for (const auto& [id, listener] : sessions_) {
         if (!listener.authenticated() || !listener.playing()) continue;
         // The speaker hears themselves whatever their own box says.
@@ -5308,8 +5342,12 @@ void GameServer::sendLocalChat(const Session& speaker, const std::string& text,
             const double dy = std::abs(from->position.y - centre.y);
             if (dx > viewport.x * 0.5 + margin || dy > viewport.y * 0.5 + margin) continue;
         }
-        if (net::Connection* peer = listener_.find(listener.connection)) peer->send(w);
+        if (net::Connection* peer = listener_.find(listener.connection)) {
+            peer->send(w);
+            if (&listener != &speaker) hasListener = true;
+        }
     }
+    return hasListener;
 }
 
 void GameServer::handleSetLoadout(Session& session, ByteReader& reader) {
@@ -5322,8 +5360,9 @@ void GameServer::handleSetLoadout(Session& session, ByteReader& reader) {
     if (loadoutLockedInMaze(session)) return;
 
     PlayerRecord& record = liveRecord(session);
-    if(petalIndex!=kNoPetal && slot%kLoadoutActiveSlots>=record.skills.loadoutSlots()) {
-        if(auto* peer=listener_.find(session.connection))sendNotice(*peer,net::NoticeSeverity::Warning,"请先解锁对应的槽位天赋。");
+    if (petalIndex != kNoPetal && slot % kLoadoutActiveSlots >= record.loadoutSlotCount()) {
+        if (auto* peer = listener_.find(session.connection))
+            sendNotice(*peer, net::NoticeSeverity::Warning, "该槽位尚未解锁。第 11、12、13 槽需要满槽位天赋，并分别达到 245、295、310 级。");
         return;
     }
     if (record.loadout.size() < kLoadoutSlots) record.loadout.resize(kLoadoutSlots);
@@ -5427,7 +5466,7 @@ void GameServer::handleSwapLoadout(Session& session, ByteReader& reader) {
     if (loadoutLockedInMaze(session)) return;
 
     PlayerRecord& record = liveRecord(session);
-    const int slots = record.skills.loadoutSlots();
+    const int slots = record.loadoutSlotCount();
     if (a % kLoadoutActiveSlots >= slots || b % kLoadoutActiveSlots >= slots) return;
     if (record.loadout.size() < kLoadoutSlots) record.loadout.resize(kLoadoutSlots);
     std::swap(record.loadout[a], record.loadout[b]);
@@ -5459,7 +5498,8 @@ void GameServer::handleSwapLoadoutRows(Session& session, net::Connection& connec
     PlayerRecord& record = liveRecord(session);
     if (record.loadout.size() < kLoadoutSlots) record.loadout.resize(kLoadoutSlots);
     PresetSlots editedSlots;
-    for (int i = 0; i < record.skills.loadoutSlots(); ++i) {
+    const int activeSlots = record.loadoutSlotCount();
+    for (int i = 0; i < activeSlots; ++i) {
         const auto& reserve = record.loadout[i + kLoadoutActiveSlots];
         if (!reserve || reserve->petalType.empty()) continue;
         std::swap(record.loadout[i], record.loadout[i + kLoadoutActiveSlots]);
@@ -5546,7 +5586,7 @@ void GameServer::handleLoadLoadoutPreset(Session& session, net::Connection& conn
     const Json& presetSkills = std::as_const(record.extra)["loadoutPresetSkills"][name];
     const SkillSet previousSkills = record.skills;
     const bool keepCurrentSkills = presetSkills.isObject() && !loadPresetSkills(record, name);
-    const PresetLoad result = equipPreset(record, slots, record.skills.loadoutSlots());
+    const PresetLoad result = equipPreset(record, slots, record.loadoutSlotCount());
     if (result.inventoryFull) {
         record.skills = previousSkills;
         database_.markDirty();
@@ -7067,7 +7107,8 @@ void GameServer::announceRareCraft(const Session& session, std::uint16_t petalIn
     // feed stores the flat one, because the panel draws glyph outlines and has
     // no parser to hand a tag to.
     const std::string details = std::string(forged ? " (forged x" : " (crafted x") + std::to_string(quantity) +
-        (consumed ? ", consumed x" + std::to_string(consumed) : "") + ")";
+        (consumed ? ", consumed x" + std::to_string(consumed) : "") +
+        (made == Rarity::Ascendant && !forged ? ")!" : ")");
     const std::string plain = article + " " + tier + " " + petal.name + verb + "@" +
                               session.username + " [" + playerName + "]" + details;
     const std::string marked = "<b data-petal='" + petal.id + "' style=\"color: " + tierColor + ";\">" +
@@ -7242,6 +7283,10 @@ void GameServer::announceBossDefeat(Entity mob, const MobType& type,
 void GameServer::announceRarePickup(const Session& session, std::uint16_t petalIndex,
                                     Rarity rarity) {
     if (petalIndex >= content().petalCount()) return;
+    if (rarity == Rarity::PermanentHyper) {
+        const MapData* map = worldMaps_.forRealm(session.realm);
+        if (map && map->prestigeLevel() == 3) return;
+    }
     char colorAttribute[32];
     std::snprintf(colorAttribute, sizeof colorAttribute, "#%06x", rarityColor(rarity));
     // The crown has florr's own line (Chat/PetalFoundNamed/champion_crown),
@@ -8341,10 +8386,7 @@ void GameServer::refreshLeaderboard(LeaderboardCache& cache, bool includeAdmins)
         rows.push_back({&account->username, record ? record->totalXp : 0.0});
     }
 
-    // The browser client asks for limit=50 and the panel scrolls all fifty;
-    // still one byte on the wire, so the count below stays a u8.
-    constexpr std::size_t kRows = 50;
-    const std::size_t shown = std::min(kRows, rows.size());
+    const std::size_t shown = std::min<std::size_t>(net::kLevelLeaderboardRows, rows.size());
     std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
         return a.totalXp != b.totalXp ? a.totalXp > b.totalXp : *a.name < *b.name;
     });
@@ -8352,7 +8394,7 @@ void GameServer::refreshLeaderboard(LeaderboardCache& cache, bool includeAdmins)
     for (std::size_t i = 0; i < rows.size(); ++i)
         cache.levelRanks.emplace(*rows[i].name, static_cast<std::uint32_t>(i + 1));
 
-    // The count beside the title is over every account, not over the 50 rows
+    // The count beside the title is over every account, not just the rows
     // sent. The active-today figure rides along only for an admin, which is
     // how the browser's payload leaves the field out for everyone else -- and 0
     // is the same answer as "absent" to the panel, since the asker is always
@@ -8366,7 +8408,7 @@ void GameServer::refreshLeaderboard(LeaderboardCache& cache, bool includeAdmins)
         cache.rows.f64(rows[i].totalXp);
     }
     const auto playtimes = playtimeBoard(accounts, includeAdmins, accounts.userCount());
-    const auto shownPlaytime = std::min(kRows, playtimes.size());
+    const auto shownPlaytime = std::min<std::size_t>(50, playtimes.size());
     cache.playtimeRanks.clear();
     cache.playtimes.clear();
     cache.playtimes.u8(static_cast<std::uint8_t>(shownPlaytime));
@@ -8554,6 +8596,8 @@ ByteWriter GameServer::guildRosterMessage(const Json& guild) {
 }
 
 std::string GameServer::guildLocation(const Session& session) const {
+    const auto* transform = world_.tryGet<Transform>(session.entity);
+    if (session.inRift || (transform && isRiftRealm(transform->realm))) return "Rift";
     return biomeLabel(biomeOfEntity(session.entity));
 }
 
@@ -8641,7 +8685,7 @@ void GameServer::serviceOnlineRoster(double nowMillis) {
         }
         // World position for the whole-map dots: AOI never carries far-away
         // humans, so the roster is what paints them. Bots are not sessions.
-        if (session.playing() && world_.isAlive(session.entity)) {
+        if (row.location != "Rift" && session.playing() && world_.isAlive(session.entity)) {
             if (const Transform* t = world_.tryGet<Transform>(session.entity)) {
                 row.placed = true;
                 row.realm = static_cast<std::uint8_t>(t->realm);
@@ -8706,14 +8750,16 @@ void GameServer::serviceOnlineRoster(double nowMillis) {
         }
         for(const auto& item:shared["rows"].items()) {
             const auto shard=item["shard"].asString();if(shard==local||(shard!="one"&&shard!="two"))continue;
+            const std::string location = item["location"].asString();
+            const std::string publicLocation = lowerCase(location).rfind("rift_", 0) == 0 ? "Rift" : location;
             const auto accountId = item["account"].asString();
             if (!accountId.empty() && std::as_const(database_).findUserById(accountId)) {
-                guildRemoteLocations_[accountId] = item["location"].asString();
+                guildRemoteLocations_[accountId] = publicLocation;
                 guildRemoteLastSeen_[accountId] = observedAt;
             }
             Row row;row.account=item["account"].asString();
             if(std::any_of(rows.begin(),rows.end(),[&](const Row& r){return r.account==row.account;}))continue;
-            row.name=item["name"].asString();row.guild=publicGuildTag(item["guild"].asString());row.location=item["location"].asString();
+            row.name=item["name"].asString();row.guild=publicGuildTag(item["guild"].asString());row.location=publicLocation;
             row.level=static_cast<std::uint16_t>(std::clamp(item["level"].asInt(),1,65535));
             row.sortKey=lowerCase(row.name);row.shard=shard=="one"?1:2;row.sameShard=false;
             rows.push_back(std::move(row));
@@ -8944,6 +8990,91 @@ void GameServer::guildEdit(Session& session, net::Connection& connection,
     broadcastGuildRoster(guild);
 }
 
+bool GameServer::socialContactBlocked(const std::string& first, const std::string& second) const {
+    if (first.empty() || second.empty()) return false;
+    const auto blocks = [&](const std::string& actor, const std::string& other) {
+        const auto* progress = database_.findProgress(actor);
+        if (!progress) return false;
+        const auto& ids = progress->extra["social"]["blocked"].items();
+        return std::any_of(ids.begin(), ids.end(), [&](const Json& id) { return id.asString() == other; });
+    };
+    return blocks(first, second) || blocks(second, first);
+}
+
+void GameServer::handleGuildDirectory(Session& session, net::Connection& connection,
+                                      ByteReader& reader) {
+    const auto requestedPage = reader.u16();
+    const auto applyTo = normalizeGuildName(reader.str());
+    if (!session.authenticated() || !reader.ok() || reader.remaining() != 0) return;
+
+    const auto& db = std::as_const(database_);
+    const bool member = !guildNameForUser(session.username).empty();
+    if (!applyTo.empty()) {
+        const Json& guild = db.storedTable("guilds")[applyTo];
+        const auto& applications = guild["applications"].items();
+        const bool alreadyApplied = std::any_of(applications.begin(), applications.end(),
+            [&](const Json& id) { return id.asString() == session.userId; });
+        const auto* leader = db.findUser(guild["leaderUsername"].asString());
+        if (member || !leader || socialContactBlocked(session.userId, leader->id) ||
+            !guild["applicationsOpen"].asBool() ||
+            guild["memberUsernames"].size() >= kMaxGuildSize || applications.size() >= 50) {
+            sendNotice(connection, net::NoticeSeverity::Warning, "该公会目前无法接收入会申请。");
+        } else if (!alreadyApplied) {
+            database_.rawTable("guilds")[applyTo]["applications"].push(session.userId);
+            database_.markDirty();
+            sendNotice(connection, net::NoticeSeverity::Good, "已提交入会申请。");
+        }
+    }
+
+    struct Entry {
+        std::string tag;
+        double xp = 0.0;
+    };
+    const auto& guilds = db.storedTable("guilds");
+    std::vector<Entry> entries;
+    for (const auto& tag : guilds.keys()) {
+        if (!guilds[tag].isObject()) continue;
+        double xp = 0.0;
+        for (const auto& name : guilds[tag]["memberUsernames"].items()) {
+            const auto* account = db.findUser(name.asString());
+            const auto* progress = account ? db.findProgress(account->id) : nullptr;
+            if (progress) xp += std::max(0.0, progress->totalXp);
+        }
+        entries.push_back({tag, xp});
+    }
+    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+        return a.xp != b.xp ? a.xp > b.xp : a.tag < b.tag;
+    });
+    constexpr std::size_t pageSize = net::kGuildDirectoryPageSize;
+    const auto pages = static_cast<std::uint16_t>(std::clamp<std::size_t>(
+        (entries.size() + pageSize - 1) / pageSize, 1, UINT16_MAX));
+    const auto page = std::min<int>(requestedPage, pages - 1);
+    const auto begin = page * pageSize;
+    const auto end = std::min(entries.size(), begin + pageSize);
+
+    ByteWriter out;
+    out.u8(static_cast<std::uint8_t>(net::ServerMessage::GuildDirectory));
+    out.u16(page);
+    out.u16(pages);
+    out.u8(static_cast<std::uint8_t>(end - begin));
+    for (auto i = begin; i < end; ++i) {
+        const auto& entry = entries[i];
+        const auto& guild = guilds[entry.tag];
+        const auto count = guild["memberUsernames"].size();
+        const auto& applications = guild["applications"].items();
+        const bool applied = std::any_of(applications.begin(), applications.end(),
+            [&](const Json& id) { return id.asString() == session.userId; });
+        const bool open = !member && guild["applicationsOpen"].asBool() &&
+                          count < kMaxGuildSize && applications.size() < 50;
+        out.str(entry.tag);
+        out.str(guildDisplayName(guild));
+        out.u16(static_cast<std::uint16_t>(std::min<std::size_t>(count, UINT16_MAX)));
+        out.f64(entry.xp);
+        out.u8((open ? 1u : 0u) | (applied ? 2u : 0u));
+    }
+    connection.send(out);
+}
+
 void GameServer::handleGuildInvite(Session& session, net::Connection& connection,
                                    ByteReader& reader) {
     const std::string raw = reader.str();
@@ -8983,9 +9114,10 @@ void GameServer::guildInvite(Session& session, net::Connection& connection,
                    "Please provide a username to invite.");
         return;
     }
-    if (database_.findUser(target) == nullptr) {
+    const auto* targetAccount = std::as_const(database_).findUser(target);
+    if (!targetAccount || socialContactBlocked(session.userId, targetAccount->id)) {
         sendNotice(connection, net::NoticeSeverity::Warning,
-                   "No player named \"" + target + "\" exists.");
+                   "That player is unavailable for a guild invite.");
         return;
     }
     if (lowerCase(target) == lowerCase(session.username)) {
@@ -9006,7 +9138,7 @@ void GameServer::guildInvite(Session& session, net::Connection& connection,
         return;
     }
 
-    guildInvites_[key] = {guildName, now + kGuildInviteMillis};
+    guildInvites_[key] = {guildName, now + kGuildInviteMillis, session.userId};
     sendNotice(connection, net::NoticeSeverity::Good, "Guild invite sent to " + target + ".");
 
     if (net::Connection* peer = connectionForUser(target)) {
@@ -9035,7 +9167,8 @@ void GameServer::handleGuildAccept(Session& session, net::Connection& connection
     // up is spent, or a player refused by a full guild would keep a banner they
     // can never clear.
     const std::string guildName = invite->second.guildName;
-    if (invite->second.expiresAtMillis < database_.nowMillis()) {
+    if (invite->second.expiresAtMillis < database_.nowMillis() ||
+        socialContactBlocked(session.userId, invite->second.inviterAccount)) {
         guildInvites_.erase(invite);
         sendNotice(connection, net::NoticeSeverity::Warning, "Guild invite has expired.");
         return;
@@ -9828,17 +9961,12 @@ void GameServer::enforceSquadBiome(SquadMemberId member) {
 }
 
 void GameServer::rebuildSquadIndex() {
-    for (const auto& entry : squadIndex_.group) {
-        if (auto* side = world_.tryGet<Faction>(entry.first)) side->squadRepresentative = NULL_ENTITY;
-    }
     squadIndex_.clear();
     const auto addGroup = [this](std::vector<SquadBody> bodies) {
         if (bodies.size() < 2) return;
         const std::size_t group = squadIndex_.groups.size();
         for (const SquadBody& member : bodies) {
             squadIndex_.group[member.body] = group;
-            if (auto* side = world_.tryGet<Faction>(member.body))
-                side->squadRepresentative = bodies.front().body;
         }
         squadIndex_.groups.push_back(std::move(bodies));
     };
@@ -9919,6 +10047,12 @@ void GameServer::collectSquadBodies(const Session& session, std::vector<Entity>&
     }
 }
 
+bool GameServer::blocksGuildSquadInvites(const Session& session) const {
+    if (!session.authenticated()) return false;
+    const auto* progress = database_.findProgress(session.userId);
+    return progress && progress->extra["blockGuildSquadInvites"].asBool();
+}
+
 void GameServer::handleGuildSquadAll(Session& session, net::Connection& connection) {
     if (!session.authenticated()) return;
     const std::string guildName = guildNameForUser(session.username);
@@ -9940,7 +10074,8 @@ void GameServer::handleGuildSquadAll(Session& session, net::Connection& connecti
         if (lowerCase(member) == lowerCase(session.username)) continue;
         if (squad->full()) break;
         Session* target = sessionForUser(member);
-        if (target == nullptr) continue;
+        if (target == nullptr || blocksGuildSquadInvites(*target) ||
+            socialContactBlocked(session.userId, target->userId)) continue;
         if (!squadInviteeRefusal(*squad, squadIdOf(*target), member + " is").empty()) continue;
         if (!squads_.invite(squadIdOf(session), squadIdOf(*target), now).empty()) {
             continue;
@@ -9978,8 +10113,12 @@ void GameServer::guildInviteToSquad(Session& session, net::Connection& connectio
         return;
     }
     Session* peerSession = sessionForUser(target);
-    if (peerSession == nullptr) {
-        sendNotice(connection, net::NoticeSeverity::Warning, target + " is offline.");
+    if (peerSession == nullptr || socialContactBlocked(session.userId, peerSession->userId)) {
+        sendNotice(connection, net::NoticeSeverity::Warning, target + " is unavailable.");
+        return;
+    }
+    if (blocksGuildSquadInvites(*peerSession)) {
+        sendNotice(connection, net::NoticeSeverity::Warning, "This player is not accepting guild squad invites.");
         return;
     }
     Squad* squad = squadOrCreate(session, connection);
@@ -10073,6 +10212,15 @@ void GameServer::serviceNearbyRevives(double nowMillis) {
 void GameServer::handleRespawn(Session& session) {
     if (!session.authenticated()) return;
     if (session.inRift) return;
+    if (clockMillis_ < session.corruptionRespawnReadyMillis) {
+        if (auto* connection = listener_.find(session.connection)) {
+            const auto seconds = static_cast<int>(std::ceil(
+                (session.corruptionRespawnReadyMillis - clockMillis_) / 1000.0));
+            sendNotice(*connection, net::NoticeSeverity::Info,
+                       "腐化交战倒地后，还需 " + std::to_string(seconds) + " 秒才能原地复活。");
+        }
+        return;
+    }
     if (dungeons_ && dungeons_->inWave(world_, session.entity) && !isStanding(world_, session.entity)) {
         if (auto* connection = listener_.find(session.connection))
             sendNotice(*connection, net::NoticeSeverity::Info, "队友靠近你 3 秒可救援，清完当前波也可复活。");
@@ -10085,7 +10233,7 @@ void GameServer::handleRespawn(Session& session) {
     // Continue stands near the corpse (ashflor-style in-place respawn), not
     // back at the title-screen door. Capture the death site before the body
     // is removed.
-    const bool respawnAtDoor = session.respawnAtDoor;
+
     bool corpseKnown = session.hasDeathSite;
     Realm corpseRealm = session.deathRealm;
     Vec2 corpsePos = session.deathPosition;
@@ -10104,7 +10252,7 @@ void GameServer::handleRespawn(Session& session) {
         }
         despawnPlayer(session, false);
     }
-    if (corpseRealm == Realm::Arena || respawnAtDoor) corpseKnown = false;
+    if (corpseRealm == Realm::Arena) corpseKnown = false;
     if (config_.workshopPreview) {
         if (const MapData* map = worldMaps_.forRealm(corpseRealm)) {
             const auto& entries = map->playerSpawns();
@@ -10286,7 +10434,7 @@ void GameServer::onPlayerRevived(Entity revived, Entity reviver) {
     // time: without it the next death is silent and the player is left standing
     // as a corpse nobody told them about.
     session->deathReported = false;
-    session->respawnAtDoor = false;
+    session->corruptionRespawnReadyMillis = 0.0;
     session->rescueHelper = NULL_ENTITY;
     session->rescueStartedMillis = 0;
     net::Connection* connection = listener_.find(session->connection);
@@ -10436,7 +10584,7 @@ Entity GameServer::finishPlayerSpawn(Session& session, Realm realm, Vec2 spawn, 
     // A fresh body has a death of its own still to announce.
     session.deathReported = false;
     session.hasDeathSite = false;
-    session.respawnAtDoor = false;
+    session.corruptionRespawnReadyMillis = 0.0;
     // And a fresh life owes nothing to the last one's losses: a splitter on
     // the bar cuts this body in two on the next tick.
     session.splitReadyAtMillis = 0;
@@ -10488,7 +10636,8 @@ Entity GameServer::createPlayerBody(Session& session, Realm realm, Vec2 spawn) {
                                             session.displayName.empty() ? session.username
                                                                         : session.displayName,
                                             session.connection, session.admin,
-                                            settings && settings->extra["hidePetalTypes"].asBool()});
+                                            settings && settings->extra["hidePetalTypes"].asBool(),
+                                            settings && settings->extra["magicDropConversionOff"].asBool()});
 
     const PlayerRecord& record = liveRecord(session);
     applyAccountToEntity(record, entity);
@@ -10570,7 +10719,7 @@ void GameServer::applyAccountToEntity(const PlayerRecord& record, Entity entity)
     world_.get<ContactDamage>(entity).intervalMillis = 0.0;
 
     Loadout& loadout = world_.ensure<Loadout>(entity);
-    loadout.activeSlots = skills.loadoutSlots();
+    loadout.activeSlots = skills.loadoutSlots(level);
     for (std::size_t i = 0; i < kLoadoutSlots; ++i) {
         const WornSlot worn = wornSlot(record, i, realm);
         loadout.slots[i].configIndex = worn.petalIndex;

@@ -550,33 +550,36 @@ void paintMobArt(Canvas& canvas, MobArt art, const MobArtAttributes& attr) {
 
         case MobArt::Sandstorm: {
             const double radius = attr.radius;
-            // Three hexagons at three different fractions of the same phase, so
-            // the layers shear against each other instead of turning as one
-            // body. The shape does not scale with the radius -- only the picture
-            // does -- which is why the line width has to: it is what rounds the
-            // corners off.
+            const auto base = bodyColor(attr, attr.baseColor);
             const double spin = attr.animation / 3.0;
-            roundStrokes(canvas, radius / 5.0);
-
-            const double shades[3] = {1.0, 0.9, 0.8};
-            const double scales[3] = {1.0, 2.0 / 3.0, 1.0 / 3.0};
-            const std::uint32_t base = bodyColor(attr, attr.baseColor);
+            ui::setFill(canvas, ui::shade(base, 0.66));
+            canvas.beginPath();
+            canvas.arc(0.0f, 0.0f, static_cast<float>(radius * 0.27), 0.0f, static_cast<float>(kTau));
+            canvas.fill();
+            static const Path2D ribbon = [] {
+                Path2D path;
+                constexpr int steps = 24;
+                const auto point = [&](int i, bool outer) {
+                    const double t = static_cast<double>(i) / steps;
+                    const double width = 0.14 * std::sin(kPi * t);
+                    const double reach = 0.19 + 0.85 * t;
+                    return Vec2::fromAngle(t * kTau * 0.49, reach + (outer ? width : -width));
+                };
+                const auto line = [&](Vec2 at) { path.lineTo(at.x, at.y); };
+                const Vec2 start = point(0, true);
+                path.moveTo(start.x, start.y);
+                for (int i = 1; i <= steps; ++i) line(point(i, true));
+                for (int i = steps - 1; i >= 0; --i) line(point(i, false));
+                path.closePath();
+                return path;
+            }();
             canvas.save();
-            for (int layer = 0; layer < 3; ++layer) {
-                canvas.rotate(static_cast<float>(spin));
-                const std::uint32_t color = ui::shade(base, shades[layer]);
-                ui::setFill(canvas, color);
-                ui::setStroke(canvas, color);
-                const double r = radius * scales[layer];
-                canvas.beginPath();
-                canvas.moveTo(static_cast<float>(r), 0.0f);
-                for (int i = 1; i <= 6; ++i) {
-                    const double angle = kTau * i / 6.0;
-                    canvas.lineTo(static_cast<float>(std::cos(angle) * r),
-                                  static_cast<float>(std::sin(angle) * r));
-                }
-                canvas.fill();
-                canvas.stroke();
+            canvas.scale(static_cast<float>(radius), static_cast<float>(radius));
+            canvas.rotate(static_cast<float>(spin));
+            for (int arm = 0; arm < 3; ++arm) {
+                ui::setFill(canvas, ui::shade(base, 1.0 - arm * 0.10));
+                canvas.fill(ribbon);
+                canvas.rotate(static_cast<float>(kTau / 3.0));
             }
             canvas.restore();
             break;
@@ -1899,8 +1902,9 @@ void paintMobArt(Canvas& canvas, MobArt art, const MobArtAttributes& attr) {
         }
 
         case MobArt::BumbleBee: {
-            // Round, stingless body. Curved bands follow its volume, and the
-            // thinner rim and feelers leave the gold silhouette legible at distance.
+            // Drawn for a radius of 27.5: the bee's plan on a rounder body, no
+            // sting, and a golden rim. Its bands are plain rectangles the full
+            // height of the body, trimmed to it by a clip. Nothing on it moves.
             static const Path2D body = [] {
                 Path2D oval;
                 oval.ellipse(0.0f, 0.0f, 30.0f, 25.0f, 0.0f, 0.0f, static_cast<float>(kTau));
@@ -1909,51 +1913,22 @@ void paintMobArt(Canvas& canvas, MobArt art, const MobArtAttributes& attr) {
             canvas.save();
             const double s = attr.radius / 27.5;
             canvas.scale(static_cast<float>(s), static_cast<float>(s));
-            roundStrokes(canvas, 3.0);
+            roundStrokes(canvas, 5.0);
 
-            const std::uint32_t gold = bodyColor(attr, 0xFFD363u);
-            ui::setFill(canvas, gold);
+            ui::setFill(canvas, bodyColor(attr, 0xFFD363u));
             canvas.fill(body);
             canvas.save();
             canvas.clip(body);
-            ui::setFill(canvas, shadeOf(gold, 0.76), 0.42);
-            canvas.beginPath();
-            canvas.moveTo(-31, 10);
-            canvas.quadraticCurveTo(-9, 24, 12, 17);
-            canvas.quadraticCurveTo(27, 14, 32, 1);
-            canvas.lineTo(32, 28);
-            canvas.lineTo(-31, 28);
-            canvas.closePath();
-            canvas.fill();
-
-            ui::setStroke(canvas, 0x674934u);
-            canvas.setLineWidth(7.0f);
-            canvas.beginPath();
-            for (const float x : {-25.0f, -7.0f, 12.0f}) {
-                canvas.moveTo(x - 2.0f, -27.0f);
-                canvas.quadraticCurveTo(x + 8.0f, 0.0f, x - 2.0f, 27.0f);
+            ui::setFill(canvas, 0x333333u);
+            // The left edge of each band, ten wide.
+            for (const float left : {10.0f, -10.0f, -30.0f}) {
+                canvas.fillRect(left, -25.0f, 10.0f, 50.0f);
             }
-            canvas.stroke();
             canvas.restore();
-            ui::setStroke(canvas, rimColor(attr, 0xAF8145u));
-            canvas.setLineWidth(3.0f);
+            ui::setStroke(canvas, rimColor(attr, 0xCFAB50u));
             canvas.stroke(body);
 
-            ui::setFill(canvas, 0xFFF6C9u, 0.44);
-            canvas.beginPath();
-            canvas.ellipse(9, -13, 5.5f, 2.0f, 0.32f, 0, static_cast<float>(kTau));
-            canvas.fill();
-
-            ui::setStroke(canvas, 0x624233u);
-            ui::setFill(canvas, 0x624233u);
-            canvas.setLineWidth(2.25f);
-            for (const float side : {-1.0f, 1.0f}) {
-                canvas.beginPath();
-                canvas.moveTo(26.0f, 5.0f * side);
-                canvas.quadraticCurveTo(33.0f, 5.0f * side, 38.0f, 13.0f * side);
-                canvas.stroke();
-                canvas.fillCircle(38.0f, 13.0f * side, 3.15f);
-            }
+            clubbedFeelers();
             canvas.restore();
             break;
         }

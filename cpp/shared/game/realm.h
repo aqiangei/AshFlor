@@ -96,6 +96,7 @@ inline Vec2 boundedViewportCentre(Vec2 target, Vec2 viewport, Vec2 extent) {
 /// The spawn-picker id each realm is asked for by name. The overworld has
 /// none: any other string names a biome inside it.
 inline constexpr const char* kArenaSpawnChoice = "pvp";
+inline constexpr const char* kClassicArenaSpawnChoice = "classic_pvp";
 inline constexpr const char* kMazeSpawnChoice = "maze";
 
 // ---------------------------------------------------------------------------

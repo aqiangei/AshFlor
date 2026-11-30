@@ -4,6 +4,12 @@
 #include "shared/game/realm.h"
 #include <vector>
 namespace flix {
+// Petal identity for practice damage from brief player-owned fields.
+struct PracticePetalSource {
+    std::uint16_t configIndex = kNoPetal;
+    Rarity rarity = Rarity::Common;
+};
+
 inline constexpr double kTrainingSafetyMargin = 450.0;
 struct TrainingZone { Entity dummy; Realm realm; Vec2 position; double radius; };
 inline bool trainingSegmentBlocked(const std::vector<TrainingZone>& zones, Realm realm, Vec2 a, Vec2 b, double extraRadius=0) {
@@ -59,3 +65,5 @@ inline std::vector<TrainingZone> refreshTrainingProtection(World& world, const C
     return zones;
 }
 } // namespace flix
+
+FLIX_COMPONENT(flix::PracticePetalSource);

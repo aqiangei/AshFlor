@@ -3,6 +3,7 @@
 // Machine ids and rarityName() stay English; only display helpers live here.
 
 #include <string>
+#include <string_view>
 
 #include "shared/game/rarity.h"
 #include "shared/game/skills.h"
@@ -42,7 +43,7 @@ const char* tipAccept();
 const char* tipDecline();
 const char* tipContinue();
 const char* tipRefresh();
-const char* tipSummon();
+std::string tipSummon(std::string_view owner);
 const char* tipDefaultSpawn();
 const char* tipPvpArena();
 const char* tipMaze();

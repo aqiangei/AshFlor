@@ -95,7 +95,7 @@ inline constexpr std::array<std::array<int, 10>, kSkillCount> kSkillCosts = {{
     {{2, 3, 4, 5, 6, 7, 8, 9, 0}},               // sharpEdges
     {{10, 20, 0, 0, 0, 0, 0, 0, 0}},             // secondChance
     {{15, 25, 0, 0, 0, 0, 0, 0, 0}},             // magnetism
-    {{10, 20, 30, 40, 0, 0, 0, 0, 0}},           // duplicator
+    {{10, 15, 25, 30, 0, 0, 0, 0, 0}},           // duplicator
     {{10, 0, 0, 0, 0, 0, 0, 0, 0}},              // bodyToxicity
     {{15, 0, 0, 0, 0, 0, 0, 0, 0}},              // concentratedPoison
     {{2, 5, 8, 11, 14, 17, 20, 23, 26}},         // summoner
@@ -315,10 +315,10 @@ struct SkillSet {
         return florrLevel(gate->parent) >= gate->parentLevel;
     }
 
-    int loadoutSlots() const {
-        const int extra = florrLevel(SkillId::Loadout);
-        const int slots = kBaseLoadoutSlots + extra;
-        return slots > kMaxLoadoutSlots ? kMaxLoadoutSlots : slots;
+    int loadoutSlots(int playerLevel = 1) const {
+        const int slots = std::min(kBaseLoadoutSlots + florrLevel(SkillId::Loadout), kMaxLoadoutSlots);
+        if (slots < kMaxLoadoutSlots) return slots;
+        return slots + (playerLevel >= 245) + (playerLevel >= 295) + (playerLevel >= 310);
     }
 
     double healthScale() const {

@@ -78,6 +78,21 @@ bool isSummonAttack(const World& world, Entity source) {
     return false;
 }
 
+bool apexArrivalProtectsOutgoing(const World& world, Entity source, double nowMillis) {
+    for (int hop = 0; hop < kMaxOwnerHops && source != NULL_ENTITY; ++hop) {
+        if (const auto* mob = world.tryGet<MobType>(source)) {
+            if (mob->rarity != Rarity::Ascendant || world.has<Pet>(source)) return false;
+            const auto* health = world.tryGet<Health>(source);
+            return health && nowMillis < health->invulnerableUntilMillis;
+        }
+        if (const auto* shot = world.tryGet<Projectile>(source)) source = shot->owner;
+        else if (const auto* seed = world.tryGet<MobRingPetal>(source)) source = seed->mob;
+        else if (const auto* field = world.tryGet<GroundEffect>(source)) source = field->owner;
+        else return false;
+    }
+    return false;
+}
+
 bool riftPortalProtected(const World& world, Entity player, double nowMillis) {
     const auto* rift = world.tryGet<RiftPlayer>(player);
     return rift && rift->portalProtected(nowMillis);
@@ -147,7 +162,7 @@ bool isCorrupted(const World& world, Entity player) {
 bool corruptionAllowsPvp(const World& world, Entity a, Entity b) {
     const auto* av = world.tryGet<PlayerVisuals>(a);
     const auto* bv = world.tryGet<PlayerVisuals>(b);
-    if (!av || !bv) return false;
+    if (!av || !bv || av->inApexHuntTruce || bv->inApexHuntTruce) return false;
     const bool optedIn = av->optedIntoCorruptionPvp() &&
         (bv->optedIntoCorruptionPvp() || bv->hyperCorruptionExposed);
     if (!optedIn) {
@@ -681,6 +696,8 @@ void CombatSystem::recordPracticeDamage(const World& world, Entity dummy, Entity
         hit = {PracticeSource::Petal, shot->petalConfigIndex, shot->rarity, amount};
     } else if (lightning && lightning->fromMagicEye) {
         hit = {PracticeSource::Petal, registry.petalIndex("magic_eye"), lightning->rarity, amount};
+    } else if (const auto* origin = world.tryGet<PracticePetalSource>(source)) {
+        hit = {PracticeSource::Petal, origin->configIndex, origin->rarity, amount};
     } else if (kind == DamageKind::Poison) {
         hit.source = PracticeSource::Poison;
     } else if (kind == DamageKind::Burn) {
@@ -760,12 +777,7 @@ bool CombatSystem::canDamage(const World& world, Entity source, Entity victim) {
     }
 
     if (sourcePlayer != NULL_ENTITY && victimPlayer != NULL_ENTITY &&
-        world.has<Pet>(victim) && isSummonAttack(world, source)) {
-        const auto* a = world.tryGet<Faction>(sourcePlayer);
-        const auto* b = world.tryGet<Faction>(victimPlayer);
-        return !a || !b || a->squadRepresentative == NULL_ENTITY ||
-               a->squadRepresentative != b->squadRepresentative;
-    }
+        world.has<Pet>(victim) && isSummonAttack(world, source)) return false;
 
     const TeamInfo attacker = teamOf(world, source);
     const TeamInfo defender = teamOf(world, victim);
@@ -826,7 +838,7 @@ bool CombatSystem::canHit(const World& world, Entity victim, Entity source, doub
         (!ignorePostHitWindow && nowMillis < health->hitCooldownUntilMillis)) return false;
     // Kept out of every broadphase already; this is for whatever reaches a
     // victim some other way.
-    if (world.has<Intangible>(victim)) return false;
+    if (world.has<Intangible>(victim) || apexArrivalProtectsOutgoing(world, source, nowMillis)) return false;
     if (const auto* ghost = ghostBodyOrRing(world, victim)) {
         const auto* visuals = world.tryGet<PlayerVisuals>(creditedPlayer(world, source));
         if (!visuals || !visuals->canSeeGhost(ghost->rarity)) return false;
@@ -979,10 +991,19 @@ DamageResult CombatSystem::applyDamageOnce(World& world, Entity victim, Entity s
     const bool underground = burrow && burrow->active && nowMillis < burrow->untilMillis;
     const Entity attacker = defender != NULL_ENTITY || underground ? creditedPlayer(world, source) : NULL_ENTITY;
     // Damage over time can outlast an opt-in. Check the live participants.
-    if (attacker != NULL_ENTITY && defender != NULL_ENTITY && attacker != defender &&
-        !canDamage(world, source, victim)) {
+    const bool betweenPlayers = attacker != NULL_ENTITY && defender != NULL_ENTITY && attacker != defender;
+    if (betweenPlayers && !canDamage(world, source, victim)) {
         result.refused = true;
         return result;
+    }
+    if (betweenPlayers && amount > 0.0 && defender == victim) {
+        const auto* visuals = world.tryGet<PlayerVisuals>(attacker);
+        const auto* at = world.tryGet<Transform>(attacker);
+        if (visuals && visuals->optedIntoCorruptionPvp() && at && at->realm != Realm::Arena &&
+            !world.has<RiftPlayer>(attacker) && corruptionAllowsPvp(world, attacker, defender)) {
+            constexpr double kActiveCorruptionPvpDamageScale = 0.8;
+            amount *= kActiveCorruptionPvpDamageScale;
+        }
     }
     bool toiletBoosted = false;
     if (const auto* petal = world.tryGet<PetalInstance>(source); petal &&
@@ -1486,6 +1507,13 @@ DamageResult CombatSystem::applyDamageOnce(World& world, Entity victim, Entity s
             effect.readyAtMillis = nowMillis + kPostHitInvulnerabilityMillis;
             world.ensure<SpongeDamageState>(victim).effects.push_back(effect);
             Health& health = world.get<Health>(victim);
+            // The wild mob's original hit can discharge a Battery once. The
+            // deferred repayments are Sponge damage and never count again.
+            if (kind == DamageKind::Direct && isWildMob(world, source) &&
+                !world.has<NpcTag>(source) && creditedPlayer(world, source) == NULL_ENTITY) {
+                ++health.directHurtSerial;
+                health.directHurtPlayer = NULL_ENTITY;
+            }
             health.hitCooldownUntilMillis =
                 std::max(health.hitCooldownUntilMillis,
                          nowMillis + kPostHitInvulnerabilityMillis);
@@ -2167,6 +2195,10 @@ bool CombatSystem::grantXp(World& world, Entity player, double xp) {
     const int level = levelFromTotalXp(progress->totalXp).level;
     if (level == progress->level) return true;
     progress->level = level;
+    if (auto* loadout = world.tryGet<Loadout>(player)) {
+        if (const auto* tree = world.tryGet<PlayerSkillTree>(player))
+            loadout->activeSlots = tree->skills.loadoutSlots(level);
+    }
 
     // Level-up stat recalculation and full heal happen immediately in
     // addXPToPlayer(), before the death broadcast. Waiting for next tick's
@@ -3204,7 +3236,7 @@ void CombatSystem::tickAfflictions(World& world, const ContentRegistry& content,
     for (auto& [victim, scale] : iceScales) {
         const auto& loadout = world.get<Loadout>(victim);
         const auto* tree = world.tryGet<PlayerSkillTree>(victim);
-        const int slots = std::min(loadout.activeSlots, tree ? tree->skills.loadoutSlots() : kLoadoutActiveSlots);
+        const int slots = std::min(loadout.activeSlots, tree ? slotCountForPlayer(world, victim, tree->skills) : kLoadoutActiveSlots);
         double reduction = 0.0;
         for (int slot = 0; slot < slots; ++slot) {
             const auto equipped = equippedPetal(content, loadout, slot);
@@ -3531,7 +3563,10 @@ void CombatSystem::tickGroundEffects(World& world, const SpatialGrid& grid,
                         ignite(world, poolOwner(world, victim), field.effect, field.owner,
                                burn, 3000.0, nowMillis);
                     }
-                    if (venom > 0) applyPoison(world, victim, field.effect, venom, 1500, nowMillis, true);
+                    if (venom > 0.0) {
+                        applyPoison(world, victim, field.effect, venom,
+                                    kLightningPoisonDurationMillis, nowMillis, true);
+                    }
                 }
             }
             world.add<Dead>(field.effect);continue;
@@ -4067,7 +4102,7 @@ void CombatSystem::gatherPetals(World& world, const ContentRegistry& content, do
                 source.wildDamageScale *= 1.0 + mods->magicBoneDamageBonus[ladderIndex(petal.rarity)];
         }
         if (!petal.mimicked) {
-            source.wildDamageScale *= stats.wildLightningScale;
+            source.wildDamageScale *= stats.wildLightningScale * stats.wildContactDamageScale;
             source.wildRecoilScale = stats.wildRecoilScale;
         }
         source.hitIntervalMillis = stats.damageIntervalMillis;
@@ -4107,7 +4142,7 @@ void CombatSystem::gatherPetals(World& world, const ContentRegistry& content, do
         if (const auto* modifiers = world.tryGet<PlayerModifiers>(petal.owner);
             modifiers && modifiers->opalTiers[petalTier(petal.rarity)] && source.critChance == 0.0) {
             const int tier = std::min(petalTier(petal.rarity), rarityIndex(Rarity::Apex));
-            source.critChance = 1.0 / (12.0 - tier);
+            source.critChance = opalGrantedCritChance(petal.rarity);
             source.critMultiplier = 1.5 + tier * (1.5 / 8.0);
         }
         if (config.id == "domino") source.damage *= dominoDamageMultiplier(petal.dominoPips, petal.rarity);
@@ -4371,9 +4406,6 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
                                 nowMillis, beanDamageScale);
                 continue;
             }
-            // A pet and a wild mob meet in the separation kernel's contact
-            // list, which is built with the same gap the kernel keeps between
-            // bodies rather than at exact circle overlap.
             sample.mark(Phase::Geometry);
             const bool petPair = source.isMobBody && targetBody.mob && source.isPet != targetBody.pet;
 
@@ -4384,7 +4416,6 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
             // A mob and a loose petal get the slack too: the movement pass
             // eases them apart, and a pair that has stopped pressing settles
             // against each other's skin rather than inside it.
-            const bool summonContact = source.isPet && targetBody.pet;
             const bool flushPair = (source.isNpcBody && targetBody.player) ||
                                    (source.isMobBody && !source.givesWay && targetBody.player) ||
                                    ((source.isPlayerBody || source.isPet) && targetBody.npc) ||
@@ -4398,15 +4429,15 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
                 contactCentre += source.sweepDelta * std::clamp(along, 0.0, 1.0);
             }
             const Vec2 offset = transform->position - contactCentre;
-            const double reach = source.radius + targetBody.radius +
-                                 ((petPair || summonContact) ? kMobCollisionBuffer : 0.0) +
-                                 (flushPair ? kNpcTouchSlack : 0.0);
+            const double contactSlack = (petPair ? kMobCollisionBuffer : 0.0) +
+                                        (flushPair ? kNpcTouchSlack : 0.0);
+            const double reach = source.radius + targetBody.radius + contactSlack;
             const double targetHalf = targetBody.squareHalf;
             if(sourceHalf>0 || targetHalf>0) {
                 const auto* sourceAt=world.tryGet<Transform>(source.attacker);
                 if(shapedBodyContact(contactCentre,source.radius,sourceHalf,sourceAt?sourceAt->angle:0,
                     transform->position,targetBody.radius,targetHalf,transform->angle,
-                    ((petPair || summonContact)?kMobCollisionBuffer:0)+(flushPair?kNpcTouchSlack:0)).depth<0) continue;
+                    contactSlack).depth<0) continue;
             } else if (offset.lengthSq() > reach * reach) continue;
             const auto insideJet=[&](Entity jet,Vec2 centre,double radius,Vec2 target,double targetRadius) {
                 const auto* instance=world.tryGet<PetalInstance>(jet);
@@ -4429,8 +4460,7 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
             // A summoned firefly discharges on the tick its body reaches a wild
             // mob, as a wild one does on reaching a flower -- above the body's
             // own hit, for the reason given there.
-            if (source.isPet && source.lightningRadius > 0.0 &&
-                (petPair || (summonContact && canDamage(world, source.attacker, victim)))) {
+            if (petPair && source.isPet && source.lightningRadius > 0.0) {
                 sample.mark(Phase::Writeback);
                 dischargeOnContact(world, grid, source, nowMillis);
             }
@@ -4564,13 +4594,13 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
             // A claw's bonus is decided here, per victim, off the health the
             // victim has BEFORE this hit.
             sample.mark(Phase::Formula);
-            // A training dummy reports the Magic Bone hit a wild target would take.
-            const auto* practiceNpc = !wild && source.isPetal && source.wildDamageScale != 1.0
-                ? world.tryGet<Npc>(victim) : nullptr;
-            const bool practiceBone = practiceNpc &&
-                registry.mob(practiceNpc->configIndex).id == "target_dummy" &&
-                registry.petal(world.get<PetalInstance>(source.attacker).configIndex).id == "magic_bone";
-            const double baseDamage = (wild || practiceBone)
+            const bool practice = !wild && source.isPetal && source.wildDamageScale != 1.0 &&
+                isPracticeDummy(world, registry, victim);
+            const auto* contactPetal = practice ? world.tryGet<PetalInstance>(source.attacker) : nullptr;
+            const bool practiceSaw = contactPetal && source.rarity == Rarity::Ascendant &&
+                registry.petal(contactPetal->configIndex).id == "sawblade";
+            const bool practiceBone = contactPetal && registry.petal(contactPetal->configIndex).id == "magic_bone";
+            const double baseDamage = (wild || practiceBone || practiceSaw)
                 ? source.damage * source.wildDamageScale : source.damage;
             double swing = swingDamage(world, baseDamage * beanDamageScale, source.critDamage, victim);
             if (source.isPetal) {
@@ -5038,10 +5068,10 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
             if (landed && source.isPetal && !source.isLoose && source.petalBreakable &&
                 (world.has<MobTag>(victim) || world.has<NpcTag>(victim))) {
                 const double recoil = contactDamageOf(world, victim);
-                const double wear = wild ? recoil * source.wildRecoilScale : recoil;
+                const double wear = wild || practiceSaw ? recoil * source.wildRecoilScale : recoil;
                 applyDamage(world, source.attacker, victim, wear, nowMillis, DamageKind::Recoil);
                 const auto* livePetal = world.tryGet<PetalInstance>(source.attacker);
-                if (wild && livePetal && hit.applied > 0.0 && !hit.killed &&
+                if ((wild || practiceSaw) && livePetal && hit.applied > 0.0 && !hit.killed &&
                     (source.hitKind == DamageKind::Direct || source.hitKind == DamageKind::Piercing) && isStanding(world, source.attacker)) {
                     const auto& id = registry.petal(livePetal->configIndex).id;
                     const bool followup = (id == "sawblade" && ladderRarity(source.rarity) >= Rarity::Unique) ||
@@ -5304,7 +5334,7 @@ void CombatSystem::dischargeOnContact(World& world, const SpatialGrid& grid,
 
 bool CombatSystem::strikesAt(World& world, Entity source, Entity victim) {
     if (world.has<Pet>(source))
-        return world.has<MobTag>(victim) && (!world.has<Pet>(victim) || canDamage(world, source, victim));
+        return world.has<MobTag>(victim) && !world.has<Pet>(victim);
     return world.has<PlayerTag>(victim);
 }
 

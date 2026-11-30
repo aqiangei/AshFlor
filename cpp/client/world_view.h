@@ -100,7 +100,7 @@ struct RemoteEntity {
     std::uint16_t typeIndex = 0;
     Rarity rarity = Rarity::Common;
     std::uint8_t spawnFlags = 0;
-    std::string name;
+    std::string name; ///< Player name, or summoner name for a Mob with SpawnIsPet.
 
     /// The last authoritative position and facing off the wire. Never drawn
     /// directly -- `position` chases this one, and writing the wire value
@@ -365,9 +365,9 @@ public:
     /// as a spawn's does, and so does a mob's plate, which a spawn's does not.
     void seedForTest(const RemoteEntity& entity) {
         RemoteEntity& seeded = spawnSlot(entity.netId, entity.kind) = entity;
-        const auto guild=guildNames_.find(seeded.name);
-        if(guild!=guildNames_.end()) seeded.guildName=guild->second;
         if (seeded.kind == net::EntityKind::Player) {
+            const auto guild = guildNames_.find(seeded.name);
+            if (guild != guildNames_.end()) seeded.guildName = guild->second;
             seeded.flowerPositionEase.observe(seeded.position, seeded.targetPosition);
         }
         seeded.healthBar.snap(entity.healthFraction, entity.shieldFraction);
@@ -409,6 +409,7 @@ public:
     void setGuildNames(std::unordered_map<std::string,std::string> names) {
         guildNames_ = std::move(names);
         for(auto& [id,entity]:entities_) {
+            if (entity.kind != net::EntityKind::Player) continue;
             const auto it=guildNames_.find(entity.name);
             entity.guildName=it==guildNames_.end()?std::string{}:it->second;
         }

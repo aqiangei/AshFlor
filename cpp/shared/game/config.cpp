@@ -2147,6 +2147,8 @@ PetalStats buildPetalStats(const PetalConfig& c, Rarity r) {
         if (c.id == "sawblade") {
             stats.health *= 2.0;
             stats.damage *= 1.10;
+            stats.wildContactDamageScale = 1.45;
+            stats.wildRecoilScale = 0.65;
         }
         boost(stats.petalArmor, 1.30);
         boost(stats.flowerHealthBonus, 1.30);
@@ -2163,6 +2165,9 @@ PetalStats buildPetalStats(const PetalConfig& c, Rarity r) {
         boost(stats.maxMana, manaBoost);
         boost(stats.mana, manaBoost);
         boost(stats.passiveManaPerSecond, manaBoost);
+        if (c.id == "bulb") {
+            stats.modifiers.aggroRange += (stats.modifiers.aggroRange - 1.0) * 0.15;
+        }
         if (c.id == "magnet" || c.id == "ring_magnet") {
             boost(stats.modifiers.magnetism, 1.10);
         }

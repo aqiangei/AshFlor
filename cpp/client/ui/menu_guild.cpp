@@ -241,6 +241,8 @@ enum class GuildAction : std::uint8_t {
     Transfer,
     SetDeputy,
     SquadOne,
+    Directory,
+    Friends,
 };
 
 struct HitRegion {
@@ -372,13 +374,66 @@ Rect GuildPanel::bounds(int, int viewHeight) {
 
 void GuildPanel::reset() {
     scroll_ = {};
+    directoryOpen_ = false;
     thumbDrag() = {};
     // A half-typed edit or a pending confirmation belongs to the opening that
     // raised it, so a reopened card starts from View.
     form() = {};
 }
 
+bool GuildPanel::renderDirectory(MenuContext& ctx) {
+    auto& canvas = ctx.canvas;
+    const auto panel = ctx.bounds;
+    const auto page = ctx.net.guildDirectory().page;
+    const auto& directory = ctx.net.guildDirectory();
+    const auto mouse = ctx.mouse();
+    panelCard(canvas, panel, kGuildSkin);
+    text(canvas, trEnZh("Guild directory", "公会列表"), panel.x + panel.w * 0.5,
+         panel.y + kTitleBaseline, cardText(kGuildTitleSize, Align::Centre, Baseline::Alphabetic));
+
+    const auto button = [&](Rect area, const char* label) {
+        cardButton(canvas, area, label, kGuildThumb, kGuildDeep, area.contains(mouse));
+        return area.contains(mouse) && ctx.released();
+    };
+    const Rect back{panel.x + 16, panel.bottom() - 40, 100, 24};
+    if (button(back, trEnZh("Back", "返回"))) directoryOpen_ = false;
+    const auto close = closeButtonRect(panel);
+    panelClose(canvas, close, close.contains(mouse));
+    if (close.contains(mouse) && ctx.released()) {
+        directoryOpen_ = false;
+        return false;
+    }
+    const double firstY = panel.y + 53.0;
+    const double rowHeight = (back.y - firstY - 5.0) / net::kGuildDirectoryPageSize;
+    if (directory.rows.empty())
+        text(canvas, trEnZh("No guilds", "暂无公会"), panel.x + 18, firstY, cardText(14.0));
+    for (std::size_t i = 0; i < directory.rows.size(); ++i) {
+        const auto& row = directory.rows[i];
+        const double y = firstY + rowHeight * i;
+        const std::string name = std::to_string(page * net::kGuildDirectoryPageSize + i + 1) +
+                                 ". [" + row.tag + "] " + row.title;
+        text(canvas, guildLabel(name, 13.0, 228), panel.x + 16, y + rowHeight * 0.5, cardText(13.0));
+        text(canvas, std::to_string(row.members) + trEnZh(" members · ", " 人 · ") + formatCompact(row.xp) + " XP",
+             panel.x + 250, y + rowHeight * 0.5, cardText(12.0));
+        const Rect apply{panel.right() - 88, y + 1, 70, std::min(24.0, rowHeight - 2.0)};
+        if (row.applied) {
+            text(canvas, trEnZh("Applied", "已申请"), apply.x + apply.w * 0.5, y + rowHeight * 0.5,
+                 cardText(12.0, Align::Centre));
+        } else if (row.open && button(apply, trEnZh("Apply", "申请"))) {
+            ctx.net.requestGuildDirectory(page, row.tag);
+        }
+    }
+    if (page > 0 && button({panel.right() - 220, back.y, 72, 24}, trEnZh("Prev", "上一页")))
+        ctx.net.requestGuildDirectory(page - 1);
+    if (page + 1 < directory.pages && button({panel.right() - 91, back.y, 72, 24}, trEnZh("Next", "下一页")))
+        ctx.net.requestGuildDirectory(page + 1);
+    text(canvas, std::to_string(page + 1) + "/" + std::to_string(directory.pages),
+         panel.right() - 120, back.y + 12, cardText(13.0, Align::Centre));
+    return true;
+}
+
 bool GuildPanel::render(MenuContext& ctx) {
+    if (directoryOpen_) return renderDirectory(ctx);
     Canvas& canvas = ctx.canvas;
     const Rect panel = ctx.bounds;
     const Vec2 mouse = ctx.mouse();
@@ -431,6 +486,14 @@ bool GuildPanel::render(MenuContext& ctx) {
     const Rect closeRect = closeButtonRect(panel);
     panelClose(canvas, closeRect, closeRect.contains(mouse));
     regions.push_back({closeRect, GuildAction::Close, {}});
+    const Rect directory{panel.x + 12, panel.y + 10, 92, 24};
+    cardButton(canvas, directory, trEnZh("Directory", "公会列表"), kGuildThumb, kGuildDeep,
+               directory.contains(mouse));
+    regions.push_back({directory, GuildAction::Directory, {}});
+    const Rect friends{directory.right() + 6, directory.y, 66, directory.h};
+    cardButton(canvas, friends, trEnZh("Friends", "好友"), kGuildThumb, kGuildDeep,
+               friends.contains(mouse));
+    regions.push_back({friends, GuildAction::Friends, {}});
 
     // --- header ---------------------------------------------------------------
 
@@ -942,6 +1005,14 @@ bool GuildPanel::render(MenuContext& ctx) {
         switch (region.action) {
             case GuildAction::Close:
                 f.view();
+                return false;
+            case GuildAction::Directory:
+                f.view();
+                directoryOpen_ = true;
+                ctx.net.requestGuildDirectory(0);
+                break;
+            case GuildAction::Friends:
+                ctx.net.sendChat("/friend list");
                 return false;
             case GuildAction::Create:
                 submitCreate();

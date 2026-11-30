@@ -162,8 +162,8 @@ bool boundKeyPressed(const Window& window, Key key);
 ///
 /// Slot indices stay fixed for storage and the wire. Only the number
 /// unlocked by the current loadout talent is laid out in each equipment row.
-inline constexpr int kLoadoutBarPrimary = 10;
-inline constexpr int kLoadoutBarSecondary = 10;
+inline constexpr int kLoadoutBarPrimary = kLoadoutActiveSlots;
+inline constexpr int kLoadoutBarSecondary = kLoadoutActiveSlots;
 inline constexpr int kLoadoutBarSlots = kLoadoutBarPrimary + kLoadoutBarSecondary;
 /// Hit-test index of the trash, one past the last real slot.
 inline constexpr int kLoadoutTrashSlot = kLoadoutBarSlots;
@@ -279,6 +279,7 @@ struct ClientSettings {
     /// default, and the TypeScript client kept the same flag in
     /// `localStorage.showStats`.
     bool showStats = false;
+    bool showDetailedStats = false;
     bool showExactValues = false;
     bool hideMobAnnouncements = false;
     bool hideCraftAnnouncements = false;
@@ -300,6 +301,7 @@ struct ClientSettings {
     /// whitespace, which is what lets them share this file's key/value lines.
     std::vector<std::string> readNotifications;
     bool notificationReadsDirty = false;
+    bool showNotificationBadge = true;
     /// The key that opens each menu, indexed by MenuId.
     std::array<Key, kMenuCount> hotkeys{};
     /// The key bound to every other action, indexed by ControlAction. The four
@@ -1086,12 +1088,15 @@ private:
     /// throws its sparks from the bar's left cap at `barLeft`.
     void stepBar(const std::string& account, double totalXp, double dtMs, Vec2 barLeft);
 
+    std::string search_;
+    ui::TextFieldState searchField_;
     SlotGrid grid_;
     std::string account_;
     std::vector<Staged> staged_;
     bool whitelistMode_ = false;
     std::unordered_set<std::uint16_t> whitelist_;
     bool bulkSelected_ = false;
+    Rarity bulkTier_ = Rarity::Common;
     std::vector<RingTile> ring_;
     /// The grains a stack bursts into when it is absorbed, and the tiles on
     /// their way out when one is taken back.
@@ -1220,6 +1225,8 @@ private:
     /// until the answer comes back.
     enum class Phase : std::uint8_t { Idle, Trading, Result };
 
+    std::string search_;
+    ui::TextFieldState searchField_;
     SlotGrid grid_;
     SlotMotion motion_;
     ui::TextFieldState passwordField_;
@@ -1651,7 +1658,9 @@ public:
     static Rect bounds(int viewWidth, int viewHeight);
 
 private:
+    bool renderDirectory(MenuContext&);
     ui::Scroller scroll_;
+    bool directoryOpen_ = false;
 };
 
 /// Frame time and memory graphs, client and server. Reachable only while the

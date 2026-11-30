@@ -25,6 +25,8 @@
 //    told about, apologised for, or listed in /help.
 
 #include "server/game_server.h"
+#include "server/account_limits.h"
+#include "server/chat_report.h"
 #include "server/systems/combat.h"
 #include "server/systems/dungeons.h"
 
@@ -51,6 +53,7 @@
 #include "server/guilds.h"
 #include "server/hyper_forge.h"
 #include "server/loot_eligibility.h"
+#include "server/practice_board.h"
 #include "server/systems/npcs.h"
 #include "server/systems/spawning.h"
 #include "server/text.h"
@@ -343,6 +346,11 @@ bool GameServer::setAccountMuted(const Session& actor, Account& account, bool mu
         answer = account.username + " is a full admin and cannot be muted.";
         return false;
     }
+    if (!muted && account.extra["reportMuteUntil"].asDouble() > 0) {
+        account.extra["reportMuteUntil"] = 0;
+        database_.markDirty();
+        if (!account.muted) { answer = "Unmuted " + account.username + "."; return true; }
+    }
     if (account.muted == muted) {
         answer = account.username + " is already " + (muted ? "muted." : "not muted.");
         return true;
@@ -368,7 +376,7 @@ bool GameServer::speakerMuted(const Session& session, net::Connection& connectio
     // Through the const lookup: this only reads the flag, and the mutable one
     // would drop the speaker's cached row on every line they say.
     const Account* account = std::as_const(database_).findUser(session.username);
-    if (account == nullptr || !account->muted) return false;
+    if (!account || !account->muted) return false;
     sendSystem(connection, kMutedNotice);
     return true;
 }
@@ -732,6 +740,237 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
         return true;
     }
 
+    if (verb == "/report") {
+        const auto& db = std::as_const(database_);
+        const auto* reporter = db.findUserById(session.userId);
+        Session* target = sessionForUser(argument);
+        const double now = database_.nowMillis();
+        if (!reporter || !target || target->userId == session.userId || target->recentLines.empty() ||
+            wallClockMillis_ - target->recentLines.back().atMillis > kReportWindowMillis) {
+            out("Select another player who recently spoke on this server.");
+            return true;
+        }
+        Account* account = database_.findUserById(target->userId);
+        if (!account || account->adminActive() || account->muted ||
+            account->extra["reportMuteUntil"].asDouble() > now) {
+            out("This player cannot receive another report now.");
+            return true;
+        }
+        const auto result = countChatReport(account->extra, session.userId,
+            database_.accountAddressHash(addressKey(session.clientAddress)), now);
+        if (result == ReportResult::Duplicate) {
+            out("This report has already been counted.");
+            return true;
+        }
+        database_.markDirty();
+        if (result == ReportResult::Muted) {
+            if (auto* peer = listener_.find(target->connection))
+                sendSystem(*peer, "You have been temporarily muted after multiple chat reports.");
+        }
+        out("Chat report received.");
+        return true;
+    }
+    if (verb == "/friend" || verb == "/block" || verb == "/unblock") {
+        if (!session.authenticated()) return true;
+        const auto& db = std::as_const(database_);
+        const auto words = splitWords(argument);
+        const auto action = verb == "/friend" ? (words.empty() ? "list" : words[0]) : verb.substr(1);
+        const auto* record = db.findProgress(session.userId);
+        const Json emptySocial;
+        const auto& saved = record ? record->extra["social"] : emptySocial;
+        const auto contains = [](const Json& array, const std::string& other) {
+            const auto& values = array.items();
+            return std::any_of(values.begin(), values.end(),
+                [&](const Json& value) { return value.asString() == other; });
+        };
+        const auto erase = [](Json& array, const std::string& other) {
+            auto& values = array.items();
+            values.erase(std::remove_if(values.begin(), values.end(),
+                [&](const Json& value) { return value.asString() == other; }), values.end());
+        };
+        const bool friendCommand = verb == "/friend";
+        if (friendCommand && action == "list") {
+            int page = 1;
+            if (words.size() > 1 && (!parseInteger(words[1], page) || page < 1)) page = 1;
+            const auto& ids = saved["friends"].items();
+            if (ids.empty()) {
+                out("好友列表为空。可右键聊天里的玩家名添加好友。");
+                return true;
+            }
+            constexpr std::size_t perPage = 8;
+            const auto pages = (ids.size() + perPage - 1) / perPage;
+            const auto index = std::min<std::size_t>(page - 1, pages - 1);
+            out("好友 · " + std::to_string(index + 1) + "/" + std::to_string(pages) +
+                " · 右键昵称可私聊或邀请组队 · /friend list 页码");
+            for (auto i = index * perPage; i < std::min(ids.size(), (index + 1) * perPage); ++i) {
+                const auto* account = db.findUserById(ids[i].asString());
+                if (!account) continue;
+                const auto* friendRecord = db.findProgress(account->id);
+                const std::string state = sessionForUser(account->username) ? "在线" : "离线";
+                sendChatTo(connection, net::ChatChannel::FriendEntry, account->username,
+                    state + " · Lv." + std::to_string(levelFromTotalXp(friendRecord ? friendRecord->totalXp : 0.0).level));
+            }
+            return true;
+        }
+        if (friendCommand && (action == "requests" || action == "blocked")) {
+            const auto& ids = saved[action == "requests" ? "requests" : "blocked"].items();
+            std::string lines;
+            for (const auto& id : ids) {
+                const auto* account = db.findUserById(id.asString());
+                if (!account) continue;
+                if (lines.size() > 1400) break;
+                lines += "<br/>@" + account->username;
+            }
+            out(lines.empty() ? "列表为空。" : "玩家列表" + lines);
+            return true;
+        }
+        if (friendCommand && action == "loadout" && words.size() == 2 &&
+            (words[1] == "on" || words[1] == "off")) {
+            database_.progress(session.userId).extra["social"]["shareLoadout"] = words[1] == "on";
+            database_.markDirty();
+            out(words[1] == "on" ? "已向好友开放装备栏。" : "已关闭好友装备展示。");
+            return true;
+        }
+        if (friendCommand && action == "inventory" && words.size() == 2 &&
+            (words[1] == "on" || words[1] == "off")) {
+            const bool open = words[1] == "on";
+            database_.progress(session.userId).extra["social"]["shareInventory"] = open;
+            database_.markDirty();
+            out(open ? "已向好友开放背包。" : "已关闭好友背包展示。");
+            return true;
+        }
+        const bool knownAction = action == "add" || action == "accept" || action == "remove" ||
+            action == "decline" || action == "profile" || action == "bag" ||
+            action == "block" || action == "unblock";
+        const bool pagedBag = friendCommand && action == "bag" && words.size() == 3;
+        if (!knownAction || (!pagedBag && words.size() != (friendCommand ? 2u : 1u))) {
+            out("好友命令：/friend add|accept|decline|remove|profile 昵称，/friend requests，"
+                "/friend loadout on|off，/friend inventory on|off，/friend bag 昵称 [页码]，"
+                "/block 昵称，/unblock 昵称，/friend blocked");
+            return true;
+        }
+        const auto* target = db.findUser(pagedBag ? words[1] : words.back());
+        if (!target || target->id == session.userId) {
+            out("找不到可执行该操作的玩家。");
+            return true;
+        }
+        const auto* peerRecord = db.findProgress(target->id);
+        const auto& peerSaved = peerRecord ? peerRecord->extra["social"] : emptySocial;
+        if (action == "profile" || action == "bag") {
+            if (!contains(saved["friends"], target->id) ||
+                !contains(peerSaved["friends"], session.userId) ||
+                socialContactBlocked(session.userId, target->id)) {
+                out("只能查看好友资料。");
+                return true;
+            }
+            if (action == "bag") {
+                if (!peerRecord || !peerSaved["shareInventory"].asBool()) {
+                    out("对方尚未开放背包。");
+                    return true;
+                }
+                int page = 1;
+                if (pagedBag && (!parseInteger(words[2], page) || page < 1)) page = 1;
+                std::vector<std::string> rows;
+                for (const auto& tier : peerRecord->inventory.keys()) {
+                    Rarity rarity;
+                    if (!tryParseRarity(tier, rarity) || rarity == Rarity::Admin) continue;
+                    for (const auto& [key, value] : peerRecord->inventory[tier].members()) {
+                        const int copies = PlayerRecord::stackCount(value);
+                        if (copies <= 0) continue;
+                        auto index = content().petalIndex(key);
+                        if (index == kInvalidIndex && key.rfind("petal_", 0) == 0)
+                            index = content().petalIndex(key.substr(6));
+                        if (index == kInvalidIndex || content().petal(index).isAdminPetal) continue;
+                        rows.push_back(rarityLabel(rarity) + std::string(" ") +
+                            escapedMarkup(content().petal(index).name) + " ×" + std::to_string(copies));
+                    }
+                }
+                if (rows.empty()) {
+                    out("好友背包为空。");
+                    return true;
+                }
+                constexpr std::size_t perPage = 8;
+                const auto pages = (rows.size() + perPage - 1) / perPage;
+                const auto selected = std::min<std::size_t>(page - 1, pages - 1);
+                std::string text = "@" + target->username + " 的背包 · " +
+                    std::to_string(selected + 1) + "/" + std::to_string(pages);
+                for (auto i = selected * perPage; i < std::min(rows.size(), (selected + 1) * perPage); ++i)
+                    text += "<br/>" + rows[i];
+                out(text);
+                return true;
+            }
+            double damage = 0.0;
+            if (peerRecord) {
+                for (const auto& row : peerRecord->extra["practiceRecords"]["rows"].items())
+                    if (row["public"].asBool() && !practiceHistorical(row))
+                        damage = std::max(damage, row["damage"].asDouble());
+            }
+            std::string text = "@" + target->username + " · Lv." +
+                std::to_string(levelFromTotalXp(peerRecord ? peerRecord->totalXp : 0.0).level) +
+                (damage > 0.0 ? " · DPS " + std::to_string(damage / net::kPracticeWindowSeconds) : " · 未公开 DPS");
+            text += sessionForUser(target->username) ? " · 在线" : " · 离线";
+            if (peerSaved["shareInventory"].asBool())
+                text += "<br/>背包已开放 · /friend bag " + target->username;
+            if (peerRecord && peerSaved["shareLoadout"].asBool()) {
+                text += "<br/>装备栏";
+                for (std::size_t i = 0; i < std::min(peerRecord->loadout.size(),
+                     static_cast<std::size_t>(kLoadoutActiveSlots)); ++i) {
+                    const auto& item = peerRecord->loadout[i];
+                    if (!item) continue;
+                    text += "<br/>" + std::to_string(i + 1) + ". " + escapedMarkup(item->petalType) + " " +
+                        rarityLabel(item->rarity);
+                }
+            }
+            out(text);
+            return true;
+        }
+        if ((action == "add" || action == "accept") && socialContactBlocked(session.userId, target->id)) {
+            out("该玩家当前无法接收好友请求。");
+            return true;
+        }
+        if (action == "add" && (contains(saved["friends"], target->id) ||
+            contains(peerSaved["requests"], session.userId) || peerSaved["requests"].size() >= 50)) {
+            out("已发送过请求，或对方暂时无法接收。");
+            return true;
+        }
+        if (action == "accept" && (!contains(saved["requests"], target->id) ||
+            saved["friends"].size() >= 100 || peerSaved["friends"].size() >= 100)) {
+            out("暂无该请求，或好友列表已满。");
+            return true;
+        }
+        if (action == "block" && !contains(saved["blocked"], target->id) && saved["blocked"].size() >= 100) {
+            out("黑名单已满。");
+            return true;
+        }
+        auto& mine = database_.progress(session.userId).extra["social"];
+        auto& theirs = database_.progress(target->id).extra["social"];
+        if (action == "add") {
+            theirs["requests"].push(session.userId);
+            if (net::Connection* peer = connectionForUser(target->username))
+                sendSystem(*peer, "@" + session.username + " 申请加你为好友。使用 /friend accept " + session.username + " 同意。");
+        } else if (action == "accept") {
+            erase(mine["requests"], target->id);
+            erase(theirs["requests"], session.userId);
+            mine["friends"].push(target->id);
+            theirs["friends"].push(session.userId);
+        } else if (action == "decline") {
+            erase(mine["requests"], target->id);
+        } else if (action == "unblock") {
+            erase(mine["blocked"], target->id);
+        } else {
+            erase(mine["friends"], target->id);
+            erase(theirs["friends"], session.userId);
+            if (action == "block") {
+                erase(mine["requests"], target->id);
+                erase(theirs["requests"], session.userId);
+                if (!contains(mine["blocked"], target->id)) mine["blocked"].push(target->id);
+            }
+        }
+        database_.markDirty();
+        out(action == "block" ? "已拉黑该玩家。" : action == "add" ? "已发送好友请求。" : "好友设置已更新。");
+        return true;
+    }
+
     if (verb == "/w" || verb == "/whisper") {
         const std::vector<std::string> words = splitWords(argument);
         const std::string message =
@@ -749,6 +988,10 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
         }
         if (target == &session) {
             out("You cannot whisper to yourself.");
+            return true;
+        }
+        if (socialContactBlocked(session.userId, target->userId)) {
+            out("该玩家目前无法接收私聊。");
             return true;
         }
         // Billed as a line said to another player, which is what it is: the
@@ -862,6 +1105,77 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
     if (verb == "/guild-decline"){ handleGuildDecline(session, connection); return true; }
     if (verb == "/guild-leave")  { handleGuildLeave(session, connection); return true; }
     if (verb == "/guild-squad")  { handleGuildSquadAll(session, connection); return true; }
+
+    if (verb == "/guild-applications" || verb == "/guild-review") {
+        const std::string tag = guildNameForUser(session.username);
+        const auto& db = std::as_const(database_);
+        const auto& guild = db.storedTable("guilds")[tag];
+        if (tag.empty() || lowerCase(guild["leaderUsername"].asString()) != lowerCase(session.username)) {
+            out("仅会长可以管理入会申请。");
+            return true;
+        }
+        if (verb == "/guild-applications") {
+            if (argument == "on" || argument == "off") {
+                database_.rawTable("guilds")[tag]["applicationsOpen"] = argument == "on";
+                database_.markDirty();
+                out(argument == "on" ? "已开放入会申请。" : "已关闭新申请。");
+                return true;
+            }
+            std::string lines;
+            for (const auto& id : guild["applications"].items()) {
+                const auto* applicant = db.findUserById(id.asString());
+                const auto* record = applicant ? db.findProgress(applicant->id) : nullptr;
+                if (!applicant || !guildNameForUser(applicant->username).empty()) continue;
+                double publicDamage = 0.0;
+                if (record) {
+                    for (const auto& row : record->extra["practiceRecords"]["rows"].items()) {
+                        if (row["public"].asBool() && !practiceHistorical(row))
+                            publicDamage = std::max(publicDamage, row["damage"].asDouble());
+                    }
+                }
+                if (lines.size() > 1500) break;
+                lines += "<br/>@" + applicant->username + " Lv." +
+                    std::to_string(levelFromTotalXp(record ? record->totalXp : 0.0).level) +
+                    (publicDamage > 0.0
+                        ? " · DPS " + std::to_string(publicDamage / net::kPracticeWindowSeconds)
+                        : " · 未公开 DPS");
+            }
+            out(lines.empty() ? "暂无待审入会申请。"
+                              : "入会申请 · /guild-review accept|reject 昵称" + lines);
+            return true;
+        }
+        const auto decision = splitWords(argument);
+        if (decision.size() != 2 || (decision[0] != "accept" && decision[0] != "reject")) {
+            out("用法 /guild-review accept|reject 昵称");
+            return true;
+        }
+        const auto* applicant = db.findUser(decision[1]);
+        const auto& pending = guild["applications"].items();
+        if (!applicant || std::none_of(pending.begin(), pending.end(),
+            [&](const Json& id) { return id.asString() == applicant->id; })) {
+            out("没有该玩家的入会申请。");
+            return true;
+        }
+        const bool accept = decision[0] == "accept";
+        if (accept && (socialContactBlocked(session.userId, applicant->id) ||
+                       guild["memberUsernames"].size() >= kMaxGuildSize ||
+                       !guildNameForUser(applicant->username).empty())) {
+            out("公会已满，或该玩家已加入其他公会。");
+            return true;
+        }
+        auto& updated = database_.rawTable("guilds")[tag];
+        auto& applications = updated["applications"].items();
+        applications.erase(std::remove_if(applications.begin(), applications.end(),
+            [&](const Json& id) { return id.asString() == applicant->id; }), applications.end());
+        if (accept) updated["memberUsernames"].push(applicant->username);
+        database_.markDirty();
+        out(accept ? "已通过入会申请。" : "已拒绝入会申请。");
+        if (accept) {
+            sendGuildSystem(updated, applicant->username + " has joined the guild.");
+            broadcastGuildRoster(updated);
+        }
+        return true;
+    }
 
     if (verb == "/guild-info") {
         const std::string guildName = guildNameForUser(session.username);
@@ -1183,6 +1497,7 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
         help += "/squad-invite &lt;username&gt; - Invite a player to your squad<br/>";
         help += "/squad-find-public - List joinable public squads<br/>";
         help += "/squad-auto on/off - 开启或取消自动组队<br/>";
+        help += "/squad-guild-invites on|off - 接收或屏蔽公会组队邀请<br/>";
         help += "/squad-join &lt;squadId&gt; - Join a public squad<br/>";
         help += "/squad-code [code] - 获取组队码，或按代码加入队伍（保留邀请功能）<br/>";
         help += "/squad-public / /squad-private - Toggle your squad's visibility (leader "
@@ -1289,6 +1604,28 @@ void GameServer::runSquadCommand(Session& session, net::Connection& connection,
     const SquadMemberId me = squadIdOf(session);
     const auto now = static_cast<std::int64_t>(wallClockMillis_);
 
+    if (sub == "guild-invites") {
+        if (!session.authenticated()) {
+            out("请登录后设置公会组队邀请。 Log in to change guild squad invites.");
+            return;
+        }
+        const std::string mode = lowerCase(argument);
+        if (!mode.empty() && mode != "on" && mode != "off") {
+            out("用法 / Usage: /squad-guild-invites on|off");
+            return;
+        }
+        if (!mode.empty() && blocksGuildSquadInvites(session) != (mode == "off")) {
+            auto& settings = database_.progress(session.userId).extra;
+            if (mode == "off") settings["blockGuildSquadInvites"] = Json(true);
+            else settings.erase("blockGuildSquadInvites");
+            database_.markDirty();
+        }
+        out(blocksGuildSquadInvites(session)
+            ? "公会组队邀请已关闭。 Guild squad invites: off."
+            : "公会组队邀请已开启。 Guild squad invites: on.");
+        return;
+    }
+
     if (sub == "auto") {
         const std::string mode = lowerCase(argument);
         if (mode == "on") {
@@ -1346,6 +1683,19 @@ void GameServer::runSquadCommand(Session& session, net::Connection& connection,
         if (target == me) {
             out("You cannot invite yourself.");
             return;
+        }
+        if (const auto* invited = sessionFor(target.connection);
+            invited && socialContactBlocked(session.userId, invited->userId)) {
+            out("该玩家目前无法接收组队邀请。");
+            return;
+        }
+        if (Session* invitee = target.bot() ? nullptr : sessionFor(target.connection);
+            invitee && blocksGuildSquadInvites(*invitee)) {
+            const std::string guildName = guildNameForUser(session.username);
+            if (!guildName.empty() && guildName == guildNameForUser(invitee->username)) {
+                out("This player is not accepting guild squad invites.");
+                return;
+            }
         }
         // An invitation is the entry point; no separate create step is needed.
         Squad* inviting = squadOrCreate(session, connection);
@@ -2980,11 +3330,12 @@ void GameServer::runAdminCommand(Session& session, net::Connection& connection,
             // Read through the const lookup first: the mutable one drops the
             // row's cached text, and every account would be re-serialised.
             const Account* seen = std::as_const(database_).findUser(name);
-            if (seen == nullptr || !seen->muted) continue;
+            if (seen == nullptr || (!seen->muted && seen->extra["reportMuteUntil"].asDouble() <= database_.nowMillis())) continue;
             Account* account = database_.findUser(name);
             account->muted = false;
             account->mutedAtMillis = 0;
             account->mutedBy.clear();
+            account->extra["reportMuteUntil"] = 0;
             ++lifted;
             Session* holder = sessionForUser(account->username);
             if (holder == nullptr) continue;

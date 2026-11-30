@@ -627,8 +627,10 @@ bool WorldView::applySnapshot(ByteReader& reader, double receivedMillis, bool ke
                 e.faceFlags & ~static_cast<std::uint8_t>(FaceDeadEyes));
             if ((s.state & net::StateDead) == 0) suppressSelfCorpse_ = false;
         }
-        const auto guild = guildNames_.find(e.name);
-        if (guild != guildNames_.end()) e.guildName = guild->second;
+        if (e.kind == net::EntityKind::Player) {
+            const auto guild = guildNames_.find(e.name);
+            if (guild != guildNames_.end()) e.guildName = guild->second;
+        }
         spawnSlot(s.netId, e.kind) = std::move(e);
     }
 

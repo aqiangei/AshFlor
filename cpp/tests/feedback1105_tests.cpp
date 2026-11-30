@@ -68,7 +68,7 @@ TEST(mechanics1105_computer_set_requires_distinct_equipped_parts_at_matching_tie
     w.add<PetalRing>(p);w.add<Loadout>(p);
     const auto equip=[&](int slot,const char* id,Rarity rarity){auto& s=w.get<Loadout>(p).slots[slot];s.configIndex=c.petalIndex(id);s.rarity=rarity;};
     equip(0,"cube",Rarity::Apex);equip(1,"ram",Rarity::Apex);equip(2,"computer_chip",Rarity::Common);
-    equip(3,"mimic",Rarity::Apex);equip(4,"ram",Rarity::Apex);equip(10,"capacitor",Rarity::Apex);
+    equip(3,"mimic",Rarity::Apex);equip(4,"ram",Rarity::Apex);equip(kLoadoutActiveSlots,"capacitor",Rarity::Apex);
     petals.foldModifiers(w,c);
     CHECK_EQ(computerPartCount(w.get<PlayerModifiers>(p).computerParts[rarityIndex(Rarity::Apex)]),2);
     CHECK_EQ(computerPartCount(w.get<PlayerModifiers>(p).computerParts[rarityIndex(Rarity::Common)]),3);

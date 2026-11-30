@@ -1,5 +1,6 @@
 #include "shared/game/computer_set.h"
 #include "server/systems/petals.h"
+#include "server/training_safety.h"
 #include "shared/game/difficulty.h"
 
 #include "shared/game/berry_projectile.h"
@@ -74,7 +75,6 @@ constexpr double kRingAnchorSwitchGlideMillis = 300.0;
 /// putting hundreds of mobs in the world per player and stalling the tick loop
 /// until the proxy answered 502.
 constexpr int kMaxPetEntitiesPerPlayer = 30;
-constexpr int kMaxCrownPetsPerPlayer = 6;
 
 /// The flower petal cracks on the mob it touches: nineteen breaks in twenty
 /// open onto a squad of glitch flowers, and the twentieth takes the flower
@@ -1213,13 +1213,30 @@ void PetalSystem::run(World& world, const ContentRegistry& registry, double nowM
     struct CorruptionSource { Vec2 position; Realm realm; };
     std::vector<CorruptionSource> sources;
     Query<PlayerTag, PlayerVisuals, Transform, PlayerProgress> flowers{world};
-    flowers.each([&](Entity e, PlayerTag&, PlayerVisuals& visuals, Transform& at, PlayerProgress& progress) {
+    bool corruptionPvpActive = false;
+    flowers.each([&](Entity, PlayerTag&, PlayerVisuals& visuals, Transform&, PlayerProgress&) {
         visuals.nearbyCorruption = false;
-        if (visuals.apexCorruption && progress.level >= 20 && !playerIsDown(world, e))
+        visuals.inApexHuntTruce = false;
+        corruptionPvpActive |= visuals.optedIntoCorruptionPvp() || visuals.hyperCorruptionExposed;
+    });
+    std::vector<CorruptionSource> activeBosses;
+    if (corruptionPvpActive) {
+        Query<MobTag, MobType, Transform>{world}.without<Pet, Dead, WaveEnemy>().each(
+            [&](Entity, MobTag&, MobType& mob, Transform& at) {
+                if (mob.rarity == Rarity::Ascendant) activeBosses.push_back({at.position, at.realm});
+            });
+    }
+    flowers.each([&](Entity e, PlayerTag&, PlayerVisuals& visuals, Transform& at, PlayerProgress& progress) {
+        visuals.inApexHuntTruce = std::any_of(activeBosses.begin(), activeBosses.end(), [&](const auto& boss) {
+            return boss.realm == at.realm && distanceSq(boss.position, at.position) <=
+                kApexCorruptionAuraRadius * kApexCorruptionAuraRadius;
+        });
+        if (!visuals.inApexHuntTruce && visuals.apexCorruption && progress.level >= 20 && !playerIsDown(world, e))
             sources.push_back({at.position, at.realm});
     });
     if (!sources.empty()) flowers.each([&](Entity e, PlayerTag&, PlayerVisuals& visuals, Transform& at, PlayerProgress& progress) {
-        if (visuals.optedIntoCorruptionPvp() || progress.level < 20 || playerIsDown(world, e)) return;
+        if (visuals.inApexHuntTruce || visuals.optedIntoCorruptionPvp() ||
+            progress.level < 20 || playerIsDown(world, e)) return;
         visuals.nearbyCorruption = std::any_of(sources.begin(), sources.end(), [&](const CorruptionSource& source) {
             return at.realm == source.realm &&
                 (at.position - source.position).lengthSq() <= kApexCorruptionAuraRadius * kApexCorruptionAuraRadius;
@@ -1449,7 +1466,7 @@ void PetalSystem::reconcileSlots(World& world, const ContentRegistry& registry, 
         tree ? tree->skills.healthScale(SkillId::PetalHealth) : 1.0;
     const double reloadScale = reloadScaleOf(world, registry, player);
     const SkillSet* skills = tree ? &tree->skills : nullptr;
-    const int activeSlots=world.has<PlayerTag>(player) && skills ? skills->loadoutSlots() : kLoadoutActiveSlots;
+    const int activeSlots=world.has<PlayerTag>(player) && skills ? slotCountForPlayer(world, player, *skills) : kLoadoutActiveSlots;
     const auto combinations = arcticCombinations(registry, activeSlots, [&](int slot) {
         return equippedPetal(registry, loadout, slot);
     });
@@ -2485,6 +2502,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
     double aggroCut = 1.0;
     double aggroBoost = 1.0;
     double strongestBulb = 0.0;
+    bool hasApexBulb = false;
     double totalBulb = 0.0;
     double magnetBonus = 0.0;
     const bool attacking = input && input->current.attacking() && !input->current.defending();
@@ -2501,7 +2519,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
         // Storage grants nothing: the browser breaks out of this same sum at
         // PRIMARY_LOADOUT_SLOTS, so a stashed clover is not a worn one.
         const auto* activeTree=world.tryGet<PlayerSkillTree>(player);
-        const int activeSlots=world.has<PlayerTag>(player)&&activeTree?activeTree->skills.loadoutSlots():kLoadoutActiveSlots;
+        const int activeSlots=world.has<PlayerTag>(player)&&activeTree?slotCountForPlayer(world, player, activeTree->skills):kLoadoutActiveSlots;
         for (int i = 0; i < activeSlots; ++i) {
             const LoadoutSlot& slot = loadout->slots[static_cast<std::size_t>(i)];
             if(!slot.empty()) {
@@ -2556,8 +2574,9 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                     aggregate.modifiers.quartzChance = std::max(aggregate.modifiers.quartzChance, .1 + .025 * std::max(0, magicTier - 5));
                 }
                 if (worn.id == "magic_hemoglobin") {
-                    aggregate.modifiers.magicRegenScale = std::max(aggregate.modifiers.magicRegenScale, 1.05 + .07 * magicTier);
-                    aggregate.modifiers.healBonus += .025 + .025 * magicTier;
+                    aggregate.modifiers.magicRegenScale = std::max(
+                        aggregate.modifiers.magicRegenScale, magicHemoglobinManaRegenScale(equipped.rarity));
+                    aggregate.modifiers.healBonus += magicHemoglobinHealBonus(equipped.rarity);
                 }
                 if (worn.id == "magic_lily_pad" && squads) {
                     int fallen = 0;
@@ -2689,16 +2708,10 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                         aggregate.featherCostPerSecond, .006 + .001 * tier);
                 }
                 if (worn.id == "void_dizzy") {
-                    constexpr std::array<double, kLadderRarityCount> bonuses{
-                        .04, .05, .06, .07, .09, .12, .15, .18, .22, .25
-                    };
-                    dizzyBonus = std::max(dizzyBonus, bonuses[ladderIndex(equipped.rarity)]);
+                    dizzyBonus = std::max(dizzyBonus, voidDizzyDamageBonus(equipped.rarity));
                 }
                 if (!slot.broken && worn.id == "wound") {
-                    constexpr std::array<double, kLadderRarityCount> bonuses{
-                        .03, .04, .05, .06, .08, .10, .13, .16, .20, .22
-                    };
-                    woundBonus = std::max(woundBonus, bonuses[ladderIndex(equipped.rarity)]);
+                    woundBonus = std::max(woundBonus, woundDirectDamageBonus(equipped.rarity));
                 }
                 if (!slot.broken && worn.id == "compass") aggregate.compassSteer = true;
                 if (!slot.broken && (worn.id == "palm_leaf" || worn.id == "magic_palm_leaf"))
@@ -2797,6 +2810,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                     const double bonus = std::max(0.0, aggro - 1.0);
                     strongestBulb = std::max(strongestBulb, bonus);
                     totalBulb += bonus;
+                    hasApexBulb |= bonus > 0.0 && equipped.rarity == Rarity::Ascendant;
                 } else {
                     aggroBoost = std::max(aggroBoost, aggro);
                 }
@@ -2818,8 +2832,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
             }
             if (registry.petal(equipped.configIndex).id == "magic_starfish" &&
                 wearerMana && wearerMana->has() && wearerMana->current < wearerMana->max * .5) {
-                aggregate.modifiers.passiveManaPerSecond += 6.0 * petalManaScale(equipped.rarity) *
-                    importedManaRecoveryApexScale("magic_starfish", equipped.rarity);
+                aggregate.modifiers.passiveManaPerSecond += magicStarfishManaPerSecond(equipped.rarity);
                 aggregate.modifiers.passiveHealPerSecond += 1.25 * petalHealScale(equipped.rarity);
             }
             // Summed, not maximised: an orb and a magic flower are two
@@ -2995,7 +3008,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
         (totalBulb - strongestBulb) * kAdditionalBulbAggroScale);
     const double bulbBoost = 1.0 + strongestBulb + stackedBulbs;
     aggregate.modifiers.litAggroBulb = strongestBulb > 0.0;
-    aggregate.modifiers.petTargetRangeScale = bulbSummonTargetRangeScale(strongestBulb + stackedBulbs);
+    aggregate.modifiers.petTargetRangeScale = bulbSummonTargetRangeScale(strongestBulb + stackedBulbs, hasApexBulb);
     aggregate.modifiers.aggroRangeScale = aggroCut * std::max(aggroBoost, bulbBoost);
     aggregate.modifiers.magnetism += magnetBonus;
     if (const auto* timers = world.tryGet<HyperPetalTimers>(player);
@@ -3095,7 +3108,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
         double extraMass = 0.0;
         if (const auto* bar = world.tryGet<Loadout>(player)) {
             const auto* tree = world.tryGet<PlayerSkillTree>(player);
-            const int active = tree ? tree->skills.loadoutSlots() : kLoadoutActiveSlots;
+            const int active = tree ? slotCountForPlayer(world, player, tree->skills) : kLoadoutActiveSlots;
             constexpr std::array<double, kLadderRarityCount> mass{
                 .4, 1.2, 2.0, 2.8, 3.6, 4.4, 5.2, 6.0, 11.8, 17.6};
             for (int slot = 0; slot < active; ++slot) {
@@ -3305,7 +3318,7 @@ bool PetalSystem::fundWornMagic(World& world, const ContentRegistry& registry, E
     const auto* input = world.tryGet<PlayerInput>(player);
     const bool attacking = input && input->current.attacking() && !input->current.defending();
     const auto* tree = world.tryGet<PlayerSkillTree>(player);
-    const int slots = world.has<PlayerTag>(player) && tree ? tree->skills.loadoutSlots() : kLoadoutActiveSlots;
+    const int slots = world.has<PlayerTag>(player) && tree ? slotCountForPlayer(world, player, tree->skills) : kLoadoutActiveSlots;
     static_assert(kLoadoutActiveSlots <= 64);
     const auto previous = mana->fundedWornSlots;
     mana->wornMagicPaidAtMillis = nowMillis;
@@ -3523,7 +3536,7 @@ void PetalSystem::placePetals(World& world, const ContentRegistry& registry, Ent
     std::array<double, kLoadoutActiveSlots + 1> orbitOffset{};
     int orbitIndex = 0;
     double earReach = 0.0;
-    const int activeSlots = world.has<PlayerTag>(player) && skills ? skills->loadoutSlots() : kLoadoutActiveSlots;
+    const int activeSlots = world.has<PlayerTag>(player) && skills ? slotCountForPlayer(world, player, *skills) : kLoadoutActiveSlots;
     const auto combinations = arcticCombinations(registry, activeSlots, [&](int slot) {
         return equippedPetal(registry, *loadout, slot);
     });
@@ -3550,7 +3563,7 @@ void PetalSystem::placePetals(World& world, const ContentRegistry& registry, Ent
         if (config.id == "arctic_splitter" || config.id == "magic_arctic_splitter") {
             const double sign = config.id == "arctic_splitter" ? 1.0 : -1.0;
             orbitOffset[orbitIndex + 1] = orbitOffset[orbitIndex] +
-                sign * (30.0 + 500.0 * std::pow((ladderIndex(slot.rarity) + 1) / 9.0, 5));
+                sign * arcticOrbitSeparation(slot.rarity);
             ++orbitIndex;
             continue;
         }
@@ -4262,26 +4275,27 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
             state->nextPharaohSummonMillis = nowMillis + 1000.0;
             const auto mob = registry.mobIndex("mummy_beetle");
             const auto* at = world.tryGet<Transform>(player);
-            if (mob == kInvalidIndex || !at || countOwnedPets(world, *state, true) >= kMaxCrownPetsPerPlayer)
+            if (mob == kInvalidIndex || !at)
                 continue;
 
             const PetalInstance* crown = instance;
-            if (pharaohCrownSummonStatsRarity(crown->rarity) != Rarity::Apex) {
+            if (crown->rarity != Rarity::Ascendant) {
                 for (const Entity candidate : actionList_) {
                     const auto* other = world.tryGet<PetalInstance>(candidate);
                     if (other && other->configIndex == instance->configIndex &&
                         other->slot < kLoadoutSlots && world.has<Transform>(candidate) &&
                         !world.has<Dead>(candidate) &&
-                        pharaohCrownSummonStatsRarity(other->rarity) >
-                            pharaohCrownSummonStatsRarity(crown->rarity)) {
+                        (pharaohCrownSummonSeconds(other->rarity) > pharaohCrownSummonSeconds(crown->rarity) ||
+                         (pharaohCrownSummonSeconds(other->rarity) == pharaohCrownSummonSeconds(crown->rarity) &&
+                          pharaohCrownSummonStatsRarity(other->rarity) > pharaohCrownSummonStatsRarity(crown->rarity)))) {
                         crown = other;
-                        if (pharaohCrownSummonStatsRarity(crown->rarity) == Rarity::Apex) break;
+                        if (crown->rarity == Rarity::Ascendant) break;
                     }
                 }
             }
             const auto summonTier = pharaohCrownSummonRarity(crown->rarity);
             summonPets(world, registry, player, crown->slot, mob, summonTier, 1, at->position,
-                       *state, 1.0, nowMillis + 6000.0, true);
+                       *state, 1.0, nowMillis + pharaohCrownSummonSeconds(crown->rarity) * 1000.0, true);
             continue;
         }
 
@@ -4380,8 +4394,7 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
             }
         }
         if (config.id == "magic_candlestick" && defending && nowMillis >= instance->spawnedAtMillis + 1000.0) {
-            constexpr double chance[] = {.01,.02,.05,.12,.21,.34,.51,.71,.96,.99};
-            if (rng_.chance(chance[ladderIndex(instance->rarity)])) {
+            if (rng_.chance(magicCandlestickSuccessChance(instance->rarity))) {
                 if (auto* mana = world.tryGet<ManaPool>(player)) mana->current = mana->max;
             } else if (auto* hp = world.tryGet<Health>(player)) hp->current = std::max(1.0, hp->current - .15 * hp->max);
             world.add<Dead>(petal, Dead{player});
@@ -4812,11 +4825,7 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
                 if(!existing||!existing->active){
                     const auto slot=instance->slot,sub=instance->subIndex;
                     auto& burrow=world.ensure<BurrowState>(player);burrow.active=true;burrow.untilMillis=nowMillis+config.burrowDurationMillis;
-                    burrow.predatorIndices = {
-                        registry.mobIndex("desert_centipede"),
-                        registry.mobIndex("desert_centipede_body"),
-                        kInvalidIndex, kInvalidIndex, kInvalidIndex, kInvalidIndex, kInvalidIndex, kInvalidIndex
-                    };
+                    burrow.predatorIndices.fill(kInvalidIndex);
                     spendPetal(world,registry,player,petal,slot,sub,stats,nowMillis);
                 }
             }
@@ -5735,9 +5744,9 @@ void PetalSystem::runBehaviour(World& world, Entity player, Entity petal,
     }
 }
 
-void PetalSystem::emitDamageBurst(World& world, Entity player, Vec2 at, double radius,
+Entity PetalSystem::emitDamageBurst(World& world, Entity player, Vec2 at, double radius,
                                   double damage, bool lightning, double activatesAtMillis, bool showExplosion) {
-    if (radius <= 0.0 || damage <= 0.0) return;
+    if (radius <= 0.0 || damage <= 0.0) return NULL_ENTITY;
     // An instantaneous area hit, expressed as a damage field that lives for a
     // single tick.
     //
@@ -5770,6 +5779,7 @@ void PetalSystem::emitDamageBurst(World& world, Entity player, Vec2 at, double r
     field.activatesAtMillis = activatesAtMillis;
     field.showExplosion = showExplosion;
     if (lightning) world.add<LightningBurst>(burst);
+    return burst;
 }
 
 void PetalSystem::castMagicEye(World& world, const ContentRegistry& registry, Entity player,
@@ -5781,7 +5791,7 @@ void PetalSystem::castMagicEye(World& world, const ContentRegistry& registry, En
         return;
 
     const auto* tree = world.tryGet<PlayerSkillTree>(player);
-    const int activeSlots = tree ? tree->skills.loadoutSlots() : kLoadoutActiveSlots;
+    const int activeSlots = tree ? slotCountForPlayer(world, player, tree->skills) : kLoadoutActiveSlots;
     const auto index = registry.petalIndex("magic_eye");
     if (index == kInvalidIndex) return;
     const int slot = bestCopySlot(index, [&](int i) {
@@ -5853,7 +5863,8 @@ void PetalSystem::strikeFractal(World& world, Entity player, Vec2 origin, Rarity
 bool PetalSystem::strikeLightning(World& world, Entity player, Vec2 at, double damage,
                                   Rarity rarity, double nowMillis, int bounces, double reachScale,
                                   bool magicEye, Entity firstTarget,
-                                  bool fromBattery, double burnPerSecond, bool multiHit, double poisonPerSecond) {
+                                  bool fromBattery, double burnPerSecond, bool multiHit, double poisonPerSecond,
+                                  std::uint16_t practicePetal) {
     // A strike is a petal hitting something, so it is paid at the PETAL rate --
     // the steep effect table getDamageMultiplier() puts a puff, a pulse and a
     // shot on, not the gentle stat table a body slam takes. The reference hands
@@ -5929,7 +5940,10 @@ bool PetalSystem::strikeLightning(World& world, Entity player, Vec2 at, double d
         return !points.empty();
     }
     const double radius = kLightningRadius * reachScale;
-    emitDamageBurst(world, player, at, radius, base * scale, true);
+    const Entity burst = emitDamageBurst(world, player, at, radius, base * scale, true);
+    if (burst != NULL_ENTITY && practicePetal != kNoPetal) {
+        world.add<PracticePetalSource>(burst, PracticePetalSource{practicePetal, rarity});
+    }
     reportLightning(world, player, at, radius);
     return true;
 }
@@ -6250,7 +6264,9 @@ void PetalSystem::dischargeCapacitors(World& world, const ContentRegistry& regis
         const auto* technique = hyperTechniqueInfo("capacitor", rarity, instance->mimicked);
         const double reach = !touching && charge < kCapacitorMaxCharge - 1e-6 &&
             hyperDefending(world, player) ? hyperAmount(technique, HyperTechnique::CapacitorRelease) : 1.0;
-        strikeLightning(world, player, at, charge * petalDamageScale(rarity) * setScale, rarity, nowMillis, -1, reach);
+        strikeLightning(world, player, at, charge * petalDamageScale(rarity) * setScale,
+                        rarity, nowMillis, -1, reach, false, NULL_ENTITY, false, 0.0, false, 0.0,
+                        instance->configIndex);
     }
 }
 
@@ -6729,7 +6745,7 @@ void PetalSystem::expireTimedPets(World& world, Entity player, double nowMillis)
                 }
             }
             if (tag != nullptr && tag->expiresAtMillis > 0.0 && nowMillis >= tag->expiresAtMillis &&
-                !world.has<Dead>(pet)) {
+                !world.has<Dead>(pet) && !(tag->crownSummon && world.has<Undead>(pet))) {
                 // Destroyed, not killed, as an escort that runs out of time
                 // is: the storm blowing itself out is not a death.
                 world.destroy(pet);
@@ -6901,7 +6917,7 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
     const bool canHatchAtOwner = !chain && ownerSummon;
     const bool checkNearbyHatchSpace = !closeHatch && ownerSummon &&
         (mobileHatch || (expiresAtMillis == 0.0 && petalIsEgg(*source)));
-    enum class HatchOccupant { Shell, Mobile, WildMobile, NewMobile, Fixed };
+    enum class HatchOccupant { Shell, WildMobile, NewMobile, Fixed };
     struct HatchCircle { Vec2 at; double radius; HatchOccupant kind; };
     std::vector<HatchCircle> occupied;
     const auto collect=[&](const Transform& pos,const Body& body,HatchOccupant kind){
@@ -6912,10 +6928,8 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
     const auto occupantKind = [&](Entity entity) {
         return world.has<MobTag>(entity) && world.has<Motion>(entity) &&
                !anchoredAgainstKnockback(world, registry, entity)
-            ? HatchOccupant::Mobile : HatchOccupant::Fixed;
+            ? HatchOccupant::WildMobile : HatchOccupant::Fixed;
     };
-    Query<Pet,Transform,Body> pets{world};pets.without<Dead>();
-    pets.each([&](Entity entity,Pet&,Transform& pos,Body& body){collect(pos,body,occupantKind(entity));});
     // A sandstorm fights through contact. A large enemy beside its owner
     // should not force it to spawn outside the fight.
     if (!closeHatch) {
@@ -6923,11 +6937,8 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
         for (const Entity mobEntity : attractionCandidates_) {
             const auto* pos = world.tryGet<Transform>(mobEntity);
             const auto* body = world.tryGet<Body>(mobEntity);
-            if (!pos || !body || world.has<Dead>(mobEntity)) continue;
-            auto kind = occupantKind(mobEntity);
-            if (kind == HatchOccupant::Mobile && !world.has<Pet>(mobEntity))
-                kind = HatchOccupant::WildMobile;
-            collect(*pos, *body, kind);
+            if (!pos || !body || world.has<Dead>(mobEntity) || world.has<Pet>(mobEntity)) continue;
+            collect(*pos, *body, occupantKind(mobEntity));
         }
     }
     Query<PetalInstance,Transform,Body> eggs{world};
@@ -6937,7 +6948,7 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
     });
     // Counted once and carried, because the summons below are what change it.
     int owned = countOwnedPets(world, state, crownSummon);
-    const int capacity = crownSummon ? kMaxCrownPetsPerPlayer : kMaxPetEntitiesPerPlayer;
+    const int capacity = crownSummon ? pharaohCrownSummonSeconds(slotState.rarity) : kMaxPetEntitiesPerPlayer;
     const auto* mutations = world.tryGet<PlayerModifiers>(player);
     const int hatchTier = source ? petalTier(slotState.rarity) : -1;
     const bool egg = source && petalIsEgg(*source) && !crownSummon && expiresAtMillis == 0.0;
@@ -6955,7 +6966,7 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
         const double sizeJitter = config.rollRandomSize(rng_) * petSizeScale * variantScale;
         const double radius = mob.radius * sizeJitter;
         // Hatch on the owner's connected side of a wall, clear of the flower,
-        // surviving summons and egg shells. Random points alone could land
+        // wild obstacles and egg shells. Random points alone could land
         // across a one-tile wall or directly inside the incubating egg.
         Vec2 spawnAt;
         bool placed = false;
@@ -6989,7 +7000,7 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
                 const double clearance = radius + circle.radius + 2.0;
                 if ((circle.at - candidate).lengthSq() >= clearance * clearance) continue;
                 if (crowdedLanding || !checkNearbyHatchSpace || chain ||
-                    (circle.kind != HatchOccupant::Mobile && circle.kind != HatchOccupant::WildMobile))
+                    circle.kind != HatchOccupant::WildMobile)
                     return false;
                 overlapsMobile = true;
             }
@@ -7088,7 +7099,7 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
                     const double hull = other.kind == HatchOccupant::Fixed ? radius : kMobWallRadius;
                     const double clearance = other.radius + hull + 2;
                     if ((other.at - candidate).lengthSq() >= clearance * clearance) continue;
-                    if (other.kind == HatchOccupant::Mobile || other.kind == HatchOccupant::WildMobile) {
+                    if (other.kind == HatchOccupant::WildMobile) {
                         mobileOverlap = true;
                     } else {
                         blockedByOccupant = true;
@@ -7155,8 +7166,10 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
                                         expiresAtMillis);
         world.get<Pet>(pet).variantSpeed = variantScale;
         world.get<Pet>(pet).crownSummon = crownSummon;
-        if (crownSummon)
+        if (crownSummon) {
             world.get<Replicated>(pet).rarity = pharaohCrownSummonLabelRarity(slotState.rarity);
+            world.add<RisesUndead>(pet, RisesUndead{pharaohCrownSummonSeconds(slotState.rarity) * 1000.0});
+        }
         slotState.pets.push_back(pet);
         // Keep spacing within this brood during the regular search.
         occupied.push_back({spawnAt, radius, mobileHatch ? HatchOccupant::NewMobile : HatchOccupant::Fixed});

@@ -214,6 +214,10 @@ void GameServer::syncSplitProgress(const Session& session) {
     const Entity body = behind == mine ? session.entity : session.splitOther;
     const PlayerModifiers* modifiers = world_.tryGet<PlayerModifiers>(body);
     const PlayerSkillTree* tree = world_.tryGet<PlayerSkillTree>(body);
+    if (tree != nullptr) {
+        if (auto* loadout = world_.tryGet<Loadout>(body))
+            loadout->activeSlots = tree->skills.loadoutSlots(level);
+    }
     const Transform* at = world_.tryGet<Transform>(body);
     const bool arena = at != nullptr && at->realm == Realm::Arena;
     if (Health* health = world_.tryGet<Health>(body)) {
@@ -417,49 +421,53 @@ void GameServer::switchSplitHalf(Session& session, double nowMillis) {
     refreshSplitSquadRows(session);
 }
 
+bool GameServer::settleSplitDeaths(Session& session, double nowMillis) {
+    if (!session.split()) return false;
+    const bool activeGone = bodyFinished(world_, session.entity);
+    const bool parkedGone = bodyFinished(world_, session.splitOther);
+    if (activeGone && !parkedGone) {
+        // The steered half died and the other one is still standing.
+        // The person is not dead -- they are the flower that is left
+        // -- so control passes to it BEFORE the reaper meets the
+        // corpse, which is what stops a death card being put up over a
+        // body the player is no longer in. The corpse is then owned by
+        // nobody and the reaper clears it away silently.
+        const Entity corpse = session.entity;
+        session.entity = session.splitOther;
+        session.splitOther = corpse;
+        if (dungeons_) dungeons_->switchWaveBody(corpse, session.entity);
+        endSplit(session, nowMillis, true);
+        const Transform* at = world_.tryGet<Transform>(session.entity);
+        session.realm = at != nullptr ? at->realm : session.realm;
+        // Around whatever this client is watching, which is somebody
+        // else's flower while it is steering one: the half it lost was
+        // not on its screen, and snapping the camera onto the one left
+        // would only be undone by the next snapshot.
+        restateView(session);
+        // And an admin steering this flower is now steering the half
+        // that is left, so their view moves onto it as well.
+        followControlledHalf(session);
+        if (Squad* squad = squads_.forMember(squadIdOf(session))) {
+            broadcastSquadUpdate(*squad);
+        }
+        return true;
+    }
+    if (parkedGone) {
+        // Only the spare is gone: the split simply ends, and the
+        // splitter pays a reload so the spare is not replaced on the
+        // next tick. Whoever killed it got a flower, not a free one.
+        endSplit(session, nowMillis, true);
+        return true;
+    }
+    return false;
+}
+
 void GameServer::serviceSplitters(double nowMillis) {
     for (auto& entry : sessions_) {
         Session& session = entry.second;
         if (!session.playing()) continue;
 
-        if (session.split()) {
-            const bool activeGone = bodyFinished(world_, session.entity);
-            const bool parkedGone = bodyFinished(world_, session.splitOther);
-            if (activeGone && !parkedGone) {
-                // The steered half died and the other one is still standing.
-                // The person is not dead -- they are the flower that is left
-                // -- so control passes to it BEFORE the reaper meets the
-                // corpse, which is what stops a death card being put up over a
-                // body the player is no longer in. The corpse is then owned by
-                // nobody and the reaper clears it away silently.
-                const Entity corpse = session.entity;
-                session.entity = session.splitOther;
-                session.splitOther = corpse;
-                if (dungeons_) dungeons_->switchWaveBody(corpse, session.entity);
-                endSplit(session, nowMillis, true);
-                const Transform* at = world_.tryGet<Transform>(session.entity);
-                session.realm = at != nullptr ? at->realm : session.realm;
-                // Around whatever this client is watching, which is somebody
-                // else's flower while it is steering one: the half it lost was
-                // not on its screen, and snapping the camera onto the one left
-                // would only be undone by the next snapshot.
-                restateView(session);
-                // And an admin steering this flower is now steering the half
-                // that is left, so their view moves onto it as well.
-                followControlledHalf(session);
-                if (Squad* squad = squads_.forMember(squadIdOf(session))) {
-                    broadcastSquadUpdate(*squad);
-                }
-                continue;
-            }
-            if (parkedGone) {
-                // Only the spare is gone: the split simply ends, and the
-                // splitter pays a reload so the spare is not replaced on the
-                // next tick. Whoever killed it got a flower, not a free one.
-                endSplit(session, nowMillis, true);
-                continue;
-            }
-        }
+        if (settleSplitDeaths(session, nowMillis)) continue;
 
         if (bodyFinished(world_, session.entity)) continue;
         const int slot = splitterSlotOf(session.entity);

@@ -516,7 +516,8 @@ std::vector<DropRow> computeMobDrops(std::uint16_t mobIndex, Rarity mobRarity,
         for (const auto* drop : pool) {
             weights.push_back(hyperEternalDropWeight(drop->sourceRates, content().petal(original(*drop)).minRarity));
         }
-        const auto chances=hyperEternalChances(weights,kHyperEternalDropBudget/kLootFeelCopies);
+        const auto budget = rewardRarity == Rarity::Ascendant ? kAscendantEternalDropBudget : kHyperEternalDropBudget;
+        const auto chances = hyperEternalChances(weights, budget / kLootFeelCopies);
         for(std::size_t i=0;i<pool.size();++i)push(*pool[i],Rarity::Unique,100.0*chances[i]);
         hyperEternalCell=false;
     }
@@ -1271,12 +1272,13 @@ bool GalleryPanel::render(MenuContext& ctx) {
         std::vector<TooltipLine> lines;
         lines.emplace_back(mobNameTr(config.id, config.name.c_str()), 20.0, kPaper, 0.0);
         lines.emplace_back(rarityTr(cell.rarity), 14.0, rarityColor(cell.rarity), 0.0);
-        if (!config.description.empty()) {
-            TooltipLine body{mobDescTr(config.id, config.description.c_str()), 12.0, kPaper, 10.0};
+        const char* description = mobDescTr(config.id, config.description.c_str());
+        if (*description) {
+            TooltipLine body{description, 12.0, kPaper, 10.0};
             body.maxWidth = 280.0;
             lines.push_back(std::move(body));
         }
-        const double statGap = config.description.empty() ? 10.0 : 4.0;
+        const double statGap = *description ? 4.0 : 10.0;
         const auto stat = [&](std::string body, double gapBefore,
                               std::optional<std::uint32_t> labelColor = std::nullopt) {
             TooltipLine line{std::move(body), 12.0, kPaper, gapBefore};
@@ -1316,6 +1318,15 @@ bool GalleryPanel::render(MenuContext& ctx) {
             stat(trEnZh("Drops exactly the visible petal types.","开袋掉落与外观中的花瓣种类一致。"),6.0);
             stat(trEnZh("Each visible type is guaranteed at least once.","每个可见种类至少掉落1件。"),0.0);
             stat(trEnZh("Open Garbage drops to see the full pool.", "点击「垃圾袋掉落」查看全部可能内容。"),0.0);
+            stat(trEnZh("Base rarity odds per roll:", "每次抽取的基础品质概率："), 0.0);
+            for (const auto& rate : ratesFor(content().garbageDropRates(), cell.rarity)) {
+                if (rate.probability <= 0.0) continue;
+                stat(std::string(rarityTr(rate.rarity)) + " " +
+                         fixedDecimals(100.0 * rate.probability, 2) + "%", 0.0);
+            }
+            stat(trEnZh("Square always drops as Common.", "方块始终为普通品质。"), 0.0);
+            stat(trEnZh("Petal minimum rarity still applies.", "花瓣仍受自身最低品质限制。"), 0.0);
+
             stat(std::string(trEnZh("Base independent trials: ", "基础独立掉落次数：")) +
                      std::to_string(baseLootTrialsForRarity(cell.rarity, true)), 0.0);
         }
@@ -1333,9 +1344,14 @@ bool GalleryPanel::render(MenuContext& ctx) {
         if (hasDrops && rewardRarity != Rarity::Common) {
             stat(std::string(rarityTr(rewardRarity)) +
                      trEnZh(" column: chance per eligible kill", "列为每次达标击杀的概率"), 0.0);
-            if (cell.rarity == Rarity::Ascendant)
-                stat(trEnZh("Eligible finishing blow: 1.5× the shown Apex odds.",
-                            "贡献达标且补刀时，Apex 掉率为表中数值的 1.5 倍。"), 0.0);
+            stat(trEnZh("Your own damage must reach 0.5% of the boss's max HP.",
+                        "个人伤害须达到首领最大生命的 0.5%。"), 0.0);
+            if (cell.rarity == Rarity::Ascendant) {
+                stat(trEnZh("Finishing blow: deal the final damage that kills the boss.",
+                            "补刀指造成击杀首领的最后一击。"), 0.0);
+                stat(trEnZh("If eligible, a finishing blow raises the personal Apex roll from 2% to 3%.",
+                            "个人伤害达标且补刀时，额外获得 Apex 的总概率由 2% 提高到 3%。"), 0.0);
+            }
         }
 
         const double tableWidth = static_cast<double>(columns.size()) * kDropCellW;

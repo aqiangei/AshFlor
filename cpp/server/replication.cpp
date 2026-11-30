@@ -981,7 +981,8 @@ void Replicator::build(World& world, Entity viewer, ClientView& view,
         const Replicated& info = entry ? *entry->info : world.get<Replicated>(candidate.entity);
         std::uint8_t flags = info.spawnFlags;
         if (candidate.entity == viewer) flags |= net::SpawnIsSelf;
-        flags |= ownershipFlags(world, candidate.entity, viewer, viewerOwner);
+        Entity owner = NULL_ENTITY;
+        flags |= ownershipFlags(world, candidate.entity, viewer, viewerOwner, &owner);
         // Decided here rather than beside the field itself: `flags` is written
         // near the top of the record and the health fraction near the bottom,
         // and the flag is what tells the reader how many bytes the latter is.
@@ -989,8 +990,11 @@ void Replicator::build(World& world, Entity viewer, ClientView& view,
         const Health* preHealth = entry ? entry->health : world.tryGet<Health>(candidate.entity);
         const bool spawnWide = net::healthFieldIsWide(preHealth ? preHealth->max : 1.0);
         if (spawnWide) flags |= net::SpawnHealthWide;
-        const PlayerAccount* account = world.tryGet<PlayerAccount>(candidate.entity);
-        if (account && !account->username.empty()) flags |= net::SpawnHasName;
+        // The optional name field also carries a summon's owner, who may
+        // be outside this observer's view.
+        const bool summonedMob = info.kind == net::EntityKind::Mob && (flags & net::SpawnIsPet);
+        const auto* nameAccount = world.tryGet<PlayerAccount>(summonedMob ? owner : candidate.entity);
+        if (nameAccount && !nameAccount->username.empty()) flags |= net::SpawnHasName;
 
         out.varU32(candidate.netId - previousSpawnId);
         previousSpawnId = candidate.netId;
@@ -1066,7 +1070,7 @@ void Replicator::build(World& world, Entity viewer, ClientView& view,
             out.u8(npc != nullptr ? npc->nextRecipe : 0);
             out.f64(npc != nullptr ? npc->recipeRefreshAtMillis : 0);
         }
-        if (flags & net::SpawnHasName) out.str(account->username);
+        if (flags & net::SpawnHasName) out.str(nameAccount->username);
         ++spawnCount;
 
         // Seed the tracked values from what the spawn record just carried, so

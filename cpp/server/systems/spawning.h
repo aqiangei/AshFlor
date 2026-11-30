@@ -1025,6 +1025,8 @@ private:
     bool seenBy(const std::vector<Viewer>& viewers, Realm realm, Vec2 position,
                 double margin) const;
 
+    bool allowsUnderfootSpawn(const SpawnZone& zone, bool managed, Rarity rarity) const;
+
     struct WakeClearance {
         const std::vector<Viewer>& viewers;
         bool sparseRescue;

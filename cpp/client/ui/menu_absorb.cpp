@@ -39,6 +39,7 @@
 #include <cmath>
 #include <cstdio>
 #include "client/ui/absorb_batch.h"
+#include "client/ui/content_i18n.h"
 
 #include "client/ui/draw.h"
 #include "client/ui/item_tile.h"
@@ -110,6 +111,7 @@ constexpr double kLine2Y = 247.2;
 /// The grid: where its view starts, how far down that its first row stands,
 /// and the window's height with no rows at all.
 constexpr double kListTop = 268.4;
+constexpr double kSearchHeight = 30.0;
 constexpr double kListInsetY = 5.0;
 constexpr double kListBottomPad = 10.0;
 constexpr double kEmptyHeight = 278.4;
@@ -202,10 +204,11 @@ Vec2 AbsorbPanel::size(const Profile& profile) {
     // Keep the two permanent tiers selectable alongside ordinary drops.
     const std::size_t rows = SlotGrid::rows(profile, SlotGridTiers::Absorption);
     return {slotCardWidth(SlotGridTiers::Absorption),
-            std::min(kMaxHeight, kEmptyHeight + kRowPitch * static_cast<double>(rows))};
+            std::min(kMaxHeight, kEmptyHeight + kSearchHeight + kRowPitch * static_cast<double>(rows))};
 }
 
 void AbsorbPanel::reopen() {
+    searchField_.blur();
     grid_.reset();
     heldPetal_ = kNoPetal;
     refusal_.clear();
@@ -482,6 +485,12 @@ bool AbsorbPanel::render(MenuContext& ctx) {
     const bool hitsEternalBatch = !hasSelection && eternalBatch.contains(mouse);
     const bool overBatch = canBatch && batchHit.contains(mouse);
     const bool overEternalBatch = canBatch && hitsEternalBatch;
+    const Rect tierPicker{batch.x, batch.bottom() + 7.0, 70.0, batch.h};
+    const Rect tierBatch{eternalBatch.x, tierPicker.y, 70.0, batch.h};
+    const bool overTierPicker = canBatch && !hasSelection && tierPicker.contains(mouse);
+    const bool overTierBatch = canBatch && !hasSelection && tierBatch.contains(mouse);
+    const Rect throughTier{whitelistButton.x, tierPicker.y, whitelistButton.w, batch.h};
+    const bool overThroughTier = canBatch && !hasSelection && throughTier.contains(mouse);
     const auto drawBatch = [&](Rect bounds, bool hovered, const char* label) {
         drawFlorrButton(canvas, bounds, canBatch ? 0x53888Bu : kButtonIdleFace, kButtonBorder,
                         kButtonRadius, hovered, hovered && mouseDown);
@@ -499,7 +508,13 @@ bool AbsorbPanel::render(MenuContext& ctx) {
                  panelLabel(12.0, Align::Centre, Baseline::Middle), 1.0);
     drawBatch(batch, overBatch, hasSelection ? trEnZh("Clear selection", "清空选择")
                                             : trEnZh("C–Rare", "普通～稀有"));
-    if (!hasSelection) drawBatch(eternalBatch, overEternalBatch, trEnZh("C–Eternal", "普通～永恒"));
+    if (!hasSelection) {
+        drawBatch(eternalBatch, overEternalBatch, trEnZh("C–Eternal", "普通～永恒"));
+        drawBatch(tierPicker, overTierPicker, rarityTr(bulkTier_));
+        drawBatch(tierBatch, overTierBatch, trEnZh("Only this tier", "仅选此档"));
+        const auto throughLabel = std::string(trEnZh("C–", "普通～")) + rarityTr(bulkTier_);
+        drawBatch(throughTier, overThroughTier, throughLabel.c_str());
+    }
 
     // --- the bar -------------------------------------------------------------------
     // The level the flower is playing at -- the body's, live, in the world, or
@@ -606,7 +621,13 @@ bool AbsorbPanel::render(MenuContext& ctx) {
 
     // --- the grid ----------------------------------------------------------------
     SlotCardLayout list = card;
-    const double listTop = panel.y + kListTop;
+    const Rect searchRect{panel.x + 16.0, panel.y + kListTop, panel.w - 32.0, 26.0};
+    if (editSlotSearch(ctx, searchRect, search_, searchField_)) {
+        grid_.reset();
+        heldPetal_ = kNoPetal;
+    }
+    const CraftSearchQuery filter{search_, std::nullopt, 0};
+    const double listTop = panel.y + kListTop + kSearchHeight;
     list.listView = {panel.x, listTop, panel.w,
                      std::max(0.0, panel.bottom() - kListBottomPad - listTop)};
     list.listInsetY = kListInsetY;
@@ -623,7 +644,7 @@ bool AbsorbPanel::render(MenuContext& ctx) {
                 cell.badge = "✓ " + stackCountText(cell.count);
             else if (cell.count > 1) cell.badge = "x" + stackCountText(cell.count);
             return cell;
-        });
+        }, false, nullptr, {}, &filter);
 
     // --- input -------------------------------------------------------------------
     // A cell held down keeps staging, faster and faster, for as long as the
@@ -666,7 +687,12 @@ bool AbsorbPanel::render(MenuContext& ctx) {
         refusal_.clear();
         return true;
     }
-    if (overBatch || overEternalBatch) {
+    if (overTierPicker) {
+        const int next = (rarityIndex(bulkTier_) + 1) % (rarityIndex(Rarity::Unique) + 1);
+        bulkTier_ = static_cast<Rarity>(next);
+        return true;
+    }
+    if (overBatch || overEternalBatch || overTierBatch || overThroughTier) {
         refusal_.clear();
         heldPetal_ = kNoPetal;
         confirming_ = false;
@@ -677,9 +703,10 @@ bool AbsorbPanel::render(MenuContext& ctx) {
             bulkSelected_ = false;
             ctx.wantsText = false;
         } else {
-            const auto counts = bulkAbsorbCounts(profile, content(),
-                                                  overEternalBatch ? Rarity::Unique : Rarity::Rare,
-                                                  allowed);
+            const Rarity ceiling = (overTierBatch || overThroughTier) ? bulkTier_
+                : (overEternalBatch ? Rarity::Unique : Rarity::Rare);
+            const Rarity floor = overTierBatch ? bulkTier_ : Rarity::Common;
+            const auto counts = bulkAbsorbCounts(profile, content(), ceiling, allowed, floor);
             if (counts.empty() || counts.size() > kMaxAbsorbStacks) {
                 refusal_ = counts.empty() ? trEnZh("No eligible spare petals.", "所选品质范围内没有可批选的重复花瓣。")
                                           : trEnZh("Too many stacks for one batch.", "可选种类过多，请分开吸收。");

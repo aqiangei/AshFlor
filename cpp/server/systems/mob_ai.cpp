@@ -60,6 +60,14 @@ bool aggroRaised(const PlayerModifiers& mods) {
     return mods.aggroRadiusBonus > 0.0 || mods.aggroRangeScale > 1.0;
 }
 
+// A working bulb reveals the flower to mob AI without changing underground
+// collision or damage eligibility.
+bool canSenseFlower(const World& world, Entity mob, Entity flower) {
+    if (canNoticeBurrowed(world, mob, flower)) return true;
+    const auto* mods = world.tryGet<PlayerModifiers>(flower);
+    return mods && mods->litAggroBulb;
+}
+
 /// Where a worn cursor sends a pet of `petRarity`: true when the owner wears
 /// one of a HIGHER tier, with `pointer` the owner's pointer in the world.
 ///
@@ -694,7 +702,7 @@ Entity MobAiSystem::acquireTarget(const World& world, const Terrain& terrain, co
             const auto* visuals = world.tryGet<PlayerVisuals>(candidate);
             if (!visuals || !visuals->canSeeGhost(world.tryGet<MobType>(self)->rarity)) continue;
         }
-        if (!canNoticeBurrowed(world,self,candidate) ||
+        if (!canSenseFlower(world,self,candidate) ||
             CombatSystem::gamblerIgnores(world, self, candidate)) continue;
         if (!isStanding(world, candidate)) continue;
         const Transform* transform = world.tryGet<Transform>(candidate);
@@ -1626,7 +1634,7 @@ bool MobAiSystem::steerAggressive(World& world, const Terrain& terrain, const Sp
             ai.unseenTarget = plan->unseen;
             ai.unseenSinceMillis = plan->unseenSince;
         } else {
-            retained = canNoticeBurrowed(world, self, ai.target) &&
+            retained = canSenseFlower(world, self, ai.target) &&
                 holdTarget(world, terrain, self, transform.position, transform.realm, ai, range, nowMillis);
         }
         const auto* targetVisuals = world.tryGet<PlayerVisuals>(ai.target);
@@ -2026,6 +2034,12 @@ void MobAiSystem::steerMob(World& world, const Terrain& terrain, const SpatialGr
         break;
 
     case AiKind::Passive: {
+        if (content().mob(type.configIndex).id == "square" && speed > 0.0) {
+            ai.target = NULL_ENTITY;
+            desired = {speed, 0.0};
+            driven = true;
+            break;
+        }
         // Baby ants follow a flower carrying an active aggro lure. They stay
         // passive, so losing the lure returns them to their normal idle path.
         if (isBabyAnt(content().mob(type.configIndex)) &&
@@ -2033,7 +2047,7 @@ void MobAiSystem::steerMob(World& world, const Terrain& terrain, const SpatialGr
             nowMillis >= ai.aggroSuppressedUntilMillis) {
             const double range = (ai.aggroRange > 0.0 ? ai.aggroRange : kEnemyChaseRange) * 1.30;
             const auto* mods = world.tryGet<PlayerModifiers>(ai.target);
-            if (!mods || !aggroRaised(*mods) || !canNoticeBurrowed(world, self, ai.target) ||
+            if (!mods || !aggroRaised(*mods) || !canSenseFlower(world, self, ai.target) ||
                 !holdTarget(world, terrain, self, transform.position, transform.realm, ai, range, nowMillis)) {
                 ++stats_.targetScans;
                 ai.target = acquireTarget(world, terrain, grid, self, transform.position, transform.realm,
@@ -2154,7 +2168,7 @@ MobAiSystem::PetPreyTarget MobAiSystem::readPetPrey(const World& world, Entity c
     const auto* station = world.tryGet<Npc>(candidate);
     const bool dummy = station && station->configIndex < content().mobCount() &&
                        content().mob(station->configIndex).id == "target_dummy";
-    if ((!world.has<MobTag>(candidate) && !dummy) ||
+    if ((!world.has<MobTag>(candidate) && !dummy) || world.has<Pet>(candidate) ||
         !isStanding(world, candidate)) return {};
     const auto* at = world.tryGet<Transform>(candidate);
     if (!at) return {};
@@ -2198,16 +2212,10 @@ MobAiSystem::PetPrey MobAiSystem::acquirePetPrey(const World& world, const Terra
         return !ownerAt || distanceSq(position, ownerAt->position) <= ownerReachSq;
     };
 
-    const auto eligible = [&](Entity candidate) {
-        return !world.has<Pet>(candidate) ||
-               (hasOwner && CombatSystem::creditedPlayer(world, candidate) != NULL_ENTITY &&
-                CombatSystem::canDamage(world, self, candidate));
-    };
-
     if (const auto* input = ownerAt ? world.tryGet<PlayerInput>(pet->owner) : nullptr;
         input && nowMillis < input->summonFocusUntilMillis) {
         const auto target = readPetPrey(world, input->summonFocus);
-        if (target.entity != NULL_ENTITY && target.realm == realm && eligible(target.entity) &&
+        if (target.entity != NULL_ENTITY && target.realm == realm &&
             (!target.ghost || (ownerVisuals && ownerVisuals->ghostSightTier >= target.tier)) &&
             withinLeash(target.position) && distanceSq(from, target.position) < reachSq &&
             !terrain.segmentBlocked(from, target.position, realm))
@@ -2241,7 +2249,7 @@ MobAiSystem::PetPrey MobAiSystem::acquirePetPrey(const World& world, const Terra
         const auto target = frozenTargets ?
             (slot < petPreyTargets_.size() ? petPreyTargets_[slot] : PetPreyTarget{}) :
             readPetPrey(world, candidate);
-        if (target.entity != candidate || target.realm != realm || !eligible(candidate)) continue;
+        if (target.entity != candidate || target.realm != realm) continue;
         if (target.ghost && (!ownerVisuals || ownerVisuals->ghostSightTier < target.tier)) continue;
         const double gapSq = distanceSq(from, target.position);
         if (!(gapSq < reachSq)) continue;
@@ -2303,7 +2311,6 @@ bool MobAiSystem::teleportPetToOwner(const Terrain& terrain, Transform& transfor
 Vec2 MobAiSystem::steerSandstormPet(World& world, const Terrain& terrain, Transform& transform,
                                     MobAi& ai, Entity owner, Vec2 ownerPosition, double speed,
                                     double slow) {
-    ai.target = NULL_ENTITY;
     const Motion* ownerMotion = world.tryGet<Motion>(owner);
     const double ownerSpeed = ownerMotion != nullptr ? ownerMotion->velocity.length() : 0.0;
     const Vec2 toOwner = ownerPosition - transform.position;
@@ -2517,8 +2524,25 @@ void MobAiSystem::steerPet(World& world, const Terrain& terrain, const SpatialGr
     }
 
     if (drive.ai == AiKind::Sandstorm) {
+        const Entity previous = ai.target;
+        ai.target = NULL_ENTITY;
         desired = steerSandstormPet(world, terrain, transform, ai, owner, ownerPosition, speed,
                                     slow);
+        // The storm only hunts while settled beside a stationary owner.
+        // Following and returning take priority over any target.
+        if (!ai.petReturning && speed > 0.0 && desired.lengthSq() <= kDirectionEpsilonSq) {
+            const auto prey = acquirePetPrey(world, terrain, grid, self, ownerPosition, transform.realm,
+                                             previous, false, 2.0 * kSandstormPetHomeDistance,
+                                             nowMillis, targetScratch_);
+            stats_.targetScans += prey.searched;
+            if (const auto* target = world.tryGet<Transform>(prey.target)) {
+                const Vec2 toTarget = target->position - transform.position;
+                if (!terrain.segmentBlocked(transform.position, target->position, transform.realm)) {
+                    ai.target = prey.target;
+                    desired = toTarget.normalized() * chaseSpeed;
+                }
+            }
+        }
         motion.velocity = desired;
         transform.angle =
             steerFacing(transform.angle, desired, drive.hideRotation, drive.reversed, kPi);
@@ -3080,7 +3104,7 @@ void MobAiSystem::prepareTargets(const World& world, const Terrain& terrain, con
             if (world.has<PlayerTag>(ai->target) || petTarget) {
                 MobAi copy = *ai;
                 plan.checked = ai->target;
-                plan.retained = canNoticeBurrowed(world, self, ai->target) &&
+                plan.retained = canSenseFlower(world, self, ai->target) &&
                     holdTarget(world, terrain, self, at.position, at.realm, copy, range, nowMillis);
                 plan.unseen = copy.unseenTarget;
                 plan.unseenSince = copy.unseenSinceMillis;

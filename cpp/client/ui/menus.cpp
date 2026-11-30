@@ -346,7 +346,8 @@ constexpr double kLoadoutCapReachY = 14.0;
 /// The captions for the primary row. Bracketed, as gardn draws them, and
 /// ending on [0] because the tenth slot is the zero key.
 constexpr const char* kLoadoutKeyCaps[kLoadoutBarPrimary] = {"[1]", "[2]", "[3]", "[4]", "[5]",
-                                                             "[6]", "[7]", "[8]", "[9]", "[0]"};
+                                                             "[6]", "[7]", "[8]", "[9]", "[0]",
+                                                             "[,]", "[.]", "[\\]"};
 
 constexpr std::uint32_t kLoadoutSlotFill = 0xEEEEEEu;
 constexpr std::uint32_t kLoadoutTrashFill = 0xCF8888u;
@@ -774,10 +775,12 @@ bool ClientSettings::load(const std::string& path) {
         else if (key == "names") render.names = number != 0;
         else if (key == "healthBars") render.healthBars = number != 0;
         else if (key == "damageNumbers") render.damageNumbers = number != 0;
+        else if (key == "showNotificationBadge") showNotificationBadge = number != 0;
         else if (key == "damageNumberUnit" && number >= 0 && number <= 2)
             render.damageNumberUnit = static_cast<WorldRenderer::DamageNumberUnit>(number);
         else if (key == "hitboxes") render.hitboxes = number != 0;
         else if (key == "hideOtherPetals") render.hideOtherPetals = number != 0;
+        else if (key == "hideOwnPetals") render.hideOwnPetals = number != 0;
         else if (key == "hideGamblerPetals") render.hideGamblerPetals = number != 0;
         else if (key == "hideOtherPets") render.hideOtherPets = number != 0;
         else if (key == "hideOwnPets") render.hideOwnPets = number != 0;
@@ -819,6 +822,7 @@ bool ClientSettings::load(const std::string& path) {
             }
         }
         else if (key == "stats") showStats = number != 0;
+        else if (key == "detailedStats") showDetailedStats = number != 0;
         else if (key == "exactValues") showExactValues = number != 0;
         else if (key == "hideMobAnnouncements") hideMobAnnouncements = number != 0;
         else if (key == "hideCraftAnnouncements") hideCraftAnnouncements = number != 0;
@@ -887,8 +891,10 @@ bool ClientSettings::save(const std::string& path) const {
          << "healthBars " << (render.healthBars ? 1 : 0) << '\n'
          << "damageNumberUnit " << static_cast<int>(render.damageNumberUnit) << '\n'
          << "damageNumbers " << (render.damageNumbers ? 1 : 0) << '\n'
+         << "showNotificationBadge " << (showNotificationBadge ? 1 : 0) << '\n'
          << "hitboxes " << (render.hitboxes ? 1 : 0) << '\n'
          << "hideOtherPetals " << (render.hideOtherPetals ? 1 : 0) << '\n'
+         << "hideOwnPetals " << (render.hideOwnPetals ? 1 : 0) << '\n'
          << "hideGamblerPetals " << (render.hideGamblerPetals ? 1 : 0) << '\n'
          << "hideOtherPets " << (render.hideOtherPets ? 1 : 0) << '\n'
          << "hideOwnPets " << (render.hideOwnPets ? 1 : 0) << '\n'
@@ -900,6 +906,7 @@ bool ClientSettings::save(const std::string& path) const {
          << "hudPanelsCollapsed " << (hudPanelsCollapsed ? 1 : 0) << '\n'
          << "chatTabs " << static_cast<int>(chatChannels) << '\n'
          << "stats " << (showStats ? 1 : 0) << '\n'
+         << "detailedStats " << (showDetailedStats ? 1 : 0) << '\n'
          << "exactValues " << (showExactValues ? 1 : 0) << '\n'
          << "hideMobAnnouncements " << (hideMobAnnouncements ? 1 : 0) << '\n'
          << "hideCraftAnnouncements " << (hideCraftAnnouncements ? 1 : 0) << '\n'
@@ -1143,6 +1150,7 @@ bool MenuSystem::handleKeys(Window& window, NetClient& net) {
         static constexpr Key kLoadoutKeys[kLoadoutBarPrimary] = {
             Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5,
             Key::Num6, Key::Num7, Key::Num8, Key::Num9, Key::Num0,
+            Key::Comma, Key::Period, Key::Backslash,
         };
         for (int i = 0; i < kLoadoutBarPrimary; ++i) {
             if (!window.keyPressed(kLoadoutKeys[i])) continue;
@@ -1152,7 +1160,7 @@ bool MenuSystem::handleKeys(Window& window, NetClient& net) {
             // preset you meant to load -- save is long-press on the tile, or
             // preset autosave, instead (#3928 / #3873).
             for (int bank = 0; bank < kLoadoutPresetBanks; ++bank) {
-                if (!inGame_ || !window.keyDown(kPresetBankKeys[bank])) continue;
+                if (i >= kLoadoutPresetsPerBank || !inGame_ || !window.keyDown(kPresetBankKeys[bank])) continue;
                 pendingPreset_ = bank * kLoadoutPresetsPerBank + i;
                 pendingPresetSave_ = false;
                 pendingPresetConfirm_ = false;
@@ -1639,7 +1647,8 @@ void MenuSystem::drawIconStrip(Canvas& canvas, Window& window, double timeSecond
         // its centre inside the button by the rest of its diameter -- and the
         // strip's own inset from the screen edge is wider than the overhang,
         // so nothing of it falls off the top.
-        const int unread = slot.menu == MenuId::Notifications ? notificationsUnread_ :
+        const int unread = slot.menu == MenuId::Notifications
+            ? (settings_.showNotificationBadge ? notificationsUnread_ : 0) :
                            slot.menu == MenuId::Guild && guildInvitePending_ ? 1 : 0;
         if (unread > 0) {
             const Vec2 at{r.right() + kBadgeOverhang - kBadgeRadius,
@@ -1786,7 +1795,7 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
     // presetBankShown_. Kept on loadoutPresetBank_ for the input pass.
     const int presetBank = inGame_ ? presetBankShown_ : -1;
     const bool secondaryHidden = presetBank >= 0;
-    const int visibleSlots = profile.skills.loadoutSlots();
+    const int visibleSlots = profile.loadoutSlotCount();
     const int secondaryCols = secondaryHidden ? kLoadoutPresetsPerBank : visibleSlots;
     presetBankShown_ = -1;
     loadoutPresetBank_ = presetBank;
@@ -2240,6 +2249,9 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
     const auto combinations = arcticCombinations(content(), inGame_ ? visibleSlots : 0, [&](int slot) {
         return resolveEquippedPetal(content(), slot, readShownSlot, visibleSlots);
     });
+    const auto& selfState = net.view().self();
+    const bool confirmedNoManaPool = inGame_ && !net.dead() && selfState.netId != 0 &&
+        selfState.maxHealth > 0.0 && selfState.health > 0.0 && selfState.maxMana == 0.0;
     const auto drawTile = [&](Canvas& target, const TileDraw& entry) {
         const auto at = static_cast<std::size_t>(entry.slot);
         const LoadoutTileAnim& anim = loadoutTiles_[at];
@@ -2281,8 +2293,7 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
         if (fusedInput) tile.reload = 0.0;
         // A magic petal forms only by paying mana, and a bar with no mana
         // source has no pool to pay from, so it would never appear at all.
-        if (inGame_ && !fusedInput && entry.slot < kLoadoutActiveSlots && tile.petalIndex != kNoPetal &&
-            !(net.view().self().maxMana > 0.0) &&
+        if (confirmedNoManaPool && !fusedInput && entry.slot < kLoadoutActiveSlots && tile.petalIndex != kNoPetal &&
             content().petalStats(tile.petalIndex, tile.rarity).requiredMana > 0.0) {
             tile.reload = 0.0;
             tile.counter = ui::language() == ui::Language::Zh ? "缺法力" : "No mana";
@@ -2500,10 +2511,10 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
             }, &profile.skills));
         const auto equipped = resolveEquippedPetal(content(), tipIndex, slotAt, visibleSlots);
         double triangleBonus = 0.0;
-        if (tipIndex < profile.skills.loadoutSlots() &&
+        if (tipIndex < profile.loadoutSlotCount() &&
             content().petal(equipped.configIndex).id == "triangle") {
             TriangleCounts counts{};
-            for (int i = 0; i < profile.skills.loadoutSlots(); ++i) {
+            for (int i = 0; i < profile.loadoutSlotCount(); ++i) {
                 const auto worn = resolveEquippedPetal(content(), i, slotAt, visibleSlots);
                 if (!worn.empty() && content().petal(worn.configIndex).id == "triangle")
                     ++counts[petalTier(worn.rarity)];
@@ -2515,8 +2526,10 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
         }
         const double slotCounter = inGame_ && expectedLoadout_.empty() && tipIndex < visibleSlots
             ? net.view().self().slotCounter[static_cast<std::size_t>(tipIndex)] : -1;
+        const auto* combination = tipIndex < visibleSlots
+            ? &combinations[static_cast<std::size_t>(tipIndex)] : nullptr;
         auto lines = equippedPetalTooltipLines(slot.petalIndex, equipped, profile.skills,
-                                               reloadScale, tipIndex, triangleBonus, slotCounter);
+                                               reloadScale, tipIndex, triangleBonus, slotCounter, combination);
         if (expectedLoadout_.empty() && slot.petalIndex == content().petalIndex("timed_mjolnir")) {
             showTimedHammerExpiry(lines, profile, tipIndex);
         }
@@ -2556,7 +2569,7 @@ void MenuSystem::expectLoadout(const NetClient& net, double timeSeconds) {
 void MenuSystem::swapLoadoutSlots(NetClient& net, double timeSeconds, int a, int b) {
     const int owned = static_cast<int>(net.profile().loadout.size());
     if (a < 0 || b < 0 || a >= owned || b >= owned || a == b) return;
-    const int visibleSlots = net.profile().skills.loadoutSlots();
+    const int visibleSlots = net.profile().loadoutSlotCount();
     if (a % kLoadoutBarPrimary >= visibleSlots || b % kLoadoutBarPrimary >= visibleSlots) return;
     expectLoadout(net, timeSeconds);
     std::swap(expectedLoadout_[static_cast<std::size_t>(a)],
@@ -2568,7 +2581,7 @@ void MenuSystem::swapLoadoutRows(NetClient& net, double timeSeconds) {
     const int owned = static_cast<int>(net.profile().loadout.size());
     if (owned < kLoadoutBarSlots) return;
     expectLoadout(net, timeSeconds);
-    for (int i = 0; i < net.profile().skills.loadoutSlots(); ++i) {
+    for (int i = 0; i < net.profile().loadoutSlotCount(); ++i) {
         if (expectedLoadout_[static_cast<std::size_t>(kLoadoutBarPrimary + i)].empty()) continue;
         std::swap(expectedLoadout_[static_cast<std::size_t>(i)],
                   expectedLoadout_[static_cast<std::size_t>(kLoadoutBarPrimary + i)]);
@@ -3585,7 +3598,7 @@ void MenuSystem::render(Canvas& canvas, Window& window, NetClient& net, const Sp
             const bool classic = settings_.classicLoadoutBar;
             const double barTop = inGame_
                 ? canvas.height() - inGameLoadoutBarHeight(classic, canvas.width(),
-                                                          net.profile().skills.loadoutSlots())
+                                                          net.profile().loadoutSlotCount())
                 : canvas.height() * 0.5 + titleLoadoutTopY(classic);
             panelRect_.h = std::min(panelRect_.h, std::max(0.0, barTop - panelRect_.y - 10.0));
         }
@@ -3871,7 +3884,7 @@ double loadoutCameraZoom(const Profile& profile, const ContentRegistry& registry
     // how much world is on screen.
     double zoom = 1.0 / (1.0 + profile.skills.antennaeFovBonus());
     const std::size_t worn =
-        std::min(profile.loadout.size(), static_cast<std::size_t>(profile.skills.loadoutSlots()));
+        std::min(profile.loadout.size(), static_cast<std::size_t>(profile.loadoutSlotCount()));
     for (std::size_t i = 0; i < worn; ++i) {
         // Resolved, as the server resolves it when it bounds the viewport.
         const EquippedPetal slot = profile.equipped(registry, static_cast<int>(i));

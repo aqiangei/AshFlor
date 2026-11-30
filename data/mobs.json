@@ -2757,7 +2757,7 @@
     "damage": 10,
     "size": 1.3333,
     "visual_scale": 0.8081,
-    "speed": 0,
+    "speed": 0.12,
     "cooldown": 2000,
     "xp": {
       "common": 1,
@@ -2770,7 +2770,7 @@
       "super": 2100000,
       "unique": 6800000
     },
-    "description": "???",
+    "description": "A rare square that drifts east.",
     "color": "#ffe869",
     "image": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"8\" y=\"8\" width=\"84\" height=\"84\" rx=\"2\" fill=\"#ffe869\" stroke=\"#bba849\" stroke-width=\"6\"/></svg>",
     "ai_type": "passive",
@@ -5215,6 +5215,7 @@
     }
   },
   "arctic_spider": {
+    "petDamageScale": 1.2,
     "xp": {
       "common": 1,
       "uncommon": 1,
@@ -6675,5 +6676,36 @@
       "spreadAngle": 0.25
     },
     "image": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\" width=\"64\" height=\"64\"><path d=\"M13 17C25 3 48 8 53 19c5 12-12 17-26 20-8 2-10 7-2 11 5 2 11 2 17 0-8 10-25 9-31-1-6-10 3-16 15-20 10-3 19-5 17-10-3-6-18-7-30-2Z\" fill=\"#38adc5\" stroke=\"#125777\" stroke-width=\"3\" stroke-linejoin=\"round\"/><path d=\"M15 21c6-5 17-7 23-3m-8 27c7-2 14-6 17-9\" fill=\"none\" stroke=\"#c3f6ff\" stroke-width=\"3\" stroke-linecap=\"round\"/><circle cx=\"51\" cy=\"43\" r=\"3\" fill=\"#68d8ee\"/><circle cx=\"7\" cy=\"31\" r=\"3\" fill=\"#68d8ee\"/></svg>"
+  },
+  "gift": {
+    "name": "Gift",
+    "zh": "礼物",
+    "description": "A rare wandering parcel that drops clovers.",
+    "health": 18,
+    "damage": 0,
+    "size": 0.85,
+    "speed": 0.14,
+    "cooldown": 2000,
+    "xp": {
+      "common": 1,
+      "uncommon": 1,
+      "rare": 1,
+      "epic": 1,
+      "legendary": 1,
+      "mythic": 1,
+      "ultra": 1,
+      "super": 1,
+      "unique": 1
+    },
+    "color": "#c96853",
+    "image": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><path d=\"M44 34C21 32 20 15 31 16c9 1 14 10 19 18 6-9 12-17 21-16 12 2 7 17-16 17\" fill=\"none\" stroke=\"#7f512d\" stroke-width=\"5\" stroke-linejoin=\"round\"/><path d=\"M16 39h68l-6 43H22Z\" fill=\"#c96853\" stroke=\"#773e36\" stroke-width=\"6\" stroke-linejoin=\"round\"/><rect x=\"13\" y=\"33\" width=\"74\" height=\"16\" rx=\"3\" fill=\"#d98268\" stroke=\"#773e36\" stroke-width=\"5\"/><path d=\"M50 36v43\" stroke=\"#f2bf70\" stroke-width=\"10\"/></svg>",
+    "ai_type": "passive",
+    "range": 100,
+    "hideRotation": true,
+    "noEggDrop": true,
+    "replace_chance": {
+      "common": 2.5e-05,
+      "super": 0
+    }
   }
 }
