@@ -1916,6 +1916,21 @@ TEST(zorr_mechanic_dizzy_has_a_single_direct_contact_bonus) {
     CHECK(content.noPhysics);
 }
 
+TEST(only_wound_drains_health_even_when_dizzy_gives_the_stronger_bonus) {
+    ArcticBlast dizzy("void_dizzy", Rarity::Super);
+    ArcticBlast wound("wound", Rarity::Super);
+    ArcticBlast both("wound", Rarity::Common);
+    both.equip(1, "void_dizzy", Rarity::Super);
+    for (auto* rig : {&dizzy, &wound, &both}) {
+        rig->tickPetals(9000.0);
+        auto& hp = rig->world.get<Health>(rig->player);
+        hp.current = hp.max;
+        rig->tickPetals(9050.0);
+        const double expected = rig == &dizzy ? hp.max : hp.max * (1.0 - .018 * net::kTickSeconds);
+        CHECK_NEAR(hp.current, expected, 1e-7);
+    }
+}
+
 TEST(zorr_mechanic_void_fire_lights_without_contact_damage) {
     ArcticBlast rig("void_fire");
     const auto live = rig.liveIn(0);

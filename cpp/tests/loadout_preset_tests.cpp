@@ -527,3 +527,52 @@ TEST(loadout_preserves_current_prestige_and_restores_saved_talents_when_affordab
     CHECK_EQ(level(SkillId::Damage), 0);
     CHECK_EQ(level(SkillId::Prestige), 1);
 }
+
+TEST(clear_loadout_returns_both_rows_and_retains_the_named_preset) {
+    Harness h("clear-loadout-network", [](const std::string& path) {
+        seedKeeper(path, [](PlayerRecord& p) {
+            p.loadout[0] = petal("rock", Rarity::Common);
+            p.loadout[kLoadoutActiveSlots] = petal("leaf", Rarity::Rare);
+        });
+    }, dataDir(), 0);
+    if (!h.ready) { CHECK(false); return; }
+    NetClient client;
+    if (!login(h, client)) return;
+    client.saveLoadoutPreset(0);
+    CHECK(h.stepUntil({&client}, [&] {
+        const auto* saved = keeperRecord(h);
+        return saved && saved->loadoutPresets.count(loadoutPresetName(0)) == 1;
+    }));
+    client.clearCurrentLoadout();
+    CHECK(h.stepUntil({&client}, [&] {
+        return slotEmpty(client,0) && slotEmpty(client,kLoadoutActiveSlots);
+    }));
+    CHECK_EQ(client.profile().stackCount(content().petalIndex("rock"),Rarity::Common),1u);
+    CHECK_EQ(client.profile().stackCount(content().petalIndex("leaf"),Rarity::Rare),1u);
+    client.clearCurrentLoadout();
+    client.loadLoadoutPreset(0);
+    CHECK(h.stepUntil({&client}, [&] {
+        return slotIs(client,0,"rock",Rarity::Common) &&
+            slotIs(client,kLoadoutActiveSlots,"leaf",Rarity::Rare);
+    }));
+}
+TEST(clear_loadout_is_atomic_if_any_returned_stack_is_full) {
+    Harness h("clear-loadout-overflow", [](const std::string& path) {
+        seedKeeper(path, [](PlayerRecord& p) {
+            p.loadout[0] = petal("rock",Rarity::Common);
+            p.loadout[kLoadoutActiveSlots] = petal("leaf",Rarity::Rare);
+            p.setItemCount(Rarity::Rare,bagKey("leaf"),kMaxStackCount);
+        });
+    }, dataDir(), 0);
+    if (!h.ready) { CHECK(false); return; }
+    NetClient client;
+    if (!login(h,client)) return;
+    client.clearCurrentLoadout();
+    CHECK(h.stepUntil({&client}, [&] {
+        return client.profile().stackCount(content().petalIndex("leaf"),Rarity::Rare) == kMaxStackCount &&
+            sawText(client, "库存叠放已满，无法卸下全部花瓣。");
+    }));
+    CHECK(slotIs(client,0,"rock",Rarity::Common));
+    CHECK(slotIs(client,kLoadoutActiveSlots,"leaf",Rarity::Rare));
+    CHECK_EQ(client.profile().stackCount(content().petalIndex("rock"),Rarity::Common),0u);
+}

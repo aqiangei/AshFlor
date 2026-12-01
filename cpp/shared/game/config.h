@@ -1799,6 +1799,11 @@ inline double soapSpillRateBonus(Rarity rarity) {
     return (10.0 + 1.2 * tier * tier) / 100.0;
 }
 
+inline constexpr double opalGrantedCritMultiplier(Rarity rarity) {
+    const int tier = std::min(petalTier(rarity), rarityIndex(Rarity::Apex));
+    return 1.5 + tier * (1.5 / 8.0);
+}
+
 inline double opalGrantedCritChance(Rarity rarity) {
     const int tier = std::min(petalTier(rarity), rarityIndex(Rarity::Apex));
     return 1.0 / (12.0 - tier);
@@ -2341,6 +2346,16 @@ inline bool fissionCanAffect(const ContentRegistry& registry, const EquippedPeta
         id == "fire_bomb" || id == "void_fire_bomb" || id == "magic_void_fire_bomb";
     return damagingContact || stats.heal > 0.0 || target.projectile.present ||
            damagingOrHealingSpill || damagingCollisionEffect;
+}
+
+inline constexpr double bubbleBombBaseRadius(Rarity rarity, bool magic) {
+    const int tier = ladderIndex(rarity);
+    return magic ? 64.0 + 8.0 * tier : 32.0 + 6.0 * tier;
+}
+
+inline constexpr int magicFissionFragmentBudget(Rarity rarity) {
+    constexpr std::array<int, kLadderRarityCount> budgets{4, 4, 4, 4, 4, 4, 4, 5, 6, 8};
+    return budgets[ladderIndex(rarity)];
 }
 
 inline bool magicFissionCanAffect(const ContentRegistry& registry,

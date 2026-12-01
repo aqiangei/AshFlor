@@ -201,6 +201,7 @@ struct LatentMob {
     bool previouslyAwake = false;
     bool densityRelocated = false;
     bool managedPopulation = false;
+    double blockedSinceMillis = -1.0; // First wake blocked by a living flower.
 };
 
 // ---------------------------------------------------------------------------

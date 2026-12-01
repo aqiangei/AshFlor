@@ -853,6 +853,13 @@ Entity SpawnSystem::spawnMobAt(World& world, const Terrain& terrain, const Conte
     if (body.wideMobWallHull && terrain.resolveWall(at, wallRadius, realm).unresolved)
         return NULL_ENTITY;
 
+    if (depth == 0 && zone < zones_.size() && !config.neverAmbient && !zones_[zone].singular) {
+        auto footprint = spawnFootprint(content, mobIndex, rarity);
+        footprint.radius = std::max(footprint.radius, radius);
+        if (!clearOfEveryLap(viewers_, realm, at, footprint, facing, 1.0) ||
+            nearTrainingDummy(realm, at, footprint.radius, footprint.tail, footprint.tailRadius, facing))
+            return NULL_ENTITY;
+    }
     if (wakeClearance && distanceSq(at, position) > 0.0) {
         // Wall resolution can move a wake point well into the flower's lap.
         // Keep the record dormant if the resolved body fails the same guard.
@@ -3927,7 +3934,7 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
     for (const WakeCandidate candidate : wakeList_) {
         if (census_.mobs >= wakeBudget) break;
         SpawnZone& zone = zones_[candidate.zone];
-        const LatentMob& record = zone.latent[candidate.index];
+        LatentMob& record = zone.latent[candidate.index];
         if(record.mobIndex>=content.mobCount()) {
             wakeList_[attempted++]=candidate; // obsolete content is the one intentional discard.
             continue;
@@ -3956,8 +3963,33 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
         // Leave the record in the same slot if the complete animal won't fit.
         const int bodyCount = 1 + content.mob(record.mobIndex).segmentCount;
         if (bodyCount > mobCap - census_.mobs) continue;
-        const Vec2 at = record.position;
+        Vec2 at = record.position;
         const auto facing = candidate.facing;
+        const auto& observers = realmViewers[realmIndex(zone.realm)];
+        const auto footprint = footprintFor(record);
+        if (!content.mob(record.mobIndex).neverAmbient &&
+            allowsUnderfootSpawn(zone, record.managedPopulation, record.rarity) &&
+            !clearOfEveryLap(observers, zone.realm, at, footprint, facing, 1.0)) {
+            if (record.blockedSinceMillis < 0) record.blockedSinceMillis = nowMillis;
+            if (nowMillis - record.blockedSinceMillis < 2000.0) continue;
+            // Retry in the same habitat, without consuming or rerolling stock.
+            const double distance = std::max(160.0, footprint.radius + 100.0);
+            const Vec2 nearby = at + Vec2::fromAngle(rng.angle(), distance);
+            if (!zoneContains(zone.bounds, zone.polygon, nearby) ||
+                terrain.blocked(nearby, zone.realm) || terrain.segmentBlocked(at, nearby, zone.realm) ||
+                !clearOfEveryLap(observers, zone.realm, nearby, footprint, facing, 1.0) ||
+                crowdedAt(zone.realm, nearby, footprint.radius, kMinMobSpawnSpacing,
+                          candidate.zone, candidate.index, &terrain, false)) continue;
+            const bool crossedRegion = std::any_of(regions_.begin(), regions_.end(), [&](const auto& region) {
+                return region.realm == zone.realm &&
+                    zoneContains(region.bounds, region.polygon, at) !=
+                    zoneContains(region.bounds, region.polygon, nearby);
+            });
+            if (crossedRegion) continue;
+            at = nearby;
+        } else {
+            record.blockedSinceMillis = -1.0;
+        }
         // Once this band relocates dormant stock, every later wake in the
         // band must respect actual awake bodies, whichever candidate wins.
         if(livePlacementRealms_[realmIndex(zone.realm)] && !content.mob(record.mobIndex).neverAmbient &&

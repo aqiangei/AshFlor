@@ -372,7 +372,7 @@ private:
     struct Aggregate {
         PlayerModifiers modifiers;
         double spinScale = 1.0;
-        double jurassicWoundBonus = 0.0;
+        bool woundDrainsHealth = false;
         double featherCostPerSecond = 0.0;
         double jurassicShieldPerSecond = 0.0;
         double elementalShieldPerSecond = 0.0;

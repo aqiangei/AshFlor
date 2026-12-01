@@ -479,6 +479,10 @@ void NetClient::setLoadoutSlot(int slot, std::uint16_t petalIndex, Rarity rarity
     send(w);
 }
 
+void NetClient::clearCurrentLoadout() {
+    setLoadoutSlot(net::kClearLoadoutSlot, kNoPetal, Rarity::Common);
+}
+
 void NetClient::swapLoadoutSlots(int a, int b) {
     ByteWriter w;
     beginMessage(w, net::ClientMessage::SwapLoadout);

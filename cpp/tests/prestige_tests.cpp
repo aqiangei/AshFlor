@@ -2082,7 +2082,7 @@ TEST(prestige_three_deep_roll_matches_existing_hyper_and_eternal_tiers) {
         CHECK(tier == Rarity::Unique || tier == Rarity::Apex);
         hyper += tier == Rarity::Apex;
     }
-    CHECK(hyper > 1650 && hyper < 2100);
+    CHECK(hyper > 3500 && hyper < 4000);
 }
 
 TEST(prestige_tiers_keep_a_shared_root_and_use_level_gates) {
@@ -2280,7 +2280,7 @@ TEST(an_empty_prestige_twin_stocks_regular_mobs_and_leaves_its_eternal_on_cooldo
     std::printf("Prestige III natural deep stock: %d Hyper, %d Eternal\n", hyperStock, eternalStock);
     CHECK(hyperStock > 0 && eternalStock > 0);
     if (hyperStock + eternalStock > 0)
-        CHECK_NEAR(static_cast<double>(hyperStock) / (hyperStock + eternalStock), 0.0625, 0.01);
+        CHECK_NEAR(static_cast<double>(hyperStock) / (hyperStock + eternalStock), 0.125, 0.02);
     const std::vector<SpawnSystem::LatentSite> plainSites = tiers(garden);
     const std::vector<SpawnSystem::LatentSite> twinSites = tiers(prestigeGarden);
     CHECK(!plainSites.empty());

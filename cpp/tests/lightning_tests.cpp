@@ -269,6 +269,14 @@ TEST(a_strikes_number_is_painted_cyan) {
     CHECK(ink.b > ink.g * 0.85);
 }
 
+TEST(a_burn_number_is_painted_orange) {
+    const Ink burn = inkOf(renderNumber(net::DamageBurn));
+    CHECK(burn.pixels > 50);
+    CHECK(burn.r > burn.g && burn.g > 1.5 * burn.b);
+    const Ink criticalBurn = inkOf(renderNumber(net::DamageBurn | net::DamageCritical));
+    CHECK(criticalBurn.r > criticalBurn.g && criticalBurn.g > 1.5 * criticalBurn.b);
+}
+
 TEST(an_ordinary_hit_and_a_poison_tick_keep_their_own_colours) {
     // The other two channels, so the cyan above is one channel's colour rather
     // than a repaint of every number on the screen.

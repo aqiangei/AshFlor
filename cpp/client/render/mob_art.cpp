@@ -549,6 +549,39 @@ void paintMobArt(Canvas& canvas, MobArt art, const MobArtAttributes& attr) {
         }
 
         case MobArt::Sandstorm: {
+            if (attr.pet) {
+                const double radius = attr.radius;
+                // Three hexagons at three different fractions of the same phase, so
+                // the layers shear against each other instead of turning as one
+                // body. The shape does not scale with the radius -- only the picture
+                // does -- which is why the line width has to: it is what rounds the
+                // corners off.
+                const double spin = attr.animation / 3.0;
+                roundStrokes(canvas, radius / 5.0);
+
+                const double shades[3] = {1.0, 0.9, 0.8};
+                const double scales[3] = {1.0, 2.0 / 3.0, 1.0 / 3.0};
+                const std::uint32_t base = bodyColor(attr, attr.baseColor);
+                canvas.save();
+                for (int layer = 0; layer < 3; ++layer) {
+                    canvas.rotate(static_cast<float>(spin));
+                    const std::uint32_t color = ui::shade(base, shades[layer]);
+                    ui::setFill(canvas, color);
+                    ui::setStroke(canvas, color);
+                    const double r = radius * scales[layer];
+                    canvas.beginPath();
+                    canvas.moveTo(static_cast<float>(r), 0.0f);
+                    for (int i = 1; i <= 6; ++i) {
+                        const double angle = kTau * i / 6.0;
+                        canvas.lineTo(static_cast<float>(std::cos(angle) * r),
+                                      static_cast<float>(std::sin(angle) * r));
+                    }
+                    canvas.fill();
+                    canvas.stroke();
+                }
+                canvas.restore();
+                break;
+            }
             const double radius = attr.radius;
             const auto base = bodyColor(attr, attr.baseColor);
             const double spin = attr.animation / 3.0;

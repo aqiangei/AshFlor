@@ -482,12 +482,13 @@ constexpr std::uint32_t kLightningTextColor = ui::kStatLightning;
 /// throttle. Sharing one bucket would let a poison tick land inside a petal
 /// hit's window and repaint the whole total purple -- or a strike's cyan repaint
 /// the ring damage that arrived beside it -- and the reverse.
-enum class NumberChannel : std::uint8_t { Hit = 0, Poison = 1, Lightning = 2, Critical = 3 };
+enum class NumberChannel : std::uint8_t { Hit = 0, Poison = 1, Lightning = 2, Critical = 3, Burn = 4 };
 
 std::uint32_t numberColor(NumberChannel channel) {
     switch (channel) {
         case NumberChannel::Critical: return 0xFFD54Fu;
         case NumberChannel::Poison: return kPoisonTextColor;
+        case NumberChannel::Burn: return 0xFF9F43u;
         case NumberChannel::Lightning: return kLightningTextColor;
         case NumberChannel::Hit: break;
     }
@@ -505,6 +506,7 @@ std::uint64_t numberKey(std::uint32_t netId, NumberChannel channel) {
 NumberChannel channelOf(std::uint8_t flags) {
     // Lightning keeps its own colour even when the hit is also critical.
     if ((flags & net::DamageLightning) != 0) return NumberChannel::Lightning;
+    if ((flags & net::DamageBurn) != 0) return NumberChannel::Burn;
     if ((flags & net::DamageCritical) != 0) return NumberChannel::Critical;
     if ((flags & net::DamagePoison) != 0) return NumberChannel::Poison;
     return NumberChannel::Hit;
@@ -995,7 +997,8 @@ void WorldRenderer::ingestEvents(WorldView& view) {
                 // bucket: a mob can die with a petal hit, a poison tick and a
                 // strike all still pending.
                 for (const NumberChannel channel :
-                     {NumberChannel::Hit, NumberChannel::Poison, NumberChannel::Lightning}) {
+                     {NumberChannel::Hit, NumberChannel::Poison, NumberChannel::Lightning,
+                      NumberChannel::Burn}) {
                     const std::uint64_t key = numberKey(event.netId, channel);
                     const auto bucket = damageNumbers_.find(key);
                     if (bucket == damageNumbers_.end()) continue;

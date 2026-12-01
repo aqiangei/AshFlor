@@ -1033,9 +1033,9 @@ void App::frame(double dt) {
         // In the same seam and over the wash: the screenshot's corners are
         // near black, which they could not be with a grey wash on top.
         drawLowHealthVignette(canvas);
-        // Keep the local flower legible at wide touch zoom, even by map edges
+        // Keep the local flower legible when zoomed out, including by map edges
         // where its position no longer coincides with the centre of the screen.
-        if (screen_ == Screen::Playing && net_.selfPlaced() && touchControlsVisible() &&
+        if (screen_ == Screen::Playing && net_.selfPlaced() &&
             camera_.zoom() * window_.uiScaleMultiplier() <= 0.60) {
             const Vec2 player = camera_.worldToScreen(selfDrawn);
             const float x = static_cast<float>(player.x);
