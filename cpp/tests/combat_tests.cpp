@@ -3019,6 +3019,25 @@ TEST(a_split_flowers_ring_pays_nothing_for_touching_its_other_half) {
 // Events
 // ---------------------------------------------------------------------------
 
+TEST(a_burn_tick_uses_the_burn_damage_number_flag) {
+    Arena a;
+    const auto player = a.player({1000, 1000});
+    const auto target = a.mob({1000, 5000}, 500.0);
+    a.world.add<NetId>(target, NetId{7});
+    CombatSystem::ignite(a.world, target, player, player, 10.0, 2000.0, 0.0);
+    a.events.clear();
+    a.step(50.0);
+    unsigned burns = 0;
+    for (const auto& event : a.events.events()) {
+        if (event.kind != net::EventKind::Damage || event.netId != 7) continue;
+        CHECK((event.flag & net::DamageBurn) != 0);
+        CHECK((event.flag & net::DamagePoison) == 0);
+        CHECK_NEAR(event.amount, 10.0 * net::kTickSeconds, 1e-9);
+        ++burns;
+    }
+    CHECK_EQ(burns, 1u);
+}
+
 TEST(a_poison_tick_narrates_itself_as_poison_and_a_direct_hit_as_a_hit) {
     Arena a;
     const Entity player = a.player({1000, 1000});

@@ -33,7 +33,7 @@ inline double deadLeafDurabilityBonus(Rarity rarity) {
 inline PetalStats computerSetStats(const ContentRegistry& registry, World& world, Entity owner,
  std::uint16_t index, Rarity rarity, PetalStats stats){
  if(const auto* mods=world.tryGet<PlayerModifiers>(owner))
-  applyComputerSet(registry.petal(index),mods->computerParts[static_cast<std::size_t>(rarityIndex(rarity))],stats);
+  applyComputerSet(registry.petal(index),mods->computerParts[petalTier(rarity)],stats);
  // Golden cactus / dead leaf raise real petal pools and projectile durability.
  // Strongest copy only; cactus and leaf share one max so they do not stack.
  double bonus=0.0;

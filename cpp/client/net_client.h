@@ -704,6 +704,7 @@ public:
     bool sendInput(const net::InputFrame&);
     void sendChat(const std::string& text);
     void setLoadoutSlot(int slot, std::uint16_t petalIndex, Rarity rarity);
+    void clearCurrentLoadout();
     void swapLoadoutSlots(int a, int b);
     /// Every slot of the top row trades places with the one below it.
     void swapLoadoutRows();

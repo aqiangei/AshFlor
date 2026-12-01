@@ -5355,6 +5355,24 @@ void GameServer::handleSetLoadout(Session& session, ByteReader& reader) {
     const std::uint16_t petalIndex = reader.u16();
     const Rarity rarity = clampRarity(reader.u8());
     if (!reader.ok() || !session.authenticated()) return;
+    if (slot == net::kClearLoadoutSlot) {
+        if (petalIndex != kNoPetal || session.arena || session.inRift ||
+            loadoutLockedInMaze(session)) return;
+        PlayerRecord& record = liveRecord(session);
+        const PresetLoad result = equipPreset(record, {}, record.loadoutSlotCount());
+        if (!result.inventoryFull) {
+            record.extra.erase("activeLoadoutPreset");
+            record.extra.erase("activeLoadoutPresetSkillsLocked");
+            database_.markDirty();
+            if (session.playing()) applyAccountToSession(session);
+        }
+        if (auto* peer = listener_.find(session.connection)) {
+            if (result.inventoryFull)
+                sendNotice(*peer, net::NoticeSeverity::Warning, "库存叠放已满，无法卸下全部花瓣。");
+            sendProfile(session, *peer);
+        }
+        return;
+    }
     if (slot >= kLoadoutSlots) return;
     if (petalIndex != kNoPetal && petalIndex >= content().petalCount()) return;
     if (loadoutLockedInMaze(session)) return;

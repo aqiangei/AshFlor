@@ -865,6 +865,16 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         special("整套爆炸基础总预算：", "Total base blast budget: ",210.0 * referenceOffenseScale(config, rarity));
         lines.push_back({chinese?"主爆炸约占总伤害的64%，其余由外围子爆炸平分。子爆炸数量增加时，整套总伤害不变。":"The main blast deals about 64% of the total damage. The sub-blasts share the rest. More sub-blasts leave the total damage unchanged.",12.0});
     }
+    if (config.id == "bubble_bomb" || config.id == "magic_bubble_bomb") {
+        special("基础爆炸半径：", "Base blast radius: ",
+                bubbleBombBaseRadius(rarity, config.id == "magic_bubble_bomb"));
+    }
+    if (config.id == "magic_arctic_fission") {
+        const std::string second = std::to_string(magicFissionFragmentBudget(rarity) - 2);
+        lines.push_back({chinese ? "每个原花瓣的两批碎片：2 片、" + second + " 片"
+                                 : "Fragments per original petal: 2 in the first wave, " + second +
+                                       " in the second.", 12.0});
+    }
     const double explosionReach = skills.statScale(SkillId::ExplosionReach);
     if (config.id == "bomb" && config.blastRadiusPerTier <= 0.0)
         special("单次爆炸基础伤害：", "Base damage per blast: ", kFallbackBombBlastDamage);
@@ -985,6 +995,8 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     if (config.id == "opal" || config.id == "void_opal") {
         special("同档花瓣接触暴击率：", "Equal-tier petal contact crit chance: ",
                 opalGrantedCritChance(rarity) * 100.0, "%", "%.2f");
+        special("同档花瓣接触暴击伤害倍率：", "Equal-tier petal contact crit multiplier: ",
+                opalGrantedCritMultiplier(rarity), "×", "%.8g");
         TooltipLine rule{chinese ? "同档或更低档的花瓣可获得暴击。低档按命中花瓣的档位计算，自带暴击的效果沿用原规则。"
                                  : "Applies to equal or lower tiers. Lower tiers use the striking petal's tier. Existing crit effects keep their own rules.", 12.0};
         rule.maxWidth = kTooltipWrapWidth;
@@ -1904,6 +1916,19 @@ bool InventoryPanel::render(MenuContext& ctx) {
         searchField_.blur();
         scroll_.thumbGrab.reset();
         return true;
+    }
+    const bool hasEquippedPetals = std::any_of(profile.loadout.begin(), profile.loadout.end(),
+        [](const Profile::Slot& slot) { return !slot.empty(); });
+    if (hasEquippedPetals && !riftBag && ctx.net.view().realm() != Realm::Arena &&
+        ctx.net.view().realm() != Realm::Maze) {
+        const Rect clear{panel.right() - kControlsRightPad - 136.0, panel.y + 56.0, 136.0, 26.0};
+        const bool hovered = clear.contains(mouse);
+        drawSlotButton(canvas, clear, trEnZh("Unequip all", "卸下全部"), kInventorySkin.fill,
+                       hovered, hovered && ctx.pressed());
+        if (hovered && ctx.pressed()) {
+            ctx.net.clearCurrentLoadout();
+            return true;
+        }
     }
     const Rect toggleBoxRect{panel.x + kControlsPad,
                              panel.y + kControlsY + (kControlsHeight - kToggleBoxSize) * 0.5,

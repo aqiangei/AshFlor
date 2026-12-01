@@ -29,6 +29,7 @@ using ConnectionId = std::uint32_t;
 // state byte carries only the bits a client draws from.
 inline constexpr std::uint8_t kLevelLeaderboardRows = 100;
 inline constexpr std::uint8_t kGuildDirectoryPageSize = 8;
+inline constexpr std::uint8_t kClearLoadoutSlot = 255;
 inline constexpr std::uint16_t kProtocolVersion = 161; // Expanded equipment and reserve rows.
 inline constexpr std::size_t kBossDamageRows = 3;
 inline constexpr std::size_t kBossDamageTargets = 6;
@@ -88,7 +89,7 @@ enum class ClientMessage : std::uint8_t {
                         ///< server grants only to a tree holding Prestige.
     LeaveGame,          ///< (empty) -- back to the title screen, keeps the session
     Input,              ///< see InputFrame
-    SetLoadout,         ///< u8 slot, u16 itemType, u8 rarity  (0xFFFF = clear)
+    SetLoadout,         ///< u8 slot, u16 itemType, u8 rarity  (0xFFFF = clear; slot 255 clears both rows)
     SwapLoadout,        ///< u8 slotA, u8 slotB
     Craft,              ///< u16 itemType, u8 rarity, u32 count -- the whole
                         ///< staging area at once, which the server crafts as
@@ -1079,6 +1080,8 @@ enum DamageEventFlags : std::uint8_t {
     /// killing blow is sent only to that wearer, for the tile: nothing of the
     /// petal is left in the world to flash.
     DamageFlashOnly = 1 << 5,
+    /// A burn tick, shown in its own orange damage-number channel.
+    DamageBurn = 1 << 6,
 };
 
 /// One-off things that happened this tick, for effects the client can play

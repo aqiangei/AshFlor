@@ -737,7 +737,7 @@ constexpr Pair kPetalDescs[] = {
     {"arctic_blueberries", "四颗蓝莓可发射冰冻弹，短暂减缓目标。"},
     {"arctic_frozen_mark", "靠近倒下的花朵时附着到遗体上。读条结束后将其复活并送到极地。"},
     {"arctic_amethyst", "重装时间较长，命中时造成高额伤害。"},
-    {"arctic_sapphire", "极地花瓣。"},
+    {"arctic_sapphire", "将同阶花瓣留在地面，角色移动时它们会留在原地，破损后按原有时间重新装填。"},
     {"arctic_icicle", "发射冰锥，命中后短暂冻结敌怪；冻结时长随稀有度增长。"},
     {"arctic_nitrogen", "接触敌人时使其减速。"},
     {"arctic_ice", "装备后降低受到的灼烧伤害。"},
@@ -844,7 +844,7 @@ constexpr Pair kPetalDescs[] = {
     {"carrot", "坚固，可靠。可以发射出去并从墙上反弹回来。"},
     {"centipede_body_egg", "孵化一个蜈蚣身体宠物"},
     {"centipede_egg", "孵化一个蜈蚣宠物"},
-    {"champion_crown", "给予你周围的花朵一片{rarity}品质的基础花瓣。\n用其造成的伤害将计入你的贡献。"},
+    {"champion_crown", "给予你周围的花朵一片{rarity}品质的基础花瓣。\n用其造成的伤害将计入你的贡献。灵魂分裂的分体共用同一借出额度，彼此不能借出。"},
     {"claw", "在目标的生命值高于80%时造成额外伤害。\n对其他花朵造成的伤害减少50%。"},
     {"clover", "提高花朵的幸运，让附近生成的怪物更有可能达到较高品质。\n装备多片三叶草时，只取最高的幸运加成。"},
     {"coin", "是乃金钱所迫！"},
@@ -1323,6 +1323,9 @@ constexpr Pair kMobDescs[] = {
 };
 
 const char* petalDescTr(const std::string& id, const char* fallback) {
+    if (id == "dust")
+        return trEnZh("Starts with three dust particles. Petal-count talents can add more.",
+                      "基础由三颗尘埃粒子组成，重瓣等天赋可增加粒数。");
     if (id == "arctic_ears")
         return trEnZh("Widens the orbit of other orbiting petals, including while resting. "
                       "Higher rarities give more reach. Only the strongest pair applies.",
@@ -1337,6 +1340,7 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
                       "爆裂时释放分叉闪电，同次闪电只击中每个目标一次。首击后最多延伸：普通 2 层、超级 4 层、Apex 5 层。");
     if (!zh()) {
         static constexpr Pair kEnglishFallbacks[] = {
+            {"champion_crown", "Gives flowers around you a {rarity} Basic.\nYou receive credit for damage dealt using it. Soul Split halves share one lending limit and cannot lend to each other."},
             {"ankh", "Teleports your flower to its position when destroyed."},
             {"bean", "Deals 1.5 times contact damage when no other living allied flower is within 220 units on the same map."},
             {"blood_stinger", "Hurts your flower when it forms."},
@@ -1348,7 +1352,7 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
             {"dead_leaf", "Increases all petal durability and makes reloads 5% slower."},
             {"dice", "Has a 5% chance to deal 35 times damage."},
             {"domino", "Rolls its damage randomly from zero to the maximum."},
-            {"dust", "Made of three dust particles."},
+            {"arctic_sapphire", "Leaves petals of the same tier on the ground. They stay in place as you move and reload normally after breaking."},
             {"electric_web", "Fires a projectile that deals lightning damage and slows on hit."},
             {"fragment", "Titan material. Trade 15 Super Fragments for a one-hour Eternal Hammer that cannot enter Hyper contests. Forge a Hyper Hammer with 10 Eternal Fragments. Losing it returns 9 fragments. Its first protection lasts 15 hours and decreases after each loss."},
             {"heavy", "Reloads very slowly, deals strong knockback, and slows petal rotation."},
@@ -1635,8 +1639,8 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
          "Shields your pets from direct hits before breaking and recharging."},
         {"magic_dna", "影响不高于自身品质的蛋，可提升孵化品质，还有机会将魔法宠物变成更大更快的奥术宠物。",
          "Can raise egg rarity and turn a magical hatchling into a larger, faster arcane pet, up to its own tier."},
-        {"magic_rna", "不高于自身品质的蛋有概率孵出更大更快的魔法宠物。",
-         "Eligible hatchlings have a chance to become larger, faster magic pets."},
+        {"magic_rna", "品质不高于魔法 RNA 的蛋中，每只普通孵化物各有 12% 概率变为更大、更快的魔法宠物。蛋本身已有魔法效果时直接生效。",
+         "Each normal hatchling from an egg of the same or a lower tier has a 12% chance to become a larger, faster magic pet. Eggs with inherent magic apply it automatically."},
         {"magic_cancer", "同阶及更低阶的蛋每批有 10% 概率消耗法力再孵一批，最多补到宠物上限。接触同阶及更低阶的普通野怪可使其死亡时分裂。",
          "Eggs of equal or lower rarity have a 10% chance to duplicate their brood for mana, up to the pet limit. On contact, marks eligible wild mobs to split on death."},
         {"magic_void_scar", "亲手击杀可孵化且不高于自身品质的野怪时，有概率将其招募为宠物十五秒。",
@@ -1651,8 +1655,8 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
          "After the eligible petal immediately to its right breaks, it reloads as two successive groups of fragments before returning to normal. The target must be no higher rarity. Summoning petals and Magic Arctic Fission are excluded."},
         {"magic_void_antimatter", "受到直接伤害时在花朵周围引发爆炸。",
          "Taking a direct hit triggers a blast around your flower."},
-        {"magic_agarbatti", "部分治疗量和实际支付的花瓣法力可转为护盾，多份的收益递减。",
-         "Converts part of healing and petal mana payments to shielding. Additional copies give diminishing returns."},
+        {"magic_agarbatti", "将部分治疗量和实际支付的花瓣法力转为护盾。装备一、二、三片时比例分别为 20%、32%、39.2%。每多一片补足距 50% 差额的 40%。",
+         "Converts part of healing and paid petal mana to shields. One, two or three equipped copies convert 20%, 32% or 39.2% respectively. Each extra copy closes 40% of the gap to 50%."},
         {"magic_coral", "破碎时分裂成小碎片，每片有 20% 的概率获得火焰和毒素。",
          "Breaks into smaller shards. Each shard has a 20% chance to gain fire and poison."},
         {"blood_sacrifice", "主栏装备时，死亡可消耗一枚血祭，在死亡地点召唤当地同品质的野怪。刷怪区等级过低、地图限制或同档首领名额被占用时保留花瓣。",
@@ -1732,6 +1736,10 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
     return lookup(kPetalDescs, sizeof(kPetalDescs) / sizeof(kPetalDescs[0]), id, fallback);
 }
 const char* mobDescTr(const std::string& id, const char* fallback) {
+    if (id == "hel_centipede")
+        return trEnZh("A segmented centipede that roams Hel.", "在地狱游走的多节蜈蚣。");
+    if (id == "hel_centipede_body")
+        return trEnZh("A body segment of a Hel Centipede.", "地狱蜈蚣的一节身体。");
     static constexpr struct {
         const char* id;
         const char* chinese;

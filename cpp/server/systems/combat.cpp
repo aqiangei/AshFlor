@@ -1678,6 +1678,7 @@ DamageResult CombatSystem::applyDamageOnce(World& world, Entity victim, Entity s
             std::uint8_t flags{0};
             if (toiletBoosted || critical) flags |= net::DamageCritical;
             if (kind == DamageKind::Poison) flags |= net::DamagePoison;
+            if (kind == DamageKind::Burn) flags |= net::DamageBurn;
             // Every strike in the game reaches here as DamageKind::Lightning --
             // the petal cutter's burst, a jellyfish's reach and a firefly's
             // touch alike -- so the cyan is decided once, where the number is
@@ -4141,9 +4142,8 @@ void CombatSystem::gatherPetals(World& world, const ContentRegistry& content, do
         }
         if (const auto* modifiers = world.tryGet<PlayerModifiers>(petal.owner);
             modifiers && modifiers->opalTiers[petalTier(petal.rarity)] && source.critChance == 0.0) {
-            const int tier = std::min(petalTier(petal.rarity), rarityIndex(Rarity::Apex));
             source.critChance = opalGrantedCritChance(petal.rarity);
-            source.critMultiplier = 1.5 + tier * (1.5 / 8.0);
+            source.critMultiplier = opalGrantedCritMultiplier(petal.rarity);
         }
         if (config.id == "domino") source.damage *= dominoDamageMultiplier(petal.dominoPips, petal.rarity);
         if (petal.cardSuit != 0) source.damage *= cardDamageScale(petal.cardSuit);

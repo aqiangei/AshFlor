@@ -1374,7 +1374,7 @@ PetalConfig parsePetal(Ctx& ctx, const std::string& id, const Json& src,
         ctx.warn(std::string("health is ") + typeName(src["health"]) +
                  "; treating the petal as unbreakable");
     }
-    p.breakable = hasHealthPool && !ctx.boolean(src, "invulnerable");
+    p.breakable = hasHealthPool && !ctx.boolean(src, "invulnerable") && !petalIsEgg(p);
     p.health = hasHealthPool ? ctx.range(src, "health", 1.0, 0.0, kMaxBaseStat) : 0.0;
 
     p.size = ctx.range(src, "size", 1.0, kMinSize, kMaxSize);
@@ -1629,6 +1629,7 @@ PetalConfig eggPetal(const std::string& mobId, const MobConfig& mob,
                      const std::unordered_map<std::string, std::uint16_t>& mobIds) {
     PetalConfig p;
     p.id = mobId + "_egg";
+    p.breakable = false;
     p.name = mob.name + " Egg";
     p.description = "A petal that spawns a " + lowerCase(mob.name) + " pet";
     p.color = "#000000";
@@ -2603,6 +2604,7 @@ PetalStats buildPetalStats(const PetalConfig& c, Rarity r) {
         m.damageReflection *= boost;
         if (c.id == "lentil") m.petalAttractionRadius = kWorldSize * 0.2;
     }
+    if (petalIsEgg(c)) s.knockback = 0.0;
     return s;
 }
 

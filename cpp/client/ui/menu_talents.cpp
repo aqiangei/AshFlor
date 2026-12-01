@@ -449,7 +449,7 @@ std::vector<TipRow> description(SkillId skill, int tier) {
                  {std::to_string(skillTierRequiredPlayerLevel(skill, tier)), kStatDamage}});
             row({{cn ? "进入地图时按已解锁的声望等级判定。"
                      : "Map access uses your unlocked Prestige tier."}});
-            row({{tier == 2 ? (cn ? "声望 III 最深区：6.25% 超凡、93.75% 永恒。" : "Prestige III deepest bands: 6.25% Hyper, 93.75% Eternal.") : tier == 1 ? (cn ? "解锁二级声望：普通怪物提高两个稀有度，最高永恒。" : "Unlock Prestige II: ordinary enemies rise two rarities, up to Eternal.")
+            row({{tier == 2 ? (cn ? "声望 III 最深区：12.5% 超凡、87.5% 永恒。" : "Prestige III deepest bands: 12.5% Hyper, 87.5% Eternal.") : tier == 1 ? (cn ? "解锁二级声望：普通怪物提高两个稀有度，最高永恒。" : "Unlock Prestige II: ordinary enemies rise two rarities, up to Eternal.")
                             : (cn ? "解锁声望地图：常规升阶提高一档，最高超级。" : "Unlock Prestige worlds: ordinary promotion raises mobs one tier, up to Super.")}});
             if (tier == 0) {
                 row({{cn ? "自然抽到究极时，75% 升为超级，25% 保留究极。"
@@ -597,7 +597,7 @@ std::vector<TipRow> description(SkillId skill, int tier) {
 
 /// Name, rarity, then the description 16 under them. Prestige has no tier to
 /// name, so its box goes straight from the name to the description.
-std::vector<TipRow> tooltipRows(SkillId skill, int tier) {
+std::vector<TipRow> tooltipRows(SkillId skill, int tier, const Profile& profile, bool owned) {
     std::vector<TipRow> rows;
     rows.push_back({kTipNameSize, {{skillTr(skill, tier)}}});
     {
@@ -605,6 +605,24 @@ std::vector<TipRow> tooltipRows(SkillId skill, int tier) {
         rows.push_back({kTipBodySize, {{rarityTr(rarity), rarityColor(rarity)}}});
     }
     std::vector<TipRow> body = description(skill, tier);
+    if (skill == SkillId::Prestige && !owned) {
+        const int minimumLevel = skillTierRequiredPlayerLevel(skill, tier);
+        const LevelProgress progress = levelFromTotalXp(profile.totalXp);
+        double xpMissing = 0.0;
+        if (progress.level < minimumLevel) {
+            xpMissing = progress.xpForNext - progress.xpIntoLevel;
+            for (int level = progress.level + 1; level < minimumLevel; ++level) {
+                xpMissing += xpForNextLevel(level);
+            }
+        }
+        const int pointsMissing = std::max(0, skillPurchaseCost(profile.skills, skill, tier)
+                                              - profile.talentPoints());
+        const bool cn = language() == Language::Zh;
+        body.insert(body.begin(), {kTipBodySize, {
+            {cn ? "还差经验：" : "XP needed: "}, {formatCompact(xpMissing), kStatDamage},
+            {cn ? "，还差天赋点：" : "    TP needed: "}, {std::to_string(pointsMissing), kStatDamage}
+        }});
+    }
     if (!body.empty()) body.front().gapBefore = kTipGap;
     rows.insert(rows.end(), body.begin(), body.end());
     return rows;
@@ -1135,7 +1153,7 @@ bool TalentsPanel::render(MenuContext& ctx) {
     }
     for (const Node& node : nodes_) {
         if (node.tooltip > 1e-3) {
-            const std::vector<TipRow> rows = tooltipRows(node.skill, node.tier);
+            const std::vector<TipRow> rows = tooltipRows(node.skill, node.tier, profile, owned(node));
             const Vec2 size = tipSize(rows);
             paintTip(canvas,
                      {tipLeft(node.at.x, size.x, viewWidth), node.at.y - kTipAbove - size.y},

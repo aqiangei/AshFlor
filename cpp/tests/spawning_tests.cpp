@@ -1122,7 +1122,7 @@ TEST(stationary_flower_gets_wild_replacements_on_its_side_of_a_wall) {
     CHECK(refilled * 3 >= cleared * 2);
 }
 
-TEST(ready_wild_stock_wakes_under_a_stationary_flower) {
+TEST(ready_wild_stock_waits_until_the_flower_moves_away) {
     const Rect band{kCentre.x - 3000.0, kCentre.y - 3000.0, 6000.0, 6000.0};
     WorldMaps maps;
     makeBandedWorld(maps, {band}, "bee 100%");
@@ -1135,10 +1135,12 @@ TEST(ready_wild_stock_wakes_under_a_stationary_flower) {
     if (stocked.empty()) return;
     const Vec2 underfoot = stocked.front().position;
     sim.jump(1000, {underfoot});
+    CHECK_EQ(sim.mobsWithin(underfoot, 1e-6), 0);
+    sim.jump(1000, {underfoot + Vec2{600, 0}});
     CHECK_EQ(sim.mobsWithin(underfoot, 1e-6), 1);
 }
 
-TEST(player_and_summon_do_not_fill_a_wild_spawn_slot) {
+TEST(player_body_blocks_a_tiny_wild_spawn_slot) {
     const Rect band{kCentre.x - 10.0, kCentre.y - 10.0, 20.0, 20.0};
     WorldMaps maps;
     makeBandedWorld(maps, {band}, "bee 100%");
@@ -1157,12 +1159,52 @@ TEST(player_and_summon_do_not_fill_a_wild_spawn_slot) {
     sim.tick({kCentre});
     Query<MobTag, Transform> wild{sim.world};
     wild.without<Pet>();
-    CHECK_EQ(wild.count(), std::size_t(1));
-    wild.each([&](Entity, MobTag&, Transform& at) {
-        CHECK(band.contains(at.position));
-        CHECK(!sim.terrain.blocked(at.position, at.realm));
-    });
+    CHECK_EQ(wild.count(), std::size_t(0));
 }
+
+TEST(dead_flower_egg_shell_and_summoned_meteor_leave_spawn_slot_free) {
+    const Rect band{kCentre.x - 10.0, kCentre.y - 10.0, 20.0, 20.0};
+    WorldMaps maps;
+    makeBandedWorld(maps, {band}, "bee 100%");
+    Sim sim;
+    sim.spawner.worldMaps = &maps;
+    const Entity player = makePlayer(sim.world, kCentre + Vec2{700, 0});
+    const Entity fallen = makePlayer(sim.world, kCentre);
+    sim.world.add<Dead>(fallen);
+    const Entity shell = sim.world.create();
+    sim.world.add<PetalInstance>(shell).configIndex = shipped().petalIndex("egg");
+    sim.world.add<Transform>(shell, Transform{kCentre, 0.0});
+    sim.world.add<Body>(shell, Body{100, 1});
+    const Entity summon = sim.world.create();
+    sim.world.add<MobTag>(summon);
+    sim.world.add<Pet>(summon, Pet{player});
+    sim.world.add<Transform>(summon, Transform{kCentre, 0.0});
+    sim.world.add<Body>(summon, Body{500.0, 1.0});
+    sim.world.add<MobType>(summon, MobType{shipped().mobIndex("jurassic_meteor"), Rarity::Common});
+    AmbientMob ambient;
+    ambient.zone = 0;
+    sim.world.add<AmbientMob>(summon, ambient);
+    sim.tick({kCentre + Vec2{700, 0}});
+    Query<MobTag, Transform> wild{sim.world};
+    wild.without<Pet>();
+    CHECK_EQ(wild.count(), std::size_t(1));
+}
+
+TEST(every_egg_shell_is_unbreakable_across_rarities) {
+    const auto& registry = shipped();
+    int eggs = 0;
+    for (std::size_t i = 0; i < registry.petalCount(); ++i) {
+        if (!petalIsEgg(registry.petal(i))) continue;
+        ++eggs;
+        for (int tier = 0; tier < kRarityCount; ++tier) {
+            const auto& stats = registry.petalStats(i, static_cast<Rarity>(tier));
+            CHECK(!stats.breakable);
+            CHECK_EQ(stats.knockback, 0.0);
+        }
+    }
+    CHECK(eggs > 1);
+}
+
 
 namespace {
 

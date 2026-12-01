@@ -1618,8 +1618,7 @@ void PetalSystem::reconcileSlots(World& world, const ContentRegistry& registry, 
             const auto left = equippedPetal(registry, loadout, i - 1);
             if (!left.empty() && registry.petal(left.configIndex).id == "magic_arctic_fission" &&
                 !loadout.slots[i - 1].broken && magicFissionCanAffect(registry, left, equipped)) {
-                constexpr std::array<int, kLadderRarityCount> budgets{4,4,4,4,4,4,4,5,6,8};
-                splitBudget = budgets[ladderIndex(left.rarity)];
+                splitBudget = magicFissionFragmentBudget(left.rarity);
             }
         }
         const bool sameSource = slotState.equippedIndex == slot.configIndex &&
@@ -2991,7 +2990,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
         aggregate.modifiers.soapCoverageBonus += soapCoverage[i] * soapCoverageWeight(i);
     aggregate.modifiers.speedScale *= (1.0 + powderBonus) * (1.0 + featherSpeed);
     const double directBonus = std::max(woundBonus, dizzyBonus);
-    aggregate.jurassicWoundBonus = directBonus;
+    aggregate.woundDrainsHealth = woundBonus > 0.0;
     aggregate.jurassicShieldPerSecond = palmShield;
     aggregate.modifiers.jurassicDirectDamageScale = 1.0 + directBonus;
     aggregate.modifiers.petalDamageScale += elementalDamageBonus;
@@ -3266,7 +3265,7 @@ void PetalSystem::applyPassiveHeal(World& world, const ContentRegistry& registry
     }
     if (auto* health = world.tryGet<Health>(player)) {
         const double cost = aggregate.featherCostPerSecond +
-            (aggregate.jurassicWoundBonus > 0.0 ? .018 : 0.0);
+            (aggregate.woundDrainsHealth ? .018 : 0.0);
         if (cost > 0.0 && health->current > 1.0)
             health->current = std::max(1.0, health->current - health->max * cost * dt);
         if (aggregate.jurassicShieldPerSecond > 0.0 &&
@@ -5677,8 +5676,7 @@ void PetalSystem::runBehaviour(World& world, Entity player, Entity petal,
             if (outward.lengthSq() < 1e-12) outward = Vec2::fromAngle(owner->angle, 1.0);
             outward = outward.normalized();
             const bool magic = config.id == "magic_bubble_bomb";
-            const double radius = explosionTalentRadius(world,player,
-                magic ? 64.0 + 8.0 * ladderIndex(rarity) : 32.0 + 6.0 * ladderIndex(rarity));
+            const double radius = explosionTalentRadius(world, player, bubbleBombBaseRadius(rarity, magic));
             emitDamageBurst(world, player, at, radius, 0.35 * (referenceOffenseScale(config,rarity)*effectStrength),
                             false, nowMillis, true);
             attractionGrid_.query(realm, at, radius, attractionCandidates_);
