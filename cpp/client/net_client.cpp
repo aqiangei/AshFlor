@@ -723,6 +723,10 @@ void NetClient::requestTitanForge(std::uint16_t petalIndex,bool hyper,bool etern
 }
 
 void NetClient::requestPermanentHyperForge(std::uint16_t petalIndex) {
+    if (petalIndex == kNoPetal) {
+        requestTitanForgeAll({}, true);
+        return;
+    }
     ByteWriter w;
     beginMessage(w, net::ClientMessage::TitanForge);
     w.u16(petalIndex);
@@ -738,11 +742,14 @@ void NetClient::requestApexHammerForge(std::uint16_t fragmentIndex) {
     send(w);
 }
 
-void NetClient::requestTitanForgeAll() {
+void NetClient::requestTitanForgeAll(const std::vector<std::uint16_t>& excluded, bool permanentHyper) {
+    if (excluded.size() > content().petalCount() || excluded.size() > UINT16_MAX) return;
     ByteWriter w;
     beginMessage(w, net::ClientMessage::TitanForge);
     w.u16(kNoPetal);
-    w.u8(kTitanForgeAllMode);
+    w.u8(permanentHyper ? kPermanentHyperForgeMode : kTitanForgeAllMode);
+    w.u16(static_cast<std::uint16_t>(excluded.size()));
+    for (auto id : excluded) w.u16(id);
     send(w);
 }
 

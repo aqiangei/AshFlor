@@ -785,6 +785,7 @@ bool ClientSettings::load(const std::string& path) {
         else if (key == "hideOtherPets") render.hideOtherPets = number != 0;
         else if (key == "hideOwnPets") render.hideOwnPets = number != 0;
         else if (key == "hideOutsideSquad") hideOutsideSquad = number != 0;
+        else if (key == "hideLightning") render.hideLightning = number != 0;
         else if (key == "disableUltraPetalParticles") render.disableUltraPetalParticles = number != 0;
         else if (key == "simplifyCombatEffects") render.simplifyCombatEffects = number != 0;
         else if (key == "screenShake") render.screenShake = number != 0;
@@ -899,6 +900,7 @@ bool ClientSettings::save(const std::string& path) const {
          << "hideOtherPets " << (render.hideOtherPets ? 1 : 0) << '\n'
          << "hideOwnPets " << (render.hideOwnPets ? 1 : 0) << '\n'
          << "hideOutsideSquad " << (hideOutsideSquad ? 1 : 0) << '\n'
+         << "hideLightning " << (render.hideLightning ? 1 : 0) << '\n'
          << "disableUltraPetalParticles " << (render.disableUltraPetalParticles ? 1 : 0) << '\n'
          << "simplifyCombatEffects " << (render.simplifyCombatEffects ? 1 : 0) << '\n'
          << "screenShake " << (render.screenShake ? 1 : 0) << '\n'
@@ -2026,7 +2028,9 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
     for (int i = 0; i < kLoadoutBarSlots; ++i) {
         const auto at = static_cast<std::size_t>(i);
         LoadoutTileAnim& tile = loadoutTiles_[at];
-        if (i % kLoadoutBarPrimary >= visibleSlots) {
+        // The preset picker has fewer cells than a fully unlocked reserve row.
+        // A temporarily absent cell has no position to animate from on return.
+        if (i % kLoadoutBarPrimary >= visibleSlots || layout.slots[at].w <= 0) {
             tile = {};
             continue;
         }

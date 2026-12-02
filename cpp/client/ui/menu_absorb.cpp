@@ -341,6 +341,13 @@ bool AbsorbPanel::render(MenuContext& ctx) {
         drawSlotCard(canvas, ctx.bounds, kAbsorbSkin,
                      "Absorb", "Absorb", mouse);
     const Rect panel = card.panel;
+    if (drawPanelExpand(ctx, card.close.y + card.close.h * 0.5, kAbsorbSkin.fill, expanded_)) {
+        expanded_ = !expanded_;
+        searchField_.blur();
+        grid_.reset();
+        heldPetal_ = kNoPetal;
+        return true;
+    }
     const Rect switchRect = drawSlotSwitch(canvas, card, kCraftingSkin.fill, mouse, mouseDown);
     const double centreX = panel.x + panel.w * 0.5;
     const Vec2 slot{centreX + kSlotX, panel.y + kSlotY};
@@ -644,7 +651,7 @@ bool AbsorbPanel::render(MenuContext& ctx) {
                 cell.badge = "✓ " + stackCountText(cell.count);
             else if (cell.count > 1) cell.badge = "x" + stackCountText(cell.count);
             return cell;
-        }, false, nullptr, {}, &filter);
+        }, expanded_, nullptr, {}, &filter, expanded_);
 
     // --- input -------------------------------------------------------------------
     // A cell held down keeps staging, faster and faster, for as long as the

@@ -1,5 +1,6 @@
 #include "server/shop_lock.h"
 #include "shared/game/shop.h"
+#include "shared/game/assembler.h"
 #include "server/daily_drop_bonus.h"
 #include "server/timed_hammers.h"
 #include "server/hyper_forge.h"
@@ -2524,6 +2525,48 @@ TEST(permanent_hyper_forge_all_respects_recipe_and_stack_space) {
     removeDataDir(dir);
 }
 
+TEST(titan_bulk_exclusions_protect_both_tiers_and_keep_selected_exchange_available) {
+    const std::string dir = titanWorld("titan-bulk-excluded");
+    Harness h("titan-bulk-excluded", [](const std::string& path) {
+        seedAccount(path, "smith");
+        for (const char* petal : {"petal_rose", "petal_wing"}) {
+            seedStack(path, "smith", petal, Rarity::Super, 30);
+            seedStack(path, "smith", petal, Rarity::Unique, 60);
+        }
+    }, dir, 0);
+    if (!h.ready) { CHECK(false); removeDataDir(dir); return; }
+    NetClient client;
+    CHECK(joinAs(h, client, "smith"));
+    const std::vector<NetClient*> clients{&client};
+    standAtTitan(h, clients, "smith");
+    const auto rose = content().petalIndex("rose");
+    const auto wing = content().petalIndex("wing");
+    const auto count = [&](auto id, Rarity tier) {return client.profile().stackCount(id, tier);};
+    for (bool hyper : {false, true}) {
+        client.requestTitanForgeAll({rose}, hyper);
+        TitanForgeOutcome result;
+        CHECK(awaitForge(h, clients, client, result));
+        CHECK(result.success);
+        CHECK(awaitProfile(h, client, [&](const Profile& profile) {
+            return hyper ? profile.stackCount(wing, Rarity::PermanentHyper) > 0 :
+                           profile.stackCount(wing, Rarity::Super) < 30;
+        }));
+        CHECK_EQ(count(rose, Rarity::Super), 30u);
+        CHECK_EQ(count(rose, Rarity::Unique), 60u);
+        CHECK_EQ(count(rose, Rarity::PermanentHyper), 0u);
+        h.step(60, clients);
+    }
+    client.requestPermanentHyperForge(rose);
+    TitanForgeOutcome single;
+    CHECK(awaitForge(h, clients, client, single));
+    CHECK(single.success);
+    CHECK(awaitProfile(h, client, [&](const Profile& profile) {
+        return profile.stackCount(rose, Rarity::PermanentHyper) == 1 &&
+               profile.stackCount(rose, Rarity::Unique) == 30;
+    }));
+    removeDataDir(dir);
+}
+
 TEST(permanent_hyper_exchange_consumes_only_bagged_eternals_and_saves_the_new_identity) {
     const std::string dir = titanWorld("titan-permanent-hyper");
     Harness h("titan-permanent-hyper", [](const std::string& path) {
@@ -3429,20 +3472,28 @@ TEST(each_assembler_rolls_one_recipe_and_the_client_is_told_which) {
     Terrain terrain;
     std::string error;
     CHECK(maps.load(dataDir(), &terrain, error));
+    constexpr double epoch = 1796155200000.0;
     NpcSystem npcs;
+    npcs.assemblerClock = [] { return epoch; };
     std::vector<std::string> warnings;
     npcs.loadSites(maps, content(), warnings);
     World world;
     npcs.placeMissing(world, terrain, content(), 0.0);
-    const std::size_t recipes =
-        content().mob(content().mobIndex("assembler")).npc.recipes.size();
-    std::vector<int> seen(recipes, 0);
+    const auto ordinary = content().mobIndex("assembler");
+    std::vector<int> seen(content().mob(ordinary).npc.recipes.size(), 0);
     for (const Entity e : assemblersIn(world)) {
-        const std::uint8_t recipe = world.get<Npc>(e).recipe;
-        CHECK(recipe < recipes);
-        if (recipe < recipes) ++seen[recipe];
+        const auto& npc = world.get<Npc>(e);
+        const auto& spec = content().mob(npc.configIndex).npc;
+        if (spec.hourlyRecipeSlots > 0) {
+            CHECK_EQ(npc.recipe, assemblyRecipeAtSlot(spec, assemblyRotationSlot(spec, epoch)));
+            CHECK_EQ(npc.nextRecipe, assemblyRecipeAtSlot(spec, assemblyRotationSlot(spec, epoch, 1)));
+        } else {
+            CHECK(npc.recipe < spec.recipes.size());
+            CHECK(npc.nextRecipe < spec.recipes.size());
+            if (npc.configIndex == ordinary && npc.recipe < seen.size()) ++seen[npc.recipe];
+        }
     }
-    // Ten rolls over eleven recipes are not all the same one.
+    // Ordinary assemblers independently roll a recipe at placement.
     int distinct = 0;
     for (const int n : seen) distinct += n > 0 ? 1 : 0;
     CHECK(distinct >= 2);

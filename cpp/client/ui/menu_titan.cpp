@@ -333,10 +333,14 @@ bool TitanPanel::render(MenuContext& ctx) {
     constexpr double allWidth = 230.0;
     const Rect allButton{card.button.x + (card.button.w - allWidth) * 0.5,
                          button.bottom() + 8.0, allWidth, button.h};
+    const auto excludedFromBulk = [&](std::uint16_t index) {
+        const auto& ids = ctx.settings.craftBlacklist;
+        return std::find(ids.begin(), ids.end(), content().petal(index).id) != ids.end();
+    };
     const bool canForgeAll = (permanent || permanentHyper_) && phase_ == Phase::Idle &&
         std::any_of(profile.inventory.begin(), profile.inventory.end(), [&](const auto& stack) {
             if (stack.rarity != inputTier || !knownPetal(stack.petalIndex) ||
-                !canUse(stack.petalIndex)) return false;
+                !canUse(stack.petalIndex) || excludedFromBulk(stack.petalIndex)) return false;
             if (permanentHyper_ && content().petal(stack.petalIndex).id == "fragment") return false;
             return stack.count >= static_cast<std::uint32_t>(costOf(stack.petalIndex)) &&
                 profile.stackCount(stack.petalIndex, outputTier) <
@@ -365,8 +369,11 @@ bool TitanPanel::render(MenuContext& ctx) {
             SlotCardLayout line = card;
             line.lineY = panel.y + kFirstLineY + kLinePitch * static_cast<double>(i);
             if (i == 0 && confirmAll_ && canForgeAll) {
-                drawSlotLine(canvas, line, permanentHyper_ ? "确认后将消耗背包内可兑换的永恒材料。"
-                                                           : "确认后将消耗背包内所有可锻造的超级材料。");
+                if (!ctx.settings.craftBlacklist.empty())
+                    drawSlotLine(canvas, line, "一键兑换会跳过批量合成黑名单中的花瓣。");
+                else
+                    drawSlotLine(canvas, line, permanentHyper_ ? "确认后将消耗背包内可兑换的永恒材料。"
+                                                               : "确认后将消耗背包内所有可锻造的超级材料。");
                 continue;
             }
             if ((permanent || permanentHyper_) && i == 0 && !allForgeSummary_.empty()) {
@@ -492,8 +499,13 @@ bool TitanPanel::render(MenuContext& ctx) {
                 resultPending_ = false;
                 allForgeSummary_.clear();
                 refusal_.clear();
-                if (permanentHyper_) ctx.net.requestPermanentHyperForge(kNoPetal);
-                else ctx.net.requestTitanForgeAll();
+                std::vector<std::uint16_t> excluded;
+                for (const auto& id : ctx.settings.craftBlacklist) {
+                    const auto index = content().petalIndex(id);
+                    if (knownPetal(index) && std::find(excluded.begin(), excluded.end(), index) == excluded.end())
+                        excluded.push_back(index);
+                }
+                ctx.net.requestTitanForgeAll(excluded, permanentHyper_);
             }
             confirmAll_ = !confirmAll_;
             confirmForge_ = false;

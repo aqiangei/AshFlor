@@ -2126,6 +2126,15 @@ PetalStats buildPetalStats(const PetalConfig& c, Rarity r) {
     // damage, which take `strength` -- apex's times sqrt(2).
     if (r == Rarity::Ascendant) {
         auto stats = buildPetalStats(c, Rarity::PermanentHyper);
+        const auto* profile = hyperTechniqueInfo(c.id, r);
+        if (c.id == "antennae" || c.id == "observer") {
+            stats.cameraZoom = 1.0 / profile->amount;
+        } else if (c.id == "splitter") {
+            const auto* permanent = hyperTechniqueInfo(c.id, Rarity::PermanentHyper);
+            stats.reloadMillis *= profile->amount / permanent->amount;
+        } else if (c.id == "clover") {
+            stats.reloadMillis = profile->amount;
+        }
         // Only what helps the holder is raised. A negative figure is a
         // downside -- Glitch's damage, a stat a petal takes away -- and keeps
         // its Permanent Hyper value; costs are not on this list at all.
@@ -2168,6 +2177,12 @@ PetalStats buildPetalStats(const PetalConfig& c, Rarity r) {
         boost(stats.passiveManaPerSecond, manaBoost);
         if (c.id == "bulb") {
             stats.modifiers.aggroRange += (stats.modifiers.aggroRange - 1.0) * 0.15;
+        }
+        if (c.id == "mysterious_powder") {
+            stats.modifiers.speed = 1.0 + (stats.modifiers.speed - 1.0) * 1.10;
+        }
+        if (petalDelaysDeath(c)) {
+            boost(stats.undeadMillis, 1.10);
         }
         if (c.id == "magnet" || c.id == "ring_magnet") {
             boost(stats.modifiers.magnetism, 1.10);

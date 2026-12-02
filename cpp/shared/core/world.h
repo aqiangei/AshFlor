@@ -113,7 +113,7 @@ public:
     bool isAlive(Entity e) const {
         if (e == NULL_ENTITY) return false;
         const std::uint32_t i = entityIndex(e);
-        return i < slots_.size() && slots_[i].alive && slots_[i].generation == entityGeneration(e);
+        return i < slots_.size() && slots_[i].generation == entityGeneration(e) && slots_[i].archetype;
     }
 
     /// Destroys `e` and frees its slot. Safe on an already-dead handle.
@@ -132,7 +132,7 @@ public:
     template <class T>
     bool has(Entity e) const {
         if (!isAlive(e)) return false;
-        return archetypes_[slots_[entityIndex(e)].archetype]->has(componentId<T>());
+        return slots_[entityIndex(e)].archetype->has(componentId<T>());
     }
 
     /// Adds `T` (default-constructed) and returns a reference to it. Returns
@@ -142,12 +142,12 @@ public:
         assertAlive(e, "add");
         const ComponentId id = componentId<T>();
         Slot& slot = slots_[entityIndex(e)];
-        Archetype* from = archetypes_[slot.archetype].get();
+        Archetype* from = slot.archetype;
         if (!from->has(id)) {
             moveEntity(e, from, archetypeAfterAdd(*from, id));
         }
         return *reinterpret_cast<T*>(
-            archetypes_[slot.archetype]->column(id)->at(slot.row));
+            slot.archetype->column(id)->at(slot.row));
     }
 
     /// Adds `T` initialised to `value`, overwriting any existing component.
@@ -164,7 +164,7 @@ public:
         assertAlive(e, "remove");
         const ComponentId id = componentId<T>();
         Slot& slot = slots_[entityIndex(e)];
-        Archetype* from = archetypes_[slot.archetype].get();
+        Archetype* from = slot.archetype;
         if (!from->has(id)) return;
         auto ids = from->componentIds();
         ids.erase(std::remove(ids.begin(), ids.end(), id), ids.end());
@@ -177,7 +177,7 @@ public:
     T* tryGet(Entity e) {
         if (!isAlive(e)) return nullptr;
         const Slot& slot = slots_[entityIndex(e)];
-        Column* c = archetypes_[slot.archetype]->column(componentId<T>());
+        Column* c = slot.archetype->column(componentId<T>());
         return c ? reinterpret_cast<T*>(c->at(slot.row)) : nullptr;
     }
 
@@ -209,10 +209,11 @@ public:
 
 private:
     struct Slot {
+        // Archetypes have stable addresses for the lifetime of this World.
+        // A released slot has no row until its next generation is created.
+        Archetype* archetype = nullptr;
         std::uint32_t generation = 0;
-        std::uint32_t archetype = 0;
         std::uint32_t row = 0;
-        bool alive = false;
     };
 
     void assertAlive(Entity e, const char* op) const;

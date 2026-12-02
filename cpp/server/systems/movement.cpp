@@ -683,7 +683,7 @@ void MovementSystem::collideLooseBodies(World& world, const Terrain& terrain) {
                 index < separationSlot_.size() ? separationSlot_[index] : kNoSeparationEntry;
             if (slot == kNoSeparationEntry) continue;
             const SeparationEntry& entry = separationSet_[slot];
-            if (entry.entity != mob || entry.noCollision || alliedWithMoon(mob)) continue;
+            if (entry.entity != mob || entry.noCollision || entry.zatanOwner != NULL_ENTITY || alliedWithMoon(mob)) continue;
             Transform* transform = world.tryGet<Transform>(mob);
             if (transform == nullptr) continue;
 
@@ -1306,7 +1306,9 @@ void MovementSystem::buildSeparationSet(World& world, const Terrain& terrain) {
     queries_->mobBodies.each([&](Entity e, MobTag&, Transform& transform, Body& body,
                                  MobType& type) {
         // Summons keep their combat body and terrain hull.
-        if (world.has<GhostTag>(e) || world.has<Pet>(e)) return;
+        if (world.has<GhostTag>(e)) return;
+        const auto* pet = world.tryGet<Pet>(e);
+        if (pet && (pet->owner == NULL_ENTITY || registry.mob(type.configIndex).id != "void_zatan")) return;
         const Vec2 position = transform.position;
         // A degenerate coordinate makes the cell walks non-terminating and
         // would put a NaN into every push the mob takes part in. Such a mob
@@ -1321,6 +1323,7 @@ void MovementSystem::buildSeparationSet(World& world, const Terrain& terrain) {
         if (!activeForSeparation(world, e, position, transform.realm, type.rarity)) return;
 
         SeparationEntry entry;
+        if (pet) entry.zatanOwner = pet->owner;
         entry.entity = e;
         entry.position = position;
         entry.realm = transform.realm;
@@ -1341,6 +1344,12 @@ void MovementSystem::buildSeparationSet(World& world, const Terrain& terrain) {
             entry.gardnChain = config.gardnChain;
         }
         if(entry.squareHalf>0) entry.fullRadius = entry.radius = entry.squareHalf * 1.4142135623730951;
+        // High-tier Zatan have enormous combat bodies. A small personal space
+        // separates their centres without forcing them beyond the owner's leash.
+        if (pet) {
+            entry.radius = std::min(entry.radius, 32.0);
+            entry.fullRadius = entry.radius;
+        }
         if (const HoleTether* tether = world.tryGet<HoleTether>(e)) {
             if (tether->emerging) entry.emergingFrom = tether->hole;
         }
@@ -1388,7 +1397,7 @@ void MovementSystem::separateMobs(World& world, const Terrain& terrain, WorldPha
                 index < separationSlot_.size() ? separationSlot_[index] : kNoSeparationEntry;
             if (slot == kNoSeparationEntry) continue;
             const SeparationEntry& other = separationSet_[slot];
-            if (other.entity != candidate || other.entity == self.entity) continue;
+            if (other.entity != candidate || other.entity == self.entity || other.zatanOwner != self.zatanOwner) continue;
             // Segments of one chain do not push each other where they are
             // joined: the chain pass holds that pair at its spacing. A
             // centipede's beads collide everywhere else, as gardn's do, so a
@@ -1424,7 +1433,18 @@ void MovementSystem::separateMobs(World& world, const Terrain& terrain, WorldPha
                 continue;
             }
             if (other.emergingFrom == self.entity) continue;
-            if (!(distance > 0.0)) continue;
+            if (!(distance > 0.0)) {
+                if (self.zatanOwner != NULL_ENTITY) {
+                    // Coincident hatchlings need opposite normals on both worker lanes.
+                    const auto lo = std::min(entityIndex(self.entity), entityIndex(other.entity));
+                    const auto hi = std::max(entityIndex(self.entity), entityIndex(other.entity));
+                    const auto phase = (lo * 2654435761u + hi * 2246822519u) & 1023u;
+                    const double push = std::min(minDistance * 0.5, kMobSeparationMaxPushPerPair);
+                    self.push += Vec2::fromAngle(phase * (2.0 * kPi / 1024.0),
+                                                 self.entity < other.entity ? push : -push);
+                }
+                continue;
+            }
             const double push = std::min((shaped ? shape.depth : minDistance - distance) * 0.5,
                                          kMobSeparationMaxPushPerPair);
             const Vec2 direction = toOther * (1.0 / distance);
@@ -1471,7 +1491,7 @@ void MovementSystem::separateMobs(World& world, const Terrain& terrain, WorldPha
                     entry.wallRadius, 1.0, true, entry.wallRadius > kMobWallRadius);
         if (!meteorDiscs_[realmIndex(entry.realm)].empty()) {
             stopMobAtMeteors(terrain, entry.realm, entry.position, position, entry.radius,
-                             entry.wallRadius, NULL_ENTITY);
+                             entry.wallRadius, entry.zatanOwner);
         }
         transform->position = position;
     }

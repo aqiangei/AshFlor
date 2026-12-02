@@ -243,9 +243,8 @@ Entity World::create() {
 
     Slot& slot = slots_[index];
     const Entity e = makeEntity(index, slot.generation);
-    slot.alive = true;
-    slot.archetype = 0;
-    slot.row = static_cast<std::uint32_t>(archetypes_[0]->addRow(e));
+    slot.archetype = archetypes_[0].get();
+    slot.row = static_cast<std::uint32_t>(slot.archetype->addRow(e));
 
     ++liveCount_;
     ++structuralVersion_;
@@ -257,9 +256,9 @@ bool World::destroy(Entity e) {
     const std::uint32_t index = entityIndex(e);
     Slot& slot = slots_[index];
 
-    releaseRow(archetypes_[slot.archetype].get(), slot.row);
+    releaseRow(slot.archetype, slot.row);
 
-    slot.alive = false;
+    slot.archetype = nullptr;
     // Wrapping the generation is fine: a handle only aliases after 2^32
     // recycles of the same slot, which no session reaches.
     ++slot.generation;
@@ -325,7 +324,7 @@ void World::moveEntity(Entity e, Archetype* from, Archetype* to) {
         }
     }
 
-    slot.archetype = to->index();
+    slot.archetype = to;
     slot.row = static_cast<std::uint32_t>(toRow);
     releaseRow(from, fromRow);
 }

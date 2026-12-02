@@ -18,9 +18,13 @@ TEST(powder_rarities_and_equipped_slots_have_distinct_additive_speed) {
     w.add<Health>(p,Health{100,100}); w.add<Body>(p,Body{25,1});
     w.add<PlayerModifiers>(p); w.add<PetalRing>(p); w.add<Loadout>(p);
     w.add<PlayerInput>(p);
-    for(int i=0;i<2;++i) w.get<Loadout>(p).slots[i]={id,Rarity::Apex};
-    petals.run(w,c,0,.05,commands); commands.flush();
-    CHECK_NEAR(w.get<PlayerModifiers>(p).speedScale,2.8,1e-9);
+    for (const auto& [rarity, expected] : {
+             std::pair{Rarity::PermanentHyper, 2.80}, std::pair{Rarity::Ascendant, 2.98}}) {
+        for (int i = 0; i < 2; ++i) w.get<Loadout>(p).slots[i] = {id, rarity};
+        petals.run(w, c, 0, .05, commands);
+        commands.flush();
+        CHECK_NEAR(w.get<PlayerModifiers>(p).speedScale, expected, 1e-9);
+    }
 }
 
 TEST(powder_running_momentum_survives_a_bubble_pop) {

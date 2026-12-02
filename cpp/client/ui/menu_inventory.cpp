@@ -1,7 +1,6 @@
 #include "shared/game/hyper_petal_techniques.h"
 #include "shared/game/computer_set.h"
 #include "shared/game/monstera.h"
-#include "shared/game/computer_set.h"
 // The petal inventory.
 //
 // The screen players spend the most time in, so the muscle memory is real and
@@ -146,6 +145,7 @@ struct Grid {
 /// declared in menus.h, which this file does not own -- and there is exactly
 /// one inventory panel in the client, so one timer is the right number.
 TooltipDelay tooltipDelay;
+TooltipDelay runLootTooltipDelay;
 TouchInspectDelay touchInspect;
 
 bool matchesSearch(std::uint16_t petalIndex, const std::string& needle) {
@@ -209,11 +209,14 @@ void layoutRun(Grid& grid, const std::vector<Cell>& entries, double left, double
 /// shells where an account loads (server/db.cpp).
 Grid buildGrid(const Profile& profile, double innerWidth, bool stacked, bool sortByCount,
                const std::string& needle, const std::vector<bool>* dropTypes) {
+    const auto query = parseCraftSearch(needle);
+    const int highestTier = query.rarity ? rarityIndex(*query.rarity) : kRarityCount - 1;
+    const int lowestTier = query.rarity ? highestTier : 0;
     Grid grid;
     double y = kGridTopPad;
     const auto visible = [&](std::uint16_t petal) {
         return (!dropTypes || (petal < dropTypes->size() && (*dropTypes)[petal])) &&
-               matchesSearch(petal, needle);
+               matchesSearch(petal, query.name);
     };
 
     const auto layoutEntries = [&](std::vector<Cell>& entries) {
@@ -242,7 +245,7 @@ Grid buildGrid(const Profile& profile, double innerWidth, bool stacked, bool sor
         for (std::size_t i = 0; i < content().petalCount(); ++i) {
             const auto petalIndex = static_cast<std::uint16_t>(i);
             if (!visible(petalIndex)) continue;
-            for (int tier = kRarityCount - 1; tier >= 0; --tier) {
+            for (int tier = highestTier; tier >= lowestTier; --tier) {
                 const Rarity rarity = clampRarity(tier);
                 const std::uint32_t count = counts[i][tier];
                 if (count == 0) continue;
@@ -256,7 +259,7 @@ Grid buildGrid(const Profile& profile, double innerWidth, bool stacked, bool sor
         return grid;
     }
 
-    for (int tier = kRarityCount - 1; tier >= 0; --tier) {
+    for (int tier = highestTier; tier >= lowestTier; --tier) {
         const Rarity rarity = clampRarity(tier);
         std::vector<Cell> entries;
         // Left in the profile's own order, which is the order the server sent
@@ -1019,6 +1022,10 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     } else if (stats.modifiers.speed != 1.0) {
         special("移速变化：", "Movement speed: ", (stats.modifiers.speed - 1.0) * 100.0, "%");
     }
+    if (config.id == "air" || config.id == "magic_air") {
+        const double extraReach = kPlayerBaseRadius * (std::min(stats.modifiers.playerRadius, kMaxPlayerSizeScale) - 1.0);
+        special("单枚待机时花瓣环半径增加：", "Extra resting orbit radius with one equipped: ", extraReach);
+    }
     if (stats.modifiers.playerRadius != 1.0)
         special("花朵半径变化：", "Flower radius: ", (stats.modifiers.playerRadius - 1.0) * 100.0, "%");
     if (stats.modifiers.rotationSpeed != 1.0) {
@@ -1028,6 +1035,10 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
             special("攻击时旋转速度变化：", "Rotation speed while attacking: ",
                     spinBonusPercent * hyperAmount(technique, HyperTechnique::FastOrbit), "%");
         }
+    }
+    if (config.id == "golden_cactus") {
+        special("花瓣最大耐久：+", "Maximum petal durability: +",
+                goldenCactusDurabilityBonus(rarity) * 100.0, "%");
     }
     if (config.id == "dead_leaf") {
         special("花瓣耐久：+", "Petal durability: +", deadLeafDurabilityBonus(rarity) * 100.0, "%");
@@ -1041,6 +1052,10 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
                                  : "Normal magnets extend direct pickup range. The ring has its own pull radius.", 12.0});
     } else if (stats.modifiers.magnetism > 0) {
         special("拾取范围：+", "Pickup range: +", stats.modifiers.magnetism);
+    }
+    if (config.id == "magic_yggdrasil") {
+        lines.push_back({chinese ? "抵挡致命伤后的生命：最大生命的 10%，至少 1 点。"
+                                 : "Health after a lethal hit: 10% of maximum health, minimum 1 HP.", 12.0});
     }
     if (config.id == "pharaoh_s_crown") {
         const auto summonRarity = pharaohCrownSummonLabelRarity(rarity);
@@ -1172,8 +1187,18 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
                                    "After landing a contact hit on a wild mob, a surviving petal strikes again at half damage and takes half recoil.", 12.0});
     }
     if (stats.count > 1) special("每组花瓣数量：", "Petals per cluster: ", stats.count);
+    if (config.id == "blood_stinger" || config.id == "magic_blood_stinger") {
+        lines.push_back({chinese
+            ? "每次同一槽补出血刺只扣血一次：取血刺基础伤害的 5% 与花朵最大生命的 2.5% 中较低者，至少保留 1 点生命。"
+            : "Pay once when a slot replenishes: 5% of base stinger damage, capped at 2.5% of your maximum health. Leaves at least 1 HP.", 12.0});
+    }
     if (config.id == "magic_blood_stinger" && stats.count > 1)
         special("每根血刺的基础生成耗魔：", "Base mana per stinger formed: ", stats.requiredMana);
+    if (config.id == "vampire_fang" || config.id == "magic_vampire_fang") {
+        const double healing = (config.id == "vampire_fang" ? 1.2 : 0.5) * petalHealScale(rarity);
+        special("每次承受野怪体伤的基础回复：", "Base healing per incoming mob body hit: ",
+                healing * kPlayerHealMultiplier, " HP");
+    }
     if (stats.armorPerStack > 0) {
         special("每层护甲：", "Armor per stack: ", stats.armorPerStack);
         special("护甲叠层间隔：", "Armor stack interval: ", 2.0, "s");
@@ -1191,7 +1216,7 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     if (stats.damageIntervalMillis != kPetalHitIntervalMillis)
         special("同一目标接触伤害间隔：", "Contact damage interval per target: ",
                 stats.damageIntervalMillis / 1000.0, "s");
-    if (stats.knockback != 0) special("击退强度：", "Knockback: ", stats.knockback);
+    if (!config.noPhysics && stats.knockback != 0) special("击退强度：", "Knockback: ", stats.knockback);
     if (stats.attractionForce > 0) special("花瓣吸引强度：", "Petal attraction strength: ", stats.attractionForce);
     if (stats.modifiers.damage != 1) special("伤害变化：", "Damage bonus: ", (stats.modifiers.damage - 1) * 100, "%");
     if (stats.modifiers.aggroRadius != 0) special("额外警觉范围：", "Extra aggro range: ", stats.modifiers.aggroRadius);
@@ -1466,6 +1491,10 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         special("耗魔降低：", "Mana costs reduced: ", stats.reloadCut * 100.0 / kMagicGoldenLeafReloadShare, "%");
 
     // Golden leaf, florr's line: what it takes off the rest of the bar.
+    if (petalCutsReload(config)) {
+        lines.push_back({chinese ? "装填天赋先缩短装填时间；每枚金叶再按剩余时间折减。"
+                                 : "Reload talent shortens the time first. Each Golden Leaf then reduces the remaining time.", 12.0});
+    }
     if (stats.reloadCut > 0.0) {
         TooltipLine cut{std::string(chinese ? "全局冷却缩减：-" : "Reload: -") + percentNumber(stats.reloadCut) + "%", 12.0};
         cut.alpha = 0.56;
@@ -1666,8 +1695,9 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
 
     // Only the cutters have one, and theirs moves with rarity, so the number
     // has to be on the card -- the description alone cannot say how much.
-    if (stats.bodyDamage > 0.0) {
-        const double body = std::round(stats.bodyDamage);
+    const double bodyDamage = config.id == "magic_cutter" ? magicCutterBodyDamage(rarity) : stats.bodyDamage;
+    if (bodyDamage > 0.0) {
+        const double body = std::round(bodyDamage);
         TooltipLine slam{std::string(tipBodyDamage()) + "+" + abbreviate(body), 12.0};
         slam.alpha = 0.56;
         slam.labelColor = kStatDamage;
@@ -1727,6 +1757,7 @@ double InventoryPanel::preferredWidth() {
 }
 
 void InventoryPanel::reset() {
+    confirmUnequipAll_ = false;
     inspectedDropPetal_.reset();
     dropLookupPressed_ = false;
     // Only the hover and the field's focus. Scroll position, search text and
@@ -1742,6 +1773,8 @@ void InventoryPanel::reset() {
 }
 
 void InventoryPanel::openRunLoot(DragState& drag) {
+    runLootTooltipDelay.reset();
+    confirmUnequipAll_ = false;
     searchField_.blur();
     drag.clear();
     runLootScroll_ = {};
@@ -1769,6 +1802,7 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
                    back.contains(mouse), false);
     if (ctx.pressed() && (close.contains(mouse) || back.contains(mouse))) {
         showRunLoot_ = false;
+        runLootTooltipDelay.reset();
         return true;
     }
 
@@ -1779,6 +1813,7 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
         const Rect tab{back.right() + gap + i * (tabWidth + gap), back.y, tabWidth, back.h};
         if (ctx.pressed() && tab.contains(mouse) && showRunKills_ != kills) {
             showRunKills_ = kills;
+            runLootTooltipDelay.reset();
             runLootScroll_ = {};
         }
         const char* label = kills ? (zh ? "本局击杀" : "Kills") : (zh ? "本局收集" : "Collected");
@@ -1802,6 +1837,7 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
     const bool ready = showRunKills_ ? kills.has_value() : loot.has_value();
     const std::size_t size = ready ? (showRunKills_ ? kills->size() : loot->size()) : 0;
     if (size == 0) {
+        runLootTooltipDelay.reset();
         TextStyle style;
         style.size = 16.0;
         style.align = Align::Centre;
@@ -1835,6 +1871,8 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
     canvas.rect(body.x, body.y, body.w, body.h);
     canvas.clip();
     const auto first = static_cast<std::size_t>(runLootScroll_.offset / pitch) * columns;
+    const Profile::Stack* hovered = nullptr;
+    Rect hoveredCell;
     for (std::size_t i = first; i < size; ++i) {
         const double y = body.y + (i / columns) * pitch - runLootScroll_.offset;
         if (y >= body.bottom()) break;
@@ -1868,6 +1906,10 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
             text(canvas, count, cell.x + side * 0.5, cell.y + 4.0, label);
         } else {
             const auto& item = (*loot)[i];
+            if (body.contains(mouse) && cell.contains(mouse)) {
+                hovered = &item;
+                hoveredCell = cell;
+            }
             tile.petalIndex = item.petalIndex;
             tile.rarity = item.rarity;
             if (item.count > 1) tile.badge = "x" + stackCountText(item.count);
@@ -1876,6 +1918,23 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
     }
     canvas.restore();
     drawListScrollbar(canvas, view, runLootScroll_, kPaper);
+    const int hoverKey = hovered ? hovered->petalIndex * kRarityCount + rarityIndex(hovered->rarity) : -1;
+    if (runLootTooltipDelay.update(hoverKey, ctx.timeSeconds, ctx.window.mouseDown(MouseButton::Left)) &&
+        hovered && !ctx.scrollbarOwnsPointer) {
+        const auto& profile = ctx.net.profile();
+        const double reloadScale =
+            profile.skills.reloadScale() *
+            (1.0 - barReloadCut(content(), [&](int i) { return profile.equipped(content(), i); }, &profile.skills));
+        auto lines = petalTooltipLines(hovered->petalIndex, hovered->rarity, profile.skills, reloadScale);
+        if (lines.size() >= 2) {
+            lines.insert(lines.begin() + 2, TooltipLine{
+                std::string(trEnZh("Collected this run: ", "本局收集：")) + withSeparators(hovered->count),
+                14.0});
+        }
+        const Vec2 size = measureTooltip(lines, 0.0, 0.0, ctx.altMode);
+        const Vec2 at = tooltipAnchor(hoveredCell, size, canvas.width(), canvas.height());
+        paintTooltip(canvas, at.x, at.y, lines, 0.0, 0.0, ctx.altMode);
+    }
     return true;
 }
 
@@ -1904,15 +1963,18 @@ bool InventoryPanel::render(MenuContext& ctx) {
     panelCard(canvas, panel, kInventorySkin);
     const bool riftBag = ctx.net.inRiftMap();
     const bool chinese = language() == Language::Zh;
-    panelTitle(canvas, panel,
+    Rect titleArea = panel;
+    titleArea.y -= 6.0;
+    panelTitle(canvas, titleArea,
                riftBag ? (chinese ? "裂隙临时背包" : "Temporary Rift Bag") : menuTitle(MenuId::Inventory),
                riftBag ? (chinese ? "对局材料不会带回主背包" : "Match items stay in the Rift")
-                       : (chinese ? "拖动花瓣以装备" : "Drag a petal to equip it"));
+                       : (chinese ? "拖动花瓣以装备" : "Drag a petal to equip it"), 29.0);
 
     // --- header controls ---------------------------------------------------
     const Rect closeRect = closeButtonRect(panel);
     if (drawPanelExpand(ctx, closeRect.y + closeRect.h * 0.5, kInventorySkin.fill, expanded_)) {
         expanded_ = !expanded_;
+        confirmUnequipAll_ = false;
         searchField_.blur();
         scroll_.thumbGrab.reset();
         return true;
@@ -1921,14 +1983,30 @@ bool InventoryPanel::render(MenuContext& ctx) {
         [](const Profile::Slot& slot) { return !slot.empty(); });
     if (hasEquippedPetals && !riftBag && ctx.net.view().realm() != Realm::Arena &&
         ctx.net.view().realm() != Realm::Maze) {
-        const Rect clear{panel.right() - kControlsRightPad - 136.0, panel.y + 56.0, 136.0, 26.0};
+        const Rect clear{panel.right() - kControlsRightPad - 136.0, panel.y + 62.0, 136.0, 26.0};
         const bool hovered = clear.contains(mouse);
-        drawSlotButton(canvas, clear, trEnZh("Unequip all", "卸下全部"), kInventorySkin.fill,
-                       hovered, hovered && ctx.pressed());
+        if (ctx.window.keyPressed(Key::Escape)) confirmUnequipAll_ = false;
+        const char* label = confirmUnequipAll_ ? trEnZh("Cancel", "取消") : trEnZh("Unequip all", "卸下全部");
+        drawSlotButton(canvas, clear, label, kInventorySkin.fill, hovered, hovered && ctx.pressed());
         if (hovered && ctx.pressed()) {
-            ctx.net.clearCurrentLoadout();
+            confirmUnequipAll_ = !confirmUnequipAll_;
             return true;
         }
+        if (confirmUnequipAll_) {
+            const Rect confirm{clear.x - clear.w - 6.0, clear.y, clear.w, clear.h};
+            const bool onConfirm = confirm.contains(mouse);
+            drawSlotButton(canvas, confirm, trEnZh("Confirm unequip", "确认卸下"), kInventorySkin.fill,
+                           onConfirm, onConfirm && ctx.pressed());
+            if (ctx.pressed()) {
+                confirmUnequipAll_ = false;
+                if (onConfirm) {
+                    ctx.net.clearCurrentLoadout();
+                    return true;
+                }
+            }
+        }
+    } else {
+        confirmUnequipAll_ = false;
     }
     const Rect toggleBoxRect{panel.x + kControlsPad,
                              panel.y + kControlsY + (kControlsHeight - kToggleBoxSize) * 0.5,

@@ -25,6 +25,12 @@ inline void applyComputerSet(const PetalConfig& config, unsigned mask, PetalStat
  if(n>=4&&std::isfinite(stats.health)&&stats.health>1)stats.health*=1.15;
  if(n>=5)stats.reloadMillis*=.9;
 }
+inline double goldenCactusDurabilityBonus(Rarity rarity) {
+    constexpr std::array<double, kLadderRarityCount> bonus{
+        .01, .02, .03, .05, .08, .13, .21, .34, .55, .825};
+    return bonus[ladderIndex(rarity)];
+}
+
 inline double deadLeafDurabilityBonus(Rarity rarity) {
     constexpr double byTier[] = {.04, .05, .06, .08, .10, .13, .17, .22, .28, .35};
     return byTier[ladderIndex(rarity)];
@@ -38,13 +44,11 @@ inline PetalStats computerSetStats(const ContentRegistry& registry, World& world
  // Strongest copy only; cactus and leaf share one max so they do not stack.
  double bonus=0.0;
  if(const auto* loadout=world.tryGet<Loadout>(owner)) {
-  static constexpr double cactus[]={.01,.02,.03,.05,.08,.13,.21,.34,.55,.825};
   for(int slot=0;slot<std::min(loadout->activeSlots,kLoadoutActiveSlots);++slot) {
    const auto item=equippedPetal(registry,*loadout,slot);
    if(item.empty()) continue;
    const auto& id=registry.petal(item.configIndex).id;
-   const int tier=ladderIndex(item.rarity);
-   if(id=="golden_cactus") bonus=std::max(bonus,cactus[tier]);
+   if(id=="golden_cactus") bonus=std::max(bonus,goldenCactusDurabilityBonus(item.rarity));
    else if(id=="dead_leaf") bonus=std::max(bonus,deadLeafDurabilityBonus(item.rarity));
   }
  }

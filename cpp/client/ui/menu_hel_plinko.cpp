@@ -87,7 +87,7 @@ std::uint32_t HelPlinkoPanel::displayedChips(const Profile& profile, Rarity tier
     const auto balance = pending ? confirmedBalances_[tierIndex(tier)] : profile.stackCount(chip, tier);
     std::int64_t available = static_cast<std::int64_t>(balance) - pending;
     for (const auto& ball : falling_) {
-        if (ball.rarity == tier && now < ball.startsAt + kHelPlinkoDropSeconds)
+        if (ball.rarity == tier && now < ball.startsAt + dropDuration())
             available -= kHelPlinkoPayout[helPlinkoSlot(ball.path)];
     }
     return static_cast<std::uint32_t>(std::max<std::int64_t>(0, available));
@@ -97,7 +97,7 @@ std::size_t HelPlinkoPanel::chipsInPlay(double now) const {
     return std::count_if(pending_.begin(), pending_.end(), [](const Request& request) {
         return request.action == HelPlinkoAction::Drop;
     }) + std::count_if(falling_.begin(), falling_.end(), [&](const FallingChip& ball) {
-        return now < ball.startsAt + kHelPlinkoDropSeconds;
+        return now < ball.startsAt + dropDuration();
     });
 }
 
@@ -115,11 +115,13 @@ bool HelPlinkoPanel::render(MenuContext& ctx, bool interactive) {
     const auto clicked = [&](Rect rect) { return ctx.released() && over(rect); };
     const double now = ctx.timeSeconds;
     if (sessionToken_ != ctx.net.sessionToken() || connectionGeneration_ != ctx.net.connectionGeneration()) {
+        const bool fastDrops = fastDrops_;
         *this = HelPlinkoPanel{};
+        fastDrops_ = fastDrops;
         sessionToken_ = ctx.net.sessionToken();
         connectionGeneration_ = ctx.net.connectionGeneration();
     }
-    const double firstLeg = kHelPlinkoDropSeconds / (kHelPlinkoRows + 1);
+    const double firstLeg = dropDuration() / (kHelPlinkoRows + 1);
     const auto chip = content().petalIndex(kPlinkoChipPetal);
     for (const auto& reply : ctx.net.takeHelPlinkoReplies()) {
         const auto found = std::find_if(pending_.begin(), pending_.end(), [&](const Request& request) {
@@ -158,7 +160,7 @@ bool HelPlinkoPanel::render(MenuContext& ctx, bool interactive) {
     int landed = 0;
     int returned = 0;
     for (auto& chipInBoard : falling_) {
-        if (chipInBoard.landed || now < chipInBoard.startsAt + kHelPlinkoDropSeconds) continue;
+        if (chipInBoard.landed || now < chipInBoard.startsAt + dropDuration()) continue;
         chipInBoard.landed = true;
         const auto slot = helPlinkoSlot(chipInBoard.path);
         ++slots_[slot].count;
@@ -171,7 +173,7 @@ bool HelPlinkoPanel::render(MenuContext& ctx, bool interactive) {
                    std::to_string(returned);
     }
     falling_.erase(std::remove_if(falling_.begin(), falling_.end(), [&](const FallingChip& chipInBoard) {
-        return chipInBoard.landed && now - chipInBoard.startsAt > kHelPlinkoDropSeconds + kLandingSeconds;
+        return chipInBoard.landed && now - chipInBoard.startsAt > dropDuration() + kLandingSeconds;
     }), falling_.end());
 
     const auto shopPending = [&] {
@@ -225,13 +227,22 @@ bool HelPlinkoPanel::render(MenuContext& ctx, bool interactive) {
         style.baseline = Baseline::Middle;
         text(canvas, value, x, y, style);
     };
-    caption(trEnZh("Plinko", "弹珠"), r.x + r.w * 0.5, r.y + 24.0, 22.0);
-    const Rect back{r.x + pad, r.y + 7.0, 76.0, 37.0};
+    const Rect back{r.x + pad, r.y + 7.0, r.w < 380.0 ? 52.0 : 76.0, 37.0};
     ButtonStyle backStyle;
     backStyle.fill = 0x824338;
     backStyle.textSize = 14.0;
     backStyle.outlineWidth = 2.0;
     button(canvas, back, trEnZh("Craft", "合成"), over(back), false, backStyle);
+    const double speedLeft = back.right() + 5.0;
+    const double speedRight = close.x - 55.0;
+    const double speedWidth = std::min(138.0, std::max(0.0, speedRight - speedLeft));
+    const Rect speed{(speedLeft + speedRight - speedWidth) * 0.5, back.y, speedWidth, back.h};
+    ButtonStyle speedStyle = backStyle;
+    speedStyle.shrinkToFit = true;
+    speedStyle.enabled = interactive && pending_.empty() && falling_.empty();
+    if (speedStyle.enabled && clicked(speed)) fastDrops_ = !fastDrops_;
+    const auto speedLabel = fastDrops_ ? trEnZh("Plinko 2×", "弹珠 2×") : trEnZh("Plinko 1×", "弹珠 1×");
+    button(canvas, speed, speedLabel, over(speed), false, speedStyle);
     if (interactive && clicked(back)) {
         stop();
         shopExpanded_ = false;
@@ -306,7 +317,7 @@ bool HelPlinkoPanel::render(MenuContext& ctx, bool interactive) {
     canvas.clip();
     const auto drawFalling = [&](const FallingChip& chipInBoard) {
         const double elapsed = std::max(0.0, now - chipInBoard.startsAt);
-        const double progress = clamp(elapsed / kHelPlinkoDropSeconds, 0.0, 1.0);
+        const double progress = clamp(elapsed / dropDuration(), 0.0, 1.0);
         const double travel = progress * (kHelPlinkoRows + 1);
         const int leg = std::min(kHelPlinkoRows, static_cast<int>(travel));
         const double t = travel - leg;
@@ -349,7 +360,7 @@ bool HelPlinkoPanel::render(MenuContext& ctx, bool interactive) {
             disc(canvas, {middle + offset, top + leg * stepY}, pegRadius + (1.0 - impact) * 4.0,
                  0xFFE1A4, 0xFFE1A4, 1.0, impact * 0.62);
         }
-        const double settle = std::max(0.0, elapsed - kHelPlinkoDropSeconds);
+        const double settle = std::max(0.0, elapsed - dropDuration());
         drawChip(canvas, {middle + offset + drift, y - 1.2 * std::sin(kPi * settle / 0.22)},
                  radius, (offset + drift) / radius * 0.95, impact * 0.09, chipInBoard.rarity);
     };

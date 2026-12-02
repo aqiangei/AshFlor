@@ -417,7 +417,7 @@ bool CraftingPanel::render(MenuContext& ctx) {
     if (drawPanelExpand(ctx, card.close.y + card.close.h * 0.5, kCraftingSkin.fill, expanded_)) {
         expanded_ = !expanded_;
         searchField_.blur();
-        grid_.endDrag();
+        grid_.reset();
         heldPetal_ = kNoPetal;
         return true;
     }

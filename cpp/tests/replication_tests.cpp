@@ -1453,6 +1453,106 @@ TEST(the_viewers_flower_eases_and_the_camera_gets_one_answer) {
     CHECK_NEAR(client.entities().at(client.self().netId).position.x, drawn.x, 1e-12);
 }
 
+TEST(slow_tick_camera_preview_stays_steady_when_held_against_a_wall) {
+    Fixture f;
+    Terrain terrain;
+    terrain.setTile(10, 10, Tile::Solid);
+    const Rect wall = Terrain::tileRect(10, 10);
+    const Vec2 start{wall.left() - kPlayerBaseRadius - 6.0, wall.top() + kTileSize * 0.5};
+    f.world.get<Transform>(f.viewer).position = start;
+    WorldView client;
+    client.setSimulationPace(10);
+    net::InputFrame input;
+    input.moveStrength = 1.0;
+    constexpr double dt = 1.0 / 60;
+    double previousX = start.x;
+    for (int frame = 0; frame < 60; ++frame) {
+        const double now = 1000.0 + frame * dt * 1000;
+        if (frame % 6 == 0) f.tick(client, frame / 6 + 1, now, now);
+        client.interpolate(now, dt);
+        client.previewLocalControl(input, terrain, now, dt);
+        const Vec2 drawn = client.selfDrawnPosition();
+        CHECK(!terrain.resolveWall(drawn, kPlayerBaseRadius, Realm::Overworld).collided);
+        CHECK(drawn.x >= previousX - 1e-9);
+        previousX = drawn.x;
+    }
+    CHECK(previousX > start.x + 1.0);
+    input.moveStrength = 0.0;
+    for (int frame = 0; frame < 20; ++frame) {
+        const double now = 2000.0 + frame * dt * 1000;
+        client.interpolate(now, dt);
+        client.previewLocalControl(input, terrain, now, dt);
+    }
+    CHECK_NEAR(client.selfDrawnPosition().x, start.x, 1e-6);
+}
+
+TEST(slow_tick_camera_preview_has_the_same_response_at_each_frame_rate) {
+    Terrain terrain;
+    net::InputFrame input;
+    input.moveStrength = 1.0;
+    double reference = 0;
+    for (int fps : {60, 30, 120}) {
+        Fixture f;
+        WorldView client;
+        f.tick(client, 1, 1000, 1000);
+        const double dt = 1.0 / fps;
+        client.setSimulationPace(10);
+        for (int frame = 1; frame <= fps / 30; ++frame) {
+            const double now = 1000.0 + frame * dt * 1000;
+            client.interpolate(now, dt);
+            client.previewLocalControl(input, terrain, now, dt);
+        }
+        const double lead = client.selfDrawnPosition().x - client.self().position.x;
+        CHECK(lead > 0 && lead < 8.0);
+        if (fps == 60) reference = lead;
+        else CHECK_NEAR(lead, reference, 1e-9);
+    }
+}
+
+TEST(slow_tick_camera_preview_rechecks_the_wall_after_a_position_correction) {
+    Terrain terrain;
+    terrain.setTile(10, 10, Tile::Solid);
+    const Rect wall = Terrain::tileRect(10, 10);
+    Fixture f;
+    Vec2& position = f.world.get<Transform>(f.viewer).position;
+    position = {wall.left() - kPlayerBaseRadius - 6.0, wall.top() + kTileSize * 0.5};
+    WorldView client;
+    client.setSimulationPace(10);
+    net::InputFrame input;
+    input.moveStrength = 1.0;
+    input.moveAngle = kPi / 6;  // approach the wall obliquely
+    int frame = 0;
+    const auto step = [&] {
+        constexpr double dt = 1.0 / 60.0;
+        const double now = 1000 + frame * dt * 1000;
+        if (frame % 6 == 0) f.tick(client, frame / 6 + 1, now, now);
+        client.interpolate(now, dt);
+        client.previewLocalControl(input, terrain, now, dt);
+        ++frame;
+        const Vec2 drawn = client.selfDrawnPosition();
+        CHECK(!terrain.resolveWall(drawn, kPlayerBaseRadius, Realm::Overworld).collided);
+        return drawn;
+    };
+    for (int i = 0; i < 6; ++i) step();
+    const Vec2 held = client.selfDrawnPosition();
+    CHECK(held.x > position.x && held.y > position.y);
+    for (int i = 0; i < 6; ++i) CHECK(step() == held);
+
+    // The next snapshot puts the body closer to the wall. Holding the old
+    // offset without testing it again would now draw the body in the wall.
+    position.x += 5.0;
+    for (int i = 0; i < 60; ++i) step();
+    CHECK_NEAR(client.selfDrawnPosition().x, position.x, 1e-6);
+    input.moveAngle = kPi;  // reverse and walk away
+    Vec2 last = client.selfDrawnPosition();
+    for (int i = 0; i < 12; ++i) {
+        const Vec2 drawn = step();
+        CHECK(drawn.x <= last.x);
+        last = drawn;
+    }
+    CHECK(last.x < position.x - 7.9);
+}
+
 TEST(fast_flower_motion_stays_smooth_across_snapshots) {
     constexpr double travelPerSnapshot = 320.0;
     constexpr int framesPerSnapshot = 6;

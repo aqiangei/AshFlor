@@ -390,8 +390,8 @@ double lungeReach(const PetalConfig& config, const PetalInstance& instance, doub
     if (config.id == "magic_wing") {
         return kWingOrbitLungeReach * 0.25 * wave * wave;
     }
-    const auto technique = hyperTechnique(config.id, instance.rarity, instance.mimicked);
-    const double reach = technique == HyperTechnique::WingReach ? 1.20 : 1.0;
+    const auto* technique = hyperTechniqueInfo(config.id, instance.rarity, instance.mimicked);
+    const double reach = hyperAmount(technique, HyperTechnique::WingReach);
     return kWingOrbitLungeReach * reach * wave * wave;
 }
 
@@ -476,9 +476,8 @@ bool flyThrownPetal(PetalInstance& instance, Transform& transform, Vec2 flower, 
         // pearl may be a leash away and the step across that gap is a jump.
         instance.thrown = false;
         instance.flightVelocity = Vec2{};
-        const bool quick = hyperTechnique("pearl", instance.rarity, instance.mimicked) ==
-                           HyperTechnique::QuickRecall;
-        instance.glideUntilMillis = nowMillis + kPearlRecallGlideMillis * (quick ? 0.80 : 1.0);
+        const auto* recall = hyperTechniqueInfo("pearl", instance.rarity, instance.mimicked);
+        instance.glideUntilMillis = nowMillis + kPearlRecallGlideMillis * hyperAmount(recall, HyperTechnique::QuickRecall);
         return false;
     }
 
@@ -2557,7 +2556,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                 if (worn.id == "magic_void_antimatter")
                     magic.retaliationBlast = std::max(magic.retaliationBlast, 12.0 * petalDamageScale(equipped.rarity));
                 if (worn.id == "magic_cutter")
-                    aggregate.cutterDamage = std::max(aggregate.cutterDamage, 8.0 * petalDamageScale(equipped.rarity));
+                    aggregate.cutterDamage = std::max(aggregate.cutterDamage, magicCutterBodyDamage(equipped.rarity));
                 if (worn.id == "magic_arctic_sapphire")
                     aggregate.magicSapphireTier = std::max(aggregate.magicSapphireTier, petalTier(equipped.rarity));
                 if (worn.id == "magic_arctic_emerald" && !slot.broken)
@@ -2627,11 +2626,8 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                         std::max(aggregate.modifiers.summonDamageScale, 1.0 + bonus);
                 }
                 if (worn.id == "golden_cactus") {
-                    // Zorr golden cactus petal-health buff (wiki): 1/2/3/5/8/13/21/34/55/89% by ladder.
-                    constexpr std::array<double, kLadderRarityCount> buff{
-                        .01, .02, .03, .05, .08, .13, .21, .34, .55, .825};
                     aggregate.modifiers.petalHealthBonus = std::max(
-                        aggregate.modifiers.petalHealthBonus, buff[ladderIndex(equipped.rarity)]);
+                        aggregate.modifiers.petalHealthBonus, goldenCactusDurabilityBonus(equipped.rarity));
                 }
                 if (worn.id == "dead_leaf") {
                     // Durability up for other petals; reload slowed 5% (description).
@@ -2749,7 +2745,8 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                 aggregate.summonRangeManaDrain = stats.passiveManaDrain;
             }
             flowerHealthBonus += stats.flowerHealthBonus;
-            flowerRadiusBonus += stats.flowerRadiusBonus;
+            flowerRadiusBonus += stats.flowerRadiusBonus *
+                (blocking && stationary ? hyperAmount(technique, HyperTechnique::SoilSettle) : 1.0);
             aggregate.modifiers.maxHealthScale *= mods.maxHealth;
             const auto& id = registry.petal(equipped.configIndex).id;
             if (id == "mysterious_powder")
@@ -2758,8 +2755,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
             aggregate.modifiers.damageScale *= mods.damage;
             double size = mods.playerRadius;
             if (blocking && size > 1.0) {
-                const double scale = hyperAmount(technique, HyperTechnique::GuardAir) *
-                    (stationary ? hyperAmount(technique, HyperTechnique::SoilSettle) : 1.0);
+                const double scale = hyperAmount(technique, HyperTechnique::GuardAir);
                 size = 1.0 + (size - 1.0) * scale;
             }
             if (blocking && technique && technique->technique == HyperTechnique::CogwheelLock &&
@@ -3012,8 +3008,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
     aggregate.modifiers.magnetism += magnetBonus;
     if (const auto* timers = world.tryGet<HyperPetalTimers>(player);
         timers && nowMillis >= 0.0 && nowMillis < timers->coinPickupUntilMillis) {
-        aggregate.modifiers.magnetism += hyperAmount(hyperTechniqueInfo("coin", Rarity::Apex),
-                                                      HyperTechnique::CoinSweep, 0.0);
+        aggregate.modifiers.magnetism += timers->coinPickupBonus;
     }
     if (cogwheelPause) aggregate.spinScale = 0.0;
     // Basils stack harmonically (user's rule): best first, and the n-th best
@@ -3883,9 +3878,9 @@ void PetalSystem::stepPetalPhysics(World& world, const ContentRegistry& registry
         const Vec2 gap = target - transform.position;
         if (instance.homing) {
             const double distance = gap.length();
-            const auto technique = hyperTechnique(registry.petal(instance.configIndex).id,
+            const auto* technique = hyperTechniqueInfo(registry.petal(instance.configIndex).id,
                                                   instance.rarity, instance.mimicked);
-            const double push = kPetalHomingPush * (technique == HyperTechnique::SwiftHeal ? 1.25 : 1.0);
+            const double push = kPetalHomingPush * hyperAmount(technique, HyperTechnique::SwiftHeal);
             const Vec2 acceleration = distance > 0.0 ? gap * (push / distance) : Vec2{};
             transform.position += perTick * velocitySum +
                 acceleration * ((fraction - velocitySum) / (1.0 - kPetalFriction));
@@ -4244,7 +4239,7 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
             // without changing its heading or letting momentum add range.
             const double carried = thrower ? std::max(0.0, direction.x * thrower->velocity.x +
                                                           direction.y * thrower->velocity.y) : 0.0;
-            const double reach = technique == HyperTechnique::DistantBait ? 1.25 : 1.0;
+            const double reach = hyperAmount(profile, HyperTechnique::DistantBait);
             HoneyBait flight{player, direction * (195.0 * reach + carried), 390.0 * reach};
             Transform launch{from, angle, realm};
             const auto* honeyMods = world.tryGet<PlayerModifiers>(player);
@@ -4438,7 +4433,7 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
             for(const Entity corpse:corpses) {
                 const auto* position=world.tryGet<Transform>(corpse);
                 if(position && position->realm==realm)
-                    revived=revivePlayerNear(world,player,realm,position->position,nowMillis,false,corpse)||revived;
+                    revived=revivePlayerNear(world,player,realm,position->position,nowMillis,1.0,corpse)||revived;
             }
             if(revived)spendPetal(world,registry,player,petal,slot,sub,stats,nowMillis);
             continue;
@@ -4448,7 +4443,7 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
         // runs this for every live instance, every tick.
         if (config.id == "yggdrasil" &&
             revivePlayerNear(world, player, transform->realm, transform->position, nowMillis,
-                             technique == HyperTechnique::RescueReach)) {
+                             hyperAmount(profile, HyperTechnique::RescueReach))) {
             // Zeroed rather than destroyed, as the reference does it, so the
             // slot's ordinary break path pays the reload: a revive costs the
             // petal exactly what a mob killing it would.
@@ -4576,13 +4571,13 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
                 if (const auto* modifiers = world.tryGet<PlayerModifiers>(player))
                     webDamage *= modifiers->petalDamageScale;
                 const double radius = stats.webRadius *
-                    (defending && technique == HyperTechnique::DefensiveWeb ? 1.15 : 1.0);
+                    (defending ? hyperAmount(profile, HyperTechnique::DefensiveWeb) : 1.0);
                 const Entity web = emitGroundEffect(world, player, attacking ? launch : at,
                                  electric ? GroundEffectKind::ElectricWeb : GroundEffectKind::Web,
                                  radius, 0.0, 0.5,
                                  instance->rarity, kWebLifetimeSeconds, webDamage, 1000.0);
                 if (attacking && web != NULL_ENTITY) {
-                    const double flight = technique == HyperTechnique::RapidWeb ? 0.28 : 0.35;
+                    const double flight = hyperAmount(profile, HyperTechnique::RapidWeb, 0.35);
                     world.add<WebFlight>(web, WebFlight{launch, at, 0.0, flight, radius});
                     world.get<GroundEffect>(web).radius = 0.0;
                     world.add<Body>(web, Body{stats.webRadius * 0.2, 1.0});
@@ -5292,8 +5287,8 @@ bool PetalSystem::fireProjectiles(World& world, const ContentRegistry& registry,
     double shotSpeed = spec.speed * (missile && modifiers ? modifiers->missileSpeedScale : 1.0);
     double shotDistance = spec.distance;
     switch (technique) {
-        case HyperTechnique::MissileSpeed: shotSpeed *= 1.20; break;
-        case HyperTechnique::MagicMissileRange: shotDistance *= 1.15; break;
+        case HyperTechnique::MissileSpeed: shotSpeed *= profile->amount; break;
+        case HyperTechnique::MagicMissileRange: shotDistance *= profile->amount; break;
         case HyperTechnique::CarrotBank:
             shotDistance *= profile->amount;
             break;
@@ -5301,7 +5296,7 @@ bool PetalSystem::fireProjectiles(World& world, const ContentRegistry& registry,
             if (!defending) shotDistance *= profile->amount;
             break;
         case HyperTechnique::StableBlueberry:
-            if (defending) shotSpeed *= 1.15;
+            if (defending) shotSpeed *= profile->amount;
             break;
         case HyperTechnique::FastMecha:
             if (!guided) shotSpeed *= profile->amount;
@@ -6042,8 +6037,8 @@ void PetalSystem::collectMobsNear(World& world, Realm realm, Vec2 at, double rad
 }
 
 bool PetalSystem::revivePlayerNear(World& world, Entity reviver, Realm realm, Vec2 at,
-                                   double nowMillis, bool extraReach, Entity onlyTarget) {
-    const double range = kYggdrasilRevivalRange * (extraReach ? 1.25 : 1.0);
+                                   double nowMillis, double reachScale, Entity onlyTarget) {
+    const double range = kYggdrasilRevivalRange * reachScale;
     for (const Entity other : playerList_) {
         if (other == reviver || !world.isAlive(other) || (onlyTarget!=NULL_ENTITY && other!=onlyTarget)) continue;
         if(const auto* lock=world.tryGet<Unrevivable>(other);lock && lock->active(nowMillis))continue;
@@ -6916,17 +6911,18 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
     const bool checkNearbyHatchSpace = !closeHatch && ownerSummon &&
         (mobileHatch || (expiresAtMillis == 0.0 && petalIsEgg(*source)));
     enum class HatchOccupant { Shell, WildMobile, NewMobile, Fixed };
-    struct HatchCircle { Vec2 at; double radius; HatchOccupant kind; };
-    std::vector<HatchCircle> occupied;
-    const auto collect=[&](const Transform& pos,const Body& body,HatchOccupant kind){
-        const double reach=searchReach+body.radius;
-        if(pos.realm==realm&&(pos.position-at).lengthSq()<reach*reach)
-            occupied.push_back({pos.position,body.radius,kind});
+    struct HatchCircle {
+        Vec2 at;
+        double radius;
+        HatchOccupant kind;
+        bool anchoredOnOwner = false;
     };
-    const auto occupantKind = [&](Entity entity) {
-        return world.has<MobTag>(entity) && world.has<Motion>(entity) &&
-               !anchoredAgainstKnockback(world, registry, entity)
-            ? HatchOccupant::WildMobile : HatchOccupant::Fixed;
+    std::vector<HatchCircle> occupied;
+    const auto collect = [&](const Transform& pos, const Body& body, HatchOccupant kind,
+                             bool anchoredOnOwner = false) {
+        const double reach = searchReach + body.radius;
+        if (pos.realm == realm && distanceSq(pos.position, at) < reach * reach)
+            occupied.push_back({pos.position, body.radius, kind, anchoredOnOwner});
     };
     // A sandstorm fights through contact. A large enemy beside its owner
     // should not force it to spawn outside the fight.
@@ -6936,7 +6932,11 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
             const auto* pos = world.tryGet<Transform>(mobEntity);
             const auto* body = world.tryGet<Body>(mobEntity);
             if (!pos || !body || world.has<Dead>(mobEntity) || world.has<Pet>(mobEntity)) continue;
-            collect(*pos, *body, occupantKind(mobEntity));
+            const bool wild = world.has<MobTag>(mobEntity);
+            const bool anchored = wild && anchoredAgainstKnockback(world, registry, mobEntity);
+            const bool mobile = wild && !anchored && world.has<Motion>(mobEntity);
+            collect(*pos, *body, mobile ? HatchOccupant::WildMobile : HatchOccupant::Fixed,
+                    anchored && distanceSq(pos->position, at) <= body->radius * body->radius);
         }
     }
     Query<PetalInstance,Transform,Body> eggs{world};
@@ -7132,6 +7132,9 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
             }();
             if (clearOfWalls && std::none_of(occupied.begin(), occupied.end(), [&](const HatchCircle& other) {
                 const double clearance = other.radius + radius + 2.0;
+                // A mobile hatchling can engage a stationary enemy already
+                // covering its wearer when every ordinary landing is blocked.
+                if (egg && mobileHatch && other.anchoredOnOwner) return false;
                 return other.kind == HatchOccupant::Fixed &&
                     (other.at - at).lengthSq() < clearance * clearance;
             })) {

@@ -361,7 +361,7 @@ TEST(zorr_completion_apex_magnet_picks_up_further_and_keeps_its_defence_bonus) {
         CHECK_EQ(r.loot.pickups().size(), apex ? std::size_t{1} : std::size_t{0});
         r.w.get<PlayerInput>(r.player).current.flags = net::InputDefend;
         r.tickPetals(7100);
-        CHECK_NEAR(r.w.get<PlayerModifiers>(r.player).magnetism, expected * 1.12, 1e-8);
+        CHECK_NEAR(r.w.get<PlayerModifiers>(r.player).magnetism, expected * (apex ? 1.14 : 1.12), 1e-8);
     }
 }
 

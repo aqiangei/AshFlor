@@ -302,6 +302,7 @@ public:
         bool hideOtherPets = false;
         bool hideOwnPets = false;
         bool disableUltraPetalParticles = false;
+        bool hideLightning = false;
         bool simplifyCombatEffects = false;
         /// Shakes the world when the viewer's own flower is hit (florr's
         /// "Screen Shake", on by default as florr has it).

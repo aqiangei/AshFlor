@@ -786,6 +786,24 @@ TEST(mob_contact_is_paced_by_the_flowers_post_hit_window_alone) {
     CHECK_NEAR(a.health(player), 30.0, 1e-9);
 }
 
+TEST(guarded_disc_reduces_only_the_remaining_wild_contact_hit_by_tier) {
+    const auto& registry = testsupport::shippedContent();
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        Arena a;
+        const auto player = a.player({1000, 1000});
+        const auto mob = a.mob({1000, 1000}, 100.0);
+        a.world.add<ContactDamage>(mob, ContactDamage{40.0, 500.0});
+        a.world.add<Loadout>(player).slots[0] = {registry.petalIndex("disc"), tier};
+        a.world.add<PlayerModifiers>(player).collisionDamageTakenScale = 0.5;
+        a.world.add<PlayerInput>(player).current.flags = net::InputDefend;
+        a.step(0.0, registry);
+        const double after = 100.0 - 20.0 * (tier == Rarity::Ascendant ? 0.91 : 0.92);
+        CHECK_NEAR(a.health(player), after, 1e-8);
+        a.combat.applyDamage(a.world, player, mob, 10.0, 1000.0);
+        CHECK_NEAR(a.health(player), after - 10.0, 1e-8);
+    }
+}
+
 TEST(a_disc_cuts_mob_contact_and_nothing_else) {
     Arena a;
     const Entity player = a.player({1000, 1000});
@@ -896,6 +914,30 @@ TEST(corruption_loadout_halves_bandage_at_each_hyper_tier) {
         CHECK(!a.combat.applyDamage(a.world, player, mob, lethalDamage, 1000).killed);
         CHECK_NEAR(a.world.get<Undead>(player).untilMillis, 1000 + duration * 0.5, 1e-9);
     }
+}
+
+TEST(apex_bandage_extends_the_actual_undead_window) {
+    const auto& registry = testsupport::shippedContent();
+    const auto bandage = registry.petalIndex("bandage");
+    const auto permanent = registry.petalStats(bandage, Rarity::PermanentHyper);
+    const auto apex = registry.petalStats(bandage, Rarity::Ascendant);
+    CHECK_NEAR(apex.undeadMillis, permanent.undeadMillis * 1.10, 1e-9);
+    CHECK_EQ(apex.undeadBodyDamageCut, permanent.undeadBodyDamageCut);
+
+    Arena arena;
+    const Entity player = arena.player({1000, 1000});
+    const Entity mob = arena.mob({5000, 5000}, 100);
+    arena.world.add<PlayerModifiers>(player);
+    arena.world.add<PetalRing>(player);
+    arena.world.add<PlayerInput>(player);
+    arena.world.add<Loadout>(player).slots[0] = {bandage, Rarity::Ascendant};
+    PetalSystem petals;
+    petals.run(arena.world, registry, 950, net::kTickSeconds, arena.commands);
+    arena.commands.flush();
+    CHECK(!arena.combat.applyDamage(arena.world, player, mob, arena.health(player) * 100, 1000).killed);
+    const auto* undead = arena.world.tryGet<Undead>(player);
+    CHECK(undead != nullptr);
+    if (undead) CHECK_NEAR(undead->untilMillis, 1000 + apex.undeadMillis, 1e-9);
 }
 
 TEST(without_a_bandage_a_killing_blow_kills) {
@@ -1817,6 +1859,31 @@ TEST(shots_are_found_when_the_servers_grid_leaves_them_out) {
     CHECK_NEAR(a.health(outgoing) + a.health(sibling), 16.0, 1e-9);
     CHECK(!a.world.has<Dead>(outgoing));
     CHECK(!a.world.has<Dead>(sibling));
+}
+
+TEST(shot_queries_follow_the_current_rows_as_volleys_change_maps_and_span) {
+    Arena a;
+    const Entity flower = a.player({1000, 2000});
+    const Entity mob = a.mob({2000, 2000}, 100);
+    // The far shot keeps the first map wide for the middle tick, then leaves
+    // it completely. The next pair must still find each other at a new row.
+    const Entity far = spawnShot(a, {50, 50}, {}, 1, 500, flower, flower);
+    int tick = 0;
+    for (double y : {128.0, 100000.0, 4096.0}) {
+        const auto realm = tick == 2 ? Realm::Maze : Realm::Overworld;
+        if (tick == 2) a.world.get<Transform>(far).realm = realm;
+        const Vec2 at{600.0, y};
+        const Entity outgoing = spawnDurableShot(a, at, {}, 12, 500, flower, flower, 10);
+        const Entity incoming = spawnDurableShot(a, at, {}, 4, 500, mob, NULL_ENTITY, 10, Team::Hostiles);
+        a.world.get<Transform>(outgoing).realm = realm;
+        a.world.get<Transform>(incoming).realm = realm;
+        a.stepWithServerGrid(tick * 100.0);
+        CHECK(a.world.has<Dead>(incoming));
+        CHECK_NEAR(a.health(outgoing), 6, 1e-9);
+        a.world.destroy(incoming);
+        a.world.destroy(outgoing);
+        ++tick;
+    }
 }
 
 TEST(two_duellists_shots_still_shoot_each_other_down) {
@@ -4344,6 +4411,20 @@ Entity wearCotton(Arena& a, Entity flower, double health, std::uint8_t slot = 0)
 }
 
 } // namespace
+
+TEST(cotton_wear_uses_the_absorbing_petals_tier) {
+    for (const auto rarity : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        Arena a;
+        const auto player = a.player({1000, 1000});
+        const auto mob = a.mob({1100, 1000}, 100.0);
+        const auto cotton = wearCotton(a, player, 100.0);
+        a.world.get<PetalInstance>(cotton).rarity = rarity;
+        a.world.ensure<PlayerInput>(player).current.flags = net::InputDefend;
+        a.combat.applyDamage(a.world, player, mob, 10.0, 1000.0);
+        CHECK_NEAR(a.health(cotton), rarity == Rarity::Ascendant ? 91.5 : 91.2, 1e-8);
+        CHECK_NEAR(a.health(player), 100.0, 1e-8);
+    }
+}
 
 TEST(a_cotton_takes_a_hit_in_its_flowers_place_and_the_overflow_passes) {
     Arena a;

@@ -698,6 +698,7 @@ std::vector<std::uint16_t> mapMobIndices(const MapData& map) {
 
     for (std::size_t i = 0; i < mobs.size(); ++i) {
         const auto& config = content().mob(mobs[i]);
+        if (config.segmentCount > 0) addMob(config.segmentBodyIndex);
         for (const auto child : config.initialSpawns) addMob(child);
         for (const auto& wave : config.spawnWaves)
             for (const auto child : wave) addMob(child);
@@ -712,15 +713,21 @@ std::vector<std::uint16_t> mapMobIndices(const MapData& map) {
     return mobs;
 }
 
-void GalleryPanel::buildBiomeRows(const WorldMaps& maps) {
+void GalleryPanel::buildBiomeRows(const WorldMaps& maps, bool byMap) {
+    biomeRows_.clear();
+    rowsByMap_ = byMap;
     std::vector<bool> assigned(content().mobCount(), false);
     for (const auto& map : maps.maps()) {
         // Runtime copies and prestige variants share the same authored map.
         if (map.id() != map.templateId()) continue;
+        // These standalone modes borrow Garden terrain and have their own spawn pools.
+        const auto& id = map.templateId();
+        const bool separateMode = id == "swarm" || id == "super" || id == "dps_test";
+        const auto& groupId = byMap || separateMode ? id : map.biome();
         auto group = std::find_if(biomeRows_.begin(), biomeRows_.end(),
-            [&](const BiomeRows& row) { return row.id == map.biome(); });
+            [&](const BiomeRows& row) { return row.id == groupId; });
         if (group == biomeRows_.end()) {
-            biomeRows_.push_back({map.biome(), map.displayName(), {}});
+            biomeRows_.push_back({groupId, map.displayName(), {}});
             group = std::prev(biomeRows_.end());
         }
         const auto add = [&](std::uint16_t mob) {
@@ -994,10 +1001,11 @@ bool GalleryPanel::render(MenuContext& ctx) {
         scroll_.offset = 0.0;
     }
     const bool byBiome = maps && (searching || groupByBiome_);
-    if (byBiome && !garbageCatalog_ && biomeRows_.empty()) buildBiomeRows(*maps);
+    if (byBiome && !garbageCatalog_ && (biomeRows_.empty() || rowsByMap_ != searching))
+        buildBiomeRows(*maps, searching);
     drawSlotButton(canvas, orderButton,
                    previewEternalOrb ? trEnZh("Eternal Preview", "永恒宝珠预览")
-                   : searching ? trEnZh("By biome", "按群系")
+                   : searching ? trEnZh("By map", "按地图")
                                       : groupByBiome_ ? trEnZh("Default order", "恢复原顺序")
                                                       : trEnZh("Group by biome", "按群系排列"),
                    canChangeOrder ? (groupByBiome_ ? kGallerySkin.accent : kGallerySkin.fill)
@@ -1048,6 +1056,8 @@ bool GalleryPanel::render(MenuContext& ctx) {
                lowerCase(mob.name).find(query) != std::string::npos ||
                lowerCase(mobNameTr(mob.id, mob.name.c_str())).find(query) != std::string::npos;
     };
+    const auto leech = content().mobIndex("leech");
+    const auto leechBody = content().mobIndex("leech_body");
     const auto addRow = [&](std::uint16_t mobIndex) {
         if (!showMob(mobIndex)) return;
         const auto& mob = content().mob(mobIndex);
@@ -1060,6 +1070,10 @@ bool GalleryPanel::render(MenuContext& ctx) {
             cell.mobIndex = mobIndex;
             cell.rarity = rarity;
             cell.kills = profile.killCount(mobIndex, rarity);
+            if (mobIndex == leechBody && leech != kInvalidIndex) {
+                // Segment hits credit the whole animal. Preserve any older body tally.
+                cell.kills = std::max(cell.kills, profile.killCount(leech, rarity));
+            }
             cells.push_back(cell);
         }
         y += cellStep;
@@ -1272,6 +1286,26 @@ bool GalleryPanel::render(MenuContext& ctx) {
         std::vector<TooltipLine> lines;
         lines.emplace_back(mobNameTr(config.id, config.name.c_str()), 20.0, kPaper, 0.0);
         lines.emplace_back(rarityTr(cell.rarity), 14.0, rarityColor(cell.rarity), 0.0);
+        const auto paintCellTip = [&](const std::vector<TooltipLine>& rows,
+                                       double minWidth, double dropsHeight) {
+            const Vec2 size = measureTooltip(rows, minWidth, dropsHeight);
+            double tx = cell.rect.right() + 8.0;
+            double ty = panel.y + cell.rect.y - scroll_.offset;
+            if (tx + size.x > canvas.width() - 4.0) tx = cell.rect.x - size.x - 8.0;
+            if (ty + size.y > canvas.height() - 4.0) ty = canvas.height() - size.y - 4.0;
+            if (tx < 4.0) tx = 4.0;
+            if (ty < contentTop) ty = contentTop;
+
+            return paintTooltip(canvas, tx, ty, rows, minWidth, dropsHeight);
+        };
+        if (cell.kills == 0) {
+            lines.emplace_back(trEnZh("Drop source preview. Defeat this rarity to unlock its entry.",
+                                      "掉落来源预览。击败此品质的生物后可查看完整图鉴。"),
+                               12.0, kPaper, 6.0);
+            lines.back().maxWidth = 245.0;
+            paintCellTip(lines, 0, 0);
+            return !closing;
+        }
         const char* description = mobDescTr(config.id, config.description.c_str());
         if (*description) {
             TooltipLine body{description, 12.0, kPaper, 10.0};
@@ -1311,7 +1345,14 @@ bool GalleryPanel::render(MenuContext& ctx) {
         stat(std::string(trEnZh("Speed: ", "移速：")) +
                  fixedDecimals(mobRows().speed[cell.mobIndex], 2), 0.0);
         stat(std::string(trEnZh("Mass: ", "质量：")) + fixedDecimals(stats.mass, 2), 0.0);
-        stat("XP: " + abbreviateNumber(stats.xp * mobKillXpMultiplier(cell.rarity)), 0.0);
+        if (cell.mobIndex == leechBody) {
+            stat(trEnZh("Shares discovery with a Leech of this rarity.",
+                        "击杀同品质水蛭即可点亮身体图鉴。"), 0.0);
+            stat(trEnZh("XP and drops are awarded once for the whole animal.",
+                        "经验和掉落按整条水蛭结算一次。"), 0.0);
+        } else {
+            stat("XP: " + abbreviateNumber(stats.xp * mobKillXpMultiplier(cell.rarity)), 0.0);
+        }
 
         std::array<bool, kDropColumns> usedTiers{};
         if(config.id=="garbage") {
@@ -1330,7 +1371,7 @@ bool GalleryPanel::render(MenuContext& ctx) {
             stat(std::string(trEnZh("Base independent trials: ", "基础独立掉落次数：")) +
                      std::to_string(baseLootTrialsForRarity(cell.rarity, true)), 0.0);
         }
-        const std::vector<DropRow> rows = config.id=="garbage" ? std::vector<DropRow>{} : computeMobDrops(cell.mobIndex, cell.rarity, usedTiers, orbTier);
+        const std::vector<DropRow> rows = (config.id=="garbage" || cell.mobIndex == leechBody) ? std::vector<DropRow>{} : computeMobDrops(cell.mobIndex, cell.rarity, usedTiers, orbTier);
         if (previewEternalOrb) {
             stat(trEnZh("Drop preview with an Eternal Mana Orb equipped.",
                         "以下为装备永恒法力宝珠时的掉落预览。"), 6.0);
@@ -1363,22 +1404,7 @@ bool GalleryPanel::render(MenuContext& ctx) {
                      : 0.0;
         const double minWidth = hasDrops ? tableWidth : 0.0;
 
-        // Anchored to the CELL and clamped to the SCREEN, never to the cursor:
-        // a box that follows the pointer slides over the thing being read.
-        //
-        // The screen, not the card, because the card is a corner overlay now:
-        // a drop table is wider than half of it, so clamping to the card would
-        // fold the box back over the very cell it describes. Overhanging the
-        // right edge onto the world is what the reference does.
-        const Vec2 size = measureTooltip(lines, minWidth, dropsHeight);
-        double tx = cell.rect.right() + 8.0;
-        double ty = panel.y + cell.rect.y - scroll_.offset;
-        if (tx + size.x > canvas.width() - 4.0) tx = cell.rect.x - size.x - 8.0;
-        if (ty + size.y > canvas.height() - 4.0) ty = canvas.height() - size.y - 4.0;
-        if (tx < 4.0) tx = 4.0;
-        if (ty < contentTop) ty = contentTop;
-
-        const Rect box = paintTooltip(canvas, tx, ty, lines, minWidth, dropsHeight);
+        const Rect box = paintCellTip(lines, minWidth, dropsHeight);
 
         if (hasDrops) {
             double cy = box.y + kDropsGapY;
@@ -1387,7 +1413,7 @@ bool GalleryPanel::render(MenuContext& ctx) {
             text(canvas, trEnZh("Drops (per trial):", "掉落（单次基础概率）："), box.x, cy, heading);
             cy += kDropsHeaderH;
 
-            const double tableX = tx + (size.x - tableWidth) * 0.5;
+            const double tableX = box.x + (box.w - tableWidth) * 0.5;
             TextStyle header = galleryStyle(10.0, kPaper);
             header.align = Align::Centre;
             for (std::size_t i = 0; i < columns.size(); ++i) {

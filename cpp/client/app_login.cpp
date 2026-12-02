@@ -447,7 +447,7 @@ void App::drawTitleStatus(Canvas& canvas, const std::string& status) {
     TextStyle title;
     title.size = 48.0;
     title.align = Align::Centre;
-    text(canvas, "flowrix beta", canvas.width() * 0.5, canvas.height() * 0.5 - 200.0, title);
+    text(canvas, kGameTitle, canvas.width() * 0.5, canvas.height() * 0.5 - 200.0, title);
 
     // Half the title's point size: the line under the heading is a status,
     // not a second heading (src/title_screen/index.ts:1264-1265).
@@ -483,7 +483,7 @@ void App::drawSessionReplaced(Canvas& canvas, double time) {
     TextStyle title;
     title.size = 48.0;
     title.align = Align::Centre;
-    text(canvas, "flowrix beta", centreX, layout.titleY, title);
+    text(canvas, kGameTitle, centreX, layout.titleY, title);
 
     // The server's words when it sent any, which it always does; the fallback
     // is only what an empty string would otherwise leave blank.
@@ -528,7 +528,7 @@ void App::drawLogin(Canvas& canvas, double time) {
     TextStyle title;
     title.size = 42.0;
     title.align = Align::Centre;
-    text(canvas, "flowrix beta", centreX, layout.card.y - 34.0, title);
+    text(canvas, kGameTitle, centreX, layout.card.y - 34.0, title);
     panelCard(canvas, layout.card, kInventorySkin, kMenuBorder, 10.0);
 
     TextStyle heading;

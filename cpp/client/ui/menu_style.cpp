@@ -114,7 +114,7 @@ void panelCard(Canvas& canvas, Rect r, const PanelSkin& skin, double borderWidth
 }
 
 void panelTitle(Canvas& canvas, Rect panel, const std::string& title,
-                const std::string& subtitle) {
+                const std::string& subtitle, double subtitleDrop) {
     // Round-joined: every panel sets ctx.lineJoin = 'round' before its title
     // and drawText inherits it. At a 4px stroke a miter grows spikes off the
     // sharp corners of 'v' and 'y'.
@@ -129,7 +129,7 @@ void panelTitle(Canvas& canvas, Rect panel, const std::string& title,
     sub.align = Align::Centre;
     sub.baseline = Baseline::Top;
     sub.roundJoin = true;
-    text(canvas, subtitle, panel.x + panel.w * 0.5, panel.y + kMenuTitleTop + kMenuSubtitleDrop,
+    text(canvas, subtitle, panel.x + panel.w * 0.5, panel.y + kMenuTitleTop + subtitleDrop,
          sub);
 }
 

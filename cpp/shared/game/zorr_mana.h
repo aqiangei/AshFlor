@@ -9,6 +9,10 @@ namespace flix {
 inline constexpr double kFlowerBaseMana = 20.0;
 inline constexpr double kBasilLowManaFraction = 0.25;
 
+inline double magicCutterBodyDamage(Rarity rarity) {
+    return 8.0 * petalDamageScale(rarity);
+}
+
 inline double wornMagicManaPerSecond(std::string_view id, Rarity rarity) {
     double base = 0.0;
     if (id == "magic_void_singularity" || id == "magic_citron") base = 0.25;

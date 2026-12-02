@@ -1585,3 +1585,60 @@ TEST(feedback3719_run_loot_orders_rarity_then_quantity) {
     CHECK_EQ((*loot)[2].rarity, Rarity::Rare);
     CHECK_EQ((*loot)[2].count, 200u);
 }
+
+
+TEST(pyramid_scroll_stays_with_parked_split_body_until_both_halves_leave) {
+    Harness h("splitter-pyramid-scroll", {}, flix::testsupport::dataDir(), 0);
+    CHECK(h.ready); if (!h.ready) return;
+    NetClient alice;
+    CHECK(loginNew(h, alice, "alice", "password7"));
+    alice.joinGame(1280, 720, "pyramid:spawn", "alice");
+    CHECK(h.stepUntil({&alice}, [&] { return alice.status() == NetClient::Status::Playing; }));
+    const Realm pyramid = alice.view().realm();
+    auto& world = h.server.world();
+    auto* session = GameServerPeer::sessionOf(h.server, "alice");
+    CHECK(session != nullptr); if (!session) return;
+    const Entity original = session->entity;
+    CHECK(equipSplitter(h, alice, "alice", content().petalIndex(kSplitterPetalId)));
+    CHECK(h.stepUntil({&alice}, [&] { return session->split(); }));
+    if (!session->split()) return;
+    const Entity other = session->splitOther;
+    for (const Entity body : {original, other})
+        world.get<Health>(body).invulnerableUntilMillis = 1e18;
+
+    Entity scroll = NULL_ENTITY;
+    Query<Replicated, Transform>{world}.each([&](Entity e, Replicated& replicated, Transform& at) {
+        if (at.realm == pyramid && replicated.kind == net::EntityKind::Effect &&
+            replicated.typeIndex == static_cast<std::uint16_t>(GroundEffectKind::PyramidMap))
+            scroll = e;
+    });
+    CHECK(scroll != NULL_ENTITY); if (scroll == NULL_ENTITY) return;
+    world.get<Transform>(original).position = world.get<Transform>(scroll).position;
+    CHECK(h.stepUntil({&alice}, [&] { return alice.pyramidMapRevealed; }));
+
+    const Realm garden = Realm::Overworld;
+    const auto spawn = h.server.terrain().spawnPoint(garden);
+    GameServerPeer::markTeleport(h.server, other, garden, spawn);
+    auto switchTo = [&](Entity target) {
+        CHECK(h.stepUntil({&alice}, [&] {
+            return !world.get<Loadout>(session->entity).slots[0].broken;
+        }, 650));
+        alice.usePetal(0);
+        CHECK(h.stepUntil({&alice}, [&] { return session->entity == target; }));
+        h.step(5, {&alice});
+    };
+    switchTo(other);
+    CHECK_EQ(alice.view().realm(), garden);
+    CHECK(!alice.pyramidMapRevealed);
+    switchTo(original);
+    CHECK_EQ(alice.view().realm(), pyramid);
+    CHECK(alice.pyramidMapRevealed);
+
+    const Vec2 previousLocation = world.get<Transform>(original).position;
+    GameServerPeer::markTeleport(h.server, original, garden, spawn);
+    CHECK(h.stepUntil({&alice}, [&] { return alice.view().realm() == garden; }));
+    CHECK(!alice.pyramidMapRevealed);
+    GameServerPeer::markTeleport(h.server, original, pyramid, previousLocation);
+    CHECK(h.stepUntil({&alice}, [&] { return alice.view().realm() == pyramid; }));
+    CHECK(!alice.pyramidMapRevealed);
+}

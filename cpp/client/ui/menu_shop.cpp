@@ -764,11 +764,17 @@ bool ShopPanel::render(MenuContext& ctx) {
         trEnZh("Challenge", "挑战"),
         trEnZh("Bonus", "奖励"),
     };
-    const double tabsWidth = kTabLabels.size() * kTabWidth + (kTabLabels.size() - 1) * kTabGap;
-    std::array<Rect, 4> tabRects{};
+    const bool locked = ctx.net.lockedShopRotation >= 0;
+    if (!locked && tab_ == Tab::Current) tab_ = Tab::Offers;
+    const std::size_t tabCount = locked ? kTabLabels.size() : kTabLabels.size() - 1;
+    const double tabsWidth = tabCount * kTabWidth + (tabCount - 1) * kTabGap;
+    std::array<std::optional<Rect>, 4> tabRects{};
+    std::size_t column = 0;
     for (int i = 0; i < static_cast<int>(kTabLabels.size()); ++i) {
-        const Rect rect{panel.x + (panel.w - tabsWidth) * 0.5 + i * (kTabWidth + kTabGap),
+        if (!locked && static_cast<Tab>(i) == Tab::Current) continue;
+        const Rect rect{panel.x + (panel.w - tabsWidth) * 0.5 + column * (kTabWidth + kTabGap),
                         panel.y + kStripTop + 10.0, kTabWidth, kTabHeight};
+        ++column;
         tabRects[static_cast<std::size_t>(i)] = rect;
         const bool active = static_cast<int>(tab_) == i;
         const bool hovered = rect.contains(under);
@@ -826,7 +832,6 @@ bool ShopPanel::render(MenuContext& ctx) {
             ctx.net.requestDailyDropBonus(false);
             state.nextOfferQuerySeconds = ctx.timeSeconds + 5.0;
         }
-        const bool locked = ctx.net.lockedShopRotation >= 0;
         const bool showingLocked = locked && tab_ == Tab::Offers;
         const bool preview = locked && tab_ == Tab::Current;
         const std::int64_t rotation = showingLocked ? ctx.net.lockedShopRotation :
@@ -1335,7 +1340,8 @@ bool ShopPanel::render(MenuContext& ctx) {
     }
 
     for (int i = 0; i < static_cast<int>(kTabLabels.size()); ++i) {
-        if (!clicked(tabRects[static_cast<std::size_t>(i)])) continue;
+        const auto& rect = tabRects[static_cast<std::size_t>(i)];
+        if (!rect || !clicked(*rect)) continue;
         // Leaving the code field behind clears its focus, or the shop would go
         // on eating keystrokes from a tab with no field on it.
         if (static_cast<int>(tab_) != i) state.field.blur();

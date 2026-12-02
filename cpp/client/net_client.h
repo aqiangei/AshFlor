@@ -782,7 +782,7 @@ public:
     void requestTitanForge(std::uint16_t petalIndex, bool hyper=false, bool eternalFragment=true, bool batch=false);
     /// Pass kNoPetal to exchange all eligible Eternal stacks in the bag.
     void requestPermanentHyperForge(std::uint16_t petalIndex);
-    void requestTitanForgeAll();
+    void requestTitanForgeAll(const std::vector<std::uint16_t>& excluded = {}, bool permanentHyper = false);
     void requestApexHammerForge(std::uint16_t fragmentIndex);
     /// Asks the titan the body is standing at who holds this petal at
     /// universal. The answer lands in titanHolder(); the server drops a query

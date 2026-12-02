@@ -5185,6 +5185,164 @@ TEST(summon_bulb_extra_reach_leads_to_a_real_hit_but_respects_walls) {
     std::printf("    pet first-hit damage at 1,400 without/with Bulb on open ground: 0/%.2f\n", boosted);
 }
 
+TEST(coincident_zatan_summons_spread_without_pushing_wild_mobs_and_lock_prey) {
+    CHECK(contentReady());
+    Sim sim;
+    MovementSystem movement;
+    const Entity owner = sim.spawnPlayer(kOrigin);
+    const Vec2 start = kOrigin + Vec2{150, 0};
+    const Entity wild = sim.spawnMob("rock", start);
+    std::vector<Entity> pets;
+    for (int i = 0; i < 4; ++i) {
+        const Entity pet = sim.spawnMob("void_zatan", start, Rarity::Apex);
+        sim.world.add<Pet>(pet, Pet{owner, 0});
+        sim.world.get<Faction>(pet).team = Team::Players;
+        pets.push_back(pet);
+    }
+    const Entity otherOwner = sim.spawnPlayer(kOrigin + Vec2{0, 100});
+    const Entity otherZatan = sim.spawnMob("void_zatan", start, Rarity::Apex);
+    sim.world.add<Pet>(otherZatan, Pet{otherOwner});
+    sim.world.get<Faction>(otherZatan).team = Team::Players;
+    const Entity beetle = sim.spawnMob("pharaoh_beetle", start, Rarity::Apex);
+    sim.world.add<Pet>(beetle, Pet{owner});
+    sim.world.get<Faction>(beetle).team = Team::Players;
+    for (int tick = 0; tick < 60; ++tick)
+        movement.runWorldPhase(sim.world, sim.terrain, sim.now, sim.dt);
+    CHECK(sim.positionOf(wild) == start);
+    CHECK(sim.positionOf(otherZatan) == start);
+    CHECK(sim.positionOf(beetle) == start);
+    for (std::size_t i = 0; i < pets.size(); ++i)
+        for (std::size_t j = 0; j < i; ++j)
+            CHECK(distance(sim.positionOf(pets[i]), sim.positionOf(pets[j])) > 10.0);
+    sim.tickIntent();
+    for (Entity pet : pets) CHECK_EQ(sim.brainOf(pet).target, wild);
+    for (int tick = 0; tick < 80; ++tick) sim.tickIntent();
+    std::vector<Entity> shooters;
+    Query<Projectile>{sim.world}.each([&](Entity, Projectile& shot) {
+        if (shot.creditTo == owner) shooters.push_back(shot.owner);
+    });
+    for (Entity pet : pets)
+        CHECK(std::find(shooters.begin(), shooters.end(), pet) != shooters.end());
+}
+
+TEST(zatan_and_pharaoh_beetle_summons_retarget_when_prey_dies) {
+    CHECK(contentReady());
+    for (const char* species : {"void_zatan", "pharaoh_beetle"}) {
+        Sim sim;
+        const Entity owner = sim.spawnPlayer(kOrigin);
+        const Entity pet = sim.spawnMob(species, kOrigin, Rarity::Apex);
+        sim.world.add<Pet>(pet, Pet{owner});
+        sim.world.get<Faction>(pet).team = Team::Players;
+        const Entity first = sim.spawnMob("rock", kOrigin + Vec2{200, 0});
+        sim.tickIntent();
+        CHECK_EQ(sim.brainOf(pet).target, first);
+        CHECK((computeEntityState(sim.world, pet, sim.now) & net::StateChasing) != 0);
+        sim.world.add<Dead>(first);
+        const Entity next = sim.spawnMob("rock", kOrigin + Vec2{0, 250});
+        sim.tickIntent(20);
+        CHECK_EQ(sim.brainOf(pet).target, next);
+    }
+}
+
+static void checkHatchedZatanMovement(Rarity tier) {
+    CHECK(contentReady());
+    Sim sim;
+    PetalSystem petals;
+    MovementSystem movement;
+    const Entity owner = sim.spawnPlayer(kOrigin);
+    sim.world.add<PlayerInput>(owner);
+    sim.world.add<PlayerProgress>(owner);
+    sim.world.add<PetalRing>(owner);
+    const auto egg = content().petalIndex("void_zatan_egg");
+    sim.world.add<Loadout>(owner).slots[1] = {egg, tier};
+
+    // Use the actual egg's body radius and AI. A wild Zatan's larger
+    // footprint would put the shooter at a different holding distance.
+    std::vector<Entity> hatched;
+    for (int tick = 0; tick < 1800 && hatched.empty(); ++tick) {
+        sim.now += net::kTickMillis;
+        CommandBuffer commands(sim.world);
+        petals.run(sim.world, content(), sim.now, sim.dt, commands, &sim.terrain);
+        commands.flush();
+        Query<Pet>{sim.world}.collect(hatched);
+    }
+    CHECK_EQ(hatched.size(), static_cast<std::size_t>(configuredSummonCount(content().petal(egg), tier, nullptr, 1)));
+    if (hatched.empty()) return;
+    const Entity prey = sim.spawnMob("rock", kOrigin + Vec2{1050, 0});
+    const Entity pet = *std::max_element(hatched.begin(), hatched.end(), [&](Entity a, Entity b) {
+        return sim.gap(a, prey) < sim.gap(b, prey);
+    });
+    const auto step = [&] {
+        movement.runPlayerPhase(sim.world, sim.terrain, sim.now, sim.dt);
+        sim.tickIntent();
+        movement.runWorldPhase(sim.world, sim.terrain, sim.now, sim.dt);
+    };
+    const double initialGap = sim.gap(pet, prey);
+    for (int tick = 0; tick < 200; ++tick) step();
+    const double firingGap = sim.gap(pet, prey);
+    for (Entity sibling : hatched) {
+        CHECK_EQ(sim.world.get<MobType>(sibling).configIndex, content().mobIndex("void_zatan"));
+        CHECK_EQ(sim.brainOf(sibling).target, prey);
+    }
+    CHECK(initialGap - firingGap > 200.0);
+    CHECK(firingGap > sim.world.get<Body>(prey).radius + sim.world.get<Body>(pet).radius);
+
+    const auto heldAt = sim.positionOf(pet);
+    const auto creditedShots = [&] {
+        std::vector<Entity> shots;
+        Query<Projectile>{sim.world}.each([&](Entity e, Projectile& shot) {
+            if (shot.owner == pet && shot.creditTo == owner) shots.push_back(e);
+        });
+        return shots;
+    };
+    const auto previousShots = creditedShots();
+    for (int tick = 0; tick < 120; ++tick) step();
+    const auto laterShots = creditedShots();
+    const bool firedAgain = std::any_of(laterShots.begin(), laterShots.end(), [&](Entity e) {
+        return std::find(previousShots.begin(), previousShots.end(), e) == previousShots.end();
+    });
+    const double drift = distance(heldAt, sim.positionOf(pet));
+    CHECK(drift < 5.0);
+    CHECK(firedAgain);
+
+    sim.world.add<Dead>(prey);
+    auto& input = sim.world.get<PlayerInput>(owner).current;
+    input.moveAngle = kPi;
+    input.moveStrength = 1.0;
+    bool returned = false;
+    for (int tick = 0; tick < 100; ++tick) {
+        step();
+        returned |= sim.brainOf(pet).petReturning;
+    }
+    sim.world.get<PlayerInput>(owner).current.moveStrength = 0.0;
+    for (int tick = 0; tick < 100; ++tick) step();
+    const double walk = kOrigin.x - sim.positionOf(owner).x;
+    const double follow = heldAt.x - sim.positionOf(pet).x;
+    CHECK(walk > kPetFollowDistance);
+    CHECK(returned);
+    CHECK(follow > kPetFollowDistance);
+    for (Entity sibling : hatched) CHECK(sim.gap(owner, sibling) < kPetFollowDistance);
+    const Vec2 idleOwner = sim.positionOf(owner);
+    const Vec2 idlePet = sim.positionOf(pet);
+    double idleTravel = 0.0;
+    for (int tick = 0; tick < 100; ++tick) {
+        const Vec2 before = sim.positionOf(pet);
+        step();
+        idleTravel += distance(before, sim.positionOf(pet));
+        CHECK_EQ(sim.brainOf(pet).target, NULL_ENTITY);
+    }
+    CHECK(distance(idleOwner, sim.positionOf(owner)) < 1.0);
+    std::printf("%s Zatan chase gap %.1f -> %.1f; hold drift %.2f; fresh volley %d; "
+                "owner walked %.1f, pet followed %.1f; idle 5s travel %.1f, shift %.1f, final gap %.1f\n",
+                rarityLabel(tier), initialGap, firingGap, drift, firedAgain, walk, follow,
+                idleTravel, distance(idlePet, sim.positionOf(pet)), sim.gap(owner, pet));
+}
+
+TEST(hatched_zatan_walks_to_firing_range_then_follows_a_walking_owner) {
+    checkHatchedZatanMovement(Rarity::Rare);
+    checkHatchedZatanMovement(Rarity::Ascendant);
+}
+
 TEST(summon_bulb_targeting_matches_between_serial_and_workers) {
     CHECK(contentReady());
     for (bool parallel : {false, true}) {

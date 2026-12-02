@@ -556,7 +556,7 @@ const SvgDocument* App::titleBackground(const std::string& backdrop) {
         // floor tile, which is staged beside these. (A `pyramid.svg` here
         // would collide with the tile of that name -- everything stages flat.)
         {"pyramid", "pyramid_floor_c_0.svg"}, {"bio", "bio_ground_0_0.svg"},
-        {"super", "super_ground_c_0.svg"},
+        {"super", "super_ground_c_0.svg"}, {"jurassic", "jurassic_zorr_ground_0_0.svg"},
         {"zorr_void", "zorr_void_ground_0_0.svg"},
         {"zorr_arctic", "zorr_arctic_ground_0.svg"},
         {"zorr_glacier", "zorr_arctic_ground_0.svg"},
@@ -654,8 +654,18 @@ void App::drawTitleBackground(Canvas& canvas, double time) {
 
         const double tileW = texture->width() > 0 ? texture->width() : 400.0;
         const double tileH = texture->height() > 0 ? texture->height() : 400.0;
-        const double startX = std::floor(cameraX / tileW) * tileW;
-        const double startY = std::floor(cameraY / tileH) * tileH;
+        const int firstColumn = static_cast<int>(std::floor(cameraX / tileW));
+        const int firstRow = static_cast<int>(std::floor(cameraY / tileH));
+        const double startX = firstColumn * tileW;
+        const double startY = firstRow * tileH;
+        // These individual map tiles are crops of a larger painting. Mirror
+        // adjacent copies so that both sides of a seam use the same painted edge.
+        const bool mirror = backdrop == "jurassic" || backdrop == "bio" ||
+                            backdrop == "zorr_void" || backdrop == "zorr_arctic" ||
+                            backdrop == "zorr_glacier" || backdrop == "zorr_polar";
+        const double overlap = mirror ? 0.0 : 1.0;
+        const double width = tileW + 2.0 * overlap;
+        const double height = tileH + 2.0 * overlap;
         const int tilesX = static_cast<int>(std::ceil(canvas.width() / tileW)) + 2;
         const int tilesY = static_cast<int>(std::ceil(canvas.height() / tileH)) + 2;
 
@@ -664,25 +674,32 @@ void App::drawTitleBackground(Canvas& canvas, double time) {
                 // Each tile is drawn two pixels oversized with the overlap
                 // centred, and snapped to a whole pixel: a fractional origin
                 // makes the seams crawl as the camera moves.
-                const double x = std::floor(startX + i * tileW - cameraX - 1.0);
-                const double y = std::floor(startY + j * tileH - cameraY - 1.0);
+                const double x = std::floor(startX + i * tileW - cameraX - overlap);
+                const double y = std::floor(startY + j * tileH - cameraY - overlap);
                 // The counts above are the reference's, and they overshoot the
                 // window by a tile in each direction; a tile that lands wholly
                 // outside it is a whole SVG rasterized into nothing. On a
                 // 1280x720 window that is twenty of the thirty-five.
-                if (x + tileW + 2 <= 0 || y + tileH + 2 <= 0 ||
+                if (x + width <= 0 || y + height <= 0 ||
                     x >= canvas.width() || y >= canvas.height()) {
                     continue;
                 }
                 // Fifteen copies of one static picture a frame: on the web
                 // that is a texture blit, everywhere else it is the artwork
                 // (see art_cache.h for why those are not the same answer).
-                if (!drawCachedArt(canvas, *texture, x, y, tileW + 2, tileH + 2)) {
-                    texture->renderFitted(canvas, static_cast<float>(x), static_cast<float>(y),
-                                          static_cast<float>(tileW + 2),
-                                          static_cast<float>(tileH + 2),
-                                          static_cast<float>(time));
+                if (mirror) {
+                    const bool flipX = (firstColumn + i) % 2 != 0;
+                    const bool flipY = (firstRow + j) % 2 != 0;
+                    canvas.save();
+                    canvas.translate(x + (flipX ? width : 0.0), y + (flipY ? height : 0.0));
+                    canvas.scale(flipX ? -1.0f : 1.0f, flipY ? -1.0f : 1.0f);
                 }
+                const double drawX = mirror ? 0.0 : x;
+                const double drawY = mirror ? 0.0 : y;
+                if (!drawCachedArt(canvas, *texture, drawX, drawY, width, height)) {
+                    texture->renderFitted(canvas, drawX, drawY, width, height, static_cast<float>(time));
+                }
+                if (mirror) canvas.restore();
             }
         }
     } else if (backdrop == "pvp") {
@@ -940,7 +957,7 @@ void App::drawLobby(Canvas& canvas, double time) {
     TextStyle title;
     title.size = 48.0;
     title.align = Align::Centre;
-    text(canvas, "flowrix beta", centreX, centreY - 200.0, title);
+    text(canvas, kGameTitle, centreX, centreY - 200.0, title);
 
     const LobbyLayout layout = lobbyLayout(canvas.width(), canvas.height());
 
