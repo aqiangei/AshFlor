@@ -3867,6 +3867,57 @@ Entity referenceFlower(ArcticBlast& r,Vec2 position) {
  r.world.add<PlayerModifiers>(e);r.world.add<PlayerInput>(e);r.world.add<Motion>(e);r.world.add<Faction>(e,Faction{Team::Players,false});return e;
 }
 }
+TEST(bomb_blast_hits_only_inside_the_equipped_tiers_radius) {
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        ArcticBlast rig("bomb", tier);
+        const auto bombs = rig.liveIn(0);
+        CHECK_EQ(bombs.size(), 1u);
+        if (bombs.size() != 1) continue;
+        const auto at = rig.world.get<Transform>(bombs.front()).position;
+        const auto stats = rig.registry.petalStats(rig.registry.petalIndex("bomb"), tier);
+        const double radius = stats.size * 4800.0 * (tier == Rarity::Ascendant ? 1.33 : 1.30);
+        const Entity trigger = rig.mob(at);
+        const Entity inside = rig.mob(at + Vec2{radius - 50.0, 0.0});
+        const Entity outside = rig.mob(at + Vec2{radius + 50.0, 0.0});
+        rig.petals.run(rig.world, rig.registry, 4050.0, 0.0, rig.commands);
+        rig.commands.flush();
+        rig.combatTick(4050.0);
+        CHECK(rig.world.has<Dead>(bombs.front()));
+        CHECK(rig.world.get<Health>(trigger).current < 1000.0);
+        CHECK_NEAR(rig.world.get<Health>(inside).current, 970.0, 1e-8);
+        CHECK_NEAR(rig.world.get<Health>(outside).current, 1000.0, 1e-8);
+    }
+}
+
+TEST(coral_fragments_keep_radius_and_duration_at_both_hyper_tiers) {
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        ArcticBlast rig("coral", tier);
+        rig.armBomb();
+        Query<GroundEffect, Lifetime> fields{rig.world};
+        CHECK_EQ(fields.count(), 1u);
+        fields.each([&](Entity, GroundEffect& field, Lifetime& life) {
+            CHECK_EQ(field.kind, GroundEffectKind::Web);
+            CHECK_NEAR(field.radius, 60.0, 1e-8);
+            CHECK_NEAR(field.slowFactor, tier == Rarity::Ascendant ? 0.83 : 0.85, 1e-8);
+            CHECK_NEAR(life.remainingSeconds, 0.35, 1e-8);
+        });
+    }
+}
+
+TEST(broccoli_hyper_burst_scales_only_its_break_damage) {
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        ArcticBlast rig("broccoli", tier);
+        rig.armBomb();
+        Query<GroundEffect> fields{rig.world};
+        CHECK_EQ(fields.count(), 1u);
+        const auto stats = rig.registry.petalStats(rig.registry.petalIndex("broccoli"), tier);
+        fields.each([&](Entity, GroundEffect& burst) {
+            CHECK_NEAR(burst.radius, 80.0, 1e-8);
+            CHECK_NEAR(burst.damagePerHit, stats.damage * (tier == Rarity::Ascendant ? 0.13 : 0.12), 1e-7);
+        });
+    }
+}
+
 TEST(reference_bomb_blast_limit_is_per_flower) {
     ArcticBlast rig("bomb");
     rig.equip(1, "bomb");

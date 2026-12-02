@@ -1341,8 +1341,12 @@ bool GameServer::start(const ServerConfig& config, std::string& errorOut) {
         return map && map->templateId() != "computer" && map->templateId() != "cyberspace";
     };
     loot_->bonusMultiplier = [this](Entity player) {
-        const auto* session=sessionForEntity(player);
-        return session && session->authenticated() ? activeDropBonus(database_.progress(session->userId),dropBonusNow()) : 1;
+        const auto* session = sessionForEntity(player);
+        if (!session || !session->authenticated()) return 1;
+        // A kill only reads the multiplier. Opening the row for editing here
+        // would copy its inventory if a background save still holds it.
+        const auto* record = database_.findProgress(session->userId);
+        return record ? activeDropBonus(*record, dropBonusNow()) : 1;
     };
     combat_->terrain = terrain_.get();
 
@@ -5024,8 +5028,6 @@ void GameServer::handleJoin(Session& session, net::Connection& connection, ByteR
     // ceiling; it is the same grid collision runs on and cannot drift from it.
     writeMapGrid(w, *terrain_, world_.get<Transform>(entity).realm);
     connection.send(w);
-    if (session.pyramidMapRealm != session.realm) session.pyramidMapRevealed = false;
-    session.pyramidMapRealm = session.realm;
     sendPyramidMapState(session);
     // The client's profile is the account's, and a body in the ring plays on
     // the arena kit instead; the maze body is on its own track. Restated here
@@ -5036,7 +5038,7 @@ void GameServer::handleJoin(Session& session, net::Connection& connection, ByteR
 }
 
 void GameServer::handleLeave(Session& session, net::Connection& connection) {
-    session.pyramidMapRevealed = false;
+    session.revealedPyramidMaps.clear();
     if (!session.playing()) return;
     leaveWorld(session);
     sendProfile(session, connection);
@@ -5838,20 +5840,25 @@ void GameServer::handleCraft(Session& session, net::Connection& connection, Byte
     if (!quiet) sendProfile(session, connection);
 }
 
+static bool readBulkExclusions(ByteReader& reader, std::vector<bool>& excluded) {
+    const unsigned count = reader.u16();
+    if (!reader.ok() || count > excluded.size()) return false;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto id = reader.u16();
+        if (!reader.ok() || id >= excluded.size()) return false;
+        excluded[id] = true;
+    }
+    return true;
+}
+
 void GameServer::handleBulkCraft(Session& session, net::Connection& connection, ByteReader& reader) {
     if (session.inRift) {
         sendNotice(connection, net::NoticeSeverity::Warning, "裂隙对局中无法一键合成。");
         return;
     }
     const unsigned target=reader.u8();
-    const unsigned count = reader.u16();
-    if (!reader.ok() || count > content().petalCount()) return;
     std::vector<bool> excluded(content().petalCount(), false);
-    for (unsigned i = 0; i < count; ++i) {
-        const auto id = reader.u16();
-        if (!reader.ok() || id >= excluded.size()) return;
-        excluded[id] = true;
-    }
+    if (!readBulkExclusions(reader, excluded)) return;
     const bool toApex = target == static_cast<unsigned>(rarityIndex(Rarity::Ascendant));
     if (!session.authenticated() || target < 1 ||
         (!toApex && target > static_cast<unsigned>(rarityIndex(Rarity::Super)))) return;
@@ -5862,6 +5869,7 @@ void GameServer::handleBulkCraft(Session& session, net::Connection& connection, 
     const unsigned firstTier = toApex ? rarityIndex(Rarity::PermanentHyper) : 0;
     const unsigned endTier = toApex ? firstTier + 1 : target;
     int groups = 0;
+    std::array<std::int64_t, kLadderRarityCount> craftedByTier{};
     std::int64_t apexCrafted = 0;
     std::int64_t phConsumed = 0;
     for (unsigned tier = firstTier; tier < endTier; ++tier) {
@@ -5882,6 +5890,8 @@ void GameServer::handleBulkCraft(Session& session, net::Connection& connection, 
             }
             if (materials < kCraftBatch) continue;
 
+            const Rarity outputRarity = upgradeRarity(rarity);
+            const auto initialOutput = toApex ? 0 : record.itemCount(outputRarity, key);
             ByteWriter request;
             request.u16(petal);
             request.u8(static_cast<std::uint8_t>(rarity));
@@ -5893,6 +5903,8 @@ void GameServer::handleBulkCraft(Session& session, net::Connection& connection, 
             if (toApex) {
                 apexCrafted += record.itemCount(Rarity::Ascendant, key) - previousApex;
                 phConsumed += owned - record.itemCount(rarity, key);
+            } else {
+                craftedByTier[rarityIndex(outputRarity)] += record.itemCount(outputRarity, key) - initialOutput;
             }
         }
     }
@@ -5904,9 +5916,20 @@ void GameServer::handleBulkCraft(Session& session, net::Connection& connection, 
             : "没有可用于一键合成 Apex 的永久超凡材料，或对应 Apex 库存已满。";
         sendNotice(connection, net::NoticeSeverity::Info, result);
     } else {
-        sendNotice(connection, net::NoticeSeverity::Info,
-                   groups > 0 ? "一键合成完成：已处理目标等级以下的可用材料，装备花瓣保留。"
-                              : "目标等级以下没有足够合成的材料。");
+        std::string result;
+        for (int tier = 1; tier < kLadderRarityCount; ++tier) {
+            if (craftedByTier[tier] == 0) continue;
+            if (!result.empty()) result += "，";
+            result += std::string(rarityLabel(static_cast<Rarity>(tier))) + " ×" +
+                      std::to_string(craftedByTier[tier]);
+        }
+        if (!result.empty()) {
+            result = "一键合成完成：本次各档产出 " + result + "。低档产出可能已继续合成。";
+        } else {
+            result = groups > 0 ? "一键合成完成：本次没有产出花瓣。"
+                                : "目标等级以下没有足够合成的材料。";
+        }
+        sendNotice(connection, net::NoticeSeverity::Info, result);
     }
 }
 
@@ -6639,6 +6662,8 @@ void GameServer::handleTitanForge(Session& session, net::Connection& connection,
         return;
     }
     if (all) {
+        std::vector<bool> excluded(content().petalCount(), false);
+        if (!readBulkExclusions(reader, excluded)) return;
         if (wallClockMillis_ < session.nextTitanForgeAllMillis) {
             reply(false, "锻造请求过快，请稍候。");
             return;
@@ -6653,6 +6678,7 @@ void GameServer::handleTitanForge(Session& session, net::Connection& connection,
         for (std::uint16_t index = 0; index < content().petalCount(); ++index) {
             const auto& petal = content().petal(index);
             const auto& id = petal.id;
+            if (excluded[index]) continue;
             const bool eligible = permanentHyper
                 ? id != "fragment" && permanentHyperForgeEligible(id) &&
                     !petal.isAdminPetal && petalComesAt(petal, inputTier)
@@ -10594,8 +10620,6 @@ Entity GameServer::finishPlayerSpawn(Session& session, Realm realm, Vec2 spawn, 
         pads.markReturnAvailable = true;
     }
 
-    // Respawning in the same pyramid continues the current visit.
-    if (session.pyramidMapRealm != realm) session.pyramidMapRevealed = false;
     session.entity = entity;
     session.stage = SessionStage::Playing;
     session.dummyDamage.clear();
@@ -10994,8 +11018,6 @@ void GameServer::sendRealmChange(Session& session, Vec2 position) {
     w.position(position);
     writeMapGrid(w, *terrain_, session.realm);
     connection->send(w);
-    if (session.pyramidMapRealm != session.realm) session.pyramidMapRevealed = false;
-    session.pyramidMapRealm = session.realm;
     sendPyramidMapState(session);
 }
 
@@ -11170,10 +11192,23 @@ void GameServer::broadcastMazeInfo() {
 }
 
 
+void GameServer::discardVacatedPyramidMaps(Session& session) {
+    if (session.revealedPyramidMaps.empty()) return;
+    const auto* active = world_.tryGet<Transform>(session.entity);
+    const auto* parked = world_.tryGet<Transform>(session.splitOther);
+    auto& revealed = session.revealedPyramidMaps;
+    for (auto it = revealed.begin(); it != revealed.end();) {
+        if ((active && active->realm == *it) || (parked && parked->realm == *it)) ++it;
+        else it = revealed.erase(it);
+    }
+}
+
 void GameServer::sendPyramidMapState(Session& session) {
+    discardVacatedPyramidMaps(session);
     if (auto* connection = listener_.find(session.connection)) {
         ByteWriter w; w.u8(static_cast<std::uint8_t>(net::ServerMessage::PyramidMapState));
-        w.u8(static_cast<std::uint8_t>(session.realm)); w.boolean(session.pyramidMapRevealed);
+        w.u8(static_cast<std::uint8_t>(session.realm));
+        w.boolean(session.revealedPyramidMaps.count(session.realm) != 0);
         connection->send(w);
     }
 }
@@ -11339,16 +11374,15 @@ void GameServer::servicePyramidMaps(double now) {
         if (!session.playing() || !world_.isAlive(session.entity)) continue;
         const auto* at = world_.tryGet<Transform>(session.entity);
         if (!at) continue;
-        if (session.pyramidMapRealm != at->realm) {
-            session.pyramidMapRealm = at->realm; session.pyramidMapRevealed = false;
-        }
-        if (session.pyramidMapRevealed || world_.has<Dead>(session.entity)) continue;
+        discardVacatedPyramidMaps(session);
+        if (session.revealedPyramidMaps.count(at->realm) != 0 || world_.has<Dead>(session.entity)) continue;
         auto found = pyramidMaps_.find(static_cast<unsigned>(at->realm));
         if (found == pyramidMaps_.end()) continue;
         const double reach = 70.0 + world_.get<Body>(session.entity).radius;
         for (Entity e : found->second.scrolls) {
             if (!world_.isAlive(e) || distance(at->position, world_.get<Transform>(e).position) > reach) continue;
-            session.pyramidMapRevealed = true; world_.destroy(e);
+            session.revealedPyramidMaps.insert(at->realm);
+            world_.destroy(e);
             found->second.refillAt = now + 30000.0;
             sendPyramidMapState(session);
             if (auto* peer = listener_.find(id)) sendNotice(*peer, net::NoticeSeverity::Info,

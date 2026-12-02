@@ -339,11 +339,13 @@ TEST(hyper_magic_basil_recovers_more_mana_below_half) {
         step();
         const auto base = registry.petalStats(basil,tier).passiveManaPerSecond;
         const auto baseSoil = registry.petalStats(soil,Rarity::Apex).passiveManaPerSecond;
-        for (const double fill : {0.25,0.5,0.75}) {
+        for (const double fill : {0.20,0.25,0.5,0.75}) {
             auto& mana=world.get<ManaPool>(player);
             const double before = mana.current = mana.max * fill;
             step();
-            const auto bonus = isHyperPetal(tier) && fill<0.5 ? 1.10 : 1.0;
+            double bonus = 1.0;
+            if (fill < 0.25) bonus = 2.0;
+            else if (fill < 0.5 && isHyperPetal(tier)) bonus = tier == Rarity::Ascendant ? 1.12 : 1.10;
             const auto rate = world.get<PlayerModifiers>(player).passiveManaPerSecond;
             CHECK_NEAR(rate - baseSoil,base*bonus,1e-6);
             CHECK_NEAR(world.get<ManaPool>(player).current - before, rate*net::kTickSeconds,1e-6);

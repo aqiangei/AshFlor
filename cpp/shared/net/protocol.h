@@ -30,7 +30,7 @@ using ConnectionId = std::uint32_t;
 inline constexpr std::uint8_t kLevelLeaderboardRows = 100;
 inline constexpr std::uint8_t kGuildDirectoryPageSize = 8;
 inline constexpr std::uint8_t kClearLoadoutSlot = 255;
-inline constexpr std::uint16_t kProtocolVersion = 161; // Expanded equipment and reserve rows.
+inline constexpr std::uint16_t kProtocolVersion = 162; // Titan bulk forge carries the protected petal types.
 inline constexpr std::size_t kBossDamageRows = 3;
 inline constexpr std::size_t kBossDamageTargets = 6;
 inline constexpr std::uint32_t kBossDamageOwnUnavailable = UINT32_MAX;
@@ -176,7 +176,7 @@ enum class ClientMessage : std::uint8_t {
                         ///< guild's key and cannot be edited. (Version 45.)
     TitanForge,         ///< u16 input petal, u8 mode (0 Eternal, 1 contested Hyper, 2 Eternal fragment,
                         ///< 3 timed hammer, 4 max Eternal batch, 5 permanent Hyper, 6 all bagged Eternal).
-                        ///< Mode 6 uses kNoPetal as the input.
+                        ///< All-type modes (6, or 5 with kNoPetal) append u16 count and u16 excluded petal IDs.
                         ///< Hyper: 5 Eternal -> globally contested Hyper (v82).
                         ///< permanent next-tier petal, Fragment -> Mjolnir.
                         ///< Per-account/per-petal price ledger; never takes

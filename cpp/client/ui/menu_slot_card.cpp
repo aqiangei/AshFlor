@@ -549,18 +549,24 @@ std::optional<SlotGrid::Pick> SlotGrid::render(
         return !cell.greyed && cell.count >= minimumCraftMaterials;
     };
     std::vector<std::pair<std::uint16_t, Rarity>> compact;
-    if (minimumCraftMaterials > 0) {
+    const bool compactRows = fitWidth || minimumCraftMaterials > 0;
+    if (compactRows) {
         for (const auto petal : types) {
             for (std::size_t column = 0; column < columns; ++column) {
                 const auto rarity = searchRarity.value_or(slotGridRarity(tiers, column));
                 const auto owned = counts[petal][rarityIndex(rarity)];
-                if (owned >= minimumCraftMaterials && craftable(look(petal, rarity, owned)))
+                if (owned && (!minimumCraftMaterials ||
+                              (owned >= minimumCraftMaterials && craftable(look(petal, rarity, owned)))))
                     compact.emplace_back(petal, rarity);
             }
         }
     }
-    const auto displayColumns = minimumCraftMaterials ? tierColumns(tiers) : columns;
-    const auto rows = minimumCraftMaterials ? (compact.size() + displayColumns - 1) / displayColumns : types.size();
+    std::size_t displayColumns = minimumCraftMaterials ? tierColumns(tiers) : columns;
+    if (fitWidth) {
+        const double available = layout.panel.w - 2.0 * kScrollbarHitWidth - kListExtra;
+        displayColumns = static_cast<std::size_t>(std::max(1.0, std::floor(available / kGridPitch)));
+    }
+    const auto rows = compactRows ? (compact.size() + displayColumns - 1) / displayColumns : types.size();
 
     Rect clip = listClip(layout, displayColumns);
     const double scale = fitWidth ? clamp((layout.panel.w - 2.0 * kScrollbarHitWidth) / clip.w, 0.0, 1.0) : 1.0;
@@ -637,9 +643,9 @@ std::optional<SlotGrid::Pick> SlotGrid::render(
         for (std::size_t k = 0; k < displayColumns; ++k) {
             const std::size_t column = displayColumns - 1 - k;
             const auto index = row * displayColumns + column;
-            if (minimumCraftMaterials && index >= compact.size()) continue;
-            const auto petalIndex = minimumCraftMaterials ? compact[index].first : types[row];
-            const Rarity rarity = minimumCraftMaterials ? compact[index].second :
+            if (compactRows && index >= compact.size()) continue;
+            const auto petalIndex = compactRows ? compact[index].first : types[row];
+            const Rarity rarity = compactRows ? compact[index].second :
                 searchRarity.value_or(slotGridRarity(tiers, column));
             const Rect rect{clip.x + (kCellInsetX + static_cast<double>(column) * kGridPitch) * scale,
                             y, kGridCell * scale, kGridCell * scale};

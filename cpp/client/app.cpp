@@ -63,6 +63,7 @@ EM_JS(void, flix_shard_directory_copy, (char* out,int size), {
 #include "client/ui/touch_scroll.h"
 #include "client/web/boot.h"
 #include "client/web/reload.h"
+#include "shared/core/text.h"
 #include "shared/game/config.h"
 #include "shared/game/constants.h"
 
@@ -1450,7 +1451,13 @@ void App::updateTextSelection(Canvas& canvas) {
             break;
         case ui::ContextAction::WhisperPlayer:
             if (!chatContextPlayer_.empty()) {
-                chatDraft_ = "/w " + chatContextPlayer_ + " ";
+                const auto previousWhisper = normalizedWhisper(chatDraft_);
+                if (!previousWhisper.empty()) {
+                    // Retarget an existing whisper without nesting its command.
+                    const auto body = previousWhisper.find(' ', 3);
+                    chatDraft_ = body == std::string::npos ? "" : previousWhisper.substr(body + 1);
+                }
+                chatDraft_.insert(0, "/w " + chatContextPlayer_ + " ");
                 chatOpen_ = true;
                 chatSuggestion_ = -1;
                 chatField_.focusAtEnd(chatDraft_, timeSeconds_);

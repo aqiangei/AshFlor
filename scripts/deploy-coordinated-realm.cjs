@@ -418,9 +418,48 @@ async function main(){
     assert.equal(crypto.createHash('sha256').update(fs.readFileSync(verifiedCandidate)).digest('hex'),transfer.candidateSHA256);
     assert.equal(transfer.candidateSHA256, hash, 'This release requires the exact stopped save');
     report.preservedStoppedSave=true;
+    const reviewedOperation = process.env.FLORR_RETIRE_REVIEWED_TRANSFER;
+    if (reviewedOperation) {
+      assert.equal(role, 'second');
+      assert.equal(reviewedOperation, 'd2b797b36a050b6791758ed9fdd10f2fe411cadb9bd245a76a462cf25a73929f');
+      const localArchive = path.join(local, 'reviewed-transfer-source.json');
+      const candidateFile = path.join(local, 'inventory.reviewed-retirement.json');
+      const retirement = JSON.parse(run('python', [path.join(__dirname, 'retire-reviewed-transfer-source.py'),
+        next, hash, localArchive, candidateFile]));
+      assert.match(retirement.archiveSha256, /^[0-9a-f]{64}$/);
+      const archiveDir = path.posix.join(path.posix.dirname(databaseFile), 'transfer-archives');
+      const saved = path.posix.join(archiveDir, reviewedOperation + '.json');
+      if (!retirement.alreadyDeleted) {
+        assert.equal(retirement.sourceSHA256, hash);
+        assert.equal(retirement.candidateSHA256, crypto.createHash('sha256').update(fs.readFileSync(candidateFile)).digest('hex'));
+        const stagedArchive = remote + '/reviewed-transfer-source.json';
+        scp(localArchive, host + ':' + stagedArchive);
+        ssh('set -eu; test ! -L ' + q(archiveDir) + '; install -d -m700 -o ' + installOwner +
+          ' -g ' + installOwner + ' ' + q(archiveDir) + '; chmod 600 ' + q(stagedArchive) +
+          '; chown ' + installOwner + ':' + installOwner + ' ' + q(stagedArchive) +
+          '; if ! test -f ' + q(saved) + '; then cp --preserve=mode,ownership ' + q(stagedArchive) + ' ' + q(saved + '.next') +
+          ' && mv -T ' + q(saved + '.next') + ' ' + q(saved) + '; fi');
+        next = candidateFile;
+        report.preservedStoppedSave = false;
+      }
+      ssh('set -eu; test ! -L ' + q(saved) + '; test -f ' + q(saved) + '; printf "%s\n" ' +
+        q(retirement.archiveSha256 + '  ' + saved) + ' | sha256sum -c --status; sync -f ' + q(saved));
+      report.reviewedTransfer = retirement;
+    }
     if (preserveSave && next === path.join(local,'inventory.json')) {
       ssh('cp '+q(remote+'/inventory.json')+' '+q(remote+'/inventory.next.json')+
           ' && printf "%s\\n" '+q(hash+'  '+remote+'/inventory.next.json')+' | sha256sum -c --status');
+    } else if (reviewedOperation && report.reviewedTransfer && !report.reviewedTransfer.alreadyDeleted) {
+      const checker = remote + '/prepare-reviewed-transfer.py';
+      const localChecker = path.join(__dirname, 'retire-reviewed-transfer-source.py');
+      scp(localChecker, host + ':' + checker);
+      assert.equal(ssh('sha256sum ' + q(checker)).split(/\s/)[0],
+        crypto.createHash('sha256').update(fs.readFileSync(localChecker)).digest('hex'));
+      const replay = JSON.parse(ssh('umask 077; python3 ' + q(checker) + ' ' +
+        [remote + '/inventory.json', hash, remote + '/replayed-transfer-source.json',
+          remote + '/inventory.next.json'].map(q).join(' ')));
+      assert.equal(replay.archiveSha256, report.reviewedTransfer.archiveSha256);
+      assert.equal(replay.candidateSHA256, report.reviewedTransfer.candidateSHA256);
     } else {
       const compressed=path.join(local,'inventory.candidate.json.gz');
       const pipeline=require('node:stream/promises').pipeline;
@@ -451,6 +490,15 @@ async function main(){
       await new Promise(r=>setTimeout(r,1000));
     }
     assert(healthy,'New service failed health check');
+    if (reviewedOperation) {
+      const checker = remote + '/verify-reviewed-transfer.py';
+      scp(path.join(__dirname, 'retire-reviewed-transfer-source.py'), host + ':' + checker);
+      const archive = path.posix.join(path.posix.dirname(databaseFile), 'transfer-archives', reviewedOperation + '.json');
+      const verified = ssh('python3 ' + q(checker) + ' --verify-installed ' + q(remote + '/inventory.json') +
+        ' ' + q(databaseFile) + ' ' + q(archive));
+      assert.match(verified, /PASS installed legacy retirement/);
+      report.reviewedTransfer.installedVerified = true;
+    }
     if(candidateBackgroundSave) {
       const pid=ssh('systemctl show '+service+' -p MainPID --value').trim();
       assert.match(pid,/^[1-9][0-9]*$/);

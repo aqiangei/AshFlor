@@ -187,6 +187,7 @@ public:
     void shutdown();
 
 private:
+    static constexpr char kGameTitle[] = "AshFlor";
     void frame(double dt);
     void pollNetwork();
     void pollShardDirectory();

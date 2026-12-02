@@ -594,7 +594,7 @@ double App::drawWaveBar(Canvas& canvas) {
             colour = 0x438EB0;
             break;
         case net::WaveTheme::Sandstorm:
-            caption += chinese ? " · 沙尘暴奖励波" : " · Sandstorm Bonus";
+            caption += chinese ? " · 沙暴奖励波" : " · Sandstorm Bonus";
             colour = 0xAF7B3A;
             break;
         case net::WaveTheme::Golden:

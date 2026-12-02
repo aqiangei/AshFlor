@@ -2010,6 +2010,7 @@ private:
     bool expireTimedHammer(PlayerRecord& record);
     void serviceTimedHammers(double now);
     double nextTimedHammerSweep_ = 0;
+    void discardVacatedPyramidMaps(Session&);
     void sendPyramidMapState(Session&);
 
     ByteWriter scratch_;

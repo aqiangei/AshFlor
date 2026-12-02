@@ -1491,6 +1491,10 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
                 "roll <br/>";
         help += "/loadout-from-string &lt;name&gt; - Show the loadout a bot named &lt;name&gt; "
                 "would roll <br/>";
+        help += "/friend list [页码] / /friend requests - 查看好友或申请<br/>";
+        help += "/friend add|accept|decline|remove|profile 昵称 - 管理或查看好友<br/>";
+        help += "/friend bag 昵称 [页码] / /friend loadout on|off / /friend inventory on|off - 好友共享<br/>";
+        help += "/block 昵称 / /unblock 昵称 / /friend blocked - 管理屏蔽<br/>";
         help += "<br/><b>Squad commands (groups of " + std::to_string(kMaxSquadSize) +
                 ", share loot as one instance):</b><br/>";
         help += "/squad-create [public|private] - Create a new squad (defaults to private)<br/>";

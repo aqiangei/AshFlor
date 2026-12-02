@@ -26,7 +26,6 @@ constexpr std::size_t kMaxRemovedPetals = 1024;
 /// florr's plate eases: k = 0.013389/ms for the green, the white and the
 /// fade, k = 0.006322/ms for the red -- 0.2 and 0.1 of the gap per 60 Hz
 /// frame.
-const double kPlateEaseSeconds = easeTimeConstant(0.2);
 const double kPlateLagEaseSeconds = easeTimeConstant(0.1);
 /// How close above the health the green has to be before the red moves.
 constexpr double kPlateLagWait = 0.001;
@@ -35,6 +34,11 @@ constexpr double kPlateShieldShows = 0.001;
 
 } // namespace
 
+BarEaseFractions::BarEaseFractions(double dtSeconds)
+    : fill(easeFraction(kHealthBarEaseSeconds, dtSeconds)),
+      healthTrail(easeFraction(kHealthLagEaseSeconds, dtSeconds)),
+      plateTrail(easeFraction(kPlateLagEaseSeconds, dtSeconds)) {}
+
 void MobPlateEase::snap(double targetHealth, double targetShield, bool visible) {
     health = lag = targetHealth;
     shield = targetShield;
@@ -42,12 +46,12 @@ void MobPlateEase::snap(double targetHealth, double targetShield, bool visible) 
 }
 
 void MobPlateEase::step(double targetHealth, double targetShield, bool visible,
-                        double dtSeconds) {
-    easeToward(opacity, visible ? 1.0 : 0.0, kPlateEaseSeconds, dtSeconds);
-    easeToward(health, targetHealth, kPlateEaseSeconds, dtSeconds);
-    easeToward(shield, targetShield, kPlateEaseSeconds, dtSeconds);
+                        const BarEaseFractions& fractions) {
+    opacity += ((visible ? 1.0 : 0.0) - opacity) * fractions.fill;
+    health += (targetHealth - health) * fractions.fill;
+    shield += (targetShield - shield) * fractions.fill;
     if (health - targetHealth < kPlateLagWait) {
-        easeToward(lag, targetHealth, kPlateLagEaseSeconds, dtSeconds);
+        lag += (targetHealth - lag) * fractions.plateTrail;
     }
 }
 
@@ -66,21 +70,21 @@ void HealthBarEase::snap(double targetHealth, double targetShield) {
 }
 
 void HealthBarEase::step(double targetHealth, double targetShield, double nowMillis,
-                         double dtSeconds) {
+                         const BarEaseFractions& fractions) {
     if (!primed_) {
         snap(targetHealth, targetShield);
         return;
     }
     if (targetHealth < seenHealth_) hitAtMillis_ = nowMillis;
     seenHealth_ = targetHealth;
-    easeToward(health, targetHealth, kHealthBarEaseSeconds, dtSeconds);
-    easeToward(shield, targetShield, kHealthBarEaseSeconds, dtSeconds);
+    health += (targetHealth - health) * fractions.fill;
+    shield += (targetShield - shield) * fractions.fill;
     // Measured against the EASED green, as rysteria's is: the red is what the
     // green has slid back from, never a gap the green has yet to cross.
     if (lag < health) {
         lag = health;
     } else if (nowMillis - hitAtMillis_ > kHealthLagHoldMillis) {
-        easeToward(lag, health, kHealthLagEaseSeconds, dtSeconds);
+        lag += (health - lag) * fractions.healthTrail;
     }
 }
 
@@ -150,7 +154,10 @@ void WorldView::previewLocalControl(const net::InputFrame& input, const Terrain&
     localCombatInput_ = input.flags & (net::InputAttack | net::InputDefend);
     const auto self = entities_.find(self_.netId);
     const double frameSeconds = std::clamp(dtSeconds, 0.0, 0.05);
-    const double fraction = std::min(1.0, frameSeconds * 35.0);
+    // Match the old response at 60 Hz and cover the same distance in the
+    // same time on a 30 Hz or 120 Hz display.
+    static const double previewEaseSeconds = easeTimeConstant(35.0 / 60.0);
+    const double fraction = easeFraction(previewEaseSeconds, frameSeconds);
     Vec2 target;
     if (simulationPace_ < net::kTicksPerSecond && !selfSnapPending_ && self != entities_.end() &&
         !self->second.dead() && !(self->second.renderFlags & PlayerRenderSwallowed) &&
@@ -167,11 +174,21 @@ void WorldView::previewLocalControl(const net::InputFrame& input, const Terrain&
         }
     }
     const Vec2 preview = localPreviewOffset_ + (target - localPreviewOffset_) * fraction;
-    if (self != entities_.end() && preview.lengthSq() > 1e-6 &&
-        !terrain.resolveWall(selfDrawnPosition_ + preview, self->second.radius, realm_).collided &&
-        !terrain.segmentBlocked(selfDrawnPosition_, selfDrawnPosition_ + preview, realm_)) {
+    if (self == entities_.end() || preview.lengthSq() <= 1e-6) {
+        localPreviewOffset_ = {};
+        return;
+    }
+    const auto clear = [&](Vec2 offset) {
+        const Vec2 end = selfDrawnPosition_ + offset;
+        return !terrain.resolveWall(end, self->second.radius, realm_).collided &&
+               !terrain.segmentBlocked(selfDrawnPosition_, end, realm_);
+    };
+    if (clear(preview)) {
         localPreviewOffset_ = preview;
-    } else {
+    } else if (localPreviewOffset_.lengthSq() > 0.0 && !clear(localPreviewOffset_)) {
+        // Hold the previous safe lead against a wall. Resetting it every
+        // time a step is blocked makes the camera repeatedly lunge at it.
+        // Recheck the lead since the authoritative flower may have moved.
         localPreviewOffset_ = {};
     }
 }
@@ -806,6 +823,7 @@ void WorldView::interpolate(double nowMillis, double dtSeconds) {
     const double flowerFraction = -std::expm1(-flowerStep);
     const double flowerCarry = flowerStep * std::exp(-flowerStep);
     const double eyeT = easeFraction(kEyeEaseSeconds, dtSeconds);
+    const BarEaseFractions barFractions(dtSeconds);
 
     // Slewed rather than set: the delay is where on the timeline playback is
     // reading, so a jump in it is a jump in every mob at once.
@@ -897,8 +915,10 @@ void WorldView::interpolate(double nowMillis, double dtSeconds) {
             e.angle = e.targetAngle;
         }
 
-        e.eyeX += (std::cos(e.angle) * kFlowerEyeTravelX - e.eyeX) * eyeT;
-        e.eyeY += (std::sin(e.angle) * kFlowerEyeTravelY - e.eyeY) * eyeT;
+        if (isFlower) {
+            e.eyeX += (std::cos(e.angle) * kFlowerEyeTravelX - e.eyeX) * eyeT;
+            e.eyeY += (std::sin(e.angle) * kFlowerEyeTravelY - e.eyeY) * eyeT;
+        }
 
         // A flower charging a pad turns at the reference's 0.008 rad/ms for as
         // long as it stands there, and starts from upright on the next one.
@@ -908,9 +928,9 @@ void WorldView::interpolate(double nowMillis, double dtSeconds) {
             e.padSpin = 0.0;
         }
 
-        e.healthBar.step(e.healthFraction, e.shieldFraction, nowMillis, dtSeconds);
+        e.healthBar.step(e.healthFraction, e.shieldFraction, nowMillis, barFractions);
         if (e.kind == net::EntityKind::Mob || e.kind == net::EntityKind::Npc) {
-            e.plate.step(e.healthFraction, e.shieldFraction, plateShows(e), dtSeconds);
+            e.plate.step(e.healthFraction, e.shieldFraction, plateShows(e), barFractions);
         }
     }
 
@@ -932,7 +952,7 @@ void WorldView::interpolate(double nowMillis, double dtSeconds) {
         if (selfJoined) {
             selfHealthBar_.snap(health, shield);
         } else {
-            selfHealthBar_.step(health, shield, nowMillis, dtSeconds);
+            selfHealthBar_.step(health, shield, nowMillis, barFractions);
         }
     }
 

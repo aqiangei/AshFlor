@@ -1,3 +1,4 @@
+#include <string_view>
 #include "test.h"
 #include "test_data.h"
 #include "client/render/sprites.h"
@@ -138,7 +139,12 @@ TEST(loaded_stinger_mobs_show_ammo_behind_the_body_until_firing) {
             renderer.draw(canvas, view, testsupport::frameCamera(200, {}), {}, 1.0);
             return canvas.getImageData(0, 75, 74, 50);
         };
-        CHECK(testsupport::differingPixels(frame(0), frame(net::StateUnloaded)) > 20);
+        const auto changed = testsupport::differingPixels(frame(0), frame(net::StateUnloaded));
+        if (std::string_view(id) == "hel_wasp") {
+            CHECK_EQ(changed, 0u);
+        } else {
+            CHECK(changed > 20);
+        }
     }
 }
 

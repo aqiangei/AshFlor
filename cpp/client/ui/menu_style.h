@@ -78,7 +78,7 @@ void panelCard(Canvas&, Rect, const PanelSkin&, double borderWidth = kMenuBorder
 
 /// The panel's centred title, and the instruction line under it. The tall list
 /// panels use this one.
-void panelTitle(Canvas&, Rect panel, const std::string& title, const std::string& subtitle = {});
+void panelTitle(Canvas&, Rect panel, const std::string& title, const std::string& subtitle = {}, double subtitleDrop = kMenuSubtitleDrop);
 
 /// The overlay panels put their heading in the top-left corner instead, at
 /// 20px with a thin outline. Both live here so the two families of panel

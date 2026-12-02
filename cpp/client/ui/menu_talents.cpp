@@ -20,6 +20,7 @@
 #include "client/render/mob_art.h"
 #include "client/ui/text.h"
 #include "client/world_view.h"
+#include "shared/core/text.h"
 #include "shared/game/constants.h"
 #include "shared/game/prestige.h"
 
@@ -371,6 +372,8 @@ std::vector<TipRow> description(SkillId skill, int tier) {
             row({{cn ? "自身粒数大于 " : "Adds 1 particle when the petal has over "},
                  {std::to_string(5 - tier), kStatDamage},
                  {cn ? " 时，额外增加 1 粒。" : " particles."}});
+            row({{cn ? "只加 1 粒。升级会降低门槛，各级效果不累加。"
+                     : "Adds 1 in total. Higher tiers lower the threshold."}});
             row({{cn ? "按拟态解析后的自身粒数判断；重瓣和裂变增加的粒数不计入门槛。"
                      : "Checks the resolved petal's own count; Duplicator and Fission do not qualify it."}});
             row({{cn ? "先加到重瓣后的粒数，再计算裂变；不增加召唤兽数量。"
@@ -513,6 +516,8 @@ std::vector<TipRow> description(SkillId skill, int tier) {
             std::snprintf(buffer,sizeof buffer,cn?"幸运：%.2f → %.2f（不增加吸收经验）":"Luck: %.2f → %.2f (does not increase absorb XP)",tier>0?kLuckTalent[tier-1]:0,kLuckTalent[tier]);
             row({{buffer}});
             row({{cn ? "骰子暴击概率随幸运提升：基础 5%，满级 7%。" : "Dice critical chance grows with Luck: 5% base, 7% at maximum."}});
+            row({{cn ? "幸运不提高普通蛋白石和虚空蛋白石赋予的暴击率。"
+                     : "Luck does not raise the critical chance granted by Opal or Void Opal."}});
             break;
         case SkillId::Reload: {
             const double before = tier > 0 ? scaleAt(kReloadReduce, tier - 1) : 0.0;
@@ -781,6 +786,10 @@ Rect TalentsPanel::bounds(int, int viewHeight) {
 void TalentsPanel::reset() {
     if (!laidOut_) layout();
     dragging_ = false;
+    navigationOpen_ = false;
+    navigationField_.blur();
+    navigationQuery_.clear();
+    locatedNode_ = -1;
     pressedNode_ = -1;
     hoveredNode_ = -1;
     holdMs_ = 0;
@@ -861,6 +870,15 @@ bool TalentsPanel::render(MenuContext& ctx) {
     const Rect prestigeHit{prestigeRect.x - kButtonBorder * 0.5,
                            prestigeRect.y - kButtonBorder * 0.5,
                            prestigeRect.w + kButtonBorder, prestigeRect.h + kButtonBorder};
+    // The footer keeps navigation separate from buying or refunding a node.
+    const double middle = (prestigeRect.right() + resetRect.x) * 0.5;
+    const Rect previousPage{middle - 90, resetRect.y, 32, kResetHeight};
+    const Rect findTalent{middle - 52, resetRect.y, 104, kResetHeight};
+    const Rect nextPage{middle + 58, resetRect.y, 32, kResetHeight};
+    const Rect searchBox{middle - 150, resetRect.y - 39, 205, 30};
+    const Rect nextMatch{searchBox.right() + 7, searchBox.y, 88, searchBox.h};
+    const bool overNavigation = previousPage.contains(mouse) || findTalent.contains(mouse) ||
+        nextPage.contains(mouse) || (navigationOpen_ && (searchBox.contains(mouse) || nextMatch.contains(mouse)));
     const std::string pointsText = std::to_string(points);
     const Rect badgeHit{inner.x + kBadgeHitInset, inner.y + kBadgeHitInset,
                         measure(pointsText, kBadgeTextSize) + outlinePad(kBadgeTextSize) +
@@ -882,7 +900,7 @@ bool TalentsPanel::render(MenuContext& ctx) {
                          (touch ? kTouchDragMultiplier : 1.0);
         dragLastX_ = mouse.x;
     }
-    if (live && panel.contains(mouse)) {
+    if (live && panel.contains(mouse) && !overNavigation) {
         scrollTarget_ -= ctx.wheel() * (touch ? kTouchWheelCameraStep : kMouseWheelCameraStep);
     }
     scrollTarget_ = std::clamp(scrollTarget_, 0.0, kCameraMax);
@@ -909,7 +927,7 @@ bool TalentsPanel::render(MenuContext& ctx) {
     // on top, and never through the chrome drawn over the tree.
     int hovered = -1;
     if (live && !dragging_ && inner.contains(mouse) && !closeHit.contains(mouse) &&
-        !resetHit.contains(mouse) && !overPrestige) {
+        !resetHit.contains(mouse) && !overPrestige && !overNavigation) {
         for (int i = static_cast<int>(nodes_.size()) - 1; i >= 0; --i) {
             const Node& node = nodes_[static_cast<std::size_t>(i)];
             if (!visible(node)) continue;
@@ -927,6 +945,16 @@ bool TalentsPanel::render(MenuContext& ctx) {
     if (live && ctx.pressed() && panel.contains(mouse)) {
         if (overClose) {
             closeHeld_ = true;
+        } else if (overNavigation) {
+            if (previousPage.contains(mouse) || nextPage.contains(mouse)) {
+                const double step = previousPage.contains(mouse) ? -kPhaseVisible : kPhaseVisible;
+                scroll_ = scrollTarget_ = std::clamp(scrollTarget_ + step, 0.0, kCameraMax);
+                locatedNode_ = -1;
+            } else if (findTalent.contains(mouse)) {
+                navigationOpen_ = !navigationOpen_;
+                navigationField_.blur();
+                locatedNode_ = -1;
+            }
         } else if (overPrestige) {
             prestigeHeld_ = true;
         } else if (overReset) {
@@ -1106,6 +1134,10 @@ bool TalentsPanel::render(MenuContext& ctx) {
         canvas.save();
         canvas.translate(static_cast<float>(node.at.x), static_cast<float>(node.at.y));
         canvas.scale(static_cast<float>(scale), static_cast<float>(scale));
+        if (locatedNode_ >= 0 && &node == &nodes_[static_cast<std::size_t>(locatedNode_)]) {
+            setFill(canvas, 0xFFD966u);
+            canvas.fillCircle(0.0f, 0.0f, static_cast<float>(kNodeRim + 3));
+        }
         setFill(canvas, rim);
         canvas.fillCircle(0.0f, 0.0f, static_cast<float>(kNodeRim));
         setFill(canvas, fill);
@@ -1139,6 +1171,45 @@ bool TalentsPanel::render(MenuContext& ctx) {
          florrLabel(kResetLabelSize, kPaper, Align::Centre));
     text(canvas, menuTitle(MenuId::Talents), panel.x + panel.w * 0.5, rowMiddle,
          florrLabel(kTitleSize, kPaper, Align::Centre));
+    auto navigationButton = [&](Rect rect, const char* label, bool enabled) {
+        const bool over = live && enabled && rect.contains(mouse);
+        drawSlotButton(canvas, rect, label, enabled ? kTalentsSkin.border : kResetIdleFace,
+                       over, over && down);
+    };
+    navigationButton(previousPage, "<", scrollTarget_ > 0);
+    navigationButton(nextPage, ">", scrollTarget_ < kCameraMax);
+    navigationButton(findTalent, trEnZh("Find talent", "查找天赋"), true);
+    if (navigationOpen_) {
+        const bool enter = live && navigationField_.focused && ctx.window.keyPressed(Key::Enter);
+        const char* hint = trEnZh("Talent name", "输入天赋名称");
+        if (live) {
+            if (editSlotSearch(ctx, searchBox, navigationQuery_, navigationField_, hint)) locatedNode_ = -1;
+        } else {
+            inputField(canvas, searchBox, navigationQuery_, hint, false, ctx.timeSeconds);
+        }
+        const bool jump = enter || (live && ctx.pressed() && nextMatch.contains(mouse));
+        const std::string query = lowerCase(trimmed(navigationQuery_));
+        int match = -1;
+        if (!query.empty()) {
+            for (int n = 1, count = static_cast<int>(nodes_.size()); n <= count; ++n) {
+                const int index = (locatedNode_ + n) % count;
+                const Node& node = nodes_[static_cast<std::size_t>(index)];
+                const auto skill = static_cast<std::size_t>(node.skill);
+                if (lowerCase(skillTr(node.skill, node.tier)).find(query) != std::string::npos ||
+                    lowerCase(kSkillLabels[skill]).find(query) != std::string::npos ||
+                    std::string(kSkillLabelsZh[skill]).find(query) != std::string::npos) {
+                    match = index;
+                    break;
+                }
+            }
+        }
+        navigationButton(nextMatch, match >= 0 ? trEnZh("Go to", "定位") :
+                         query.empty() ? trEnZh("Go to", "定位") : trEnZh("No match", "无匹配"), match >= 0);
+        if (jump && match >= 0) {
+            locatedNode_ = match;
+            scroll_ = scrollTarget_ = std::clamp(nodes_[static_cast<std::size_t>(match)].grid.y, 0.0, kCameraMax);
+        }
+    }
     drawFlorrClose(canvas, closeSquare, overClose, overClose && closeHeld_);
     // florr paints the rim a second time, so nothing inside overruns it.
     drawFlorrRim(canvas, panel, kTalentsSkin.border);

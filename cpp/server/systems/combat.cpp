@@ -7,6 +7,7 @@
 #include "server/hyper_petal_loadout.h"
 
 #include <algorithm>
+#include <string_view>
 #include <chrono>
 #include <array>
 #include <cmath>
@@ -560,6 +561,8 @@ struct CombatSystem::Queries {
     std::vector<ContactPosition> contactPositions;
     std::vector<std::uint64_t> omittedMovers;
     std::vector<ShotCell> shotSortScratch;
+    // First sorted cell run for each row, followed by one past the final run.
+    std::array<std::vector<std::size_t>, kMaxRealms> shotRowStarts;
     std::array<bool, kMaxRealms> needsLooseShotBounds{};
     explicit Queries(World& world)
         : afflicted(world), auras(world), contact(world), meleeTargets(world), strikers(world), petals(world),
@@ -811,9 +814,8 @@ Entity CombatSystem::ricochetTarget(World& world, Entity petal, double nowMillis
     };
     if (valid(flight.target)) return flight.target;
     Entity best = NULL_ENTITY;
-    const bool longRicochet = hyperTechnique("icosahedron", instance->rarity, instance->mimicked) ==
-                             HyperTechnique::LongRicochet;
-    const double reach = 180.0 * (longRicochet ? 1.15 : 1.0);
+    const auto* profile = hyperTechniqueInfo("icosahedron", instance->rarity, instance->mimicked);
+    const double reach = 180.0 * hyperAmount(profile, HyperTechnique::LongRicochet);
     double nearest = reach * reach;
     Query<MobTag, Transform, Body> mobs{world};
     mobs.each([&](Entity mob, MobTag&, Transform& target, Body&) {
@@ -1480,19 +1482,21 @@ DamageResult CombatSystem::applyDamageOnce(World& world, Entity victim, Entity s
             const auto& registry = content();
             const auto nazar = registry.petalIndex("nazar_amulet");
             const double maxHealth = world.get<Health>(victim).max;
-            bool wardReady = false;
+            double wardReduction = 0.0;
             for (const auto petal : loadout->spawned) {
                 auto* instance = world.tryGet<PetalInstance>(petal);
                 if (!instance || !isHyperPetal(instance->rarity) || instance->mimicked ||
                     instance->slot >= kLoadoutActiveSlots || world.has<Dead>(petal)) continue;
-                if (instance->configIndex == nazar) wardReady = true;
+                if (instance->configIndex == nazar) {
+                    const auto* ward = hyperTechniqueInfo("nazar_amulet", instance->rarity);
+                    wardReduction = std::max(wardReduction, hyperAmount(ward, HyperTechnique::NazarWard, 0.0));
+                }
             }
             const auto* timers = world.tryGet<HyperPetalTimers>(victim);
-            if (wardReady && amount >= maxHealth * 0.30 &&
+            if (wardReduction > 0.0 && amount >= maxHealth * 0.30 &&
                 (!timers || nowMillis >= timers->wardReadyAtMillis)) {
                 world.ensure<HyperPetalTimers>(victim).wardReadyAtMillis = nowMillis + 30000.0;
-                amount *= 1.0 - hyperAmount(hyperTechniqueInfo("nazar_amulet", Rarity::Apex),
-                                            HyperTechnique::NazarWard, 0.0);
+                amount *= 1.0 - wardReduction;
             }
         }
     }
@@ -1760,6 +1764,7 @@ DamageResult CombatSystem::applyDamageOnce(World& world, Entity victim, Entity s
             double salt = modifiers ? modifiers->damageReflection *
                 reflectionScale(modifiers->damageReflectionRarity, incomingTier) : 0.0;
             const Entity target = reflectionTarget(world, source);
+            bool targetHitByArea = false;
             if (modifiers && modifiers->wideReflection && salt > 0) {
                 const auto* at = world.tryGet<Transform>(victim);
                 const auto copy = at ? *at : Transform{};
@@ -1772,10 +1777,15 @@ DamageResult CombatSystem::applyDamageOnce(World& world, Entity victim, Entity s
                     if (at && other.realm == copy.realm && !world.has<Pet>(e) &&
                         distanceSq(copy.position,other.position) < reach * reach) nearby.push_back(e);
                 });
-                for (Entity e : nearby) applyDamage(world,e,victim,applied*salt,nowMillis,DamageKind::Reflect);
+                for (const Entity e : nearby) {
+                    const bool isAttacker = e == target;
+                    const double rate = isAttacker ? std::max(salt, cactus) : salt;
+                    applyDamage(world, e, victim, applied * rate, nowMillis, DamageKind::Reflect);
+                    if (isAttacker) targetHitByArea = true;
+                }
                 salt = 0.0;
             }
-            if (target != NULL_ENTITY && (cactus > 0 || salt > 0)) {
+            if (target != NULL_ENTITY && !targetHitByArea && (cactus > 0 || salt > 0)) {
                 if (kind == DamageKind::Direct && petalTier(incomingTier) >= rarityIndex(Rarity::Apex) &&
                     isWildMob(world, target) && hyperDefending(world, victim)) {
                     salt *= hyperAmount(wornHyperTechnique(world, content(), victim, "salt"), HyperTechnique::SaltRetort);
@@ -2883,7 +2893,7 @@ double CombatSystem::soakIntoCotton(World& world, Entity flower, Entity source, 
         if (petal && petal->soaksOwnerDamage && isHyperPetal(petal->rarity) && !petal->mimicked &&
             kind == DamageKind::Direct && hyperDefending(world, flower) &&
             isWildMob(world, reflectionTarget(world, source))) {
-            wear *= hyperAmount(hyperTechniqueInfo("cotton", Rarity::Apex), HyperTechnique::CottonPadding);
+            wear *= hyperAmount(hyperTechniqueInfo("cotton", petal->rarity), HyperTechnique::CottonPadding);
         }
         const DamageResult hit = applyDamage(world, cotton, source, wear, nowMillis, kind);
         if (hit.refused || hit.dodged) continue;
@@ -4308,6 +4318,19 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
             if (timing) ++timing->visits;
         }
     };
+    const auto recordVisit = [&](const MeleeSource& source, bool planned, std::size_t raw,
+                                 std::size_t visits, std::size_t overlaps) {
+        if (planned) ++timing->planned; else ++timing->fallback;
+        auto& density = timing->realms[realmIndex(source.realm)];
+        ++density.sources;
+        density.raw += raw;
+        density.visits += visits;
+        density.overlaps += overlaps;
+        if (raw > density.peak) {
+            density.peak = raw;
+            density.hotspot = source.position;
+        }
+    };
     // Rotate the sample across ticks and continue the stride across sources,
     // including those with fewer candidates than the stride.
     std::size_t sampleOffset = tick_ * 37;
@@ -4335,18 +4358,20 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
         // circle could overlap; the exact test below is the one that decides.
         // Resolved once per source, for the shots below: the answer canDamage()
         // would reach for every one of them.
-        const auto& shotBounds = shotBounds_[realmIndex(source.realm)];
-        const bool hasShots = shotBounds.firstRow <= shotBounds.lastRow;
-        const Entity sourcePlayer = hasShots ? creditedPlayer(world, source.attacker) : NULL_ENTITY;
-        const double sourceHalf = squareMobHalfExtent(world, source.attacker);
-        // Two peaceful player-side entities cannot damage each other.
-        // Skip whole cells of allied shots around a crowded boss.
-        const bool excludePeaceful = hasShots &&
-                                     peacefulPlayerSide(world, source.attacker, sourcePlayer);
+        const auto realm = realmIndex(source.realm);
         const MeleePlan* plan = i < meleePlans_.size() ? &meleePlans_[i] : nullptr;
-        const bool usePlan = plan && plan->ready && plan->player == sourcePlayer &&
-                             plan->excludePeaceful == excludePeaceful &&
-                             !(queries_->omittedMovers[i] & displaced[realmIndex(source.realm)]);
+        const bool validGeometry = plan && plan->ready && !(queries_->omittedMovers[i] & displaced[realm]);
+        // This search already included shots from every owner and faction. If
+        // nothing could touch, rechecking allegiance can only narrow an empty list.
+        if (validGeometry && plan->begin == plan->end && plan->player == NULL_ENTITY && !plan->excludePeaceful) {
+            if (timing) recordVisit(source, true, plan->raw, 0, 0);
+            continue;
+        }
+        const auto& shotBounds = shotBounds_[realm];
+        const bool checkShots = shotBounds.firstRow <= shotBounds.lastRow;
+        const Entity sourcePlayer = checkShots ? creditedPlayer(world, source.attacker) : NULL_ENTITY;
+        const bool excludePeaceful = checkShots && peacefulPlayerSide(world, source.attacker, sourcePlayer);
+        const bool usePlan = validGeometry && plan->player == sourcePlayer && plan->excludePeaceful == excludePeaceful;
         if (!usePlan) {
             const auto started = timing ? Clock::now() : Clock::time_point{};
             queryBodies(source.isHostileBody ? hostileTargets : grid,
@@ -4360,6 +4385,7 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
         const auto& candidates = usePlan ? meleeScratch_[plan->lane].planned : candidates_;
         const auto first = usePlan ? plan->begin : std::size_t{0};
         const auto last = usePlan ? plan->end : candidates.size();
+        const double sourceHalf = first != last ? squareMobHalfExtent(world, source.attacker) : 0.0;
         double beanDamageScale = 1.0;
         if (first != last && source.isPetal) {
             const auto* petal = world.tryGet<PetalInstance>(source.attacker);
@@ -4597,10 +4623,11 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
             const bool practice = !wild && source.isPetal && source.wildDamageScale != 1.0 &&
                 isPracticeDummy(world, registry, victim);
             const auto* contactPetal = practice ? world.tryGet<PetalInstance>(source.attacker) : nullptr;
-            const bool practiceSaw = contactPetal && source.rarity == Rarity::Ascendant &&
-                registry.petal(contactPetal->configIndex).id == "sawblade";
-            const bool practiceBone = contactPetal && registry.petal(contactPetal->configIndex).id == "magic_bone";
-            const double baseDamage = (wild || practiceBone || practiceSaw)
+            const std::string_view practicePetalId = contactPetal
+                ? std::string_view(registry.petal(contactPetal->configIndex).id) : std::string_view{};
+            const bool practiceSaw = source.rarity == Rarity::Ascendant && practicePetalId == "sawblade";
+            const bool practiceHammer = practicePetalId == "mjolnir" || practicePetalId == "timed_mjolnir";
+            const double baseDamage = (wild || practicePetalId == "magic_bone" || practiceSaw || practiceHammer)
                 ? source.damage * source.wildDamageScale : source.damage;
             double swing = swingDamage(world, baseDamage * beanDamageScale, source.critDamage, victim);
             if (source.isPetal) {
@@ -5011,7 +5038,9 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
 
             if (wild && technique && hit.applied > 0.0) {
                 if (technique->technique == HyperTechnique::CoinSweep && hit.killed) {
-                    world.ensure<HyperPetalTimers>(source.owner).coinPickupUntilMillis = nowMillis + 4000.0;
+                    auto& timers = world.ensure<HyperPetalTimers>(source.owner);
+                    timers.coinPickupUntilMillis = nowMillis + 4000.0;
+                    timers.coinPickupBonus = technique->amount;
                 }
                 if (technique->technique == HyperTechnique::BloodRecovery && attacking) {
                     const auto* owner = world.tryGet<Health>(source.owner);
@@ -5103,19 +5132,8 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
             if (at && (before.x != at->position.x || before.y != at->position.y))
                 displaced[realmIndex(source.realm)] |= UINT64_C(1) << (slot % 64);
         }
-        if (timing) {
-            if (usePlan) ++timing->planned; else ++timing->fallback;
-            const auto raw = usePlan ? plan->raw : candidates.size();
-            auto& density = timing->realms[realmIndex(source.realm)];
-            ++density.sources;
-            density.raw += raw;
-            density.overlaps += overlaps;
-            density.visits += at - first + (at < last && !ricochetHit ? 1 : 0);
-            if (raw > density.peak) {
-                density.peak = raw;
-                density.hotspot = source.position;
-            }
-        }
+        if (timing) recordVisit(source, usePlan, usePlan ? plan->raw : candidates.size(),
+                                at - first + (at < last && !ricochetHit ? 1 : 0), overlaps);
     }
 }
 
@@ -6133,11 +6151,29 @@ void CombatSystem::fileShots(World& world) {
     eligible.clear();
     ends.clear();
     const bool mixed = hasPeaceful && hasNonPeaceful;
+    // Bound the auxiliary index on synthetic or out-of-map coordinates.
+    // Normal maps span fewer than 1024 shot rows.
+    constexpr std::size_t kMaxIndexedRows = 1024;
+    std::vector<std::size_t>* rowStarts = nullptr;
     for (std::size_t i = 0; i < shotCells_.size(); ++i) {
         const auto& cell = shotCells_[i];
         const auto& shot = filedShots_[cell.slot];
         const Entity player = shot.player;
         if (shotRuns_.empty() || shotRuns_.back().key != cell.key) {
+            if (shotRuns_.empty() || (shotRuns_.back().key >> 24) != (cell.key >> 24)) {
+                const auto realm = cell.key >> 48;
+                const auto& bounds = shotBounds_[realm];
+                if (shotRuns_.empty() || (shotRuns_.back().key >> 48) != realm) {
+                    if (rowStarts) rowStarts->push_back(shotRuns_.size());
+                    auto& starts = queries_->shotRowStarts[realm];
+                    starts.clear();
+                    rowStarts = bounds.lastRow - bounds.firstRow < kMaxIndexedRows ? &starts : nullptr;
+                }
+                if (rowStarts) {
+                    const auto row = (cell.key >> 24) & (kShotCellLimit - 1);
+                    rowStarts->resize(row - bounds.firstRow + 1, shotRuns_.size());
+                }
+            }
             if (mixed) ends.push_back(eligible.size());
             shotRuns_.push_back({cell.key, i, i + 1, player, shot.peaceful});
         } else {
@@ -6148,6 +6184,7 @@ void CombatSystem::fileShots(World& world) {
         }
         if (mixed && !shot.peaceful) eligible.push_back(shot);
     }
+    if (rowStarts) rowStarts->push_back(shotRuns_.size());
     if (mixed) ends.push_back(eligible.size());
 }
 
@@ -6173,11 +6210,20 @@ void CombatSystem::queryShots(Realm realm, Vec2 center, double radius,
     for (std::uint32_t row = y0; row <= y1; ++row) {
         const std::uint64_t first = shotCellKey(realm, row, x0);
         const std::uint64_t last = shotCellKey(realm, row, x1);
-        auto it = std::lower_bound(shotRuns_.begin(), shotRuns_.end(), first,
+        auto begin = shotRuns_.begin();
+        auto end = shotRuns_.end();
+        const auto& starts = queries_->shotRowStarts[realmIndex(realm)];
+        if (!starts.empty()) {
+            const auto index = row - bounds.firstRow;
+            begin += starts[index];
+            end = shotRuns_.begin() + starts[index + 1];
+            if (begin == end) continue;
+        }
+        auto it = std::lower_bound(begin, end, first,
                                    [](const ShotCellRun& cell, std::uint64_t key) {
                                        return cell.key < key;
                                    });
-        for (; it != shotRuns_.end() && it->key <= last; ++it) {
+        for (; it != end && it->key <= last; ++it) {
             if (excludePlayer != NULL_ENTITY && it->commonPlayer == excludePlayer) continue;
             if (excludePeacefulShots && it->allPeaceful) continue;
             const auto append = [&](const FiledShot& shot) {

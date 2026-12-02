@@ -77,7 +77,7 @@ constexpr Pair kPetals[] = {
     {"magic_void_blood_scythe", "魔法血镰"},
     {"magic_arctic_emerald", "魔法祖母绿"},
     {"magic_arctic_sapphire", "魔法蓝宝石"},
-    {"magic_void_mask", "魔法面具"},
+    {"magic_void_mask", "魔法口罩"},
     {"magic_void_relativity", "魔法相对论"},
     {"magic_void_opal", "魔法蛋白石"},
     {"magic_compass", "魔法指南针"},
@@ -92,7 +92,7 @@ constexpr Pair kPetals[] = {
     {"magic_sunflower", "魔法向日葵"},
     {"magic_salt", "魔法盐"},
     {"magic_antennae", "魔法触角"},
-    {"magic_nazar_amulet", "魔法邪眼护符"},
+    {"magic_nazar_amulet", "魔法纳扎尔护符"},
     {"magic_dna", "魔法 DNA"},
     {"magic_rna", "魔法 RNA"},
     {"magic_cancer", "魔法癌细胞"},
@@ -512,7 +512,7 @@ constexpr Pair kPetals[] = {
     {"void_landmine", "虚空地雷"},
     {"void_lithium", "虚空锂"},
     {"void_mark", "虚空印记"},
-    {"void_mask", "虚空面具"},
+    {"void_mask", "虚空口罩"},
     {"void_mirror", "虚空镜子"},
     {"void_nut", "虚空坚果"},
     {"void_opal", "虚空蛋白石"},
@@ -1168,7 +1168,8 @@ const char* petalSearchAliases(const std::string& id) {
         {"magic_job_application", "魔法求职信"},
         {"magic_pill", "魔法药丸"},
         {"magic_bloom", "魔法绽放"},
-        {"magic_void_mask", "魔法口罩"},
+        {"void_mask", "虚空面具"},
+        {"magic_void_mask", "魔法面具"},
         {"magic_arctic_nitrogen", "魔法氮"},
         {"magic_arctic_fission", "魔法北极裂变"},
         {"magic_void_zodiac", "魔法星座"},
@@ -1323,6 +1324,9 @@ constexpr Pair kMobDescs[] = {
 };
 
 const char* petalDescTr(const std::string& id, const char* fallback) {
+    if (id == "nazar_amulet")
+        return trEnZh("The amulet itself does not lose durability. At Hyper or above, defending can trigger its damage reduction.",
+                      "护符自身不损耗耐久。超凡及以上可在防御时触发护符减伤。");
     if (id == "dust")
         return trEnZh("Starts with three dust particles. Petal-count talents can add more.",
                       "基础由三颗尘埃粒子组成，重瓣等天赋可增加粒数。");
@@ -1399,7 +1403,6 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
         {"golden_cactus", "增加装备花瓣的最大生命，多枚取最强。"},
         {"hel_honey", "使你的蜂蜜诱饵灼烧附近敌人。"},
         {"irey", "使你的蜂蜜诱饵对附近敌人施毒。"},
-        {"toilet_paper", "基础伤害 75。装备时生命曾达到 90% 后，若一次受伤使生命降至 10% 或以下且自然存活，卫生纸自身伤害变为 10 倍，持续 8 秒。治疗、卸下或之后的救护不会中断爆发。再次达到 90% 生命可重新武装。单件即可生效。"},
         {"marble", "攻击时放出弹珠。弹珠撞墙反弹，对同一目标最多每秒命中一次。"},
         {"magic_marble", "消耗法力形成，遇墙反弹。命中会磨损弹珠，破碎时放出三枚玻璃碎片。"},
         {"silk", "接触野怪后脱环黏附，只持续伤害被黏住的目标，原装备槽可重新装填。"},
@@ -1415,6 +1418,8 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
     if (id == "cancer" && !zh())
         return "Marks wild mobs of the same or lower tier. Ghosts and challenge enemies are immune. Marked mobs divide once on death, and copies grant no extra rewards. After ten seconds on the ring, Cancer is absorbed and reduces maximum health until treated with a Pill.";
     static constexpr struct { const char* id; const char* chinese; const char* english; } bilingualDescs[] = {
+        {"toilet_paper", "伤害随品质提高，数值见本品质伤害栏。装备时生命曾达到 90% 后，若一次受伤使生命降至 10% 或以下且存活，卫生纸自身伤害变为 10 倍，持续 8 秒。治疗、卸下或之后的救护不会中断爆发。再次达到 90% 生命可重新武装，单件即可生效。",
+         "Damage scales with rarity; see this tier's damage stat. After reaching 90% health while equipped, survive a hit that leaves you at 10% health or less to deal 10 times this petal's damage for 8 seconds. Healing, unequipping or a later rescue does not interrupt the burst. Reach 90% health to rearm. One item is sufficient."},
         {"javascript", "程序组件，靠碰撞造成伤害。与 C++ 同属程序类，搭配时只计一类。",
          "Software component that deals contact damage. Counts as the same part type as C++."},
         {"c++", "程序组件，靠碰撞造成伤害。与 JavaScript 同属程序类，搭配时只计一类。",
@@ -1433,7 +1438,7 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
          "Armored. After the first hit, ricochets to up to three other distinct mobs, dealing 75% of the previous hit's damage each bounce. Returns if no target is available. With a second target locked, it survives the opening hit until the second hit lands or that target is lost."},
         {"pentagon", "几何组件，靠碰撞造成伤害。与立方体、二十面体同属一类。",
          "Geometry component that deals contact damage. Shares its part type with Cube and Icosahedron."},
-        {"spaceship", "攻击时发射飞碟，出手时瞄准前方目标。飞碟可召唤故障花协战。",
+        {"spaceship", "攻击时发射飞船，瞄准前方目标。飞船可召唤故障花协战。",
          "Attacking launches a saucer that aims at a target ahead on launch and can summon a Glitch Flower."},
         {"glitch", "防御时启用，碰到野怪会为其回复生命。超凡的减速效果见下方技能说明。",
          "Active while defending. Contact heals wild mobs. See the Hyper technique below for its slowing effect."},

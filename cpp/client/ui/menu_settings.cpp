@@ -200,6 +200,7 @@ enum Toggle : int {
     kShowChat,
     kHideMobAnnouncements,
     kHideCraftAnnouncements,
+    kHideLightning,
     kToggleCount,
 };
 
@@ -328,6 +329,7 @@ bool* toggleValue(PanelState& st, ClientSettings& settings, int id) {
         case kShowChat: return &settings.showChat;
         case kHideMobAnnouncements: return &settings.hideMobAnnouncements;
         case kHideCraftAnnouncements: return &settings.hideCraftAnnouncements;
+        case kHideLightning: return &settings.render.hideLightning;
         case kDisableUltraParticles: return &settings.render.disableUltraPetalParticles;
         case kSimplifyCombatEffects: return &settings.render.simplifyCombatEffects;
         case kScreenShake: return &settings.render.screenShake;
@@ -891,6 +893,7 @@ bool SettingsPanel::render(MenuContext& ctx) {
             }else p.checkbox(kDesynchronizedCanvas, tr(Msg::DesynchronizedCanvas));
             p.checkbox(kShowDamageNumbers, trEnZh("Show damage numbers", "显示伤害飘字"));
             p.checkbox(kDisableUltraParticles, tr(Msg::DisableUltraParticles));
+            p.checkbox(kHideLightning, trEnZh("Hide lightning effects", "隐藏闪电特效"));
             p.checkbox(kSimplifyCombatEffects, trEnZh("Simplify effects and idle mobs", "简化特效和闲置小怪"));
             p.checkbox(kShowConsoleLogs, tr(Msg::ShowConsoleLogs));
 

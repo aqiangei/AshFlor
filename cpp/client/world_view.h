@@ -25,6 +25,14 @@ namespace flix {
 class ContentRegistry;
 class Terrain;
 
+/// All health bars in a rendered frame advance by these same fractions.
+struct BarEaseFractions {
+    explicit BarEaseFractions(double dtSeconds);
+    double fill;
+    double healthTrail;
+    double plateTrail;
+};
+
 /// What a health bar shows, eased the way rysteria_gardn eases it
 /// (Client/Simulation.cc). The green and the white glide to the wire's values
 /// at 0.2 of the gap per 60 Hz frame. The red under them -- health lost a
@@ -42,7 +50,10 @@ struct HealthBarEase {
     /// One frame toward the wire's `targetHealth` and `targetShield`.
     /// `nowMillis` is the render clock, which the quarter-second hold after a
     /// hit is timed on.
-    void step(double targetHealth, double targetShield, double nowMillis, double dtSeconds);
+    void step(double targetHealth, double targetShield, double nowMillis, const BarEaseFractions&);
+    void step(double targetHealth, double targetShield, double nowMillis, double dtSeconds) {
+        step(targetHealth, targetShield, nowMillis, BarEaseFractions(dtSeconds));
+    }
 
 private:
     /// The wire's health last frame. A drop in it is a hit -- rysteria's
@@ -75,7 +86,10 @@ struct MobPlateEase {
     void snap(double targetHealth, double targetShield, bool visible);
     /// One frame toward the wire's values. `visible` is florr's rule for
     /// whether the plate shows at all; see WorldView::plateShows.
-    void step(double targetHealth, double targetShield, bool visible, double dtSeconds);
+    void step(double targetHealth, double targetShield, bool visible, const BarEaseFractions&);
+    void step(double targetHealth, double targetShield, bool visible, double dtSeconds) {
+        step(targetHealth, targetShield, visible, BarEaseFractions(dtSeconds));
+    }
 };
 
 /// How fast a flower charging a teleporter pad turns: the reference's

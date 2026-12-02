@@ -6353,6 +6353,26 @@ TEST(rubber_adds_knockback_per_tier_and_soaks_lightning) {
     }
 }
 
+TEST(defending_amulet_converts_its_tiers_extra_overheal_into_shield) {
+    const auto& registry = testsupport::shippedContent();
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        Rig rig(registry);
+        rig.equip(0, "amulet", tier);
+        rig.settleEquips();
+        const double passive = rig.modifiers().overhealShield;
+        rig.setFlags(net::InputDefend);
+        rig.tick();
+        const double expected = passive + (tier == Rarity::Ascendant ? 0.06 : 0.05);
+        CHECK_NEAR(rig.modifiers().overhealShield, expected, 1e-8);
+        auto& health = rig.world.get<Health>(rig.player);
+        health.current = health.max;
+        auto& shield = rig.world.get<ShieldState>(rig.player);
+        shield.amount = 0.0;
+        CombatSystem::landHeal(rig.world, rig.player, health, 10.0);
+        CHECK_NEAR(shield.amount, 10.0 * kPlayerHealMultiplier * expected, 1e-8);
+    }
+}
+
 TEST(an_amulet_turns_its_tiers_share_of_overheal_into_shield) {
     if (!contentLoaded()) return;
     Rig rig;
@@ -7388,6 +7408,89 @@ TEST(feedback_3697_egg_hatches_on_open_ground_crowded_by_moving_mobs) {
     }
 }
 
+TEST(egg_hatches_on_schedule_under_an_anchored_wild_mob) {
+    const auto& registry = testsupport::shippedContent();
+    const auto sun = registry.mobIndex("sun");
+    const Vec2 centre{10.5 * kTileSize, 10.5 * kTileSize};
+    for (const char* egg : {"egg", "beetle_egg"}) {
+        Rig control(registry), covered(registry);
+        for (Rig* rig : {&control, &covered}) {
+            rig->useHatchTerrain = true;
+            for (int y = 9; y <= 11; ++y)
+                for (int x = 9; x <= 11; ++x)
+                    if (x != 10 || y != 10) rig->terrain.setTile(x, y, Tile::Solid);
+            rig->world.get<Transform>(rig->player).position = centre;
+            rig->equip(0, egg);
+        }
+        const Entity enemy = addMob(covered, centre, "sun");
+        const auto stats = registry.mobStats(sun, Rarity::Rare);
+        covered.world.get<MobType>(enemy).rarity = Rarity::Rare;
+        covered.world.get<Body>(enemy) = Body{stats.radius, stats.mass};
+        covered.world.add<Motion>(enemy);
+        covered.world.add<ContactDamage>(enemy, ContactDamage{1.0});
+        covered.world.get<Health>(covered.player) = Health{10000.0, 10000.0};
+        CHECK(anchoredAgainstKnockback(covered.world, registry, enemy));
+        CHECK(stats.radius > kTileSize);
+
+        CombatSystem combat;
+        int coveredShellTicks = 0;
+        const bool controlHatched = control.tickUntil([&] {
+            covered.tick();
+            if (control.petCount() == 0) CHECK_EQ(covered.petCount(), std::size_t(0));
+            for (const Entity shell : covered.petals(0)) {
+                if (distance(covered.position(shell), centre) < stats.radius) ++coveredShellTicks;
+            }
+            ricochetCombatTick(covered, combat);
+            return control.petCount() > 0;
+        }, 1500);
+        CHECK(controlHatched);
+        CHECK(coveredShellTicks > 1);
+        CHECK_EQ(covered.petCount(), control.petCount());
+        CHECK_NEAR(distance(covered.position(enemy), centre), 0.0, 1e-9);
+        Query<Pet, Transform>{covered.world}.each([&](Entity, Pet& pet, Transform& at) {
+            CHECK_EQ(pet.owner, covered.player);
+            CHECK(!covered.terrain.segmentBlocked(centre, at.position, at.realm));
+            CHECK(!covered.terrain.resolveWall(at.position, kMobWallRadius, at.realm).collided);
+        });
+    }
+}
+
+TEST(egg_shell_in_enemy_contact_hatches_while_its_owner_stands_outside) {
+    const auto& registry = testsupport::shippedContent();
+    Rig control(registry), covered(registry);
+    control.equip(0, "egg");
+    covered.equip(0, "egg");
+    Vec2 lastShell;
+    const bool hatched = control.tickUntil([&] {
+        if (control.petCount() > 0) return true;
+        const auto shells = control.petals(0);
+        if (!shells.empty()) lastShell = control.position(shells.front());
+        return false;
+    }, 1500);
+    CHECK(hatched);
+    if (!hatched) return;
+
+    const auto& rock = registry.mobStats(registry.mobIndex("rock"), Rarity::Common);
+    const Vec2 owner = covered.position(covered.player);
+    const Vec2 enemyAt = lastShell + (lastShell - owner).normalized() * (0.5 * rock.radius);
+    CHECK(distance(owner, enemyAt) > rock.radius + kPlayerBaseRadius);
+    const Entity enemy = addMob(covered, enemyAt, "rock");
+    covered.world.get<Body>(enemy) = Body{rock.radius, rock.mass};
+    covered.world.add<Motion>(enemy);
+    covered.world.add<ContactDamage>(enemy, ContactDamage{1.0});
+    CombatSystem combat;
+    bool touchingBeforeHatch = false;
+    while (covered.now < control.now) {
+        const auto shells = covered.petals(0);
+        touchingBeforeHatch = !shells.empty() &&
+            distance(covered.position(shells.front()), enemyAt) < rock.radius;
+        covered.tick();
+        ricochetCombatTick(covered, combat);
+    }
+    CHECK(touchingBeforeHatch);
+    CHECK_EQ(covered.petCount(), control.petCount());
+}
+
 TEST(feedback_3687_recalled_white_holes_use_separate_safe_landing_points) {
     Rig rig(testsupport::shippedContent());
     for (int slot = 0; slot < 3; ++slot) {
@@ -7796,19 +7899,49 @@ TEST(hyper_technique_rose_charges_earlier_and_eternal_mimic_cannot_copy_it) {
     rig.equip(0, "rose", Rarity::Unique);
     rig.equip(1, "mimic", Rarity::Apex);
     rig.equip(2, "rose", Rarity::Apex);
+    rig.equip(3, "rose", Rarity::Ascendant);
     rig.settleEquips();
     const auto eternal = rig.petals(0).front();
     const auto copied = rig.petals(1).front();
     const auto hyper = rig.petals(2).front();
-    for (const auto rose : {eternal, copied, hyper}) {
-        rig.world.get<PetalInstance>(rose).spawnedAtMillis = rig.now - 1100.0;
+    const auto apex = rig.petals(3).front();
+    const double charge = registry.petalStats(registry.petalIndex("rose"), Rarity::PermanentHyper).healChargeMillis;
+    for (const auto rose : {eternal, copied, hyper, apex}) {
+        rig.world.get<PetalInstance>(rose).spawnedAtMillis = rig.now + net::kTickMillis - charge * 0.72;
     }
     auto& health = rig.world.get<Health>(rig.player);
     health.current = health.max - 1.0;
     rig.tick();
     CHECK(!rig.world.get<PetalInstance>(eternal).homing);
     CHECK(!rig.world.get<PetalInstance>(copied).homing);
-    CHECK(rig.world.get<PetalInstance>(hyper).homing);
+    CHECK(!rig.world.get<PetalInstance>(hyper).homing);
+    CHECK(rig.world.get<PetalInstance>(apex).homing);
+}
+
+TEST(apex_web_radius_and_electric_deployment_follow_equipped_tier) {
+    const auto& registry = testsupport::shippedContent();
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        for (const bool electric : {false, true}) {
+            const char* id = electric ? "electric_web" : "web";
+            Rig rig(registry);
+            rig.equip(0, id, tier);
+            rig.settleEquips();
+            rig.setFlags(electric ? net::InputAttack : net::InputDefend);
+            rig.tick();
+            Query<GroundEffect> fields{rig.world};
+            CHECK(fields.count() > 0);
+            fields.each([&](Entity entity, GroundEffect& field) {
+                if (electric) {
+                    const auto* flight = rig.world.tryGet<WebFlight>(entity);
+                    CHECK(flight);
+                    if (flight) CHECK_NEAR(flight->duration, tier == Rarity::Ascendant ? 0.26 : 0.28, 1e-8);
+                } else {
+                    const auto stats = registry.petalStats(registry.petalIndex(id), tier);
+                    CHECK_NEAR(field.radius, stats.webRadius * (tier == Rarity::Ascendant ? 1.18 : 1.15), 1e-8);
+                }
+            });
+        }
+    }
 }
 
 TEST(hyper_technique_ground_effects_keep_attack_and_defense_roles) {
@@ -7869,7 +8002,7 @@ TEST(hyper_technique_projectile_flight_preserves_count_and_damage_budget) {
         {"missile", net::InputAttack, 1.20, 1.0},
         {"magic_missile", net::InputAttack, 1.0, 1.15},
         {"carrot", net::InputAttack, 1.0, 1.20},
-        {"grapes", net::InputAttack, 1.0, 1.15},
+        {"grapes", net::InputAttack, 1.0, 1.30},
         {"grapes", net::InputDefend, 1.0, 1.0},
         {"peas", net::InputDefend, 1.0, 1.0, false},
         {"magic_peas", net::InputAttack, 1.0, 1.0},
@@ -7906,6 +8039,32 @@ TEST(hyper_technique_projectile_flight_preserves_count_and_damage_budget) {
     }
 }
 
+TEST(apex_carrot_grapes_and_magic_peas_use_their_flight_bonus) {
+    const auto& registry = testsupport::shippedContent();
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        for (const std::string_view id : {"carrot", "grapes", "magic_peas"}) {
+            Rig rig(registry);
+            const bool peas = id == "magic_peas";
+            const bool apex = tier == Rarity::Ascendant;
+            if (peas) rig.equip(1, "mana_orb", Rarity::PermanentHyper);
+            rig.equip(0, std::string(id).c_str(), tier);
+            rig.settleEquips();
+            rig.setFlags(peas ? net::InputDefend : net::InputAttack);
+            CHECK(rig.tickUntil([&] { return Query<ProjectileTag>{rig.world}.count() > 0; }, 20));
+            const auto& spec = registry.petal(registry.petalIndex(std::string(id))).projectile;
+            double range = spec.distance;
+            if (id == "carrot") range *= apex ? 1.23 : 1.20;
+            if (id == "grapes") range *= apex ? 1.32 : 1.30;
+            Query<ProjectileTag, Projectile, Motion> shots{rig.world};
+            CHECK(shots.count() > 0);
+            shots.each([&](Entity, ProjectileTag&, Projectile& shot, Motion& motion) {
+                CHECK_NEAR(shot.remainingDistance, range, 1e-8);
+                CHECK_NEAR(motion.velocity.length(), spec.speed * (peas ? (apex ? 1.18 : 1.15) : 1.0), 1e-8);
+            });
+        }
+    }
+}
+
 TEST(apex_missiles_keep_their_projectile_techniques) {
     const auto& registry = testsupport::shippedContent();
     for (const bool magic : {false, true}) {
@@ -7921,8 +8080,8 @@ TEST(apex_missiles_keep_their_projectile_techniques) {
         Query<ProjectileTag, Projectile, Motion> shots{rig.world};
         CHECK_EQ(shots.count(), static_cast<std::size_t>(projectile.count));
         shots.each([&](Entity, ProjectileTag&, Projectile& shot, Motion& motion) {
-            CHECK_NEAR(motion.velocity.length(), projectile.speed * (magic ? 1.0 : 1.20), 1e-8);
-            CHECK_NEAR(shot.remainingDistance, projectile.distance * (magic ? 1.15 : 1.0), 1e-8);
+            CHECK_NEAR(motion.velocity.length(), projectile.speed * (magic ? 1.0 : 1.24), 1e-8);
+            CHECK_NEAR(shot.remainingDistance, projectile.distance * (magic ? 1.18 : 1.0), 1e-8);
             const double phDamage = registry.petalStats(index, Rarity::PermanentHyper).damage;
             CHECK(phDamage > 0);
             CHECK_NEAR(shot.damage / phDamage, 2.0, 1e-12);
@@ -7932,14 +8091,19 @@ TEST(apex_missiles_keep_their_projectile_techniques) {
 
 TEST(hyper_technique_rescue_has_extra_reach_but_cannot_cross_realms) {
     if (!contentLoaded()) return;
-    for (const auto tier : {Rarity::Unique, Rarity::Apex}) {
+    struct Scenario { Rarity tier; double distance; bool revives; };
+    for (const Scenario scenario : {Scenario{Rarity::Unique, 90.0, false},
+                                    Scenario{Rarity::PermanentHyper, 90.0, true},
+                                    Scenario{Rarity::PermanentHyper, 102.0, false},
+                                    Scenario{Rarity::Ascendant, 102.0, true},
+                                    Scenario{Rarity::Ascendant, 106.0, false}}) {
         Rig rig;
         rig.freezeRing();
-        rig.equip(0, "yggdrasil", tier);
+        rig.equip(0, "yggdrasil", scenario.tier);
         rig.settleEquips();
         rig.settleRing();
         const auto leaf = rig.petals(0).front();
-        const auto at = rig.position(leaf) + Vec2{90.0, 0.0};
+        const auto at = rig.position(leaf) + Vec2{scenario.distance, 0.0};
         const auto addBody = [&](Realm realm) {
             const auto e = rig.world.create();
             rig.world.add<PlayerTag>(e);
@@ -7954,8 +8118,8 @@ TEST(hyper_technique_rescue_has_extra_reach_but_cannot_cross_realms) {
         const auto here = addBody(Realm::Overworld);
         rig.tick();
         CHECK(rig.world.has<Dead>(otherRealm));
-        CHECK_EQ(rig.world.has<Dead>(here), tier == Rarity::Unique);
-        CHECK_EQ(rig.world.get<Health>(leaf).alive(), tier == Rarity::Unique);
+        CHECK_EQ(rig.world.has<Dead>(here), !scenario.revives);
+        CHECK_EQ(rig.world.get<Health>(leaf).alive(), !scenario.revives);
     }
 }
 
@@ -7976,7 +8140,7 @@ TEST(hyper_technique_compass_still_faces_opposite_pointer) {
 
 TEST(bone_keeps_armor_and_hyper_guard_blocks_more_wild_recoil) {
     const auto& registry = testsupport::shippedContent();
-    for (const auto tier : {Rarity::Unique, Rarity::Apex, Rarity::PermanentHyper}) {
+    for (const auto tier : {Rarity::Unique, Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant}) {
         Rig rig(registry);
         rig.equip(0, "bone", tier);
         rig.settleEquips();
@@ -7985,8 +8149,9 @@ TEST(bone_keeps_armor_and_hyper_guard_blocks_more_wild_recoil) {
         CombatSystem combat;
         const double initial = rig.world.get<Armor>(bone).amount;
         rig.setFlags(net::InputDefend);
-        const auto recoil = combat.applyDamage(rig.world, bone, mob, initial * 1.2, rig.now, DamageKind::Recoil);
-        CHECK_NEAR(recoil.applied, initial * (tier == Rarity::Unique ? 0.2 : 0.1), 1e-6);
+        const auto recoil = combat.applyDamage(rig.world, bone, mob, initial * 1.5, rig.now, DamageKind::Recoil);
+        const double expected = tier == Rarity::Unique ? 0.50 : tier == Rarity::Ascendant ? 0.20 : 0.25;
+        CHECK_NEAR(recoil.applied, initial * expected, 1e-6);
         CHECK_NEAR(rig.world.get<Armor>(bone).amount, initial, 1e-8);
         const auto direct = combat.applyDamage(rig.world, bone, mob, initial * 1.2, rig.now + 1000.0);
         CHECK_NEAR(direct.applied, initial * 0.2, 1e-6);
@@ -7994,9 +8159,22 @@ TEST(bone_keeps_armor_and_hyper_guard_blocks_more_wild_recoil) {
     }
 }
 
+TEST(apex_root_builds_its_first_armor_layer_faster_in_either_slot_order) {
+    const auto& registry = testsupport::shippedContent();
+    for (const bool apexFirst : {false, true}) {
+        Rig rig(registry);
+        rig.equip(0, "root", apexFirst ? Rarity::Ascendant : Rarity::PermanentHyper);
+        rig.equip(1, "root", apexFirst ? Rarity::PermanentHyper : Rarity::Ascendant);
+        rig.setFlags(net::InputDefend);
+        rig.tick();
+        CHECK_NEAR(rig.world.get<ArmorStackState>(rig.player).chargeMillis,
+                   net::kTickMillis * 1.25, 1e-9);
+    }
+}
+
 TEST(hyper_technique_mana_orb_and_shell_charge_earlier_and_fill_small_gaps) {
     const auto& registry = testsupport::shippedContent();
-    for (const auto tier : {Rarity::Unique, Rarity::Apex, Rarity::PermanentHyper}) {
+    for (const auto tier : {Rarity::Unique, Rarity::PermanentHyper, Rarity::Ascendant}) {
         for (const bool mana : {false, true}) {
             Rig rig(registry);
             rig.equip(0, mana ? "mana_orb" : "shell", tier);
@@ -8006,8 +8184,8 @@ TEST(hyper_technique_mana_orb_and_shell_charge_earlier_and_fill_small_gaps) {
             rig.settleEquips();
             const auto petal = rig.petals(0).front();
             const double expectedCharge = mana
-                ? (tier == Rarity::Unique ? 1500.0 : 1000.0)
-                : (tier == Rarity::Unique ? 1000.0 : 750.0);
+                ? (tier == Rarity::Unique ? 1500.0 : tier == Rarity::Ascendant ? 900.0 : 1000.0)
+                : (tier == Rarity::Unique ? 1000.0 : tier == Rarity::Ascendant ? 700.0 : 750.0);
             const auto& instance = rig.world.get<PetalInstance>(petal);
             CHECK(!instance.homing);
             const double spawned = instance.spawnedAtMillis;
@@ -8032,7 +8210,7 @@ TEST(hyper_technique_mana_orb_and_shell_charge_earlier_and_fill_small_gaps) {
 
 TEST(hyper_technique_magic_leaf_and_orb_fill_the_wearers_mana_without_draining_it) {
     const auto& registry = testsupport::shippedContent();
-    for (const auto tier : {Rarity::Unique, Rarity::Apex, Rarity::PermanentHyper}) {
+    for (const auto tier : {Rarity::Unique, Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant}) {
         Rig rig(registry);
         rig.equip(0, "magic_leaf", tier);
         rig.equip(1, "mana_orb", tier);
@@ -8053,7 +8231,7 @@ TEST(hyper_technique_magic_leaf_and_orb_fill_the_wearers_mana_without_draining_i
         rig.setFlags(net::InputDefend);
         rig.tick();
         const double regen = registry.petalStats(registry.petalIndex("magic_leaf"), tier).passiveManaPerSecond;
-        const double scale = tier == Rarity::Unique ? 1.0 : 1.25;
+        const double scale = tier == Rarity::Unique ? 1.0 : tier == Rarity::Ascendant ? 1.28 : 1.25;
         CHECK_NEAR(rig.world.get<ManaPool>(rig.player).current,
                    maximum * 0.25 + regen * scale * net::kTickSeconds, 1e-7);
         rig.world.get<ManaPool>(rig.player).current = maximum * 0.95;
@@ -8309,6 +8487,63 @@ TEST(hyper_technique_dahlia_returns_faster_and_honey_flies_further) {
     }
 }
 
+TEST(honey_and_pollen_use_the_equipped_tier_for_effect_range) {
+    const auto& registry = testsupport::shippedContent();
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        Rig rig(registry);
+        rig.equip(0, "honey", tier);
+        rig.settleEquips();
+        rig.setFlags(net::InputAttack);
+        rig.tick();
+        Query<HoneyBait, Lifetime> baits{rig.world};
+        CHECK_EQ(baits.count(), 1u);
+        baits.each([&](Entity, HoneyBait& bait, Lifetime&) {
+            const double speed = bait.velocity.length();
+            CHECK_NEAR(bait.travel + speed * net::kTickSeconds,
+                       tier == Rarity::Ascendant ? 507.0 : 487.5, 1e-8);
+            CHECK_NEAR(bait.travel / speed + net::kTickSeconds, 2.0, 1e-8);
+        });
+        Rig pollen(registry);
+        pollen.equip(0, "pollen", tier);
+        pollen.settleEquips();
+        pollen.setFlags(net::InputDefend);
+        pollen.tick();
+        const double size = registry.petalStats(registry.petalIndex("pollen"), tier).size;
+        Query<GroundEffect, Lifetime> clouds{pollen.world};
+        CHECK(clouds.count() > 0);
+        clouds.each([&](Entity, GroundEffect& cloud, Lifetime& life) {
+            CHECK_EQ(cloud.kind, GroundEffectKind::Poison);
+            CHECK_NEAR(cloud.radius, size * 6.0 * (tier == Rarity::Ascendant ? 1.22 : 1.20), 1e-8);
+            CHECK_NEAR(life.remainingSeconds, 6.0, 1e-8);
+        });
+    }
+}
+
+
+TEST(shovel_and_totem_use_the_equipped_tier_for_action_timing) {
+    const auto& registry = testsupport::shippedContent();
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        Rig rig(registry);
+        rig.equip(0, "shovel", tier);
+        rig.equip(1, "totem", tier);
+        rig.settleEquips();
+        const auto shovels = rig.petals(0);
+        CHECK(!shovels.empty());
+        if (shovels.empty()) continue;
+        const auto& shovel = rig.world.get<PetalInstance>(shovels.front());
+        CHECK(shovel.nextActionIntervalMillis > 0.0);
+        CHECK_NEAR(shovel.nextActionMillis - shovel.spawnedAtMillis,
+                   shovel.nextActionIntervalMillis * (tier == Rarity::Ascendant ? 0.82 : 0.85), 1e-8);
+        rig.system.onKill(rig.world, registry, rig.player, rig.now);
+        const auto* regen = rig.world.tryGet<TotemRegeneration>(rig.player);
+        CHECK(regen && regen->stacks.size() == 1);
+        if (regen && regen->stacks.size() == 1) {
+            CHECK_NEAR(regen->stacks.front().expiresAtMillis - rig.now,
+                       tier == Rarity::Ascendant ? 11500.0 : 11000.0, 1e-8);
+        }
+    }
+}
+
 TEST(thrown_honey_outlasts_a_wild_mob_hit_and_expires_on_its_own) {
     const auto& registry = testsupport::shippedContent();
     const auto honeyIndex = registry.petalIndex("honey");
@@ -8353,12 +8588,12 @@ TEST(thrown_honey_outlasts_a_wild_mob_hit_and_expires_on_its_own) {
 
 TEST(hyper_technique_wing_gains_only_attack_lunge) {
     if (!contentLoaded()) return;
-    std::array<double, 2> idle{};
-    std::array<double, 2> attacking{};
-    for (int i = 0; i < 2; ++i) {
+    std::array<double, 3> idle{};
+    std::array<double, 3> attacking{};
+    for (int i = 0; i < 3; ++i) {
         Rig rig;
         rig.freezeRing();
-        rig.equip(0, "wing", i == 0 ? Rarity::Unique : Rarity::Apex);
+        rig.equip(0, "wing", i == 0 ? Rarity::Unique : (i == 1 ? Rarity::PermanentHyper : Rarity::Ascendant));
         rig.settleEquips();
         rig.settleRing();
         const auto wing = rig.petals(0).front();
@@ -8370,38 +8605,45 @@ TEST(hyper_technique_wing_gains_only_attack_lunge) {
         }
     }
     CHECK_NEAR(idle[0], idle[1], 1e-6);
+    CHECK_NEAR(idle[1], idle[2], 1e-6);
+    CHECK(attacking[2] > attacking[1]);
     CHECK(attacking[1] > attacking[0] + 10.0);
 }
 
 
 TEST(hyper_technique_pearl_recalls_sooner_without_changing_its_launch) {
-    if (!contentLoaded()) return;
-    double eternalWindow = 0.0;
-    double eternalSpeed = 0.0;
-    for (const auto tier : {Rarity::Unique, Rarity::Apex}) {
-        Rig rig;
-        rig.freezeRing();
-        rig.equip(0, "pearl", tier);
-        rig.settleEquips();
-        rig.settleRing();
-        const Entity pearl = rig.petals(0).front();
-        rig.setFlags(net::InputAttack);
-        rig.tick();
-        const auto& thrown = rig.world.get<PetalInstance>(pearl);
-        CHECK(thrown.thrown);
-        const double speed = thrown.flightVelocity.length();
-        rig.setFlags(net::InputDefend);
-        rig.tick();
-        const auto& recalled = rig.world.get<PetalInstance>(pearl);
-        CHECK(!recalled.thrown);
-        const double window = recalled.glideUntilMillis - rig.now;
-        CHECK(window > 0.0);
-        if (tier == Rarity::Unique) {
-            eternalWindow = window;
-            eternalSpeed = speed;
-        } else {
-            CHECK_NEAR(speed, eternalSpeed, 1e-6);
-            CHECK_NEAR(window, eternalWindow * 0.80, 1e-6);
+    const auto& registry = testsupport::shippedContent();
+    for (const char* id : {"pearl", "magic_pearl"}) {
+        double launchSpeed = 0.0;
+        for (const auto tier : {Rarity::Unique, Rarity::PermanentHyper, Rarity::Ascendant}) {
+            Rig rig(registry);
+            rig.freezeRing();
+            if (std::string_view(id) == "magic_pearl") rig.equip(1, "mana_orb", Rarity::PermanentHyper);
+            rig.equip(0, id, tier);
+            rig.settleEquips();
+            rig.settleRing();
+            const auto pearls = rig.petals(0);
+            CHECK(!pearls.empty());
+            if (pearls.empty()) continue;
+            const Entity pearl = pearls.front();
+            rig.setFlags(net::InputAttack);
+            rig.tick();
+            const auto& thrown = rig.world.get<PetalInstance>(pearl);
+            CHECK(thrown.thrown);
+            const double speed = thrown.flightVelocity.length();
+            if (tier == Rarity::Unique) launchSpeed = speed;
+            CHECK(launchSpeed > 0);
+            CHECK_NEAR(speed, launchSpeed, 1e-6);
+            rig.setFlags(net::InputDefend);
+            rig.tick();
+            const auto& recalled = rig.world.get<PetalInstance>(pearl);
+            CHECK(!recalled.thrown);
+            const double millis = tier == Rarity::Unique ? 300.0 : (tier == Rarity::Ascendant ? 200.0 : 240.0);
+            CHECK_NEAR(recalled.glideUntilMillis - rig.now, millis, 1e-6);
+            const double release = rig.now;
+            while (rig.now - release < 200.0 - 1e-6) rig.tick();
+            CHECK_EQ(rig.world.get<PetalInstance>(pearl).glideUntilMillis == 0.0,
+                     tier == Rarity::Ascendant);
         }
     }
 }
@@ -8464,35 +8706,37 @@ TEST(hyper_catalog_nazar_keeps_its_cooldown_across_a_loadout_swap_and_spares_sma
     std::string error;
     CHECK(loadContent(testsupport::dataDir(), error));
     if (!error.empty()) return;
-    World world;
-    const auto flower = world.create();
-    world.add<PlayerTag>(flower);
-    world.add<Health>(flower, Health{1000.0, 1000.0});
-    world.add<Faction>(flower, Faction{Team::Players, false});
-    world.add<Loadout>(flower);
-    world.add<PlayerInput>(flower).current.flags = net::InputDefend;
-    const auto mob = world.create();
-    world.add<MobTag>(mob);
-    world.add<Faction>(mob, Faction{Team::Hostiles, false});
-    const auto equip = [&] {
-        const auto petal = world.create();
-        auto& instance = world.add<PetalInstance>(petal);
-        instance.rarity = Rarity::Apex;
-        instance.configIndex = shipped.petalIndex("nazar_amulet");
-        instance.owner = flower;
-        world.get<Loadout>(flower).spawned = {petal};
-        return petal;
-    };
-    const auto first = equip();
-    CombatSystem combat;
-    CHECK_NEAR(combat.applyDamage(world, flower, mob, 200.0, 1000.0).applied, 200.0, 1e-8);
-    CHECK(!world.has<HyperPetalTimers>(flower));
-    CHECK_NEAR(combat.applyDamage(world, flower, mob, 500.0, 2000.0).applied, 200.0, 1e-8);
-    CHECK_NEAR(world.get<HyperPetalTimers>(flower).wardReadyAtMillis, 32000.0, 1e-8);
-    world.destroy(first);
-    equip();
-    CHECK_NEAR(combat.applyDamage(world, flower, mob, 400.0, 3000.0).applied, 400.0, 1e-8);
-    CHECK_NEAR(world.get<HyperPetalTimers>(flower).wardReadyAtMillis, 32000.0, 1e-8);
+    for (const auto rarity : {Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant}) {
+        World world;
+        const auto flower = world.create();
+        world.add<PlayerTag>(flower);
+        world.add<Health>(flower, Health{1000.0, 1000.0});
+        world.add<Faction>(flower, Faction{Team::Players, false});
+        world.add<Loadout>(flower);
+        world.add<PlayerInput>(flower).current.flags = net::InputDefend;
+        const auto mob = world.create();
+        world.add<MobTag>(mob);
+        world.add<Faction>(mob, Faction{Team::Hostiles, false});
+        const auto equip = [&] {
+            const auto petal = world.create();
+            auto& instance = world.add<PetalInstance>(petal);
+            instance.rarity = rarity;
+            instance.configIndex = shipped.petalIndex("nazar_amulet");
+            instance.owner = flower;
+            world.get<Loadout>(flower).spawned = {petal};
+            return petal;
+        };
+        const auto first = equip();
+        CombatSystem combat;
+        CHECK_NEAR(combat.applyDamage(world, flower, mob, 200.0, 1000.0).applied, 200.0, 1e-8);
+        CHECK(!world.has<HyperPetalTimers>(flower));
+        CHECK_NEAR(combat.applyDamage(world, flower, mob, 500.0, 2000.0).applied, (rarity == Rarity::Ascendant ? 190.0 : 200.0), 1e-8);
+        CHECK_NEAR(world.get<HyperPetalTimers>(flower).wardReadyAtMillis, 32000.0, 1e-8);
+        world.destroy(first);
+        equip();
+        CHECK_NEAR(combat.applyDamage(world, flower, mob, 400.0, 3000.0).applied, 400.0, 1e-8);
+        CHECK_NEAR(world.get<HyperPetalTimers>(flower).wardReadyAtMillis, 32000.0, 1e-8);
+    }
 }
 
 TEST(magic_cotton_spends_only_the_mana_needed_and_passes_overflow_to_health) {
@@ -8548,42 +8792,45 @@ TEST(hyper_catalog_magic_cotton_saves_mana_on_guarded_wild_body_hits_only) {
     std::string error;
     CHECK(loadContent(testsupport::dataDir(), error));
     if (!error.empty()) return;
-    World world;
-    const auto flower = world.create();
-    world.add<PlayerTag>(flower);
-    world.add<Health>(flower, Health{1000.0, 1000.0});
-    world.add<ManaPool>(flower, ManaPool{50.0, 100.0});
-    world.add<Faction>(flower, Faction{Team::Players, false});
-    world.add<Loadout>(flower);
-    world.add<PlayerInput>(flower).current.flags = net::InputDefend;
-    const auto mob = world.create();
-    world.add<MobTag>(mob);
-    world.add<Faction>(mob, Faction{Team::Hostiles, false});
-    for (std::uint8_t i = 0; i < 2; ++i) {
-        const auto petal = world.create();
-        auto& instance = world.add<PetalInstance>(petal);
-        instance.rarity = Rarity::Apex;
-        instance.configIndex = content().petalIndex("magic_cotton");
-        instance.owner = flower;
-        instance.slot = i;
-        world.get<Loadout>(flower).spawned.push_back(petal);
+    for (const auto tier : {Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant}) {
+        const double guarded = tier == Rarity::Ascendant ? 1.28 : 1.25;
+        World world;
+        const auto flower = world.create();
+        world.add<PlayerTag>(flower);
+        world.add<Health>(flower, Health{1000.0, 1000.0});
+        world.add<ManaPool>(flower, ManaPool{50.0, 100.0});
+        world.add<Faction>(flower, Faction{Team::Players, false});
+        world.add<Loadout>(flower);
+        world.add<PlayerInput>(flower).current.flags = net::InputDefend;
+        const auto mob = world.create();
+        world.add<MobTag>(mob);
+        world.add<Faction>(mob, Faction{Team::Hostiles, false});
+        for (std::uint8_t i = 0; i < 2; ++i) {
+            const auto petal = world.create();
+            auto& instance = world.add<PetalInstance>(petal);
+            instance.rarity = tier;
+            instance.configIndex = content().petalIndex("magic_cotton");
+            instance.owner = flower;
+            instance.slot = i;
+            world.get<Loadout>(flower).spawned.push_back(petal);
+        }
+        CombatSystem combat;
+        const double perMana = magicCottonDamagePerMana(tier);
+        CHECK_NEAR(combat.applyDamage(world, flower, mob, 100.0, 1000.0).applied, 0.0, 1e-8);
+        CHECK_NEAR(world.get<ManaPool>(flower).current, 50.0 - 100.0 / (guarded * perMana), 1e-8);
+        CHECK_NEAR(combat.applyDamage(world, flower, mob, 100.0, 2000.0, DamageKind::Lightning).applied, 0.0, 1e-8);
+        CHECK_NEAR(world.get<ManaPool>(flower).current, 50.0 - 100.0 / (guarded * perMana) - 100.0 / perMana, 1e-8);
+        world.get<PlayerInput>(flower).current.flags = net::InputAttack;
+        CHECK_NEAR(combat.applyDamage(world, flower, mob, 100.0, 3000.0).applied, 0.0, 1e-8);
+        CHECK_NEAR(world.get<ManaPool>(flower).current, 50.0 - 100.0 / (guarded * perMana) - 200.0 / perMana, 1e-8);
     }
-    CombatSystem combat;
-    const double perMana = magicCottonDamagePerMana(Rarity::Apex);
-    CHECK_NEAR(combat.applyDamage(world, flower, mob, 100.0, 1000.0).applied, 0.0, 1e-8);
-    CHECK_NEAR(world.get<ManaPool>(flower).current, 50.0 - 100.0 / (1.25 * perMana), 1e-8);
-    CHECK_NEAR(combat.applyDamage(world, flower, mob, 100.0, 2000.0, DamageKind::Lightning).applied, 0.0, 1e-8);
-    CHECK_NEAR(world.get<ManaPool>(flower).current, 50.0 - 100.0 / (1.25 * perMana) - 100.0 / perMana, 1e-8);
-    world.get<PlayerInput>(flower).current.flags = net::InputAttack;
-    CHECK_NEAR(combat.applyDamage(world, flower, mob, 100.0, 3000.0).applied, 0.0, 1e-8);
-    CHECK_NEAR(world.get<ManaPool>(flower).current, 50.0 - 100.0 / (1.25 * perMana) - 200.0 / perMana, 1e-8);
 }
 
 
 TEST(hyper_catalog_air_compacts_its_added_size_only_while_defending) {
-    if (!contentLoaded()) return;
-    for (const Rarity tier : {Rarity::Unique, Rarity::Apex}) {
-        Rig rig;
+    const auto& registry = testsupport::shippedContent();
+    for (const Rarity tier : {Rarity::Unique, Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant}) {
+        Rig rig(registry);
         rig.equip(0, "air", tier);
         rig.settleEquips();
         const double neutral = rig.world.get<Body>(rig.player).radius;
@@ -8592,7 +8839,7 @@ TEST(hyper_catalog_air_compacts_its_added_size_only_while_defending) {
         rig.setFlags(net::InputDefend);
         rig.tick();
         CHECK_NEAR(rig.world.get<Body>(rig.player).radius,
-                   base + (neutral - base) * (tier == Rarity::Apex ? 0.88 : 1.0), 1e-6);
+                   base + (neutral - base) * (tier == Rarity::Unique ? 1.0 : (tier == Rarity::Ascendant ? 0.86 : 0.88)), 1e-6);
     }
 }
 
@@ -8674,7 +8921,7 @@ TEST(hyper_followup_rock_and_corn_cover_distinct_physical_hits) {
     std::string error;
     CHECK(loadContent(testsupport::dataDir(), error));
     if (!error.empty()) return;
-    for (const Rarity tier : {Rarity::Unique, Rarity::Apex}) {
+    for (const Rarity tier : {Rarity::Unique, Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant}) {
         Rig rig(content());
         rig.setFlags(net::InputDefend);
         const Entity rock = hyperContactPetal(rig, "rock", tier);
@@ -8687,14 +8934,42 @@ TEST(hyper_followup_rock_and_corn_cover_distinct_physical_hits) {
         const auto hit = [&](Entity victim, Entity source, DamageKind kind) {
             return combat.applyDamage(rig.world, victim, source, 100.0, rig.now, kind).applied;
         };
-        CHECK_NEAR(hit(rock, mob, DamageKind::Recoil), tier == Rarity::Apex ? 85.0 : 100.0, 1e-7);
+        CHECK_NEAR(hit(rock, mob, DamageKind::Recoil), tier == Rarity::Unique ? 100.0 : (tier == Rarity::Ascendant ? 83.0 : 85.0), 1e-7);
         CHECK_NEAR(hit(rock, shot, DamageKind::Direct), 100.0, 1e-7);
-        CHECK_NEAR(hit(corn, shot, DamageKind::Direct), tier == Rarity::Apex ? 82.0 : 100.0, 1e-7);
+        CHECK_NEAR(hit(corn, shot, DamageKind::Direct), tier == Rarity::Unique ? 100.0 : (tier == Rarity::Ascendant ? 80.0 : 82.0), 1e-7);
         CHECK_NEAR(hit(corn, shot, DamageKind::Lightning), 100.0, 1e-7);
         CHECK_NEAR(hit(corn, mob, DamageKind::Recoil), 100.0, 1e-7);
         rig.setFlags(net::InputAttack);
         CHECK_NEAR(hit(rock, mob, DamageKind::Recoil), 100.0, 1e-7);
         CHECK_NEAR(hit(corn, shot, DamageKind::Direct), 100.0, 1e-7);
+    }
+}
+
+TEST(cactus_and_area_reflection_pay_only_the_stronger_hit_to_the_attacker) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    if (!error.empty()) return;
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        for (const double salt : {0.04, 0.20}) {
+            Rig rig(content());
+            rig.equip(0, "cactus", tier);
+            rig.setFlags(net::InputDefend);
+            rig.world.get<Health>(rig.player) = Health{400.0, 1000.0};
+            auto& mods = rig.world.get<PlayerModifiers>(rig.player);
+            mods.damageReflection = salt;
+            mods.damageReflectionRarity = Rarity::Apex;
+            mods.wideReflection = true;
+            const auto at = rig.position(rig.player);
+            const auto attacker = addMob(rig, at + Vec2{20.0, 0.0}, "ladybug");
+            const auto other = addMob(rig, at + Vec2{60.0, 0.0}, "ladybug");
+            rig.world.get<MobType>(attacker).rarity = Rarity::Apex;
+            const double before = rig.healthOf(attacker);
+            const double otherBefore = rig.healthOf(other);
+            CombatSystem combat;
+            combat.applyDamage(rig.world, rig.player, attacker, 100.0, rig.now);
+            CHECK_NEAR(before - rig.healthOf(attacker), std::max(salt * 100.0, tier == Rarity::Ascendant ? 9.0 : 8.0), 1e-7);
+            CHECK_NEAR(otherBefore - rig.healthOf(other), salt * 100.0, 1e-7);
+        }
     }
 }
 
@@ -8793,10 +9068,10 @@ TEST(hyper_followup_jelly_and_sawblade_apply_short_wild_effects) {
 
 TEST(hyper_followup_plank_bonus_is_for_wild_projectiles_while_defending) {
     const auto& registry = testsupport::shippedContent();
-    const auto damage = [&](bool defending, bool wild) {
+    const auto damage = [&](Rarity tier, bool defending, bool wild) {
         Rig rig(registry);
         rig.setFlags(defending ? net::InputDefend : net::InputAttack);
-        const auto plank = hyperContactPetal(rig, "plank", Rarity::Apex);
+        const auto plank = hyperContactPetal(rig, "plank", tier);
         const auto shooter = hyperContactMob(rig, plank);
         rig.world.get<Transform>(shooter).position = {1500.0, 1000.0};
         if (!wild) rig.world.add<Pet>(shooter);
@@ -8811,10 +9086,12 @@ TEST(hyper_followup_plank_bonus_is_for_wild_projectiles_while_defending) {
         ricochetCombatTick(rig, combat);
         return 1e9 - rig.healthOf(shot);
     };
-    const double base = damage(false, true);
-    CHECK(base > 0.0);
-    CHECK_NEAR(damage(true, true), base * 1.10, 1e-6);
-    CHECK_NEAR(damage(true, false), base, 1e-6);
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        const double base = damage(tier, false, true);
+        CHECK(base > 0.0);
+        CHECK_NEAR(damage(tier, true, true), base * (tier == Rarity::Ascendant ? 1.15 : 1.10), 1e-6);
+        CHECK_NEAR(damage(tier, true, false), base, 1e-6);
+    }
 }
 
 TEST(hyper_followup_tomato_ripens_early_without_raising_the_ceiling) {
@@ -8851,7 +9128,7 @@ TEST(hyper_followup_capacitor_extends_only_early_guard_discharges) {
 
 TEST(hyper_followup_stinger_focuses_near_aim_only) {
     const auto& registry = testsupport::shippedContent();
-    for (const Rarity tier : {Rarity::Unique, Rarity::Apex}) {
+    for (const Rarity tier : {Rarity::Unique, Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant}) {
         Rig rig(registry);
         rig.equip(0, "stinger", tier);
         rig.setFlags(net::InputAttack);
@@ -8870,7 +9147,171 @@ TEST(hyper_followup_stinger_focuses_near_aim_only) {
         };
         const double unfocused = spacing(false);
         CHECK(unfocused > 0.0);
-        CHECK_NEAR(spacing(true) / unfocused, tier == Rarity::Apex ? 0.8 : 1.0, 0.02);
+        CHECK_NEAR(spacing(true) / unfocused, tier == Rarity::Unique ? 1.0 : (tier == Rarity::Ascendant ? 0.77 : 0.80), 0.02);
+    }
+}
+
+TEST(defensive_petal_tiers_respect_equipment_and_health_thresholds) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    if (!error.empty()) return;
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        for (const std::string id : {"c++", "card", "cube"}) {
+            const bool recoil = id == "c++";
+            const bool card = id == "card";
+            Rig rig(content());
+            const Entity petal = hyperContactPetal(rig, id.c_str(), tier);
+            if (!card) {
+                rig.equip(1, "ram", tier);
+                if (!recoil) rig.equip(2, "capacitor", tier);
+            }
+            rig.setFlags(net::InputDefend);
+            rig.tick();
+            const Entity mob = hyperContactMob(rig, petal);
+            Entity source = mob;
+            if (!recoil) {
+                source = rig.world.create();
+                rig.world.add<Projectile>(source).owner = mob;
+            }
+            CombatSystem combat;
+            const auto kind = recoil ? DamageKind::Recoil : DamageKind::Direct;
+            CHECK_NEAR(combat.applyDamage(rig.world, petal, source, 100.0, rig.now, kind).applied, 100.0, 1e-7);
+            if (card) {
+                auto& health = rig.world.get<Health>(petal);
+                health.current = health.max * 0.5;
+            } else {
+                rig.equip(3, "computer_chip", tier);
+            }
+            rig.tick();
+            const bool apex = tier == Rarity::Ascendant;
+            const double expected = id == "cube" ? (apex ? 87.0 : 90.0) : (apex ? 85.0 : 88.0);
+            CHECK_NEAR(combat.applyDamage(rig.world, petal, source, 100.0, rig.now, kind).applied, expected, 1e-7);
+        }
+    }
+}
+
+TEST(dead_leaf_and_dust_apply_their_equipped_tier_in_combat) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    if (!error.empty()) return;
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        Rig guard(content());
+        const Entity leaf = hyperContactPetal(guard, "leaf", tier);
+        guard.equip(1, "dead_leaf", tier);
+        guard.setFlags(net::InputDefend);
+        const Entity attacker = hyperContactMob(guard, leaf);
+        CombatSystem combat;
+        CHECK_NEAR(combat.applyDamage(guard.world, leaf, attacker, 100.0, guard.now, DamageKind::Recoil).applied,
+                   tier == Rarity::Ascendant ? 88.0 : 90.0, 1e-7);
+
+        Rig moving(content());
+        const Entity dust = hyperContactPetal(moving, "dust", tier);
+        const Entity target = hyperContactMob(moving, dust, Rarity::Common);
+        moving.setMove(0.0, 1.0);
+        ricochetCombatTick(moving, combat);
+        const auto* slow = moving.world.tryGet<Afflictions>(target);
+        CHECK(slow && slow->slowed(moving.now));
+        if (slow) CHECK_NEAR(slow->slowFactor, tier == Rarity::Ascendant ? 0.88 : 0.90, 1e-7);
+    }
+}
+
+TEST(bur_and_sawblade_apply_distinct_shred_with_the_equipped_tier) {
+    const auto& registry = testsupport::shippedContent();
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        for (const bool blade : {false, true}) {
+            Rig rig(registry);
+            const auto petal = hyperContactPetal(rig, blade ? "sawblade" : "bur", tier);
+            const auto mob = hyperContactMob(rig, petal);
+            rig.world.add<Armor>(mob, Armor{10000.0});
+            CombatSystem combat;
+            ricochetCombatTick(rig, combat);
+            const auto* effect = rig.world.tryGet<Afflictions>(mob);
+            CHECK(effect && effect->shred(rig.now) > 0.0);
+            if (!effect) continue;
+            const bool apex = tier == Rarity::Ascendant;
+            CHECK_NEAR(effect->armorShredUntilMillis - rig.now,
+                       blade ? 1000.0 : (apex ? 6250.0 : 6000.0), 1e-7);
+            if (blade) CHECK_NEAR(effect->shred(rig.now), apex ? 1100.0 : 1000.0, 1e-7);
+        }
+    }
+}
+
+TEST(blood_stinger_bonus_respects_health_cap_and_cooldown_at_both_tiers) {
+    const auto& registry = testsupport::shippedContent();
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        for (const double maxHealth : {10000.0, 1e9}) {
+            const auto run = [&](bool attack) {
+                Rig rig(registry);
+                const auto needle = hyperContactPetal(rig, "blood_stinger", tier);
+                const auto mob = hyperContactMob(rig, needle);
+                rig.world.get<Health>(rig.player) = Health{0.20 * maxHealth, maxHealth};
+                rig.setFlags(attack ? net::InputAttack : net::InputDefend);
+                const double before = rig.healthOf(mob);
+                CombatSystem combat;
+                ricochetCombatTick(rig, combat);
+                if (attack) {
+                    const auto* timers = rig.world.tryGet<HyperPetalTimers>(rig.player);
+                    CHECK(timers != nullptr);
+                    if (timers) CHECK_NEAR(timers->bloodNeedleReadyAtMillis - rig.now, 1000.0, 1e-7);
+                }
+                return std::array<double, 2>{rig.healthOf(rig.player), before - rig.healthOf(mob)};
+            };
+            const auto control = run(false);
+            const auto attacking = run(true);
+            CHECK(attacking[1] > 0.0);
+            CHECK_NEAR(attacking[1], control[1], 1e-6);
+            CHECK_NEAR(attacking[0] - control[0],
+                       std::min(maxHealth * 0.005, attacking[1] * kPlayerHealMultiplier *
+                                (tier == Rarity::Ascendant ? 0.022 : 0.02)), 1e-5);
+        }
+    }
+}
+
+TEST(claw_opening_bonus_uses_the_tier_only_inside_its_followup_window) {
+    const auto& registry = testsupport::shippedContent();
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        const auto hitAt = [&](double fraction) {
+            Rig rig(registry);
+            const auto claw = hyperContactPetal(rig, "claw", tier);
+            const auto mob = hyperContactMob(rig, claw);
+            auto& hp = rig.world.get<Health>(mob);
+            const double before = hp.current = hp.max * fraction;
+            rig.setFlags(net::InputAttack);
+            CombatSystem combat;
+            ricochetCombatTick(rig, combat);
+            return before - rig.healthOf(mob);
+        };
+        const double ordinary = hitAt(0.75);
+        const double opening = hitAt(1.0) - ordinary;
+        CHECK(opening > 0.0);
+        CHECK_NEAR(hitAt(0.80) - ordinary, opening * (tier == Rarity::Ascendant ? 0.23 : 0.20), 1e-5);
+    }
+}
+
+TEST(soil_size_and_rubber_wear_follow_their_defensive_conditions) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    if (!error.empty()) return;
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        Rig rig(content());
+        rig.equip(0, "soil", tier);
+        rig.settleEquips();
+        const double base = playerRadiusForLevel(1);
+        const double added = rig.world.get<Body>(rig.player).radius - base;
+        CHECK(added > 0.0);
+        rig.setFlags(net::InputDefend);
+        rig.tick();
+        CHECK_NEAR(rig.world.get<Body>(rig.player).radius - base, added * (tier == Rarity::Ascendant ? 0.83 : 0.85), 1e-6);
+        rig.setMove(0.0, 1.0);
+        rig.tick();
+        CHECK_NEAR(rig.world.get<Body>(rig.player).radius - base, added, 1e-6);
+        const auto rubber = hyperContactPetal(rig, "rubber", tier);
+        const auto mob = hyperContactMob(rig, rubber);
+        CombatSystem combat;
+        CHECK_NEAR(combat.applyDamage(rig.world, rubber, mob, 100, rig.now, DamageKind::Lightning).applied,
+                   tier == Rarity::Ascendant ? 82.0 : 85.0, 1e-7);
+        rig.setFlags(net::InputAttack);
+        CHECK_NEAR(combat.applyDamage(rig.world, rubber, mob, 100, rig.now, DamageKind::Lightning).applied, 100.0, 1e-7);
     }
 }
 
@@ -8878,7 +9319,7 @@ TEST(hyper_final_basic_rally_is_defense_only_even_at_full_health) {
     std::string error;
     CHECK(loadContent(testsupport::dataDir(), error));
     if (!error.empty()) return;
-    for (const auto tier : {Rarity::Unique, Rarity::Apex}) {
+    for (const auto tier : {Rarity::Unique, Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant}) {
         for (const bool copy : {false, true}) {
             Rig rig(content());
             const auto basic = hyperContactPetal(rig, "basic", tier, copy);
@@ -8886,11 +9327,131 @@ TEST(hyper_final_basic_rally_is_defense_only_even_at_full_health) {
             CombatSystem combat;
             rig.setFlags(net::InputDefend);
             CHECK_NEAR(combat.applyDamage(rig.world, basic, mob, 100.0, rig.now, DamageKind::Recoil).applied,
-                       tier == Rarity::Apex && !copy ? 88.0 : 100.0, 1e-7);
+                       copy || tier == Rarity::Unique ? 100.0 : (tier == Rarity::Ascendant ? 86.0 : 88.0), 1e-7);
             rig.setFlags(net::InputAttack);
             CHECK_NEAR(combat.applyDamage(rig.world, basic, mob, 100.0, rig.now, DamageKind::Recoil).applied,
                        100.0, 1e-7);
         }
+    }
+}
+
+TEST(dandelion_wild_healing_lock_uses_the_actual_tier_on_contact) {
+    const auto& registry = testsupport::shippedContent();
+    for (const auto tier : {Rarity::Unique, Rarity::PermanentHyper, Rarity::Ascendant}) {
+        Rig rig(registry);
+        const auto petal = hyperContactPetal(rig, "dandelion", tier);
+        const auto mob = hyperContactMob(rig, petal);
+        CombatSystem combat;
+        ricochetCombatTick(rig, combat);
+        const double base = registry.petalStats(registry.petalIndex("dandelion"), tier).noHealDurationMillis;
+        const double scale = tier == Rarity::Unique ? 1.0 : tier == Rarity::Ascendant ? 1.35 : 1.30;
+        const auto* status = rig.world.tryGet<Afflictions>(mob);
+        CHECK(base > 0.0);
+        CHECK(status != nullptr);
+        if (status) CHECK_NEAR(status->noHealUntilMillis - rig.now, base * scale, 1e-7);
+    }
+}
+
+TEST(pincer_wild_slow_uses_the_actual_tier_on_contact) {
+    const auto& registry = testsupport::shippedContent();
+    for (const auto tier : {Rarity::Unique, Rarity::PermanentHyper, Rarity::Ascendant}) {
+        Rig rig(registry);
+        const auto petal = hyperContactPetal(rig, "pincer", tier);
+        const auto mob = hyperContactMob(rig, petal, Rarity::Common);
+        CombatSystem combat;
+        ricochetCombatTick(rig, combat);
+        const double base = registry.petalStats(registry.petalIndex("pincer"), tier).slowDurationMillis;
+        const double scale = tier == Rarity::Unique ? 1.0 : tier == Rarity::Ascendant ? 1.35 : 1.30;
+        const auto* status = rig.world.tryGet<Afflictions>(mob);
+        CHECK(base > 0.0);
+        CHECK(status != nullptr);
+        if (status) CHECK_NEAR(status->slowUntilMillis - rig.now, base * scale, 1e-7);
+    }
+}
+
+TEST(guarded_sponge_and_magnet_apply_the_equipped_tier_bonuses) {
+    const auto& registry = testsupport::shippedContent();
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        Rig rig(registry);
+        rig.equip(0, "sponge", tier);
+        rig.equip(1, "magnet", tier);
+        rig.settleEquips();
+        const double duration = rig.modifiers().spongeDamageDurationMillis;
+        const double pickup = rig.modifiers().magnetism;
+        const double magnet = registry.petalStats(registry.petalIndex("magnet"), tier).modifiers.magnetism;
+        CHECK(duration > 0.0);
+        CHECK(magnet > 0.0);
+        rig.setFlags(net::InputDefend);
+        rig.tick();
+        CHECK_NEAR(rig.modifiers().spongeDamageDurationMillis, duration * (tier == Rarity::Ascendant ? 1.33 : 1.30), 1e-7);
+        CHECK_NEAR(rig.modifiers().magnetism - pickup, magnet * (tier == Rarity::Ascendant ? 0.14 : 0.12), 1e-7);
+        rig.setFlags(net::InputAttack);
+        rig.tick();
+        CHECK_NEAR(rig.modifiers().spongeDamageDurationMillis, duration, 1e-7);
+        CHECK_NEAR(rig.modifiers().magnetism, pickup, 1e-7);
+    }
+}
+
+TEST(apex_observer_clover_and_splitter_keep_distinct_functional_stats) {
+    const auto& registry = testsupport::shippedContent();
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        const bool apex = tier == Rarity::Ascendant;
+        const auto clover = registry.petalStats(registry.petalIndex("clover"), tier);
+        CHECK_NEAR(clover.modifiers.luck, 1.15, 1e-7);
+        CHECK_NEAR(clover.reloadMillis, apex ? 2000.0 : 2100.0, 1e-7);
+        CHECK_NEAR(1.0 / petalCameraZoom(registry, registry.petalIndex("observer"), tier), apex ? 9.4 : 9.2, 1e-7);
+    }
+    const auto i = registry.petalIndex("splitter");
+    const double ph = registry.petalStats(i, Rarity::PermanentHyper).reloadMillis;
+    CHECK(ph > 0.0);
+    CHECK_NEAR(registry.petalStats(i, Rarity::Ascendant).reloadMillis, ph * 0.90 / 0.92, 1e-7);
+}
+
+TEST(antennae_vision_keeps_the_lower_copy_limit_and_uses_actual_apex_range) {
+    const auto& registry = testsupport::shippedContent();
+    EquippedPetal worn{};
+    worn.configIndex = registry.petalIndex("antennae");
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        worn.rarity = worn.reloadRarity = tier;
+        CHECK_NEAR(1.0 / equippedCameraZoom(registry, worn), tier == Rarity::Ascendant ? 11.2 : 11.0, 1e-7);
+        worn.reloadRarity = Rarity::Unique;
+        CHECK_NEAR(1.0 / equippedCameraZoom(registry, worn), 10.0, 1e-7);
+    }
+}
+
+TEST(starfish_recovery_uses_the_equipped_tier_threshold) {
+    const auto& registry = testsupport::shippedContent();
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        Rig rig(registry);
+        rig.equip(0, "starfish", tier);
+        rig.settleEquips();
+        const auto recoveryAt = [&](double fraction) {
+            auto& hp = rig.world.get<Health>(rig.player);
+            hp.current = hp.max * fraction;
+            rig.tick();
+            return rig.modifiers().passiveHealPerSecond;
+        };
+        const double idle = recoveryAt(0.83);
+        const double active = recoveryAt(0.79);
+        CHECK(active > idle);
+        CHECK_NEAR(recoveryAt(0.81), tier == Rarity::Ascendant ? active : idle, 1e-7);
+    }
+}
+
+TEST(lentil_defense_scales_the_equipped_attraction_bonus_by_actual_rarity) {
+    const auto& registry = testsupport::shippedContent();
+    for (const Rarity rarity : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        Rig rig(registry);
+        rig.equip(0, "lentil", rarity);
+        rig.settleEquips();
+        rig.tick();
+        const double idle = rig.world.get<PlayerModifiers>(rig.player).petalAttractionRadius;
+        const double bonus = registry.petalStats(registry.petalIndex("lentil"), rarity).modifiers.petalAttractionRadius;
+        CHECK(bonus > 0.0);
+        rig.setFlags(net::InputDefend);
+        rig.tick();
+        const double defended = rig.world.get<PlayerModifiers>(rig.player).petalAttractionRadius;
+        CHECK_NEAR(defended - idle, bonus * (rarity == Rarity::Ascendant ? 0.30 : 0.25), 1e-7);
     }
 }
 
@@ -8899,25 +9460,27 @@ TEST(hyper_final_ranged_techniques_have_one_bounded_shot_and_do_not_copy_eternal
     struct ShotCase { const char* id; double range; double damage; };
     for (const auto& test : {ShotCase{"clay",250,0.55}, {"hornet_missile",425,0.65},
                              {"laser",390,0.45}, {"wasp_missile",350,0.55}, {"javascript",330,0.45}}) {
-        for (const int mode : {0, 1, 2}) {
+        for (const int mode : {0, 1, 2, 3, 4}) {
             Rig rig(registry);
-            rig.equip(0, test.id, mode == 0 ? Rarity::Apex : Rarity::Unique);
+            const Rarity rarity = mode == 3 ? Rarity::PermanentHyper : mode == 4 ? Rarity::Ascendant :
+                                  mode == 0 ? Rarity::Apex : Rarity::Unique;
+            rig.equip(0, test.id, rarity);
             if (mode == 2) rig.equip(1, "mimic", Rarity::Apex);
             if (std::string_view(test.id) == "javascript") {
-                rig.equip(2, "ram", Rarity::Apex);
-                rig.equip(3, "computer_chip", Rarity::Apex);
+                rig.equip(2, "ram", rarity);
+                rig.equip(3, "computer_chip", rarity);
             }
             rig.settleEquips();
             rig.setFlags(net::InputAttack | net::InputDefend);
             rig.tick();
             Query<Projectile> shots{rig.world};
-            CHECK_EQ(shots.count(), mode == 0 ? 1u : 0u);
+            CHECK_EQ(shots.count(), mode == 1 || mode == 2 ? 0u : 1u);
             shots.each([&](Entity, Projectile& shot) {
                 CHECK(shot.wildOnly);
                 CHECK_NEAR(shot.remainingDistance, test.range, 1e-7);
                 const double kit = std::string_view(test.id) == "javascript" ? 1.12 : 1.0;
-                const auto base = registry.petalStats(registry.petalIndex(test.id), Rarity::Apex).damage;
-                CHECK_NEAR(shot.damage, base * test.damage * kit, 1e-7);
+                const auto base = registry.petalStats(registry.petalIndex(test.id), rarity).damage;
+                CHECK_NEAR(shot.damage, base * (test.damage + (mode == 4 ? 0.03 : 0.0)) * kit, 1e-7);
                 if (std::string_view(test.id) == "wasp_missile") CHECK(shot.waveAmplitude > 0.0);
             });
         }
@@ -8954,12 +9517,12 @@ TEST(hyper_final_clay_shot_spends_one_impact_on_wild_mobs) {
 
 TEST(hyper_final_triangle_counts_only_other_hyper_triangles) {
     const auto& registry = testsupport::shippedContent();
-    const auto damage = [&](std::uint8_t copies, bool attacking = false) {
+    const auto damage = [&](std::uint8_t copies, bool attacking = false, Rarity tier = Rarity::Apex) {
         Rig rig(registry);
         if (attacking) rig.setFlags(net::InputAttack);
-        const auto triangle = hyperContactPetal(rig, "triangle", Rarity::Apex);
+        const auto triangle = hyperContactPetal(rig, "triangle", tier);
         auto& mods = rig.world.get<PlayerModifiers>(rig.player);
-        mods.triangleCounts[petalTier(Rarity::Apex)] = copies;
+        mods.triangleCounts[petalTier(tier)] = copies;
         mods.triangleCounts[petalTier(Rarity::Unique)] = 1;
         const auto mob = hyperContactMob(rig, triangle);
         CombatSystem combat;
@@ -8972,6 +9535,10 @@ TEST(hyper_final_triangle_counts_only_other_hyper_triangles) {
     CHECK_NEAR(damage(10), stats.damage * 8.2, 1e-6);
     // The existing Hyper attack technique applies after the same-tier bonus.
     CHECK_NEAR(damage(2, true), stats.damage * 1.8 * 1.25, 1e-6);
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        CHECK_NEAR(damage(1, true, tier), damage(1, false, tier), 1e-6);
+        CHECK_NEAR(damage(2, true, tier), damage(2, false, tier) * (tier == Rarity::Ascendant ? 1.28 : 1.25), 1e-6);
+    }
 }
 
 TEST(permanent_hyper_uses_the_same_stats_and_techniques_as_contested_hyper) {
@@ -9004,10 +9571,10 @@ TEST(permanent_hyper_uses_the_same_stats_and_techniques_as_contested_hyper) {
 
 TEST(hyper_final_chip_extends_only_hyper_ship_tracking) {
     const auto& registry = testsupport::shippedContent();
-    for (const auto tier : {Rarity::Unique, Rarity::Apex}) {
+    for (const auto tier : {Rarity::Unique, Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant}) {
         Rig rig(registry);
         rig.equip(0, "spaceship", tier);
-        rig.equip(1, "computer_chip", Rarity::Apex);
+        rig.equip(1, "computer_chip", tier == Rarity::Unique ? Rarity::Apex : tier);
         rig.equip(2, "ram", Rarity::Apex);
         rig.equip(3, "cube", Rarity::Apex);
         rig.settleEquips();
@@ -9016,7 +9583,7 @@ TEST(hyper_final_chip_extends_only_hyper_ship_tracking) {
         Query<Projectile> shots{rig.world};
         CHECK_EQ(shots.count(), 1u);
         shots.each([&](Entity, Projectile& shot) {
-            CHECK_NEAR(shot.seekRange, tier == Rarity::Apex ? 1100.0 : 1000.0, 1e-7);
+            CHECK_NEAR(shot.seekRange, tier == Rarity::Unique ? 1000.0 : tier == Rarity::Ascendant ? 1280.0 : 1250.0, 1e-7);
         });
     }
 }
@@ -9055,20 +9622,22 @@ TEST(hyper_final_break_and_defense_effects_use_existing_field_rules) {
 
 TEST(hyper_final_coin_kill_grants_bounded_pickup_range_without_stacking) {
     const auto& registry = testsupport::shippedContent();
-    Rig rig(registry);
-    const auto coin = hyperContactPetal(rig, "coin", Rarity::Apex);
-    const auto mob = hyperContactMob(rig, coin);
-    rig.world.get<Health>(mob).current = 1.0;
-    CombatSystem combat;
-    ricochetCombatTick(rig, combat);
-    const auto* timers = rig.world.tryGet<HyperPetalTimers>(rig.player);
-    CHECK(timers != nullptr);
-    if (!timers) return;
-    CHECK_NEAR(timers->coinPickupUntilMillis, rig.now + 4000.0, 1e-7);
-    rig.tick();
-    const double boosted = rig.world.get<PlayerModifiers>(rig.player).magnetism;
-    rig.tick(90);
-    CHECK_NEAR(boosted - rig.world.get<PlayerModifiers>(rig.player).magnetism, 40.0, 1e-7);
+    for (const auto rarity : {Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant}) {
+        Rig rig(registry);
+        const auto coin = hyperContactPetal(rig, "coin", rarity);
+        const auto mob = hyperContactMob(rig, coin);
+        rig.world.get<Health>(mob).current = 1.0;
+        CombatSystem combat;
+        ricochetCombatTick(rig, combat);
+        const auto* timers = rig.world.tryGet<HyperPetalTimers>(rig.player);
+        CHECK(timers != nullptr);
+        if (!timers) return;
+        CHECK_NEAR(timers->coinPickupUntilMillis, rig.now + 4000.0, 1e-7);
+        rig.tick();
+        const double boosted = rig.world.get<PlayerModifiers>(rig.player).magnetism;
+        rig.tick(90);
+        CHECK_NEAR(boosted - rig.world.get<PlayerModifiers>(rig.player).magnetism, (rarity == Rarity::Ascendant ? 45.0 : 40.0), 1e-7);
+    }
 }
 
 TEST(hyper_final_leaf_cuts_wild_poison_only_once_per_window) {
@@ -9101,11 +9670,13 @@ TEST(hyper_final_rice_finishes_wild_mobs_only_while_attacking) {
         ricochetCombatTick(rig, combat);
         return before - rig.healthOf(mob);
     };
-    const double base = damage(Rarity::Apex, net::InputAttack, 0.25);
-    CHECK(base > 0.0);
-    CHECK_NEAR(damage(Rarity::Apex, net::InputAttack, 0.24), base * 1.25, 1e-6);
-    CHECK_NEAR(damage(Rarity::Apex, net::InputDefend, 0.24), base, 1e-6);
-    CHECK_NEAR(damage(Rarity::Apex, net::InputAttack, 0.24, true), base, 1e-6);
+    for (const auto tier : {Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant}) {
+        const double base = damage(tier, net::InputAttack, 0.25);
+        CHECK(base > 0.0);
+        CHECK_NEAR(damage(tier, net::InputAttack, 0.24), base * (tier == Rarity::Ascendant ? 1.28 : 1.25), 1e-6);
+        CHECK_NEAR(damage(tier, net::InputDefend, 0.24), base, 1e-6);
+    }
+    CHECK_NEAR(damage(Rarity::Apex, net::InputAttack, 0.24, true), damage(Rarity::Apex, net::InputAttack, 0.25), 1e-6);
     CHECK_NEAR(damage(Rarity::Unique, net::InputAttack, 0.24),
                damage(Rarity::Unique, net::InputAttack, 0.25), 1e-6);
 }
@@ -9139,11 +9710,11 @@ TEST(apex_claw_follows_up_and_orange_spreads_while_attacking) {
         CHECK(oranges.size() >= 2);
         return oranges.size() >= 2 ? distance(rig.position(oranges[0]), rig.position(oranges[1])) : 0.0;
     };
-    CHECK_NEAR(spread(net::InputAttack), spread(net::InputDefend) * 1.18, 1e-6);
+    CHECK_NEAR(spread(net::InputAttack), spread(net::InputDefend) * 1.33, 1e-6);
 }
 
 TEST(hyper_technique_privet_berry_saves_short_poison_and_cleanses_long_poison) {
-    for (const auto tier : {Rarity::Apex, Rarity::Ascendant}) {
+    for (const auto tier : {Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant}) {
         Rig rig(testsupport::shippedContent());
         rig.equip(0, "privet_berry", tier);
         rig.settleEquips();
@@ -9158,7 +9729,7 @@ TEST(hyper_technique_privet_berry_saves_short_poison_and_cleanses_long_poison) {
         rig.world.get<Afflictions>(rig.player).poisonUntilMillis = expires;
         rig.tick();
         CHECK(!rig.world.get<Health>(berry).alive());
-        CHECK_NEAR(rig.world.get<Afflictions>(rig.player).poisonUntilMillis, expires - 1250.0, 1e-7);
+        CHECK_NEAR(rig.world.get<Afflictions>(rig.player).poisonUntilMillis, expires - (tier == Rarity::Ascendant ? 1350.0 : 1250.0), 1e-7);
     }
 }
 

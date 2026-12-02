@@ -13,6 +13,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -99,8 +100,7 @@ struct Session {
     };
     std::unordered_map<Entity, DummyDamage> dummyDamage;
 
-    bool pyramidMapRevealed = false;
-    Realm pyramidMapRealm = static_cast<Realm>(255);
+    std::set<Realm> revealedPyramidMaps;
     std::string userId;
     std::string username;
     std::string token;

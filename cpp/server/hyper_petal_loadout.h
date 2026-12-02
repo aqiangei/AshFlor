@@ -11,6 +11,7 @@ struct HyperPetalTimers {
     double monsteraAuraReadyAtMillis = 0.0;
     double bloodNeedleReadyAtMillis = 0.0;
     double coinPickupUntilMillis = 0.0;
+    double coinPickupBonus = 0.0;
     double leafRegrowthReadyAtMillis = 0.0;
 };
 
@@ -32,14 +33,17 @@ inline const HyperTechniqueInfo* wornHyperTechnique(const World& world, const Co
     const int active = tree ? slotCountForPlayer(world, owner, tree->skills) : kLoadoutActiveSlots;
     const auto index = registry.petalIndex(std::string(id));
     if (index == kInvalidIndex) return nullptr;
+    const HyperTechniqueInfo* technique = nullptr;
     for (int i = 0; i < active; ++i) {
         if (!isHyperPetal(loadout->slots[static_cast<std::size_t>(i)].rarity)) continue;
         const auto slot = equippedPetal(registry, *loadout, i);
         if (slot.configIndex == index && isHyperPetal(slot.reloadRarity)) {
-            return hyperTechniqueInfo(id, Rarity::Apex);
+            const auto* candidate = hyperTechniqueInfo(id, slot.rarity);
+            if (candidate && slot.rarity == Rarity::Ascendant) return candidate;
+            if (candidate) technique = candidate;
         }
     }
-    return nullptr;
+    return technique;
 }
 
 } // namespace flix

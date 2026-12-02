@@ -529,6 +529,7 @@ private:
     ui::Scroller scroll_;
     /// One slot per item TYPE at its best tier, instead of one per tier.
     bool stacked_ = false;
+    bool confirmUnequipAll_ = false;
     std::optional<std::uint16_t> inspectedDropPetal_;
     bool dropLookupPressed_ = false;
     double stackLerp_ = 0;
@@ -896,6 +897,8 @@ private:
         Rarity rarity;
         double sentAt;
     };
+    double dropDuration() const { return fastDrops_ ? kHelPlinkoDropSeconds * 0.5 : kHelPlinkoDropSeconds; }
+    bool fastDrops_ = false;
     struct FallingChip {
         std::uint16_t path;
         Rarity rarity;
@@ -1051,6 +1054,7 @@ private:
 class AbsorbPanel {
 public:
     bool render(MenuContext&);
+    bool expanded() const { return expanded_; }
     void reopen();
     void updateSession(const NetClient&);
     /// The window's width and height for this account.
@@ -1060,6 +1064,7 @@ public:
     bool takeSwitch() { return std::exchange(switchPressed_, false); }
 
 private:
+    bool expanded_ = false;
     /// What is in the slot, in the order it was picked: the first stands at
     /// the ring's three o'clock and the rest go round from there.
     struct Staged {
@@ -1402,7 +1407,7 @@ private:
         std::vector<std::uint16_t> mobs;
     };
 
-    void buildBiomeRows(const WorldMaps& maps);
+    void buildBiomeRows(const WorldMaps& maps, bool byMap = false);
     void buildDropIndex(int orbTier);
     void renderPetalPreview(MenuContext&, const std::vector<std::uint16_t>& matches);
 
@@ -1420,6 +1425,7 @@ private:
     bool hideNpcs_ = false;
     bool garbageCatalog_ = false;
     std::vector<BiomeRows> biomeRows_;
+    bool rowsByMap_ = false;
 };
 
 /// The talent tree.
@@ -1476,6 +1482,10 @@ private:
     double scroll_ = 0;
     double scrollTarget_ = 0;
     bool scrollSet_ = false;
+    bool navigationOpen_ = false;
+    std::string navigationQuery_;
+    ui::TextFieldState navigationField_;
+    int locatedNode_ = -1;
     bool dragging_ = false;
     double dragLastX_ = 0;
     /// The node a press landed on, how long it has been held, and whether
@@ -1915,7 +1925,8 @@ public:
     void setCraftChatTop(double top) { craftChatTop_ = top; craftChatSide_ = 0.0; }
     void setCraftChatSide(double side) { craftChatSide_ = side; craftChatTop_ = -1.0; }
     bool craftingExpanded() const {
-        return nearbyNpc_ == NpcService::None && !absorbMode_ && crafting_.expanded();
+        return nearbyNpc_ == NpcService::None &&
+               (absorbMode_ ? absorb_.expanded() : crafting_.expanded());
     }
     Rect craftPanelBounds(int w, int h) const;
 

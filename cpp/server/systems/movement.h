@@ -319,6 +319,7 @@ private:
     /// Every field is read once per neighbour tested, so the pass pays for the
     /// component lookups once rather than once per pair.
     struct SeparationEntry {
+        Entity zatanOwner = NULL_ENTITY;
         Entity entity = NULL_ENTITY;
         Vec2 position;
         Realm realm = Realm::Overworld;

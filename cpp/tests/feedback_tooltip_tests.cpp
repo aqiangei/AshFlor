@@ -248,9 +248,10 @@ TEST(goggles_tooltip_explains_ghost_tiers_and_actual_view_penalty) {
         for (const auto rarity : {Rarity::Common, Rarity::PermanentHyper, Rarity::Ascendant}) {
             profile.loadout[0] = {goggles, rarity};
             const double zoom = loadoutCameraZoom(profile, content());
-            CHECK_NEAR(zoom, rarity == Rarity::Common ? 1.25 : 1.3, 1e-9);
+            const double expectedZoom = rarity == Rarity::Ascendant ? 1.28 : (rarity == Rarity::PermanentHyper ? 1.30 : 1.25);
+            CHECK_NEAR(zoom, expectedZoom, 1e-9);
             const auto text = ui::petalTooltipLines(goggles, rarity, {}, 1);
-            const std::string loss = rarity == Rarity::Common ? "20%" : "23%";
+            const std::string loss = rarity == Rarity::Ascendant ? "22%" : (rarity == Rarity::PermanentHyper ? "23%" : "20%");
             bool explainsGhosts = false;
             for (const auto& line : text) {
                 const auto tierExplanation = language == ui::Language::Zh ? "同品质或更低品质" : "rarity or below";

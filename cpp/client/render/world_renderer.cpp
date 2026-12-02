@@ -1070,6 +1070,7 @@ void WorldRenderer::ingestEvents(WorldView& view) {
                 break;
             }
             case net::EventKind::Lightning: {
+                if (options.hideLightning) break;
                 const bool foreign = (event.flag & net::LightningForeign) != 0;
                 if ((event.flag & net::LightningFromPet)
                       ? (foreign ? options.hideOtherPets : options.hideOwnPets)
@@ -3083,6 +3084,7 @@ void WorldRenderer::drawPetalSprite(Canvas& canvas, const RemoteEntity& entity,
         hasBerryLoadAnimation(config->id)) {
         diameter *= 0.48 + 0.52 * berryLoadSpring(entity.petalAgeSeconds);
     }
+    if (config && (config->id == "fire" || config->id == "toilet_paper")) diameter *= 1.25;
     if (diameter <= 0.5) return;
 
     // The sprite's own spin is the ring's shared phase and nothing else, so
@@ -3963,7 +3965,7 @@ bool WorldRenderer::poseMob(const MobDraw& mob, const MobConfig* config, double 
     }
     if (pose.diameter <= 0.5 || pose.alpha <= 0.0) return false;
 
-    const bool upright = config && (config->hideRotation || (mob.pet && config->id == "void_zatan"));
+    const bool upright = config && (config->hideRotation || (mob.pet && !mob.chasing && config->id == "void_zatan"));
     pose.rotation = upright ? 0.0 : mob.angle;
     if (config && (config->id == "jungle_ladybug" || config->id == "mecha_wasp")) {
         // These sprites face northwest at rest. The simulated facing is east at zero.
@@ -4111,7 +4113,7 @@ void WorldRenderer::drawMobBody(Canvas& canvas, const Camera& camera, const MobD
     static const std::string kNoId;
     const std::string& id = config ? config->id : kNoId;
     // The loaded sting uses the same artwork, calibre and muzzle as the shot.
-    if (sprites_ && config && config->stingerShooter && !config->hideRotation &&
+    if (sprites_ && config && config->stingerShooter && id != "hel_wasp" && !config->hideRotation &&
         config->projectile.present && !mob.unloaded) {
         const auto ammo = config->projectile.ammoPetalIndex;
         if (ammo < content_->petalCount() && sprites_->petalDrawable(ammo)) {
@@ -5296,7 +5298,7 @@ void WorldRenderer::drawSacrificeRituals(Canvas& canvas, const EntityMap& entiti
 }
 
 void WorldRenderer::drawLightning(Canvas& canvas, const Camera& camera) const {
-    if (bolts_.empty()) return;
+    if (bolts_.empty() || options.hideLightning) return;
     const double zoom = camera.zoom();
 
     canvas.save();

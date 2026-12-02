@@ -322,6 +322,14 @@ int brightnessAt(const std::vector<std::uint8_t>& rgba, Vec2 offset) {
 
 } // namespace
 
+TEST(zatan_pet_faces_its_target_but_stays_upright_at_rest) {
+    const auto frame = [](double angle, std::uint8_t state) {
+        return mobFrame("void_zatan", angle, state, {}, net::SpawnIsPet);
+    };
+    CHECK(frame(0.0, 0) == frame(kPi / 2, 0));
+    CHECK(differingPixels(frame(0.0, net::StateChasing), frame(kPi / 2, net::StateChasing)) > 20);
+}
+
 TEST(the_gambler_petal_setting_hides_only_its_orbiting_petals) {
     RemoteEntity seat;
     seat.netId = 8;
