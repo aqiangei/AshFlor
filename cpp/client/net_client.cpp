@@ -221,6 +221,7 @@ void NetClient::armReconnect() {
 }
 
 void NetClient::poll(int timeoutMillis) {
+    if (squadInvite_.expired(renderClockMillis())) clearSquadInvite();
     if (status_ == Status::Failed && retryAtMillis_ > 0 && renderClockMillis() >= retryAtMillis_) {
         // The delay is deliberately NOT reset here: it grows until a handshake
         // lands, which is what keeps a server that is down for a minute from
@@ -372,7 +373,7 @@ void NetClient::forgetAccount() {
     guildInvite_ = GuildInvite{};
     squadInvite_ = SquadInvite{};
     craftOutcome_ = CraftOutcome{};
-    craftAttemptCount_ = 0;
+    craftAttemptCounts_.clear();
     pyramidMapRevealed = false;
     shopLockMask=0;lockedShopRotation=-1;lockedShopOffers.clear();currentShopRotation=-1;currentShopOffers.clear();dropBonusStreak=0;dropBonusMultiplier=1;dropBonusUntil=dropBonusNextClaim=dropBonusUpdatedAt=0;dropBonusPaused=false;dropBonusCountdownRate=net::kTicksPerSecond;
     waveRoomStatus = {};
@@ -903,11 +904,14 @@ void NetClient::requestGuildCreate(const std::string& tag, const std::string& di
     send(w);
 }
 
-void NetClient::requestGuildEdit(const std::string& displayName, const std::string& description) {
+void NetClient::requestGuildEdit(const std::string& displayName, const std::string& description,
+                                 const std::optional<std::string>& tagNote) {
     ByteWriter w;
     beginMessage(w, net::ClientMessage::GuildEdit);
     w.str(displayName);
     w.str(description);
+    w.boolean(tagNote.has_value());
+    if (tagNote) w.str(*tagNote);
     send(w);
 }
 
@@ -1906,6 +1910,13 @@ void NetClient::handleProfileDelta(ByteReader& reader) {
     }
 }
 
+std::uint64_t NetClient::craftAttemptCount(std::uint16_t petalIndex, Rarity inputRarity) const {
+    const std::uint32_t slot = static_cast<std::uint32_t>(petalIndex) * kRarityCount +
+                               rarityIndex(inputRarity);
+    const auto count = craftAttemptCounts_.find(slot);
+    return count == craftAttemptCounts_.end() ? 0 : count->second;
+}
+
 void NetClient::handleCraftResult(ByteReader& reader) {
     CraftOutcome outcome;
     outcome.success = reader.boolean();
@@ -1919,7 +1930,12 @@ void NetClient::handleCraftResult(ByteReader& reader) {
     outcome.attempts = reader.u32();
     outcome.consumed = reader.u32();
     if (!reader.ok()) return;
-    craftAttemptCount_ += outcome.attempts;
+    if (outcome.attempts > 0) {
+        const Rarity inputRarity = outcome.success ? downgradeRarity(outcome.rarity) : outcome.rarity;
+        const std::uint32_t slot = static_cast<std::uint32_t>(outcome.petalIndex) * kRarityCount +
+                                   rarityIndex(inputRarity);
+        craftAttemptCounts_[slot] += outcome.attempts;
+    }
     if (!outcome.success && outcome.rarity == Rarity::PermanentHyper &&
         outcome.attempts > 0 && outcome.consumed > 0 &&
         outcome.petalIndex < content().petalCount()) {
@@ -2278,6 +2294,7 @@ void NetClient::handleGuildUpdate(ByteReader& reader) {
         next.tag = reader.str();
         next.name = reader.str();
         next.description = reader.str();
+        next.tagNote = reader.str();
         next.leader = reader.str();
         const auto deputyCount = reader.u8();
         for (std::uint8_t i = 0; i < deputyCount; ++i)
@@ -2319,6 +2336,7 @@ void NetClient::handleSquadInviteReceived(ByteReader& reader) {
     if (!reader.ok()) return;
     invite.waiting = true;
     invite.justArrived = true;
+    invite.expiresAtMillis = renderClockMillis() + net::kSquadInviteTtlMillis;
     squadInvite_ = std::move(invite);
 }
 
@@ -2642,6 +2660,8 @@ void NetClient::handleNotice(ByteReader& reader) {
         ++waveResultNotice_.sequence;
         std::replace(text.begin(), text.end(), '\n', ' ');
     }
+    if (text == "Talents are disabled in the arena.")
+        text = ui::trEnZh("Talents are disabled in the arena.", "竞技场内无法调整天赋。");
     addSystemMessage(text);
 }
 

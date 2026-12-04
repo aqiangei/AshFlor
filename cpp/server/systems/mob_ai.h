@@ -1130,7 +1130,13 @@ private:
     /// a value of it, so a mob that dropped a target does not silently pick it
     /// back up off damage it took minutes ago.
     std::unordered_map<Entity, double> ledgerSeen_;
-    struct SilverfishLoad { Entity bag; Rarity rarity; Realm realm; Vec2 lastCarrierAt; };
+    struct SilverfishLoad {
+        Entity bag;
+        Rarity fishRarity;
+        Rarity bagRarity;
+        Realm realm;
+        Vec2 lastCarrierAt;
+    };
     std::unordered_map<Entity, SilverfishLoad> silverfishLoads_;
     bool validSilverfishLoad(World&, Entity, const SilverfishLoad&) const;
     void steerSilverfish(World&, const Terrain&, const SpatialGrid&,

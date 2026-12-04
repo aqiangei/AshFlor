@@ -31,7 +31,7 @@ inline constexpr std::size_t kMaxSquadSize = 4;
 inline constexpr int kAutoSquadMaxLevelGap = 10;
 
 /// An invitation lapses after thirty seconds, as the reference's does.
-inline constexpr std::int64_t kSquadInviteMillis = 30000;
+inline constexpr std::int64_t kSquadInviteMillis = net::kSquadInviteTtlMillis;
 
 /// One squad member: a connected session, or a server-owned bot.
 ///

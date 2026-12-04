@@ -288,6 +288,27 @@ void AbsorbPanel::stepBar(const std::string& account, double totalXp, double dtM
     }
 }
 
+static std::unordered_set<std::uint16_t> resolveAbsorbWhitelist(const ClientSettings& settings) {
+    std::unordered_set<std::uint16_t> allowed;
+    if (!settings.absorbWhitelistEnabled) return allowed;
+    for (const auto& id : settings.absorbWhitelist) {
+        const auto index = content().petalIndex(id);
+        if (index != kInvalidIndex) allowed.insert(index);
+    }
+    return allowed;
+}
+
+static void toggleAbsorbWhitelistPetal(ClientSettings& settings, std::uint16_t index) {
+    const auto& id = content().petal(index).id;
+    auto& whitelist = settings.absorbWhitelist;
+    const auto first = std::remove(whitelist.begin(), whitelist.end(), id);
+    if (first == whitelist.end())
+        settings.absorbWhitelist.push_back(id);
+    else
+        whitelist.erase(first, whitelist.end());
+    settings.settingsDirty = true;
+}
+
 bool AbsorbPanel::render(MenuContext& ctx) {
     Canvas& canvas = ctx.canvas;
     const Profile& profile = ctx.net.profile();
@@ -486,9 +507,10 @@ bool AbsorbPanel::render(MenuContext& ctx) {
     const Rect batchHit{batch.x - rim, batch.y - rim, batch.w + kButtonBorder,
                         batch.h + kButtonBorder};
     const bool canBatch = !waiting_;
+    const auto whitelist = resolveAbsorbWhitelist(ctx.settings);
     const Rect whitelistButton{panel.x + 20.0, button.y, 112.0, button.h};
     const bool overWhitelist = !waiting_ && staged_.empty() && whitelistButton.contains(mouse);
-    const auto* allowed = whitelistMode_ ? &whitelist_ : nullptr;
+    const auto* allowed = ctx.settings.absorbWhitelistEnabled ? &whitelist : nullptr;
     const bool hitsEternalBatch = !hasSelection && eternalBatch.contains(mouse);
     const bool overBatch = canBatch && batchHit.contains(mouse);
     const bool overEternalBatch = canBatch && hitsEternalBatch;
@@ -505,10 +527,10 @@ bool AbsorbPanel::render(MenuContext& ctx) {
                      panelLabel(12.0, Align::Centre, Baseline::Middle), 1.0);
     };
     drawFlorrButton(canvas, whitelistButton,
-                    whitelistMode_ ? 0x397566u : 0x53778Bu, kButtonBorder, kButtonRadius,
+                    ctx.settings.absorbWhitelistEnabled ? 0x397566u : 0x53778Bu, kButtonBorder, kButtonRadius,
                     overWhitelist, overWhitelist && mouseDown);
-    const std::string whitelistLabel = whitelistMode_
-        ? std::string(trEnZh("List: ", "白名单：")) + std::to_string(whitelist_.size())
+    const std::string whitelistLabel = ctx.settings.absorbWhitelistEnabled
+        ? std::string(trEnZh("List: ", "白名单：")) + std::to_string(whitelist.size())
         : trEnZh("Whitelist", "白名单");
     outlinedText(canvas, whitelistLabel, whitelistButton.x + whitelistButton.w * 0.5,
                  whitelistButton.y + whitelistButton.h * 0.5,
@@ -594,7 +616,7 @@ bool AbsorbPanel::render(MenuContext& ctx) {
     // --- the lines ---------------------------------------------------------------
     std::string xpBreakdown = trEnZh("Absorb spare petals for XP; check the preview first",
                                         "吸收多余花瓣获得经验，请先查看经验预览");
-    if (whitelistMode_ && staged_.empty())
+    if (ctx.settings.absorbWhitelistEnabled && staged_.empty())
         xpBreakdown = trEnZh("Tap petal types, then select a rarity range", "点选花瓣种类加入白名单，再点品质范围批选");
     if (bulkSelected_) {
         std::uint64_t count = 0;
@@ -638,6 +660,7 @@ bool AbsorbPanel::render(MenuContext& ctx) {
     list.listView = {panel.x, listTop, panel.w,
                      std::max(0.0, panel.bottom() - kListBottomPad - listTop)};
     list.listInsetY = kListInsetY;
+    SlotGrid::Pick inspected;
     const std::optional<SlotGrid::Pick> hovered = grid_.render(
         ctx, list, kAbsorbSkin, SlotGridTiers::Absorption,
         [&](std::uint16_t petalIndex, Rarity rarity, std::uint32_t owned) {
@@ -647,11 +670,21 @@ bool AbsorbPanel::render(MenuContext& ctx) {
             cell.count = owned > inSlot ? owned - inSlot : 0;
             cell.greyed =
                 !knownPetal(petalIndex) || !absorbable(content().petal(petalIndex), rarity);
-            if (whitelistMode_ && whitelist_.count(petalIndex) && cell.count > 0)
+            if (ctx.settings.absorbWhitelistEnabled && whitelist.count(petalIndex) && cell.count > 0)
                 cell.badge = "✓ " + stackCountText(cell.count);
             else if (cell.count > 1) cell.badge = "x" + stackCountText(cell.count);
             return cell;
-        }, expanded_, nullptr, {}, &filter, expanded_);
+        }, expanded_, &inspected, {}, &filter, expanded_);
+    if (inspected.petalIndex != kNoPetal && !ctx.scrollbarOwnsPointer &&
+        bulkAbsorbProtectedStacks(profile).count(absorbStackKey(inspected.petalIndex, inspected.rarity)) != 0) {
+        TooltipLine message{trEnZh("Bulk absorb keeps this tier because a loadout or saved preset uses it.",
+                                   "当前配装或预设含此品质，批量吸收会保留整叠。"), 12.0};
+        message.maxWidth = 230.0;
+        const std::vector<TooltipLine> lines{message};
+        const auto size = measureTooltip(lines);
+        const auto at = tooltipAnchor(inspected.bounds, size, canvas.width(), canvas.height());
+        paintTooltip(canvas, at.x, at.y, lines);
+    }
 
     // --- input -------------------------------------------------------------------
     // A cell held down keeps staging, faster and faster, for as long as the
@@ -689,7 +722,8 @@ bool AbsorbPanel::render(MenuContext& ctx) {
         return true;
     }
     if (overWhitelist) {
-        whitelistMode_ = !whitelistMode_;
+        ctx.settings.absorbWhitelistEnabled = !ctx.settings.absorbWhitelistEnabled;
+        ctx.settings.settingsDirty = true;
         heldPetal_ = kNoPetal;
         refusal_.clear();
         return true;
@@ -792,8 +826,8 @@ bool AbsorbPanel::render(MenuContext& ctx) {
         return true;
     }
     if (hovered) {
-        if (whitelistMode_) {
-            if (!whitelist_.erase(hovered->petalIndex)) whitelist_.insert(hovered->petalIndex);
+        if (ctx.settings.absorbWhitelistEnabled) {
+            toggleAbsorbWhitelistPetal(ctx.settings, hovered->petalIndex);
             refusal_.clear();
             return true;
         }

@@ -203,8 +203,9 @@ struct GuildState {
     };
 
     bool joined = false;
-    /// The five-character key, shown in brackets.
+    /// The five-character key used by presence and membership.
     std::string tag;
+    std::string tagNote;
     /// The free-text name the card is headed with. Never empty: the server
     /// sends the tag for a guild that has none.
     std::string name;
@@ -276,6 +277,11 @@ struct SquadInvite {
     bool justArrived = false;
     /// Toast closed with ×; invite still pending for /squad-accept.
     bool dismissed = false;
+    double expiresAtMillis = 0.0;
+
+    bool expired(double nowMillis) const {
+        return waiting && expiresAtMillis > 0.0 && nowMillis >= expiresAtMillis;
+    }
 };
 
 /// The outcome of the last craft, for the crafting panel's result animation.
@@ -846,7 +852,8 @@ public:
     void requestNotifications(int limit, double beforeMillis);
 
     void requestGuildCreate(const std::string& tag, const std::string& displayName = {});
-    void requestGuildEdit(const std::string& displayName, const std::string& description);
+    void requestGuildEdit(const std::string& displayName, const std::string& description,
+                          const std::optional<std::string>& tagNote = std::nullopt);
     void requestGuildInvite(const std::string& username);
     void requestGuildDirectory(int page, const std::string& application = {});
     void requestGuildAccept();
@@ -1148,7 +1155,7 @@ public:
     /// The last craft result. The panel clears `pending` once it has started
     /// the animation for it.
     CraftOutcome& craftOutcome() { return craftOutcome_; }
-    std::uint64_t craftAttemptCount() const { return craftAttemptCount_; }
+    std::uint64_t craftAttemptCount(std::uint16_t petalIndex, Rarity inputRarity) const;
     /// The last oracle result, read and cleared the same way.
     OracleOutcome& oracleOutcome() { return oracleOutcome_; }
     /// The last trade result, read and cleared the same way.
@@ -1400,7 +1407,7 @@ private:
     GuildInvite guildInvite_;
     SquadInvite squadInvite_;
     CraftOutcome craftOutcome_;
-    std::uint64_t craftAttemptCount_ = 0;
+    std::unordered_map<std::uint32_t, std::uint64_t> craftAttemptCounts_;
     OracleOutcome oracleOutcome_;
     std::optional<OracleShopForecast> oracleShopForecast_;
     /// When, on this client's steady clock, the oracle wait the last profile

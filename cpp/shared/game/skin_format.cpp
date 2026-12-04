@@ -61,29 +61,38 @@ bool isSkinHexColor(const std::string& s) {
 }
 
 std::string sanitizeSkinName(const std::string& raw) {
-    std::string kept;
-    for (const char c : raw) {
-        const auto u = static_cast<unsigned char>(c);
-        const bool word = (u >= '0' && u <= '9') || (u >= 'A' && u <= 'Z') ||
-                          (u >= 'a' && u <= 'z') || u == '_';
-        if (word || c == ' ' || c == '-') kept += c;
-    }
-    // `.replace(/\s+/g, ' ').trim()`: runs collapse to one space, and a run at
-    // either end disappears -- which is why the space is emitted lazily,
-    // before the next kept character rather than after the last one.
-    std::string collapsed;
-    bool space = false;
-    for (const char c : kept) {
-        if (c == ' ') {
-            space = true;
+    std::string name;
+    bool pendingSpace = false;
+    for (std::size_t i = 0; i < raw.size();) {
+        const auto first = static_cast<unsigned char>(raw[i]);
+        if (first == ' ') {
+            pendingSpace = !name.empty();
+            ++i;
             continue;
         }
-        if (space && !collapsed.empty()) collapsed += ' ';
-        space = false;
-        collapsed += c;
+        const bool ascii = (first >= '0' && first <= '9') || (first >= 'A' && first <= 'Z') ||
+                           (first >= 'a' && first <= 'z') || first == '_' || first == '-';
+        std::size_t bytes = ascii ? 1 : 0;
+        if (!ascii && first >= 0xe3 && first <= 0xe9 && i + 2 < raw.size()) {
+            const auto second = static_cast<unsigned char>(raw[i + 1]);
+            const auto third = static_cast<unsigned char>(raw[i + 2]);
+            if ((second & 0xc0) == 0x80 && (third & 0xc0) == 0x80) {
+                const unsigned codePoint = ((first & 0x0f) << 12) | ((second & 0x3f) << 6) | (third & 0x3f);
+                if ((codePoint >= 0x3400 && codePoint <= 0x4dbf) ||
+                    (codePoint >= 0x4e00 && codePoint <= 0x9fff)) bytes = 3;
+            }
+        }
+        if (bytes == 0) {
+            ++i;
+            continue;
+        }
+        if (name.size() + bytes + (pendingSpace ? 1 : 0) > kMaxSkinNameLen) break;
+        if (pendingSpace) name += ' ';
+        name.append(raw, i, bytes);
+        pendingSpace = false;
+        i += bytes;
     }
-    if (collapsed.size() > kMaxSkinNameLen) collapsed.resize(kMaxSkinNameLen);
-    return collapsed;
+    return name;
 }
 
 bool sanitizeSkinShape(SkinShape s, SkinShape& out) {

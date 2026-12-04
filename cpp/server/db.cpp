@@ -2549,16 +2549,54 @@ std::uint32_t Database::waveBestCleared(const std::string& userId) const {
         ? static_cast<std::uint32_t>(best) : 0;
 }
 
+// The Unix epoch was a Thursday. Shift to Monday 00:00 China Standard Time.
+static std::int64_t waveWeek(std::int64_t millis) {
+    constexpr std::int64_t day = 86400000;
+    constexpr std::int64_t week = 7 * day;
+    const auto shifted = millis + 3 * day + 8 * 3600000;
+    return shifted / week - (shifted % week < 0);
+}
+
+std::vector<Database::WaveWeeklyEntry> Database::waveWeeklyRanking(bool previousWeek) const {
+    const auto key = std::to_string(waveWeek(nowMillis()) - static_cast<int>(previousWeek));
+    std::vector<WaveWeeklyEntry> rows;
+    for (const auto& [id, week] : storedTable("waveWeekly")[key].members()) {
+        const double cleared = week["cleared"].asDouble();
+        if (cleared < 1 || cleared > std::numeric_limits<std::uint32_t>::max() ||
+            std::floor(cleared) != cleared) continue;
+        rows.push_back({id, week["username"].asString(), static_cast<std::uint32_t>(cleared),
+                        week["reachedAt"].asInt64()});
+    }
+    std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
+        if (a.cleared != b.cleared) return a.cleared > b.cleared;
+        if (a.reachedAt != b.reachedAt) return a.reachedAt < b.reachedAt;
+        if (a.username != b.username) return a.username < b.username;
+        return a.userId < b.userId;
+    });
+    return rows;
+}
+
 int Database::awardWaveStars(const std::string& userId, bool* reachedDailyCap, std::uint64_t round) {
     const int starsForRound = round >= 20 ? 9000 : round >= 11 ? 8250 : 7500;
     if (reachedDailyCap) *reachedDailyCap = false;
-    const std::int64_t today = nowMillis() / 86400000;
+    const auto now = nowMillis();
+    const std::int64_t today = now / 86400000;
     PlayerRecord& record = progress(userId);
     // A qualified clear counts as progress even after reaching the star cap.
     const auto best = std::min<std::uint64_t>(round, std::numeric_limits<std::uint32_t>::max());
     if (best > waveBestCleared(userId)) {
         record.extra["waveBestCleared"] = static_cast<double>(best);
         markDirty();
+    }
+    if (const auto* account = findUserById(userId); account && best > 0) {
+        const auto key = std::to_string(waveWeek(now));
+        if (static_cast<double>(best) > storedTable("waveWeekly")[key][userId]["cleared"].asDouble()) {
+            auto& weekly = rawTable("waveWeekly")[key][userId];
+            weekly["username"] = account->username;
+            weekly["cleared"] = static_cast<double>(best);
+            weekly["reachedAt"] = static_cast<double>(now);
+            markDirty();
+        }
     }
     const Json& prior = std::as_const(record.extra)["waveStars"];
     const auto lastDay = static_cast<std::int64_t>(prior["day"].asDouble(-1.0));

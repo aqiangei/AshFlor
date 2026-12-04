@@ -334,6 +334,7 @@ void GameServer::serviceRift(bool settle) {
     database_.markDirty();
 
     if (const Entity prizeBody = enterRiftPrizeRoom(*last); prizeBody != NULL_ENTITY) {
+        broadcastChat(net::ChatChannel::System, "", "本服裂隙试炼已结束，冠军已进入奖励房。");
         sendRealmChange(*last, world_.get<Transform>(prizeBody).position);
         if (auto* peer = listener_.find(last->connection)) {
             sendProfile(*last, *peer);
@@ -467,7 +468,7 @@ void GameServer::handleRiftCommand(Session& session, net::Connection& peer, cons
     }
     if (session.riftPrizeRoom) {
         sendSystem(peer, kRiftClaimHint);
-        return;
+        if (!argument.empty()) return;
     }
 
     if (!std::isfinite(riftDeadline_)) {
@@ -482,7 +483,10 @@ void GameServer::handleRiftCommand(Session& session, net::Connection& peer, cons
         sendSystem(peer, "裂隙进行中，剩余 " + std::to_string(minutes) +
             " 分钟。输入 /rift leave 可退出。");
     else if (riftPhase_ == RiftPhase::Results)
-        sendSystem(peer, "本局裂隙已结束。输入 /rift leave 可离开。");
+        sendSystem(peer, "本局裂隙已结束。距离下次开放约 " +
+            std::to_string(minutes + static_cast<int>(kRiftCooldownMin)) + "–" +
+            std::to_string(minutes + static_cast<int>(kRiftCooldownMax)) +
+            " 分钟。输入 /rift leave 可离开。");
     else
         sendSystem(peer, "距离 裂隙开放约 " + std::to_string(minutes) + " 分钟。");
 

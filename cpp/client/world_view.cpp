@@ -125,6 +125,7 @@ void WorldView::snapAll() {
     for (auto& entry : entities_) {
         entry.second.needsSnap = true;
         entry.second.samples.clear();
+        entry.second.oldestSample = 0;
     }
     selfSnapPending_ = true;
 }
@@ -227,10 +228,35 @@ bool isBuffered(net::EntityKind kind) {
 }
 
 void pushSample(RemoteEntity& e, double timeMillis) {
-    if (e.samples.size() >= static_cast<std::size_t>(kMobSampleCapacity)) {
-        e.samples.erase(e.samples.begin());
+    auto& samples = e.samples;
+    // The endpoints of a motionless interval interpolate and extrapolate
+    // exactly like all its interior samples. Keep the most recent endpoint so
+    // a mob starting up again still moves over a single snapshot interval.
+    if (samples.size() == 2 && samples[0].position == e.targetPosition &&
+        samples[1].position == e.targetPosition) {
+        samples.back().timeMillis = timeMillis;
+        return;
     }
-    e.samples.push_back({timeMillis, e.targetPosition});
+    if (samples.size() >= static_cast<std::size_t>(kMobSampleCapacity)) {
+        auto& oldest = samples[e.oldestSample];
+        // A loop can return to the same point. Keep the excursion until its
+        // last moving sample leaves the playback window.
+        if (oldest.position == e.targetPosition && e.latestSample().position == e.targetPosition &&
+            std::all_of(samples.begin(), samples.end(), [&](const RemoteEntity::Sample& s) {
+                return s.position == e.targetPosition;
+            })) {
+            samples.front() = oldest;
+            samples.resize(2);
+            samples.back() = {timeMillis, e.targetPosition};
+            e.oldestSample = 0;
+        } else {
+            oldest = {timeMillis, e.targetPosition};
+            if (++e.oldestSample == samples.size()) e.oldestSample = 0;
+        }
+        return;
+    }
+    if (samples.size() == 2) samples.reserve(kMobSampleCapacity);
+    samples.push_back({timeMillis, e.targetPosition});
 }
 
 } // namespace
@@ -599,7 +625,7 @@ bool WorldView::applySnapshot(ByteReader& reader, double receivedMillis, bool ke
         e.targetAngle = e.angle = s.angle;
         e.needsSnap = true;
         if (isBuffered(s.kind)) {
-            e.samples.reserve(kMobSampleCapacity);
+            e.samples.reserve(2);
             pushSample(e, sampleMillis);
         }
         e.radius = s.radius;
@@ -738,7 +764,7 @@ bool WorldView::applySnapshot(ByteReader& reader, double receivedMillis, bool ke
     for (auto& entry : entities_) {
         RemoteEntity& e = entry.second;
         if (!isBuffered(e.kind)) continue;
-        if (e.samples.empty() || e.samples.back().timeMillis < sampleMillis) {
+        if (e.samples.empty() || e.latestSample().timeMillis < sampleMillis) {
             pushSample(e, sampleMillis);
         }
     }
@@ -756,15 +782,24 @@ namespace {
 /// which case the caller falls back to the plain ease -- freezing on the
 /// newest sample instead would stall every mob for the first playback delay
 /// after it comes into view.
-bool playBack(const std::vector<RemoteEntity::Sample>& samples, double renderMillis,
-              Vec2& out) {
+bool playBack(const RemoteEntity& e, double renderMillis, Vec2& out) {
+    const auto& samples = e.samples;
     if (samples.size() < 2) return false;
 
     // Walk back from the newest pair to the one bracketing renderMillis.
-    std::size_t b = samples.size() - 1;
-    while (b > 1 && samples[b - 1].timeMillis > renderMillis) --b;
-    const RemoteEntity::Sample& before = samples[b - 1];
+    const auto previous = [&](std::size_t i) { return i == 0 ? samples.size() - 1 : i - 1; };
+    std::size_t b = previous(e.oldestSample);
+    std::size_t a = previous(b);
+    while (a != e.oldestSample && samples[a].timeMillis > renderMillis) {
+        b = a;
+        a = previous(a);
+    }
+    const RemoteEntity::Sample& before = samples[a];
     const RemoteEntity::Sample& after = samples[b];
+    if (samples.size() == 2 && before.position == after.position) {
+        out = after.position;
+        return true;
+    }
     const double span = after.timeMillis - before.timeMillis;
     if (!(span > 0.0)) {
         out = after.position;
@@ -896,7 +931,7 @@ void WorldView::interpolate(double nowMillis, double dtSeconds) {
             e.needsSnap = false;
         } else if (isFlower) {
             e.flowerPositionEase.step(e.position, e.targetPosition, flowerFraction, flowerCarry);
-        } else if (isBuffered(e.kind) && playBack(e.samples, renderMillis, e.position)) {
+        } else if (isBuffered(e.kind) && playBack(e, renderMillis, e.position)) {
             // Position came from the sample history; facing is handled below.
         } else {
             e.position += (e.targetPosition - e.position) * t;

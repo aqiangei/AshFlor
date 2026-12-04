@@ -704,6 +704,7 @@ private:
         double radius = 0, angle = 0, squareHalf = 0;
         bool wild = false;
         bool movesOnImpact = false;
+        bool hostile = false;
         double capsuleHalfWidth = 0.0;
     };
     struct ShotPlan {
@@ -828,12 +829,13 @@ private:
                      std::vector<Entity>& out, Entity excludeShotPlayer = NULL_ENTITY,
                      bool excludePeacefulShots = false,
                      std::optional<double> meleeRadius = std::nullopt,
-                     SpatialGrid::QueryScratch* scratch = nullptr, bool bodyGridOnly = false) const;
+                     SpatialGrid::QueryScratch* scratch = nullptr, bool bodyGridOnly = false,
+                     bool frozenHostile = false) const;
     /// Appends every filed shot that could overlap the circle -- candidates,
     /// as a grid query returns, for the caller's exact test.
     void queryShots(Realm realm, Vec2 center, double radius, std::vector<Entity>& out,
                     Entity excludePlayer, bool excludePeacefulShots,
-                    std::optional<double> meleeRadius) const;
+                    std::optional<double> meleeRadius, bool frozenHostile) const;
     /// Spread a shared chain's pool across the bodies that draw on it: every
     /// segment behind `owner` is given the owner's health FRACTION and its
     /// flash, and -- when the hit was fatal -- the same death.
@@ -855,7 +857,7 @@ private:
     /// Every bubble mob that died this tick pops: the flower credited with it
     /// is thrown clear of it, as far as a bubble petal throws one
     /// (kBubblePopDistance). Run once the tick's deaths are all in.
-    void popBubbles(World& world, const ContentRegistry& content);
+    void popBubbles(World& world, const ContentRegistry& content, double nowMillis);
     void resolveMobDeathBlasts(World&, const SpatialGrid&, const ContentRegistry&, double nowMillis);
 
     void awardBounty(World& world, Entity victim);

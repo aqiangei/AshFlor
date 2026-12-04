@@ -4616,6 +4616,48 @@ std::int64_t waveStarClock = 0;
 std::int64_t waveStarNow() { return waveStarClock; }
 }
 
+TEST(wave_weekly_ranking_rolls_over_on_monday_beijing_and_survives_restart) {
+    const std::string dir = tempDir("flix-wave-weekly-" + std::to_string(::getpid()));
+    const std::string path = dir + "/inventory.json";
+    std::string error;
+    Database db;
+    if (!db.load(path, error)) { CHECK(false); return; }
+    db.setPasswordCost(4);
+    const auto first = db.createUser("wave_first", "week-test-password");
+    const auto later = db.createUser("wave_later", "week-test-password");
+    if (!first.ok() || !later.ok()) { CHECK(false); return; }
+
+    constexpr auto monday = 4 * 86400000ll - 8 * 3600000ll;
+    waveStarClock = monday - 3000;
+    db.setClock(waveStarNow);
+    const auto& firstId = first.account->id;
+    const auto& laterId = later.account->id;
+    db.awardWaveStars(firstId, nullptr, 18);
+    ++waveStarClock;
+    db.awardWaveStars(laterId, nullptr, 18);
+    ++waveStarClock;
+    db.awardWaveStars(firstId, nullptr, 17);
+    const auto ranked = db.waveWeeklyRanking(false);
+    if (ranked.size() != 2) { CHECK(false); return; }
+    CHECK_EQ(ranked[0].userId, firstId);
+    CHECK_EQ(ranked[0].cleared, 18u);
+
+    waveStarClock = monday;
+    CHECK(db.waveWeeklyRanking(false).empty());
+    db.awardWaveStars(laterId, nullptr, 8);
+    CHECK(db.save());
+    Database restarted;
+    if (!restarted.load(path, error)) { CHECK(false); return; }
+    restarted.setClock(waveStarNow);
+    const auto previous = restarted.waveWeeklyRanking(true);
+    const auto current = restarted.waveWeeklyRanking(false);
+    if (previous.size() != 2 || current.size() != 1) { CHECK(false); return; }
+    CHECK_EQ(previous[0].userId, firstId);
+    CHECK_EQ(current[0].userId, laterId);
+    CHECK_EQ(current[0].cleared, 8u);
+    CHECK_EQ(restarted.waveBestCleared(laterId), 18u);
+}
+
 TEST(wave_stars_accumulate_per_wave_to_the_daily_cap_across_reloads) {
     const std::string dir = tempDir("flix-wave-stars-" + std::to_string(::getpid()));
     const std::string path = dir + "/inventory.json";

@@ -327,15 +327,16 @@ PlayerVisualState computePlayerVisuals(World& world, Entity e, double nowMillis)
     return out;
 }
 
-static double snapshotMobRadius(const World& world, Entity e, const Replicated& info) {
-    const auto* body = info.kind == net::EntityKind::Mob ? world.tryGet<Body>(e) : nullptr;
+static double snapshotBodyRadius(const World& world, Entity e, const Replicated& info) {
+    const auto* body = (info.kind == net::EntityKind::Mob || info.kind == net::EntityKind::Npc)
+        ? world.tryGet<Body>(e) : nullptr;
     return body && std::isfinite(body->radius) ? std::max(0.0, body->radius) : 0.0;
 }
 
 Replicator::VisibleEntity Replicator::describe(World& world, Entity e, const NetId& id,
                                                 const Replicated& info, const Transform& at, double nowMillis) {
     return {at.position, at.realm, id.value, &info, world.tryGet<DropItem>(e),
-            world.tryGet<GhostSparkle>(e), ghostBodyOrRing(world, e), snapshotMobRadius(world, e, info),
+            world.tryGet<GhostSparkle>(e), ghostBodyOrRing(world, e), snapshotBodyRadius(world, e, info),
             replicatedAngle(world, e, at), replicatedRadius(world, e),
             static_cast<std::uint8_t>(computeEntityState(world, e, nowMillis) & net::kReplicatedStateBits),
             world.tryGet<Health>(e)};
@@ -601,7 +602,7 @@ void Replicator::build(World& world, Entity viewer, ClientView& view,
     const auto gatherUnindexed = [&](Entity e, const NetId& id, const Replicated& info, const Transform& at) {
         if (at.realm != realm && e != viewer) return;
         gather(e, {at.position, at.realm, id.value, &info, nullptr, nullptr, nullptr,
-                   snapshotMobRadius(world, e, info)}, false);
+                   snapshotBodyRadius(world, e, info)}, false);
     };
 
     const Vec2 corner{reachX + frame.mobRadiusPadding, reachY + frame.mobRadiusPadding};

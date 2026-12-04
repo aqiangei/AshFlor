@@ -486,7 +486,8 @@ CraftSearchQuery parseCraftSearch(const std::string& search) {
     const auto separator = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; };
     for (int i = 0; i < kRarityCount; ++i) {
         const auto rarity = static_cast<Rarity>(i);
-        for (const char* label : {rarityLabel(rarity), rarityNameZh(rarity)}) {
+        const char* shortName = rarity == Rarity::PermanentHyper ? "永久" : "";
+        for (const char* label : {rarityLabel(rarity), rarityNameZh(rarity), shortName}) {
             const std::string alias = lowerCase(label);
             if (alias.size() <= longest || alias.size() > query.size()) continue;
             if (query == alias || (query.compare(0, alias.size(), alias) == 0 &&
@@ -515,6 +516,15 @@ void filterSlotTypes(std::vector<std::uint16_t>& types, const std::string& searc
                (!bilingual || (lowerCase(petalNameZh(petal.id)).find(needle) == std::string::npos &&
                                lowerCase(petalSearchAliases(petal.id)).find(needle) == std::string::npos));
     }), types.end());
+}
+
+using GridStack = std::pair<std::uint16_t, Rarity>;
+using GridCounts = std::vector<std::array<std::uint32_t, kRarityCount>>;
+
+static void sortStacksByQuantity(std::vector<GridStack>& stacks, const GridCounts& counts) {
+    std::stable_sort(stacks.begin(), stacks.end(), [&](const auto& a, const auto& b) {
+        return counts[a.first][rarityIndex(a.second)] > counts[b.first][rarityIndex(b.second)];
+    });
 }
 
 std::optional<SlotGrid::Pick> SlotGrid::render(
@@ -548,8 +558,9 @@ std::optional<SlotGrid::Pick> SlotGrid::render(
     const auto craftable = [&](const SlotCell& cell) {
         return !cell.greyed && cell.count >= minimumCraftMaterials;
     };
-    std::vector<std::pair<std::uint16_t, Rarity>> compact;
-    const bool compactRows = fitWidth || minimumCraftMaterials > 0;
+    std::vector<GridStack> compact;
+    const bool quantityOrder = craftSearch && craftSearch->quantityOrder;
+    const bool compactRows = fitWidth || minimumCraftMaterials > 0 || quantityOrder;
     if (compactRows) {
         for (const auto petal : types) {
             for (std::size_t column = 0; column < columns; ++column) {
@@ -561,6 +572,7 @@ std::optional<SlotGrid::Pick> SlotGrid::render(
             }
         }
     }
+    if (quantityOrder) sortStacksByQuantity(compact, counts);
     std::size_t displayColumns = minimumCraftMaterials ? tierColumns(tiers) : columns;
     if (fitWidth) {
         const double available = layout.panel.w - 2.0 * kScrollbarHitWidth - kListExtra;

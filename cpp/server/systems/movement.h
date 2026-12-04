@@ -343,6 +343,8 @@ private:
         Entity emergingFrom = NULL_ENTITY;
         /// Found still overlapping that parent on this pass.
         bool insideParent = false;
+        bool garbageBag = false;
+        bool garbageContact = false;
         /// Accumulated push, applied after every pair has been evaluated.
         Vec2 push;
     };
@@ -399,7 +401,7 @@ private:
 
     /// Pushes overlapping mobs apart. Runs once everything has moved, so a
     /// shove is never undone by the mover it was computed against.
-    void separateMobs(World& world, const Terrain& terrain, WorldPhaseTiming* timing);
+    void separateMobs(World& world, const Terrain& terrain, double nowMillis, WorldPhaseTiming* timing);
     /// Flattens the eligible mobs into `separationSet_` and files them in
     /// `separationGrid_`.
     void buildSeparationSet(World& world, const Terrain& terrain);

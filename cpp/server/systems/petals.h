@@ -583,13 +583,14 @@ private:
     /// Parked contact petals also trigger on a hostile NPC's remaining body.
     bool touchesGridMob(World& world, Realm realm, Vec2 at, double radius,
                         bool includeDeadNpcs = false, bool bubbleBomb = false);
-    /// Where a compass at `at` points: the nearest magnet its flower wears,
-    /// or else the highest-tier wild mob in its realm (the nearest of those),
-    /// with florr's needle wobble on top. `fallback`, its place on the ring,
-    /// when there is nothing to point at.
-    double compassBearing(World& world, PetalInstance& compass,
-                          Vec2 at, Entity player, Realm realm, double fallback,
-                          double nowMillis);
+    struct SleepingCompassSites {
+        double refreshAtMillis = 0;
+        std::vector<Vec2> positions;
+    };
+    std::unordered_map<Realm, SleepingCompassSites> sleepingCompassSites_;
+    /// Bearing from the settled needle to the nearest eligible mob in the owner's realm.
+    double compassBearing(World& world, const ContentRegistry& registry, PetalInstance& compass,
+                          Vec2 at, Entity player, Realm realm, double fallback, double nowMillis);
     /// Wild mobs in `realm` whose CENTRE is inside `radius`, which is the
     /// test both the strike and the explosion use.
     void collectMobsNear(World& world, Realm realm, Vec2 at, double radius,

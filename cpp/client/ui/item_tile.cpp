@@ -811,7 +811,12 @@ void drawItemTile(Canvas& canvas, const SpriteCache& sprites, Rect rect, const I
         const PetalConfig& config = content().petal(tile.petalIndex);
         // An egg tile represents one egg, regardless of how many can hatch from its slot.
         const int baseCount = config.id == "egg" ? 1 : stats.count;
-        const int copies = tile.loadoutSlot >= 0
+        // These slot modifiers do not form orbiting petals to duplicate.
+        const bool slotModifier = config.id == "arctic_fission" ||
+                                  config.id == "arctic_fusion" ||
+                                  config.id == "arctic_splitter" ||
+                                  config.id == "magic_arctic_splitter";
+        const int copies = slotModifier ? 1 : tile.loadoutSlot >= 0
             ? orbitPetalCopies(baseCount, viewerSkills, tile.loadoutSlot,
                           petalTier(tile.rarity), config.stackable)
             : baseCount;
@@ -835,6 +840,12 @@ void drawItemTile(Canvas& canvas, const SpriteCache& sprites, Rect rect, const I
         // part of save()/restore(), so it is put back by hand.
         const Color outerTint = canvas.colorTint();
         if (tile.flash.a != 0) canvas.setColorTint(tile.flash);
+        else if (outerTint.a == 0 && !greyed && tile.rarity == Rarity::Unique &&
+                 (config.id == "bubble" || config.id == "mysterious_powder")) {
+            // White artwork disappears against the Eternal face. A cool grey
+            // tint keeps the bubble translucent and the powder silhouette intact.
+            canvas.setColorTint(Color{18, 24, 27, 115});
+        }
         const double faceRoom = uprightVoidWeapon(config.id) || config.id.compare(0, 6, "magic_") == 0
             ? kFaceSide - 2.0 * (kItemTileIconRise + 1.0) : kFaceSide;
         const double iconCap = faceRoom / kItemTileIconScale;

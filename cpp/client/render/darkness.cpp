@@ -163,8 +163,9 @@ void DarkMap::shade(Canvas& canvas, const Camera& camera, const std::vector<Ligh
 #ifdef __EMSCRIPTEN__
     // florr's own picture: the floor colour, a half-white disc per radius
     // filled one at a time so that overlaps stack, multiplied over the frame.
-    if (!layer_ || layer_->pixelWidth() != width || layer_->pixelHeight() != height) {
+    if (!layer_ || !layer_->canDraw() || layer_->pixelWidth() != width || layer_->pixelHeight() != height) {
         layer_ = std::make_unique<Canvas>(Canvas::createVirtual(width, height));
+        if (!layer_->canDraw()) return;
     }
     Canvas& layer = *layer_;
     layer.save();

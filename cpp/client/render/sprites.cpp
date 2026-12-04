@@ -812,18 +812,24 @@ void SpriteCache::draw(Canvas& canvas, const Sprite& sprite, double x, double y,
             // walkingLegArtwork makes a single 2*pi cycle. Keep the viewBox and
             // centre offset of the live SVG, with a gutter around each pose.
             constexpr int tile = 128, body = 96, pad = (tile - body) / 2;
-            if (!sprite.smallPoseSheet) {
+            if (!sprite.smallPoseSheet || !sprite.smallPoseSheet->canDraw()) {
                 sprite.smallPoseSheet = std::make_shared<Canvas>(Canvas::createVirtual(frames * tile, tile));
-                for (int i = 0; i < frames; ++i)
-                    document->renderFitted(*sprite.smallPoseSheet, i * tile + pad, pad, body, body,
-                                            static_cast<float>(kTau * i / frames));
+                if (sprite.smallPoseSheet->canDraw()) {
+                    for (int i = 0; i < frames; ++i)
+                        document->renderFitted(*sprite.smallPoseSheet, i * tile + pad, pad, body, body,
+                                                static_cast<float>(kTau * i / frames));
+                } else {
+                    sprite.smallPoseSheet.reset();
+                }
             }
-            const int frame = frames == 1 ? 0 : walkPoseFrame(phase, frames);
-            const float margin = side * pad / body;
-            canvas.drawCanvas(*sprite.smallPoseSheet, frame * tile, 0, tile, tile,
-                              left - margin, top - margin, side + 2 * margin, side + 2 * margin);
-            canvas.restore();
-            return;
+            if (sprite.smallPoseSheet) {
+                const int frame = frames == 1 ? 0 : walkPoseFrame(phase, frames);
+                const float margin = side * pad / body;
+                canvas.drawCanvas(*sprite.smallPoseSheet, frame * tile, 0, tile, tile,
+                                  left - margin, top - margin, side + 2 * margin, side + 2 * margin);
+                canvas.restore();
+                return;
+            }
         }
     }
 #endif
@@ -882,19 +888,19 @@ const SpriteCache::PictureBounds& SpriteCache::pictureBounds(std::uint16_t index
                                                              double worldRadius) const {
     PictureBounds& bounds = mobPictureBounds_[index];
     if (bounds.measured) return bounds;
-    bounds.measured = true;
 
     // Drawn exactly as drawMobPicture will draw it -- no motion, unturned --
     // so what is measured is the picture, not the creature in the world.
     const int side = static_cast<int>(std::ceil(2.0 * kProbeReach * kProbeRadius));
     const double centre = side * 0.5;
     Canvas probe = Canvas::createVirtual(side, side);
+    if (!probe.canDraw()) return bounds;
     for (const double t : kProbeTimes) {
         draw(probe, mobSprite(index, Rarity::Common), centre, centre, kProbeRadius * 2.0, 0.0, t,
              false, worldRadius);
     }
     const std::vector<std::uint8_t> rgba = probe.getImageData(0, 0, side, side);
-    if (rgba.size() != static_cast<std::size_t>(side) * side * 4) return bounds;
+    if (!probe.canDraw() || rgba.size() != static_cast<std::size_t>(side) * side * 4) return bounds;
 
     int minX = side, minY = side, maxX = -1, maxY = -1;
     for (int y = 0; y < side; ++y) {
@@ -906,6 +912,7 @@ const SpriteCache::PictureBounds& SpriteCache::pictureBounds(std::uint16_t index
             maxY = std::max(maxY, y);
         }
     }
+    bounds.measured = true;
     if (maxX < 0) return bounds;
     bounds.minX = (minX - centre) / kProbeRadius;
     bounds.maxX = (maxX + 1 - centre) / kProbeRadius;
@@ -952,20 +959,20 @@ Vec2 SpriteCache::petalExtent(std::uint16_t index) const {
     if (index >= petals_.size() || index >= petalExtents_.size()) return {1.0, 1.0};
     Vec2& extent = petalExtents_[index];
     if (extent.x > 0.0) return extent;
-    extent = {1.0, 1.0};
     const Sprite& sprite = petals_[index];
-    if (!sprite.usable || !sprite.document) return extent;
+    if (!sprite.usable || !sprite.document) return {1.0, 1.0};
 
     const int side = static_cast<int>(std::ceil(kCoverageProbeReach * kCoverageProbeBox));
     const double centre = side * 0.5;
     Canvas probe = Canvas::createVirtual(side, side);
+    if (!probe.canDraw()) return {1.0, 1.0};
     // A still document is the same picture at every moment; one draw is it.
     for (const double t : kProbeTimes) {
         draw(probe, sprite, centre, centre, kCoverageProbeBox, 0.0, t, false, 0.0);
         if (!sprite.document->animated()) break;
     }
     const std::vector<std::uint8_t> rgba = probe.getImageData(0, 0, side, side);
-    if (rgba.size() != static_cast<std::size_t>(side) * side * 4) return extent;
+    if (!probe.canDraw() || rgba.size() != static_cast<std::size_t>(side) * side * 4) return {1.0, 1.0};
 
     int minX = side, minY = side, maxX = -1, maxY = -1;
     for (int y = 0; y < side; ++y) {
@@ -977,7 +984,7 @@ Vec2 SpriteCache::petalExtent(std::uint16_t index) const {
             maxY = std::max(maxY, y);
         }
     }
-    if (maxX < 0) return extent;
+    if (maxX < 0) return extent = {1.0, 1.0};
     extent = {(maxX + 1 - minX) / kCoverageProbeBox, (maxY + 1 - minY) / kCoverageProbeBox};
     return extent;
 }

@@ -57,7 +57,6 @@ constexpr double kWebThrowDistance = 620.0;
 constexpr double kWebLifetimeSeconds = 10.0;
 constexpr double kPollenLifetimeSeconds = 6.0;
 constexpr double kPollenHitIntervalMillis = 750.0;
-constexpr std::size_t kMaxPollenCloudsPerBody = 18;
 
 /// How long the ring takes to fly across when what it is laid out around
 /// changes -- a moon coming out, or breaking and handing the ring back to the
@@ -267,7 +266,7 @@ double reloadScaleOf(World& world, const ContentRegistry& registry, Entity playe
     if(loadout)for(int i=0;i<std::min(loadout->activeSlots,kLoadoutActiveSlots);++i) {
         const auto item=equippedPetal(registry,*loadout,i);
         if(!item.empty() && registry.petal(item.configIndex).id=="void_zodiac")
-            zodiacPenalty/=1.0-(.05+.018*ladderIndex(item.rarity));
+            zodiacPenalty /= voidZodiacReloadSpeedFactor(item.rarity);
     }
     double deadLeafPenalty = 1.0;
     if (loadout) {
@@ -980,9 +979,8 @@ void PetalSystem::run(World& world, const ContentRegistry& registry, double nowM
                     const auto item = equippedPetal(registry, *loadout, i);
                     if (item.empty()) continue;
                     const auto& id = registry.petal(item.configIndex).id;
-                    const double scale = petalDamageScale(item.rarity);
-                    if (id == "hel_honey") fire = std::max(fire, 35.0 * scale);
-                    if (id == "irey") poison = std::max(poison, 40.0 * scale);
+                    if (id == "hel_honey") fire = std::max(fire, hellHoneyBurnPerSecond(item.rarity));
+                    if (id == "irey") poison = std::max(poison, poisonHoneyDamagePerSecond(item.rarity));
                 }
             }
             field->kind = GroundEffectKind::Poison;
@@ -1070,9 +1068,9 @@ void PetalSystem::run(World& world, const ContentRegistry& registry, double nowM
         }
         if (nowMillis < state.armedAtMillis ||
             !touchesGridMob(world, at.realm, at.position, 20.0, true, true)) continue;
-        const double radius = explosionTalentRadius(world,state.owner,36.0 + 24.0 * ladderIndex(state.rarity));
+        const double radius = explosionTalentRadius(world,state.owner,voidLandmineBlastRadius(state.rarity));
         emitDamageBurst(world, state.owner, at.position, radius,
-                        300.0 * referenceOffenseScale(registry.petal(registry.petalIndex("void_landmine")),state.rarity)*state.combinationStrength, false, nowMillis, true);
+                        kVoidLandmineBaseDamage * referenceOffenseScale(registry.petal(registry.petalIndex("void_landmine")),state.rarity)*state.combinationStrength, false, nowMillis, true);
         attractionGrid_.query(at.realm, at.position, radius, attractionCandidates_);
         for (const Entity target : attractionCandidates_) {
             if (!isStanding(world, target) || !world.has<Motion>(target) ||
@@ -1080,7 +1078,7 @@ void PetalSystem::run(World& world, const ContentRegistry& registry, double nowM
             const Vec2 offset = world.get<Transform>(target).position - at.position;
             if (offset.lengthSq() > radius * radius) continue;
             const Vec2 direction = offset.lengthSq() > 1e-12 ? offset.normalized() : Vec2{1,0};
-            const double push = (1.05 + .02 * ladderIndex(state.rarity)) * 100.0 /
+            const double push = voidLandmineBaseImpulse(state.rarity) /
                                 bodyMass(world.tryGet<Body>(target));
             world.ensure<Knockback>(target).impulse += direction * push;
         }
@@ -1274,6 +1272,7 @@ void PetalSystem::bindTo(World& world) {
     if (bound_ == &world && players_) return;
     bound_ = &world;
     volleyEntitiesByOwner_.clear();
+    sleepingCompassSites_.clear();
     attachedPetals_ = std::make_unique<Query<PetalInstance>>(world);
     projectiles_ = std::make_unique<Query<ProjectileTag, Projectile>>(world);
     players_ = std::make_unique<Query<PlayerTag, Transform, Loadout, PetalRing>>(world);
@@ -1473,8 +1472,7 @@ void PetalSystem::reconcileSlots(World& world, const ContentRegistry& registry, 
     for(int slot=0;slot<activeSlots;++slot) {
         const auto item=equippedPetal(registry,loadout,slot);
         if(!item.empty() && registry.petal(item.configIndex).id=="void_relativity") {
-            const int tier=ladderIndex(item.rarity);
-            relativity=std::max(relativity,1.08+.05*tier+.1*std::max(0,tier-7));
+            relativity = std::max(relativity, voidRelativityMaxReloadScale(item.rarity));
         }
     }
     const auto* motion=world.tryGet<Motion>(player);
@@ -1885,10 +1883,9 @@ void PetalSystem::reconcileSlots(World& world, const ContentRegistry& registry, 
             if (config.id == "magic_void_scythe") {
                 if (auto* pool = world.tryGet<ManaPool>(player); pool && pool->has()) {
                     constexpr double conversionRate = 4.0;
-                    constexpr double maximumBonus = 85.0;
                     const double manaScale = petalManaScale(equipped.rarity);
                     const double cost = std::min({pool->current, pool->max * 0.25,
-                                                  maximumBonus * manaScale / conversionRate});
+                                                  kMagicScytheBaseManaDamageCap * manaScale / conversionRate});
                     if (spendPetalMana(world, player, squads, cost)) {
                         newborn.scytheManaDamage = conversionRate * cost / manaScale *
                                                    referenceOffenseScale(config, equipped.rarity);
@@ -1897,14 +1894,14 @@ void PetalSystem::reconcileSlots(World& world, const ContentRegistry& registry, 
             }
             if (config.id == "magic_void_blood_scythe") {
                 if (const auto* health = world.tryGet<Health>(player)) {
-                    constexpr double duration = 2000.0;
-                    constexpr double baseBurn = 2.0;
-                    constexpr double basePoison = 2.5;
+                    constexpr double duration = kMagicBloodScytheMillis;
+                    constexpr double baseBurn = kMagicBloodScytheRawBurn;
+                    constexpr double basePoison = kMagicBloodScytheRawPoison;
                     constexpr double rawTotal = (baseBurn + basePoison) * duration / 1000.0;
                     // Use the same health budget as the blood stinger. The backlash
                     // is environmental so the owner's own ring cannot nullify it.
                     const double scale = std::min(referenceOffenseScale(config, equipped.rarity),
-                                                  health->max * .025 / rawTotal);
+                                                  health->max * kMagicBloodScytheMaxHealthFraction / rawTotal);
                     CombatSystem::ignite(world, player, petal, NULL_ENTITY, baseBurn * scale, duration, nowMillis);
                     CombatSystem::applyPoison(world, player, NULL_ENTITY, basePoison * scale, duration, nowMillis);
                 }
@@ -2554,7 +2551,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                 }
                 if (worn.id == "magic_ruby") magic.concentratesBlasts = true;
                 if (worn.id == "magic_void_antimatter")
-                    magic.retaliationBlast = std::max(magic.retaliationBlast, 12.0 * petalDamageScale(equipped.rarity));
+                    magic.retaliationBlast = std::max(magic.retaliationBlast, magicAntimatterBlastDamage(equipped.rarity));
                 if (worn.id == "magic_cutter")
                     aggregate.cutterDamage = std::max(aggregate.cutterDamage, magicCutterBodyDamage(equipped.rarity));
                 if (worn.id == "magic_arctic_sapphire")
@@ -2562,14 +2559,14 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                 if (worn.id == "magic_arctic_emerald" && !slot.broken)
                     aggregate.modifiers.autoAbsorbTier = std::max(aggregate.modifiers.autoAbsorbTier,
                                                                 petalTier(equipped.rarity));
-                if (worn.id == "magic_topaz") aggregate.modifiers.summonedArmor = std::max(aggregate.modifiers.summonedArmor, 2.5 * petalStrengthScale(equipped.rarity));
-                if (worn.id == "magic_citron") aggregate.modifiers.petalSizeFactor = std::min(aggregate.modifiers.petalSizeFactor, 1.0 - .025 * (1 + magicTier));
+                if (worn.id == "magic_topaz") aggregate.modifiers.summonedArmor = std::max(aggregate.modifiers.summonedArmor, magicTopazSummonArmor(equipped.rarity));
+                if (worn.id == "magic_citron") aggregate.modifiers.petalSizeFactor = std::min(aggregate.modifiers.petalSizeFactor, 1.0 - magicPetalAndFlowerSizeReduction(equipped.rarity));
                 if (worn.id == "magic_void_mask") aggregate.modifiers.blindRecovery = std::max(aggregate.modifiers.blindRecovery, .2 + .08 * magicTier);
                 if (worn.id == "magic_void_relativity") aggregate.modifiers.secondaryMotionBonus = std::max(aggregate.modifiers.secondaryMotionBonus, .10 + .07 * magicTier);
                 if (worn.id == "magic_void_opal") aggregate.modifiers.magicOpalTier = std::max(aggregate.modifiers.magicOpalTier, petalTier(equipped.rarity));
                 if (worn.id == "magic_quartz") {
                     aggregate.modifiers.quartzTier = std::max(aggregate.modifiers.quartzTier, petalTier(equipped.rarity));
-                    aggregate.modifiers.quartzChance = std::max(aggregate.modifiers.quartzChance, .1 + .025 * std::max(0, magicTier - 5));
+                    aggregate.modifiers.quartzChance = std::max(aggregate.modifiers.quartzChance, magicQuartzSkipChance(equipped.rarity));
                 }
                 if (worn.id == "magic_hemoglobin") {
                     aggregate.modifiers.magicRegenScale = std::max(
@@ -2580,16 +2577,15 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                     int fallen = 0;
                     if (const auto* members = squads->membersOf(player)) for (const auto& member : *members) {
                         if (member.body != player && world.isAlive(member.body) && playerIsDown(world, member.body))
-                            aggregate.modifiers.passiveManaPerSecond += 5.0 * petalManaScale(equipped.rarity) *
-                                importedManaRecoveryApexScale(worn.id, equipped.rarity) / ++fallen;
+                            aggregate.modifiers.passiveManaPerSecond += magicLilyPadFirstAllyMana(equipped.rarity) / ++fallen;
                     }
                 }
                 if (worn.id == "magic_void_singularity")
-                    magicSizeReduction = std::min(.5, magicSizeReduction + .025 * (1 + magicTier));
+                    magicSizeReduction = std::min(.5, magicSizeReduction + magicPetalAndFlowerSizeReduction(equipped.rarity));
                 if (worn.id == "magic_rubber")
-                    aggregate.modifiers.knockbackTakenScale = std::max(.2, aggregate.modifiers.knockbackTakenScale - .08 * (1 + magicTier));
+                    aggregate.modifiers.knockbackTakenScale = std::max(.2, aggregate.modifiers.knockbackTakenScale - magicRubberKnockbackReduction(equipped.rarity));
                 if (worn.id == "magic_void_gunpowder")
-                    aggregate.modifiers.magicExplosionRadiusScale = std::max(aggregate.modifiers.magicExplosionRadiusScale, 1.05 + .025 * magicTier);
+                    aggregate.modifiers.magicExplosionRadiusScale = std::max(aggregate.modifiers.magicExplosionRadiusScale, magicGunpowderBlastScale(equipped.rarity));
                 if (worn.id == "magic_honey")
                     aggregate.modifiers.honeySizeScale = std::min(aggregate.modifiers.honeySizeScale, 1.0 - .04 * (1 + magicTier));
                 if (worn.id == "magic_vampire_fang") {
@@ -2598,10 +2594,10 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                         importedManaRecoveryApexScale(worn.id, equipped.rarity);
                 }
                 if(worn.id=="void_copper_rod")aggregate.modifiers.lightningReduction=
-                    std::max(aggregate.modifiers.lightningReduction,15.0*petalStrengthScale(equipped.rarity));
+                    std::max(aggregate.modifiers.lightningReduction, voidCopperLightningReduction(equipped.rarity));
                 if(worn.id=="bugatti") {
                     const int tier=ladderIndex(equipped.rarity);
-                    aggregate.modifiers.speedScale+=(30.0+tier*60.0+69.0*std::max(0,tier-7))/kPlayerMaxSpeed;
+                    aggregate.modifiers.speedScale += bugattiSpeedBonus(equipped.rarity) / kPlayerMaxSpeed;
                     aggregate.modifiers.accelerationScale=std::min(aggregate.modifiers.accelerationScale,.65-.0375*tier);
                 }
                 if(worn.id=="vampire_fang")aggregate.modifiers.bodyHitHeal+=1.2*petalHealScale(equipped.rarity);
@@ -2612,7 +2608,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                     const int tier = ladderIndex(equipped.rarity);
                     const int beyondSuper = std::max(0, tier - rarityIndex(Rarity::Super));
                     elementalDamageBonus += (tier + beyondSuper * 6) / 100.0;
-                    aggregate.modifiers.speedScale += (40.0 + tier * 7.5 + beyondSuper * 22.5) / kPlayerMaxSpeed;
+                    aggregate.modifiers.speedScale += voidElementalSpeedBonus(equipped.rarity);
                     aggregate.elementalShieldPerSecond += 2.5 * petalHealScale(equipped.rarity);
                 }
                 if (worn.id == "cucumber" && !slot.broken) {
@@ -2685,11 +2681,11 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                 if (!slot.broken && worn.id == "magic_bone") ++magicBones[tier];
                 if (!slot.broken && worn.id == "amber") {
                     aggregate.modifiers.amberPetalReduction = std::max(
-                        aggregate.modifiers.amberPetalReduction, .025 + .008 * tier);
+                        aggregate.modifiers.amberPetalReduction, amberDamageReduction(equipped.rarity));
                 }
                 if (!slot.broken && worn.id == "scales") {
                     aggregate.modifiers.scalesBodyReduction = std::max(
-                        aggregate.modifiers.scalesBodyReduction, .04 + .009 * tier);
+                        aggregate.modifiers.scalesBodyReduction, scalesContactDamageReduction(equipped.rarity));
                 }
                 if (!slot.broken && worn.id == "amulet" && inJurassic) {
                     aggregate.modifiers.jurassicAmuletBonus = std::max(
@@ -2828,7 +2824,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
             if (registry.petal(equipped.configIndex).id == "magic_starfish" &&
                 wearerMana && wearerMana->has() && wearerMana->current < wearerMana->max * .5) {
                 aggregate.modifiers.passiveManaPerSecond += magicStarfishManaPerSecond(equipped.rarity);
-                aggregate.modifiers.passiveHealPerSecond += 1.25 * petalHealScale(equipped.rarity);
+                aggregate.modifiers.passiveHealPerSecond += magicStarfishHealPerSecond(equipped.rarity);
             }
             // Summed, not maximised: an orb and a magic flower are two
             // grants of pool, and two orbs are two of them. Mana is the one
@@ -3540,13 +3536,10 @@ void PetalSystem::placePetals(World& world, const ContentRegistry& registry, Ent
         const EquippedPetal slot = equippedPetal(registry, *loadout, i);
         if (slot.empty()) continue;
         const PetalConfig& config = registry.petal(slot.configIndex);
-        if(config.id=="arctic_ears") {
-            const int tier=ladderIndex(slot.rarity);
-            earReach=std::max(earReach,100.0+50.0*tier+100.0*std::max(0,tier-7));
-        }
+        if (config.id == "arctic_ears")
+            earReach = std::max(earReach, arcticEarsAttackReach(slot.rarity));
         if(config.id=="void_dark_matter") {
-            const int tier=ladderIndex(slot.rarity);
-            occupied[orbitIndex]+=3+tier+static_cast<int>(std::floor(tier*tier*.4));
+            occupied[orbitIndex] += voidDarkMatterEmptySlots(slot.rarity);
             continue;
         }
         // A noPhysics petal -- the cutters, third eye, antennae, observer -- is
@@ -3722,10 +3715,6 @@ void PetalSystem::placePetals(World& world, const ContentRegistry& registry, Ent
             facingAngle = wrapAngle(sub);
         }
         transform->angle = angle;
-        if (petalIsCompass(config)) {
-            facingAngle = compassBearing(world, *instance, transform->position, player,
-                                         transform->realm, facingAngle, nowMillis);
-        }
         instance->facingAngle = facingAngle;
 
         // Three position modes, as the reference has them. A petal with no
@@ -3778,6 +3767,10 @@ void PetalSystem::placePetals(World& world, const ContentRegistry& registry, Ent
                 transform->position = resolved;
                 instance->ringVelocity = Vec2{};
             }
+        }
+        if (petalIsCompass(config)) {
+            instance->facingAngle = compassBearing(world, registry, *instance, transform->position,
+                                                   player, transform->realm, facingAngle, nowMillis);
         }
     }
 }
@@ -4013,8 +4006,7 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
                 if (nowMillis >= instance->plantedUntilMillis || !owner || owner->realm != transform->realm)
                     spendPetal(world, registry, player, petal, instance->slot, instance->subIndex, stats, nowMillis);
                 else if (distanceSq(owner->position, transform->position) <= 240.0 * 240.0)
-                    restoreMana(world, player, 2.0 * petalManaScale(instance->rarity) *
-                        importedManaRecoveryApexScale(config.id, instance->rarity) * dt);
+                    restoreMana(world, player, magicSunflowerPlantedMana(instance->rarity) * dt);
             }
             continue;
         }
@@ -4145,11 +4137,8 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
                         distanceSq(corpse->position, owner->position) <= rangeSquared;
                     if ((!nearPetal && !nearOwner) || !canMarkPlayer(target, player, instance->rarity)) continue;
                     instance->markTarget = target;
-                    constexpr std::array<double, kLadderRarityCount> frozenDelayMillis = {
-                        120000, 80000, 54000, 36000, 24000, 16000, 10000, 6000, 3000, 500
-                    };
                     instance->markReadyAtMillis = nowMillis + (frozenMark
-                        ? frozenDelayMillis[ladderIndex(instance->rarity)]
+                        ? frozenMarkDelayMillis(instance->rarity)
                         : darkMarkDelayMillis(instance->rarity));
                     instance->ringVelocity = Vec2{};
                     world.get<Transform>(petal).position = corpse->position;
@@ -4325,7 +4314,7 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
                 strikeLightning(world, player, transform->position, stats.lightningDamagePerHit,
                                 instance->rarity, nowMillis, stats.lightningBounces,
                                 hyperAmount(profile, HyperTechnique::WideArc), false, touched, false,
-                                config.id == "magic_hel_lightning" ? 2.0 * referenceOffenseScale(config, instance->rarity) : 0.0,
+                                config.id == "magic_hel_lightning" ? helLightningBaseBurnRate(config, instance->rarity) : 0.0,
                                 false, config.id == "magic_usain_bolt" ? 4.0 * referenceOffenseScale(config, instance->rarity) : 0.0);
                 spendPetal(world, registry, player, petal, slot, sub, stats, nowMillis);
             }
@@ -4357,7 +4346,7 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
                     distanceSq(at->position, origin->position) > distanceSq(farthest, origin->position)) farthest = at->position;
             }
             if (farthest == origin->position) continue;
-            Vec2 dest = origin->position + (farthest - origin->position) * (.10 + .06 * ladderIndex(instance->rarity));
+            Vec2 dest = origin->position + (farthest - origin->position) * magicBloomTravelFraction(instance->rarity);
             const auto* body = world.tryGet<Body>(player);
             if (terrain_) dest = terrain_->resolveCircle(dest, body ? body->radius : kPlayerBaseRadius, origin->realm);
             if (terrain_ && (terrain_->blocked(dest, origin->realm) ||
@@ -4574,7 +4563,7 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
                     (defending ? hyperAmount(profile, HyperTechnique::DefensiveWeb) : 1.0);
                 const Entity web = emitGroundEffect(world, player, attacking ? launch : at,
                                  electric ? GroundEffectKind::ElectricWeb : GroundEffectKind::Web,
-                                 radius, 0.0, 0.5,
+                                 radius, 0.0, kPlayerWebMoveFactor,
                                  instance->rarity, kWebLifetimeSeconds, webDamage, 1000.0);
                 if (attacking && web != NULL_ENTITY) {
                     const double flight = hyperAmount(profile, HyperTechnique::RapidWeb, 0.35);
@@ -4700,7 +4689,7 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
                     } else if (wantsMana) {
                         restoreMana(world, player, stats.mana);
                         if (config.id == "magic_arctic_ice_rose")
-                            world.ensure<Afflictions>(player).applyFrost(0.75, 500.0, nowMillis);
+                            world.ensure<Afflictions>(player).applyFrost(0.75, kMagicIceRoseReturnFrostMs, nowMillis);
                     }
                     if (config.id == "magic_pumpkin_seed") {
                         instance->spawnedAtMillis = nowMillis;
@@ -5616,7 +5605,7 @@ void PetalSystem::runBehaviour(World& world, Entity player, Entity petal,
                 const auto field = emitGroundEffect(world, player, at, GroundEffectKind::Cryo,
                     explosionTalentRadius(world,player,(config.blastRadiusPerTier > 0 ? config.blastRadiusPerTier : 50.0) * (tier + 1)), 0.0, 0.0, rarity, 0.20);
                 if (auto* effect = world.tryGet<GroundEffect>(field))
-                    effect->slowDurationMillis = config.id == "magic_void_cryo_bomb" ? 150.0 + tier * 75.0 : 75.0 + tier * 32.0;
+                    effect->slowDurationMillis = cryoBombFreezeMillis(rarity, config.id == "magic_void_cryo_bomb");
                 if (config.blastDamage > 0) {
                     const double radius = explosionTalentRadius(world, player, config.blastRadiusPerTier * (tier + 1));
                     emitDamageBurst(world, player, at, radius, config.blastDamage * referenceOffenseScale(config, rarity) * effectStrength, false, nowMillis, true);
@@ -6282,7 +6271,7 @@ bool PetalSystem::touchesGridMob(World& world, Realm realm, Vec2 at, double radi
     return false;
 }
 
-double PetalSystem::compassBearing(World& world,
+double PetalSystem::compassBearing(World& world, const ContentRegistry& registry,
                                    PetalInstance& compass, Vec2 at, Entity player, Realm realm,
                                    double fallback, double nowMillis) {
     const double wobble =
@@ -6315,8 +6304,26 @@ double PetalSystem::compassBearing(World& world,
         target = compass.compassTarget != NULL_ENTITY
             ? world.tryGet<Transform>(compass.compassTarget) : nullptr;
     }
-    if (target) {
-        const Vec2 toward = target->position - at;
+    const Vec2* goal = target ? &target->position : nullptr;
+    if (spawning) {
+        // Share the population scan across all compasses on a map. Between scans only
+        // the short list of already encountered sleeping bosses needs a distance check.
+        auto& sites = sleepingCompassSites_[realm];
+        if (nowMillis >= sites.refreshAtMillis) {
+            spawning->sleepingCompassSites(realm, registry, sites.positions);
+            sites.refreshAtMillis = nowMillis + kCompassScanIntervalMillis;
+        }
+        double nearest = goal ? distanceSq(origin, *goal) : std::numeric_limits<double>::infinity();
+        for (const Vec2& site : sites.positions) {
+            const double gap = distanceSq(origin, site);
+            if (gap < nearest) {
+                nearest = gap;
+                goal = &site;
+            }
+        }
+    }
+    if (goal) {
+        const Vec2 toward = *goal - at;
         if (toward.lengthSq() > 1e-9) return wrapAngle(toward.angle() + wobble);
     }
     const auto* input = world.tryGet<PlayerInput>(player);
@@ -6960,7 +6967,7 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
         if (owned >= capacity) break;
         double variantScale = 1.0;
         if (egg && (inherentlyMagic || (canMutate && rng_.chance(.12))))
-            variantScale = canAscend && rng_.chance(.05) ? 1.25 : 1.10;
+            variantScale = canAscend && rng_.chance(kMagicDnaArcaneHatchChance) ? 1.25 : 1.10;
         const double sizeJitter = config.rollRandomSize(rng_) * petSizeScale * variantScale;
         const double radius = mob.radius * sizeJitter;
         // Hatch on the owner's connected side of a wall, clear of the flower,

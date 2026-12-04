@@ -1204,6 +1204,54 @@ TEST(an_underground_predator_acquires_a_burrowed_player) {
     CHECK_EQ(sim.brainOf(ant).target, NULL_ENTITY);
 }
 
+TEST(sewer_silverfish_replaces_a_lost_bag_within_500_then_attacks_the_player) {
+    if (!contentReady()) { CHECK(false); return; }
+    Sim sim;
+    MapData sewer;
+    sewer.setId("sewers");
+    WorldMaps maps;
+    maps.adoptSingle(std::move(sewer));
+    sim.ai.worldMaps = &maps;
+    const Entity fish = sim.spawnMob("silverfish", kOrigin);
+    const Entity flower = sim.spawnPlayer(kOrigin + Vec2{0, 350});
+    const Entity first = sim.spawnMob("garbage", kOrigin + Vec2{20, 0}, Rarity::Uncommon);
+    const Entity nearby = sim.spawnMob("garbage", kOrigin + Vec2{500, 0}, Rarity::Uncommon);
+    const Entity outside = sim.spawnMob("garbage", kOrigin + Vec2{501, 0});
+    sim.world.add<NetId>(first, NetId{1});
+    sim.world.add<NetId>(nearby, NetId{2});
+    sim.world.add<NetId>(outside, NetId{3});
+    const Vec2 firstBefore = sim.positionOf(first);
+    sim.tickIntent();
+    CHECK_EQ(sim.brainOf(fish).target, flower);
+    CHECK(distance(sim.positionOf(first), firstBefore) > 1.0);
+
+    sim.world.add<Dead>(first);
+    sim.tickIntent();
+    CHECK_EQ(sim.brainOf(fish).target, NULL_ENTITY);
+    CHECK(sim.velocityOf(fish).x > 0);
+    sim.world.add<Dead>(nearby);
+    sim.tickIntent();
+    CHECK_EQ(sim.brainOf(fish).target, flower);
+}
+
+TEST(sewer_wild_mob_pushes_a_garbage_bag_and_is_slowed_on_contact) {
+    if (!contentReady()) { CHECK(false); return; }
+    Sim sim;
+    MapData sewer;
+    sewer.setId("sewers");
+    WorldMaps maps;
+    maps.adoptSingle(std::move(sewer));
+    sim.spawnPlayer(kOrigin + Vec2{-300, 0});
+    const Entity mob = sim.spawnMob("bee", kOrigin);
+    const Entity bag = sim.spawnMob("garbage", kOrigin + Vec2{10, 0});
+    const Vec2 before = sim.positionOf(bag);
+    MovementSystem movement;
+    movement.worldMaps = &maps;
+    movement.run(sim.world, sim.terrain, sim.now, sim.dt);
+    CHECK(sim.positionOf(bag).x > before.x);
+    CHECK(sim.brainOf(mob).garbageContactUntilMillis > sim.now);
+}
+
 TEST(silverfish_do_not_all_follow_one_garbage_bag) {
     CHECK(contentReady());
     Sim sim;

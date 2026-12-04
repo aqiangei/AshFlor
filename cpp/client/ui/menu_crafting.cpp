@@ -138,10 +138,9 @@ double unitRandom() {
     return static_cast<double>(state % 1000000u) / 1000000.0;
 }
 
-/// Each clover equipped in the ten PRIMARY loadout slots at the tier being
+/// Each clover equipped in the primary loadout slots at the tier being
 /// crafted adds this many percentage points. Storage slots do not count.
 constexpr double kCloverBonus = 0.05;
-constexpr std::size_t kPrimarySlots = 10;
 
 /// The shortest string that round-trips a percentage rounded to two decimals:
 /// "64%", "8%", "0.5%", "0.25%". The top tiers are fractions of a percent and
@@ -165,13 +164,19 @@ int ownedCount(const Profile& profile, std::uint16_t petalIndex, Rarity rarity) 
                                                     static_cast<std::uint32_t>(kMaxStackCount)));
 }
 
+bool craftingMaterialGreyed(const ContentRegistry& registry, std::uint16_t petalIndex,
+                           Rarity rarity, std::uint32_t remaining) {
+    return remaining < kBatch || !craftsOutOf(rarity) ||
+           (rarity == Rarity::PermanentHyper && !petalCraftsToApex(registry, petalIndex));
+}
+
 /// Clovers raise the roll, so they have to raise the number the panel prints
 /// or the two disagree in front of the player.
 double cloverBonus(const Profile& profile, Rarity rarity) {
     const std::uint16_t clover = content().petalIndex("clover");
     if (clover == kInvalidIndex) return 0.0;
     double bonus = 0.0;
-    const std::size_t slots = std::min(profile.loadout.size(), kPrimarySlots);
+    const std::size_t slots = std::min(profile.loadout.size(), static_cast<std::size_t>(kLoadoutActiveSlots));
     for (std::size_t i = 0; i < slots; ++i) {
         const Profile::Slot& slot = profile.loadout[i];
         if (!slot.empty() && slot.petalIndex == clover && slot.rarity == rarity) {
@@ -244,7 +249,7 @@ void CraftingPanel::startRoll(NetClient& net, double timeSeconds) {
     phaseStarted_ = timeSeconds;
     spinPetal_ = stagedPetal_;
     spinRarity_ = stagedRarity_;
-    attemptsBeforeRoll_ = net.craftAttemptCount();
+    attemptsBeforeRoll_ = net.craftAttemptCount(spinPetal_, spinRarity_);
     visibleRevision_.reset();
     preCraftStacks_.clear();
     const Rarity upgrade = upgradeRarity(spinRarity_);
@@ -581,7 +586,8 @@ bool CraftingPanel::render(MenuContext& ctx) {
     attemptCard.chanceY += 20.0;
     drawSlotChance(canvas, attemptCard, std::string(language() == Language::Zh ?
         "合成尝试次数：" : "Craft attempts: ") +
-        std::to_string(waiting ? attemptsBeforeRoll_ : ctx.net.craftAttemptCount()));
+        std::to_string(waiting ? attemptsBeforeRoll_ :
+            ringFilled ? ctx.net.craftAttemptCount(ringPetal, ringRarity) : 0));
 
     if (waiting) {
         drawSlotLine(canvas, card, phase_ == Phase::Spinning
@@ -667,8 +673,9 @@ bool CraftingPanel::render(MenuContext& ctx) {
         return std::find(ids.begin(), ids.end(), content().petal(index).id) != ids.end();
     };
     const Rect searchRect{panel.x + 12.0, bulkCard.listView.y - kSearchBandHeight,
-                          panel.w - 162.0, 28.0};
+                          panel.w - 240.0, 28.0};
     const Rect craftableRect{searchRect.right() + 6.0, searchRect.y, 132.0, searchRect.h};
+    const Rect quantityRect{craftableRect.right() + 6.0, searchRect.y, 72.0, searchRect.h};
     const bool canFilter = !inRift && !editingBlacklist_;
     for (const auto& touch : ctx.window.touchEvents()) {
         if (touch.phase == TouchPhase::Began &&
@@ -688,8 +695,21 @@ bool CraftingPanel::render(MenuContext& ctx) {
         grid_.reset();
         searchField_.blur();
     }
+    const bool quantityHover = canFilter && quantityRect.contains(mouse);
+    const bool quantityPressed = quantityHover && (ctx.window.pointerIsTouch()
+        ? ctx.released() && !ctx.window.touchScrolling() && !touchInspect_.downBefore
+        : ctx.pressed());
+    if (quantityPressed) {
+        quantityOrder_ = !quantityOrder_;
+        grid_.reset();
+        searchField_.blur();
+    }
     CraftSearchQuery query = parseCraftSearch(search_);
+    query.quantityOrder = canFilter && quantityOrder_;
     if (canFilter && onlyCraftable_) query.minimumCraftMaterials = kBatch;
+    drawSlotButton(canvas, quantityRect, trEnZh("Quantity", "按数量"),
+                   query.quantityOrder ? std::optional<std::uint32_t>{kFillAllOnTint} : std::nullopt,
+                   quantityHover, quantityPressed);
     const auto craftableTint = query.minimumCraftMaterials > 0
         ? std::optional<std::uint32_t>{kFillAllOnTint} : std::nullopt;
     drawSlotButton(canvas, craftableRect, trEnZh("Craftable only", "仅显示可合成"),
@@ -702,13 +722,7 @@ bool CraftingPanel::render(MenuContext& ctx) {
             const auto staged = petalIndex == stagedPetal_ && rarity == stagedRarity_ ? held : 0u;
             const auto remaining = owned > staged ? owned - staged : 0u;
             cell.count = remaining;
-            cell.greyed = !craftsOutOf(rarity) ||
-                (rarity == Rarity::PermanentHyper && !petalCraftsToApex(content(), petalIndex));
-            // Staged petals are gone from the player's point of view the
-            // moment they land in the ring, so the badge counts down with each
-            // click.
-            if (rarity == Rarity::PermanentHyper && remaining < kBatch)
-                cell.greyed = true;
+            cell.greyed = craftingMaterialGreyed(content(), petalIndex, rarity, remaining);
             // A lone petal carries no badge; "x1" is noise on every cell of a
             // fresh account.
             if (cell.count > 1) cell.badge = "x" + stackCountText(cell.count);
@@ -811,8 +825,10 @@ bool CraftingPanel::render(MenuContext& ctx) {
     // A tap still stages one batch. Wait for release on touch so inspection
     // and a scroll starting on a material cell cannot stage a batch.
     if (ctx.window.pointerIsTouch() && (touchInspect_.downBefore || touchInspect_.consumedRelease || movedFromMaterial)) return true;
-    const bool materialTap = ctx.window.pointerIsTouch() && hovered && ctx.released() &&
-                             !ctx.window.touchScrolling();
+    const bool blacklistTarget = editingBlacklist_ && inspected.petalIndex != kNoPetal &&
+                                 !ctx.scrollbarOwnsPointer;
+    const bool materialTap = ctx.window.pointerIsTouch() && (hovered || blacklistTarget) &&
+                             ctx.released() && !ctx.window.touchScrolling();
     if (!ctx.pressed() && !rightPressed && !materialTap) return true;
     if (card.close.contains(mouse) && ctx.pressed()) return false;
     if (switchRect.contains(mouse) && ctx.pressed()) {
@@ -880,9 +896,9 @@ bool CraftingPanel::render(MenuContext& ctx) {
             ctx.settings.craftBlacklistDirty = true;
             return true;
         }
-        if (phase_ == Phase::Idle && hovered) {
+        if (phase_ == Phase::Idle && blacklistTarget) {
             auto& ids = ctx.settings.craftBlacklist;
-            const auto& id = content().petal(hovered->petalIndex).id;
+            const auto& id = content().petal(inspected.petalIndex).id;
             const auto found = std::find(ids.begin(), ids.end(), id);
             if (found == ids.end()) ids.push_back(id); else ids.erase(found);
             ctx.settings.craftBlacklistDirty = true;

@@ -721,6 +721,13 @@ public:
     int awardWaveStars(const std::string& userId, bool* reachedDailyCap = nullptr,
                        std::uint64_t round = 1);
     std::uint32_t waveBestCleared(const std::string& userId) const;
+    struct WaveWeeklyEntry {
+        std::string userId;
+        std::string username;
+        std::uint32_t cleared;
+        std::int64_t reachedAt;
+    };
+    std::vector<WaveWeeklyEntry> waveWeeklyRanking(bool previousWeek) const;
     bool waveDailyStarCapReached(const std::string& userId) const;
     bool awardWaveBonusHammer(const std::string& userId);
     /// Every userId with a progress record, in stored order. Read with

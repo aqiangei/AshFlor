@@ -662,7 +662,7 @@ bool AccountPanel::render(MenuContext& ctx) {
 
         p.heading(trEnZh("Account recovery identifier", "账号找回标识"));
         if (identifierLocked) {
-            inputField(canvas, {p.x, p.cy, p.w, kFieldHeight}, ctx.net.accountQQ, "", false, ctx.timeSeconds);
+            inputField(canvas, {p.x, p.cy, p.w, kFieldHeight}, "********", "", false, ctx.timeSeconds);
             p.cy += kFieldHeight + kFieldGap;
             p.note(trEnZh("Saved. This identifier is permanent.", "已保存。找回标识只能填写一次。"));
         } else {

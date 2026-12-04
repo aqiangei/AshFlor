@@ -24,6 +24,7 @@
 #include "client/ui/item_tile.h"
 #include "client/ui/menu_theme.h"
 #include "client/ui/menus.h"
+#include "client/ui/gallery_drop_preview.h"
 #include "client/ui/text.h"
 #include "client/ui/text_input.h"
 #include "shared/core/text.h"
@@ -146,17 +147,86 @@ struct Grid {
 /// one inventory panel in the client, so one timer is the right number.
 TooltipDelay tooltipDelay;
 TooltipDelay runLootTooltipDelay;
+TouchInspectDelay runKillTouchInspect;
+
+std::vector<ui::TooltipLine> runKillTooltipLines(const NetClient::RunKill& kill, int orbTier) {
+    const auto& mob = content().mob(kill.mobIndex);
+    std::vector<ui::TooltipLine> lines;
+    lines.emplace_back(mobNameTr(mob.id, mob.name.c_str()), 20.0);
+    lines.emplace_back(rarityTr(kill.rarity), 14.0, rarityColor(kill.rarity));
+    lines.emplace_back(std::string(trEnZh("Defeated this run: ", "本局击杀：")) +
+                       withSeparators(kill.count), 14.0);
+    const auto stats = content().mobStats(kill.mobIndex, kill.rarity);
+    lines.emplace_back(std::string(tipHp()) + abbreviate(stats.health), 12.0);
+    lines.emplace_back(std::string(tipDamage()) + abbreviate(stats.damage * mobContactScale(kill.rarity)), 12.0);
+    if (stats.armor > 0.0)
+        lines.emplace_back(std::string(tipArmor()) + abbreviate(stats.armor), 12.0);
+    if (mob.id == "garbage") {
+        lines.emplace_back(trEnZh("Drops depend on the items visible in the bag.",
+                                  "掉落种类取决于袋中可见的物品。"), 12.0);
+        return lines;
+    }
+    if (mob.id == "leech_body") {
+        lines.emplace_back(trEnZh("Drops are awarded once for the whole Leech.",
+                                  "掉落按整条水蛭结算一次。"), 12.0);
+        return lines;
+    }
+    std::vector<std::uint16_t> seen;
+    for (const auto& drop : galleryDropPreview(kill.mobIndex, kill.rarity, orbTier)) {
+        if (drop.probability <= 0 || std::find(seen.begin(), seen.end(), drop.petalIndex) != seen.end())
+            continue;
+        seen.push_back(drop.petalIndex);
+    }
+    if (seen.empty()) {
+        lines.emplace_back(trEnZh("No drops listed in the Gallery.", "图鉴无掉落条目。"), 12.0);
+        return lines;
+    }
+    TooltipLine summary{trEnZh("Possible drops: ", "可能掉落："), 12.0};
+    summary.maxWidth = 250.0;
+    for (const auto index : seen) {
+        const auto& petal = content().petal(index);
+        if (index != seen.front()) summary.text += trEnZh(", ", "、");
+        summary.text += petalNameTr(petal.id, petal.name.c_str());
+    }
+    lines.push_back(std::move(summary));
+    return lines;
+}
 TouchInspectDelay touchInspect;
+
+bool matchesOrderedLetters(std::string_view value, std::string_view needle) {
+    if (needle.size() < 3 || !std::all_of(needle.begin(), needle.end(), [](char c) {
+            return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+        })) return false;
+    std::size_t next = 0;
+    for (const char c : value)
+        if (c == needle[next] && ++next == needle.size()) return true;
+    return false;
+}
+
+bool matchesPetalPinyin(std::string_view id, std::string_view needle) {
+    static constexpr std::pair<std::string_view, std::string_view> names[] = {
+#include "inventory_pinyin.inc"
+    };
+    const auto row = std::lower_bound(std::begin(names), std::end(names), id,
+        [](const auto& entry, std::string_view key) { return entry.first < key; });
+    return row != std::end(names) && row->first == id &&
+           row->second.find(needle) != std::string_view::npos;
+}
 
 bool matchesSearch(std::uint16_t petalIndex, const std::string& needle) {
     if (needle.empty()) return true;
     const PetalConfig& config = content().petal(petalIndex);
     const std::string name = titleCase(config.name);
+    const std::string english = lowerCase(name);
     return lowerCase(petalNameTr(config.id, name.c_str())).find(needle) != std::string::npos ||
-           lowerCase(name).find(needle) != std::string::npos ||
+           english.find(needle) != std::string::npos ||
            lowerCase(config.id).find(needle) != std::string::npos ||
            std::string_view(petalNameZh(config.id)).find(needle) != std::string_view::npos ||
-           std::string_view(petalSearchAliases(config.id)).find(needle) != std::string_view::npos;
+           std::string_view(petalSearchAliases(config.id)).find(needle) != std::string_view::npos ||
+           matchesOrderedLetters(english, needle) ||
+           matchesPetalPinyin(config.id, needle) ||
+           lowerCase(petalDescTr(config.id, config.description.c_str())).find(needle) != std::string::npos ||
+           lowerCase(config.description).find(needle) != std::string::npos;
 }
 
 std::vector<bool> mapDropTypes(const MapData& map) {
@@ -207,7 +277,19 @@ void layoutRun(Grid& grid, const std::vector<Cell>& entries, double left, double
 /// carries a petal index alone. Mobs drop no consumables, and the TypeScript
 /// build's speed boosts, health potions and shields became powder, roses and
 /// shells where an account loads (server/db.cpp).
-Grid buildGrid(const Profile& profile, double innerWidth, bool stacked, bool sortByCount,
+using InventoryCounts = std::vector<std::array<std::uint32_t, kRarityCount>>;
+
+InventoryCounts snapshotInventoryCounts(const Profile& profile) {
+    InventoryCounts counts(content().petalCount());
+    for (auto it = profile.inventory.rbegin(); it != profile.inventory.rend(); ++it) {
+        const int tier = rarityIndex(it->rarity);
+        if (it->petalIndex < counts.size() && tier >= 0 && tier < kRarityCount)
+            counts[it->petalIndex][tier] = it->count;
+    }
+    return counts;
+}
+
+Grid buildGrid(const Profile& profile, double innerWidth, bool stacked, const InventoryCounts* order,
                const std::string& needle, const std::vector<bool>* dropTypes) {
     const auto query = parseCraftSearch(needle);
     const int highestTier = query.rarity ? rarityIndex(*query.rarity) : kRarityCount - 1;
@@ -220,9 +302,20 @@ Grid buildGrid(const Profile& profile, double innerWidth, bool stacked, bool sor
     };
 
     const auto layoutEntries = [&](std::vector<Cell>& entries) {
-        if (sortByCount) {
-            std::stable_sort(entries.begin(), entries.end(), [](const Cell& a, const Cell& b) {
-                return a.count > b.count;
+        if (order) {
+            const auto initialCount = [&](const Cell& cell) {
+                const auto& counts = (*order)[cell.petalIndex];
+                if (!stacked || query.rarity) return counts[rarityIndex(cell.rarity)];
+                for (int tier = highestTier; tier >= lowestTier; --tier) {
+                    if (counts[tier] != 0) return counts[tier];
+                }
+                return std::uint32_t{0};
+            };
+            std::stable_sort(entries.begin(), entries.end(), [&](const Cell& a, const Cell& b) {
+                const auto beforeA = initialCount(a);
+                const auto beforeB = initialCount(b);
+                if (beforeA == 0 && beforeB == 0) return a.count > b.count;
+                return beforeA > beforeB;
             });
         }
         layoutRun(grid, entries, kGridPadding, innerWidth, y);
@@ -234,13 +327,7 @@ Grid buildGrid(const Profile& profile, double innerWidth, bool stacked, bool sor
         // catalogue of what you own, not where it sits on the ladder. Petal
         // indices are assigned in sorted-id order, which is the canonical
         // ordering this mode is sorted by in the browser too.
-        std::vector<std::array<std::uint32_t, kRarityCount>> counts(content().petalCount());
-        // Reverse order preserves stackCount's first-match semantics.
-        for (auto it = profile.inventory.rbegin(); it != profile.inventory.rend(); ++it) {
-            const int tier = rarityIndex(it->rarity);
-            if (it->petalIndex < counts.size() && tier >= 0 && tier < kRarityCount)
-                counts[it->petalIndex][tier] = it->count;
-        }
+        const InventoryCounts counts = snapshotInventoryCounts(profile);
         std::vector<Cell> entries;
         for (std::size_t i = 0; i < content().petalCount(); ++i) {
             const auto petalIndex = static_cast<std::uint16_t>(i);
@@ -494,6 +581,13 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         // {0:rarity} is: a champion's crown hands out a Basic of whatever tier
         // the crown is.
         std::string description = petalDescTr(config.id, config.description.c_str());
+        if (config.id == "bio_parasite_egg" || config.id == "void_white_hole_egg") {
+            const auto& mob = content().mob(config.petMobIndex);
+            const int count = configuredSummonCount(config, rarity, &skills, slot);
+            description = language() == Language::Zh
+                ? "孵化数量：" + std::to_string(count) + "（" + mobNameTr(mob.id, mob.name.c_str()) + "）。"
+                : "Hatch count: " + std::to_string(count) + " (" + mob.name + ").";
+        }
         if (config.id == "corruption") {
             const bool cn = language() == Language::Zh;
             description = cn
@@ -624,7 +718,11 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     if (!stats.breakable) { hp.text = std::string(tipHp()) + (language() == Language::Zh ? "不可破坏" : "Unbreakable"); hp.altText = hp.text; }
     lines.push_back(hp);
 
-    const std::string damageLabel = config.id == "flower"
+    const bool stinger = config.id == "stinger" || config.id == "magic_stinger" ||
+                         config.id == "blood_stinger" || config.id == "magic_blood_stinger";
+    const std::string damageLabel = stinger
+        ? trEnZh("Contact damage per stinger: ", "单根刺接触伤害：")
+        : config.id == "flower"
         ? (language() == Language::Zh ? "花瓣接触伤害：" : "Petal contact damage: ")
         : config.id == "battery" || config.id == "lightning" ||
         config.id == "mecha_missile" || config.id == "magic_peas" || config.id == "bomb" || petalIsLaser(config)
@@ -712,8 +810,9 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         lines.push_back(line);
     }
     if (stats.poisonPerSecond > 0.0 && stats.poisonDurationMillis > 0.0) {
-        const double pps = stats.poisonPerSecond;
-        const double secs = stats.poisonDurationMillis / 1000.0;
+        const double concentration = skills.concentratedPoison() ? kConcentratedPoisonRate : 1.0;
+        const double pps = stats.poisonPerSecond * (1.0 + skills.poisonBonus()) * concentration;
+        const double secs = stats.poisonDurationMillis / (1000.0 * concentration);
         const char* sep = language() == Language::Zh ? "/秒 · " : "/s · ";
         TooltipLine line{std::string(tipPoison()) + (pps < 1.0 ? tooltipStatNumber(pps) : abbreviate(pps)) + sep + tooltipStatNumber(secs) + "s",
                          12.0};
@@ -761,13 +860,21 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         special("后续轨道外推偏移：", "Outward offset for following orbit: ",
                 arcticOrbitSeparation(rarity), "", "%.1f");
     }
+    if (petalLendsBasic(config)) {
+        const auto basicIndex = content().petalIndex(kCrownLentPetalId);
+        if (basicIndex != kNoPetal) {
+            const auto borrowedTier = crownBasicRarity(rarity);
+            const auto basicStats = content().petalStats(basicIndex, borrowedTier);
+            const double baseDamage = petalContactDamage(content().petal(basicIndex), basicStats, borrowedTier);
+            special("借出基本每枚基础伤害：", "Base damage per loaned Basic: ", baseDamage);
+            special("借出基本每枚基础生命：", "Base health per loaned Basic: ", basicStats.health);
+            special("借出基本基础装填：", "Base reload for a loaned Basic: ",
+                    basicStats.reloadMillis / 1000.0, "s");
+        }
+    }
     if (config.id == "void_horn") {
         special("当前召唤物伤害：+", "Summon damage at this rarity: +",
                 4.0 + 1.2 * ladderIndex(rarity), "%", "%.1f");
-    }
-    if (config.id == "magic_marble") {
-        special("每颗弹珠最多承受的命中次数：", "Maximum hits before shattering: ",
-                kMagicMarbleImpactsBeforeShatter);
     }
     if (stats.flowerHealthBonus > 0) special("增加花朵生命：+", "Flower health: +", stats.flowerHealthBonus);
     if (magicTomato) {
@@ -814,8 +921,11 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     if (config.id == "magic_starfish") {
         special("魔力低于一半时每秒回魔：", "Mana per second below half mana: ",
                 magicStarfishManaPerSecond(rarity));
+        special("魔力低于一半时额外每秒回血：", "Additional healing per second below half mana: ",
+                magicStarfishHealPerSecond(rarity));
     }
     if (config.id == "magic_dna") {
+        special("魔法宠物变为奥术的概率：", "Arcane chance per magical hatchling: ", kMagicDnaArcaneHatchChance * 100.0, "%");
         lines.push_back({language() == Language::Zh
             ? "需消耗法力完成装填，花瓣就绪时才生效。"
             : "Requires mana to reload. Takes effect while the petal is ready.", 12.0});
@@ -869,9 +979,14 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         lines.push_back({chinese?"主爆炸约占总伤害的64%，其余由外围子爆炸平分。子爆炸数量增加时，整套总伤害不变。":"The main blast deals about 64% of the total damage. The sub-blasts share the rest. More sub-blasts leave the total damage unchanged.",12.0});
     }
     if (config.id == "bubble_bomb" || config.id == "magic_bubble_bomb") {
-        special("基础爆炸半径：", "Base blast radius: ",
-                bubbleBombBaseRadius(rarity, config.id == "magic_bubble_bomb"));
+        const double radius = bubbleBombBaseRadius(rarity, config.id == "magic_bubble_bomb");
+        special("基础爆炸半径：", "Base blast radius: ", radius);
+        special("击退半径（含天赋）：", "Knockback radius with talents: ",
+                radius + skills.statScale(SkillId::ExplosionReach));
     }
+    if (config.id == "yggdrasil" || config.id == "bloom")
+        special("复活目标获得的无敌时间：", "Invulnerability granted to revived allies: ",
+                kRespawnInvulnerabilitySeconds, "s");
     if (config.id == "magic_arctic_fission") {
         const std::string second = std::to_string(magicFissionFragmentBudget(rarity) - 2);
         lines.push_back({chinese ? "每个原花瓣的两批碎片：2 片、" + second + " 片"
@@ -911,9 +1026,13 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         lines.push_back(burn);
         special("燃烧持续时间：", "Burn duration: ", kFireBombBurnMillis / 1000.0, "s");
         special("燃烧半径：", "Burn radius: ", fireBombRadius(config, rarity) + explosionReach);
-        if (config.id != "magic_void_fire_bomb")
+        if (config.id == "magic_void_fire_bomb") {
+            lines.push_back({trEnZh("Each distinct fire field applies one stack, outside the normal fire-bomb limit. The shared burn limit still applies.",
+                                   "每片独立火场计一层，会刷新自身。普通燃烧炸弹的三层上限不适用，仍受通用灼烧上限。"), 12.0});
+        } else {
             special("同一玩家对单个目标的叠火上限：", "Max stacks per player on one target: ",
                     kFireBombBurnLayers);
+        }
     }
     if (config.spill.kind != SpillKind::None) {
         special("基础最大半径：", "Base maximum pool radius: ", spillBaseRadius(config.spill, rarity), "", "%.8g");
@@ -976,6 +1095,10 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     if (config.id == "void_dizzy") {
         special("直接伤害与溢出伤害：+", "Direct and spill damage: +",
                 voidDizzyDamageBonus(rarity) * 100.0, "%", "%.0f");
+        TooltipLine scope{trEnZh("Regular projectile hits gain no bonus. Direct petal hits and eligible spills still gain it.",
+                                    "常规发射物命中不加伤；花瓣近身直接命中与符合条件的溢出伤害仍加成。"), 12.0};
+        scope.maxWidth = 260.0;
+        lines.push_back(std::move(scope));
     }
     if (config.id == "wound") {
         special("未破损时直接伤害：+", "Direct damage while intact: +",
@@ -996,14 +1119,20 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         special("全针命中合计：", "All needles combined: ", burst);
     }
     if (config.id == "opal" || config.id == "void_opal") {
-        special("同档花瓣接触暴击率：", "Equal-tier petal contact crit chance: ",
+        special("同档花瓣暴击率：", "Equal-tier petal crit chance: ",
                 opalGrantedCritChance(rarity) * 100.0, "%", "%.2f");
-        special("同档花瓣接触暴击伤害倍率：", "Equal-tier petal contact crit multiplier: ",
+        special("同档花瓣暴击伤害倍率：", "Equal-tier petal crit multiplier: ",
                 opalGrantedCritMultiplier(rarity), "×", "%.8g");
-        TooltipLine rule{chinese ? "同档或更低档的花瓣可获得暴击。低档按命中花瓣的档位计算，自带暴击的效果沿用原规则。"
-                                 : "Applies to equal or lower tiers. Lower tiers use the striking petal's tier. Existing crit effects keep their own rules.", 12.0};
+        TooltipLine rule{chinese
+            ? "覆盖同档及以下的花瓣接触与花瓣发射物。两种蛋白石覆盖同档时只判定一次。"
+            : "Covers equal or lower-tier petal contact and petal projectiles. Overlapping Opals grant one roll.", 12.0};
         rule.maxWidth = kTooltipWrapWidth;
         lines.push_back(std::move(rule));
+        TooltipLine extra{chinese
+            ? "进攻液池生成时判定。召唤物自身的攻击不继承，已有暴击的接触效果沿用自身规则。"
+            : "Offensive pools roll on creation. Summoned mobs do not inherit it. Contact effects with built-in crit keep their own rules.", 12.0};
+        extra.maxWidth = kTooltipWrapWidth;
+        lines.push_back(std::move(extra));
     }
     if (config.id == "opal" || config.id == "void_opal" || config.id == "ruby") {
         lines.push_back({chinese ? "主栏被动：破碎装填时仍生效，移出主栏后结束。"
@@ -1014,8 +1143,29 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     if (stats.passiveManaDrain > 0) special("每秒法力消耗：", "Mana drain per second: ", stats.passiveManaDrain);
     if (!petalSharesFlowerDamage(config) && stats.modifiers.maxHealth != 1.0)
         special("最大生命：", "Max health: ", (stats.modifiers.maxHealth - 1.0) * 100.0, "%");
-    if (config.id == "void_gunpowder")
+    if (config.id == "void_relativity" || config.id == "magic_void_relativity") {
+        const int tier = ladderIndex(rarity);
+        const bool magic = config.id == "magic_void_relativity";
+        const double percent = magic ? 10.0 + 7.0 * tier
+            : 8.0 + 5.0 * tier + 10.0 * std::max(0, tier - 7);
+        if (magic)
+            special("二次蓄力计时最高加速：+", "Maximum secondary charge rate: +", percent, "%", "%.0f");
+        else
+            special("装填计时最高加速：+", "Maximum reload rate: +", percent, "%", "%.0f");
+        TooltipLine speed{chinese
+            ? "实际加速 = 上述上限 × min(当前移速 ÷ 五倍基础移速, 1)。同种取最高加成。"
+            : "Actual bonus = cap × min(current speed / (5 × base speed), 1). Uses the highest bonus of the same type.", 12.0};
+        speed.maxWidth = kTooltipWrapWidth;
+        lines.push_back(std::move(speed));
+    }
+    if (config.id == "void_gunpowder") {
         special("导弹飞行速度：+", "Missile flight speed: +", voidGunpowderMissileSpeedBonus(rarity), "%");
+        TooltipLine scope{chinese
+            ? "适用于导弹、魔法导弹和机甲导弹等导弹花瓣。提高飞行速度，射程不变。"
+            : "Missile, Magic Missile and Mecha Missile fly faster with the same range.", 12.0};
+        scope.maxWidth = kTooltipWrapWidth;
+        lines.push_back(std::move(scope));
+    }
     if (config.id == "void_powder") {
         const double speed = stats.modifiers.speed * (1.0 + voidPowderFlatSpeed(rarity) / kPlayerMaxSpeed);
         special("单枚移速加成：+", "Speed bonus with one equipped: +", (speed - 1.0) * 100.0, "%", "%.1f");
@@ -1025,6 +1175,9 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     if (config.id == "air" || config.id == "magic_air") {
         const double extraReach = kPlayerBaseRadius * (std::min(stats.modifiers.playerRadius, kMaxPlayerSizeScale) - 1.0);
         special("单枚待机时花瓣环半径增加：", "Extra resting orbit radius with one equipped: ", extraReach);
+        special("花朵半径叠加倍率上限：", "Maximum stacked flower radius: ", kMaxPlayerSizeScale, "x");
+        lines.emplace_back(chinese ? "占用花瓣环的一个位置，自身不会生成环绕花瓣。"
+                                   : "Reserves one position on the ring and creates no orbiting petal.", 12.0);
     }
     if (stats.modifiers.playerRadius != 1.0)
         special("花朵半径变化：", "Flower radius: ", (stats.modifiers.playerRadius - 1.0) * 100.0, "%");
@@ -1080,6 +1233,18 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         TooltipLine pet{std::string(chinese ? "召唤：" : "Summons: ") +
             mobNameTr(content().mob(config.petMobIndex).id, content().mob(config.petMobIndex).name.c_str()) +
             " x" + std::to_string(configuredSummonCount(config, rarity, &skills, slot)),12.0};lines.push_back(pet);
+        if (config.id == "egg" || config.id == "beetle_egg") {
+            special("每次基础孵化数量：", "Base hatch count: ",
+                    configuredSummonCount(config, rarity, nullptr, -1));
+            if (slot < 0) {
+                const int first = configuredSummonCount(config, rarity, &skills, 0);
+                const int other = configuredSummonCount(config, rarity, &skills, 1);
+                if (first != other) {
+                    special("主栏左一孵化数量：", "Hatch count in the first active slot: ", first);
+                    special("主栏其他槽孵化数量：", "Hatch count in other active slots: ", other);
+                }
+            }
+        }
         special("召唤物生命：", "Summon health: ",summon.health*summonScale*summon.petHealthScale*kSummonedMobHealthScale*skills.healthScale(SkillId::Summoner)*eggSummonHealthScale(config)*ascendantSummonHealthScale(rarity));
         lines.push_back({std::string(chinese ? "召唤物稀有度：" : "Summon rarity: ") + rarityTr(summonRarity), 12.0});
         const double summonContactDamage = summon.damage * summonScale * summon.petDamageScale *
@@ -1145,6 +1310,8 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         }
         lines.push_back({chinese ? "双方需20级；不作用于分身、副本或已在地狱的玩家。成功后目标5分钟免疫印记。" : "Both flowers must be level 20+. Cannot target split flowers, dungeon runs or flowers in Hel. Target gains 5 minutes of Mark immunity.",12.0});
     }
+    if (config.id == "arctic_frozen_mark")
+        special("印记蓄力：", "Mark delay: ", frozenMarkDelayMillis(rarity) / 1000.0, "s");
     if (darkMark || voidMark || config.id == "arctic_frozen_mark") {
         if (markHoldsOnArrival(rarity)) {
             lines.push_back({chinese ? "Apex：传送后目标在目的地滞留 2 分钟，之后可传送或使用 /mark-return。"
@@ -1186,7 +1353,11 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         lines.push_back({chinese ? "对野怪接触命中且花瓣未碎时，追加半伤害并承受半反伤。" :
                                    "After landing a contact hit on a wild mob, a surviving petal strikes again at half damage and takes half recoil.", 12.0});
     }
-    if (stats.count > 1) special("每组花瓣数量：", "Petals per cluster: ", stats.count);
+    if (stats.count > 1) {
+        special("每组基础数量：", "Base petals per cluster: ", stats.count);
+        const int count = orbitPetalCopies(stats.count, &skills, slot, petalTier(rarity), config.stackable);
+        special("天赋后每组数量（未计裂变）：", "Petals per cluster with talents (before fission): ", count);
+    }
     if (config.id == "blood_stinger" || config.id == "magic_blood_stinger") {
         lines.push_back({chinese
             ? "每次同一槽补出血刺只扣血一次：取血刺基础伤害的 5% 与花朵最大生命的 2.5% 中较低者，至少保留 1 点生命。"
@@ -1222,7 +1393,12 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     if (stats.modifiers.aggroRadius != 0) special("额外警觉范围：", "Extra aggro range: ", stats.modifiers.aggroRadius);
     if (stats.modifiers.petalAttractionRadius > 0) special("花瓣吸引范围：", "Petal attraction radius: ", stats.modifiers.petalAttractionRadius);
     if (!stats.breakable) lines.push_back({chinese ? "耐久：不可被攻击击碎" : "Durability: unbreakable",12.0});
-    if (stats.webRadius > 0) special("蛛网半径：", "Web radius: ", stats.webRadius);
+    if (config.id == "magic_void_scar")
+        special("符合条件的击杀招募概率：", "Recruit chance on eligible kills: ", kMagicScarRecruitChance * 100.0, "%");
+    if (stats.webRadius > 0) {
+        special("蛛网半径：", "Web radius: ", stats.webRadius);
+        special("蛛网减速：", "Web slow: ", (1.0 - kPlayerWebMoveFactor) * 100.0, "%");
+    }
     if (stats.slowFactor < 1.0) {
         special("减速比例：", "Slow: ", (1.0 - stats.slowFactor) * 100.0, "%");
         if (stats.slowDurationMillis > 0) special("减速持续：", "Slow duration: ", stats.slowDurationMillis / 1000.0, "s");
@@ -1241,11 +1417,17 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         stacking.maxWidth = 290.0;
         lines.push_back(std::move(stacking));
     }
-    const double cameraZoom = config.id == "antennae" && !showHyperTechnique && isHyperPetal(rarity)
+    const double cameraZoom = config.id == "magic_void_sad" ? petalCameraZoom(content(), petalIndex, rarity) :
+        config.id == "antennae" && !showHyperTechnique && isHyperPetal(rarity)
         ? petalCameraZoom(content(), petalIndex, Rarity::Unique) : stats.cameraZoom;
     if (cameraZoom != 1.0) {
-        lines.push_back({std::string(chinese ? "视野缩放：" : "Camera zoom: ") +
-            percentNumber(cameraZoom) + "%", 12.0});
+        if (config.id == "magic_void_sad") {
+            lines.push_back({std::string(chinese ? "可见距离增幅：" : "Visible distance bonus: ") +
+                (cameraZoom <= 1.0 ? "+" : "") + percentNumber(1.0 / cameraZoom - 1.0) + "%", 12.0});
+        } else {
+            lines.push_back({std::string(chinese ? "视野缩放：" : "Camera zoom: ") +
+                percentNumber(cameraZoom) + "%", 12.0});
+        }
         lines.push_back({std::string(chinese ? "可见范围倍率：" : "Vision range: ") +
             oneDecimal(1.0 / cameraZoom) + "x", 12.0});
     }
@@ -1265,6 +1447,19 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     }
     if (stats.modifiers.aggroRange != 1.0)
         special("怪物警觉范围变化：", "Mob detection range: ", (stats.modifiers.aggroRange - 1.0) * 100.0, "%");
+    if (config.id == "void_copper_rod")
+        special("每次固定抵消雷电伤害（取最高）：", "Lightning damage blocked per hit (highest applies): ",
+                voidCopperLightningReduction(rarity));
+    if (config.id == "magic_quartz")
+        special("跳过二次蓄力概率：", "Chance to skip secondary charge: ", magicQuartzSkipChance(rarity) * 100.0, "%");
+    if (config.id == "mysterious_powder")
+        lines.push_back({trEnZh("Bonuses from multiple Mysterious Powders add together.",
+                               "多片神秘粉末的移速加成相加。"), 12.0});
+    if (config.id == "magic_hemoglobin") {
+        special("受到治疗加成：", "Healing received bonus: ", magicHemoglobinHealBonus(rarity) * 100.0, "%");
+        special("法力回复加成（同类取最高）：", "Mana regeneration bonus (highest applies): ",
+                (magicHemoglobinManaRegenScale(rarity) - 1.0) * 100.0, "%");
+    }
     if (config.id == "bulb") {
         special("单片召唤物索敌范围：", "Summon targeting range with one Bulb: ",
                 (bulbSummonTargetRangeScale(stats.modifiers.aggroRange - 1.0, rarity == Rarity::Ascendant) - 1.0) * 100.0, "%");
@@ -1273,7 +1468,7 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         special("叠加上限（基础警觉范围）：", "Stack cap (base aggro range): ",
                 kAdditionalBulbAggroCap * 100.0, "%");
     }
-    if (stats.modifiers.poisonArmor > 0) special("毒抗：", "Poison armor: ", stats.modifiers.poisonArmor);
+    if (stats.modifiers.poisonArmor > 0) special("每秒抵消毒伤：", "Poison damage blocked per second: ", stats.modifiers.poisonArmor);
     if (config.projectile.present) {
         if (config.id == "marble" || config.id == "magic_marble") {
             const double wait = config.id == "marble" ? kMarblePreparationMillis : kMagicMarblePreparationMillis;
@@ -1297,7 +1492,14 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         }
         special("每颗花瓣每次发射弹数：", "Shots per petal per volley: ", config.projectile.count);
         special("弹速：", "Projectile speed: ", config.projectile.speed);
-        special("基础飞行距离：", "Base projectile travel distance: ", config.projectile.distance);
+        if (config.id == "magic_marble") {
+            special("未碎裂时的最大飞行路程：", "Maximum travel before shattering: ",
+                    config.projectile.distance);
+            lines.push_back({chinese ? "射弹耐久耗尽会提前碎裂。"
+                                     : "The projectile can shatter early if it runs out of durability.", 12.0});
+        } else {
+            special("基础飞行距离：", "Base projectile travel distance: ", config.projectile.distance);
+        }
         if (config.projectile.seekRange > 0)
             special("基础锁定半径：", "Base targeting radius: ", config.projectile.seekRange);
     }
@@ -1393,6 +1595,118 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         special("扣血概率：", "Health loss chance: ", 100.0 - success, "%");
         special("失败扣除最大生命：", "Max health lost on failure: ", 15.0, "%");
     }
+    if (config.id == "void_lithium") {
+        special("基础闪电首击伤害：", "Base first lightning hit: ",
+                config.radiation.pulseDamage * referenceOffenseScale(config, rarity) * kRadiationDamageScale);
+        special("基础闪电连锁次数：", "Base lightning chain bounces: ",
+                config.radiation.lightningBounces + ladderIndex(rarity) / 2);
+    }
+    if (config.id == "magic_void_scythe")
+        special("耗蓝附伤上限：", "Mana-powered damage bonus cap: ",
+                kMagicScytheBaseManaDamageCap * referenceOffenseScale(config, rarity));
+    if (config.id == "bugatti")
+        special("基础最高移速加成：", "Base max movement speed bonus: ",
+                bugattiSpeedBonus(rarity) * 100.0 / kPlayerMaxSpeed, "%");
+    if (config.id == "magic_pearl")
+        special("滑行达双倍伤害所需速度：", "Slide speed for double damage: ", kPearlLaunchSpeed);
+    if (config.id == "magic_void_trident") {
+        const double speedRatio = kMagicTridentSpeedForMaxDamage / kPlayerMaxSpeed;
+        special("每倍基础移速增加的直接伤害：", "Direct damage per base movement speed: ",
+                (magicTridentSpeedDamageMultiplier(kPlayerMaxSpeed) - 1.0) * 100.0, "%");
+        special("达到最大伤害所需移速：", "Movement speed for maximum direct damage: ", speedRatio, "×");
+        special("直接伤害倍率上限：", "Maximum direct damage multiplier: ",
+                magicTridentSpeedDamageMultiplier(kMagicTridentSpeedForMaxDamage), "×");
+    }
+    if (config.id == "magic_arctic_ice_rose")
+        special("回收法力时自身霜冻时长：", "Self-frost on mana return: ", kMagicIceRoseReturnFrostMs / 1000.0, "s");
+    if (config.id == "void_kitty")
+        special("未被观察时四倍伤害基础概率：", "Base 4x damage chance while unobserved: ",
+                kVoidKittyBaseDirectHitChance * 100.0, "%");
+    if (config.id == "magic_bloom")
+        special("向同图最远存活队友传送距离：", "Distance toward farthest living teammate on this map: ",
+                magicBloomTravelFraction(rarity) * 100.0, "%");
+    if (config.id == "arctic_ice")
+        special("单片每秒抵消灼烧伤害：", "Burn damage blocked per second per petal: ",
+                arcticIceBurnReductionPerSecond(rarity));
+    if (config.id == "magic_nazar_amulet")
+        special("每次装填可为宠物挡下的直接攻击：", "Direct pet hits blocked per reload: ", magicNazarBlockedHits(rarity));
+    if (config.id == "amber")
+        special("所保护花瓣的伤害减免：", "Protected petal damage reduction: ", amberDamageReduction(rarity) * 100.0, "%");
+    if (config.id == "scales")
+        special("野怪接触伤害减免：", "Wild mob contact damage reduction: ", scalesContactDamageReduction(rarity) * 100.0, "%");
+    if (config.id == "magic_citron")
+        special("单片花瓣尺寸缩小：", "Petal size reduction per source: ",
+                magicPetalAndFlowerSizeReduction(rarity) * 100.0, "%");
+    if (config.id == "void_zodiac")
+        special("单片装填时长增加：", "Reload time increase per source: ",
+                (1.0 / voidZodiacReloadSpeedFactor(rarity) - 1.0) * 100.0, "%");
+    if (config.id == "magic_void_balloon")
+        special("向右漂移速度：", "Rightward drift speed: ", balloonDriftSpeed(rarity));
+    if (config.id == "magic_void_singularity")
+        special("单片花朵体型减幅：", "Flower size reduction per petal: ",
+                magicPetalAndFlowerSizeReduction(rarity) * 100.0, "%");
+    if (config.id == "void_elemental")
+        special("单片基础移速加成：", "Base movement speed bonus per source: ", voidElementalSpeedBonus(rarity) * 100.0, "%");
+    if (config.id == "void_antimatter") {
+        special("死亡爆炸基础伤害：", "Base death blast damage: ", kVoidAntimatterBaseBlastDamage * referenceOffenseScale(config, rarity));
+        special("死亡爆炸基础半径：", "Base death blast radius: ", voidAntimatterBlastRadius(rarity));
+    }
+    if (config.id == "magic_void_antimatter") {
+        special("反击爆炸基础伤害：", "Base retaliation blast damage: ", magicAntimatterBlastDamage(rarity));
+        special("反击爆炸基础半径：", "Base retaliation blast radius: ", kMagicAntimatterBlastRadius);
+    }
+    if (config.id == "void_landmine") {
+        special("地雷爆炸基础半径：", "Base mine blast radius: ", voidLandmineBlastRadius(rarity));
+        special("地雷爆炸基础伤害：", "Base mine blast damage: ", kVoidLandmineBaseDamage * referenceOffenseScale(config, rarity));
+        special("地雷击退基础冲量：", "Base mine knockback impulse: ", voidLandmineBaseImpulse(rarity));
+    }
+    if (config.id == "magic_void_gunpowder")
+        special("爆炸半径增幅：", "Explosion radius bonus: ", (magicGunpowderBlastScale(rarity) - 1.0) * 100.0, "%");
+    if (config.id == "magic_rubber")
+        special("单片击退减幅：", "Knockback reduction per petal: ", magicRubberKnockbackReduction(rarity) * 100.0, "%");
+    if (config.id == "magic_lily_pad")
+        special("首位倒下队友提供的每秒回魔：", "Mana per second from the first downed teammate: ",
+                magicLilyPadFirstAllyMana(rarity));
+    if (config.id == "magic_sunflower") {
+        special("种植后范围内每秒回魔：", "Mana per second within range after planting: ", magicSunflowerPlantedMana(rarity));
+        lines.push_back({trEnZh("Lasts 15 seconds. Stay within 240 units on the same map.",
+                               "种下后持续 15 秒，主人须在同图 240 单位内。"), 12.0});
+    }
+    if (config.id == "magic_topaz")
+        special("召唤物护甲（取最高）：", "Summon armor (highest applies): ", magicTopazSummonArmor(rarity));
+    if (config.id == "hel_honey" || config.id == "irey") {
+        if (config.id == "hel_honey")
+            special("诱饵每秒灼烧伤害：", "Bait burn damage per second: ", hellHoneyBurnPerSecond(rarity));
+        else
+            special("诱饵每秒毒伤：", "Bait poison damage per second: ", poisonHoneyDamagePerSecond(rarity));
+        lines.push_back({trEnZh("The effect applies to bait thrown with an equipped Honey petal.",
+                               "装备蜂蜜并投出诱饵时生效。"), 12.0});
+    }
+    if (config.id == "dice" || config.id == "magic_dice")
+        special("按当前幸运天赋的基础暴击率：", "Base crit chance with current Luck talent: ",
+                100.0 * diceBaseCriticalChance(config.id == "magic_dice", skills.luck()), "%");
+    if (config.id == "pollen" || config.id == "magic_pollen")
+        special("普通和魔法花粉共用场上上限：", "Shared normal and magic pollen cloud limit: ",
+                kMaxPollenCloudsPerBody);
+    if (config.id == "arctic_ears")
+        special("主栏花瓣伸展距离增加：", "Extra active petal reach: ", arcticEarsAttackReach(rarity));
+    if (config.id == "arctic_cryo_bomb" || config.id == "void_cryo_bomb" || config.id == "magic_void_cryo_bomb")
+        special("基础冻结时间：", "Base freeze duration: ", cryoBombFreezeMillis(rarity, config.id == "magic_void_cryo_bomb") / 1000.0, "s");
+    if (config.id == "void_dark_matter")
+        special("预留环绕空位：", "Reserved orbit positions: ", voidDarkMatterEmptySlots(rarity));
+    if (config.id == "void_relativity")
+        special("满速装填速度增加：", "Reload speed bonus at full speed: ", (voidRelativityMaxReloadScale(rarity) - 1.0) * 100.0, "%");
+    if (config.id == "magic_neurotoxin") {
+        special("最大转向偏角：", "Maximum steering deflection: ", kMagicNeurotoxinMaxBendRadians * 180.0 / (kTau / 2.0), "°");
+        special("转向偏移持续：", "Steering deflection duration: ", kMagicNeurotoxinMillis / 1000.0, "s");
+    }
+    if (config.id == "magic_void_blood_scythe") {
+        const double scale = referenceOffenseScale(config, rarity);
+        special("自身每秒毒伤上限前：", "Self poison per second before cap: ", kMagicBloodScytheRawPoison * scale);
+        special("自身每秒灼烧上限前：", "Self burn per second before cap: ", kMagicBloodScytheRawBurn * scale);
+        special("自身中毒和灼烧持续：", "Self poison and burn duration: ", kMagicBloodScytheMillis / 1000.0, "s");
+        special("两项自伤合计上限：", "Combined self-damage cap: ", kMagicBloodScytheMaxHealthFraction * 100.0, "%");
+    }
     if(config.id=="void_balloon")
         special("向上漂移速度：","Upward drift speed: ",balloonDriftSpeed(rarity));
     if(config.id=="arctic_nitro") {
@@ -1427,6 +1741,9 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         }
         lines.push_back({chinese ? "闪电无视护甲和闪避。" : "Lightning bypasses armor and dodge.",12.0});
         special("基础闪电伤害：", "Base lightning damage: ", stats.lightningDamagePerHit);
+        if (config.id == "magic_hel_lightning")
+            special("每跳基础灼烧伤害/秒：", "Base burn damage per second per hit: ",
+                    helLightningBaseBurnRate(config, rarity));
         if (showHyperTechnique && stats.wildLightningScale > 1.0) {
             special("对野怪单次雷击：", "Lightning per hit on wild mobs: ",
                     stats.lightningDamagePerHit * stats.wildLightningScale * damageScale);
@@ -1677,7 +1994,8 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         burst.labelColor = kStatMana;
         burst.altText = std::string(chinese ? "单次恢复魔法值：" : "Mana per Burst: ") + exactNumber(stats.mana * manaTalent);
         lines.push_back(burst);
-        const double cycle = stats.reloadMillis + stats.manaChargeMillis * chargeScale;
+        const double reload = ordinaryPetalReloadMillis(baseReloadMillis.value_or(stats.reloadMillis), reloadScale);
+        const double cycle = reload + stats.manaChargeMillis * chargeScale;
         if (cycle > 0.0) {
             TooltipLine average{std::string(chinese ? "完整周期平均回蓝/秒：" : "Full-cycle Mana/s: ") +
                                 oneDecimal(stats.mana * manaTalent * 1000.0 / cycle), 12.0};
@@ -1720,6 +2038,7 @@ struct InventoryPanel::LayoutCache {
     double width = -1;
     bool stacked = false;
     bool sortByCount = false;
+    InventoryCounts frozenCounts;
     Language lang = Language::Zh;
     const std::vector<bool>* drops = nullptr;
 
@@ -1733,7 +2052,9 @@ struct InventoryPanel::LayoutCache {
             std::equal(stacks.begin(), stacks.end(), profile.inventory.begin(),
                        profile.inventory.end(), sameStack)) return grid;
 
-        grid = buildGrid(profile, nextWidth, nextStacked, sortByCount, trimmed(lowerCase(nextSearch)), nextDrops);
+        if (sortByCount && frozenCounts.empty()) frozenCounts = snapshotInventoryCounts(profile);
+        grid = buildGrid(profile, nextWidth, nextStacked, sortByCount ? &frozenCounts : nullptr,
+                         trimmed(lowerCase(nextSearch)), nextDrops);
         stacks = profile.inventory;
         inventoryTotals.fill(0);
         for (const auto& stack : stacks) {
@@ -1757,6 +2078,10 @@ double InventoryPanel::preferredWidth() {
 }
 
 void InventoryPanel::reset() {
+    if (layout_) {
+        layout_->frozenCounts.clear();
+        layout_->width = -1;
+    }
     confirmUnequipAll_ = false;
     inspectedDropPetal_.reset();
     dropLookupPressed_ = false;
@@ -1774,6 +2099,7 @@ void InventoryPanel::reset() {
 
 void InventoryPanel::openRunLoot(DragState& drag) {
     runLootTooltipDelay.reset();
+    runKillTouchInspect.reset();
     confirmUnequipAll_ = false;
     searchField_.blur();
     drag.clear();
@@ -1803,6 +2129,7 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
     if (ctx.pressed() && (close.contains(mouse) || back.contains(mouse))) {
         showRunLoot_ = false;
         runLootTooltipDelay.reset();
+        runKillTouchInspect.reset();
         return true;
     }
 
@@ -1814,6 +2141,7 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
         if (ctx.pressed() && tab.contains(mouse) && showRunKills_ != kills) {
             showRunKills_ = kills;
             runLootTooltipDelay.reset();
+            runKillTouchInspect.reset();
             runLootScroll_ = {};
         }
         const char* label = kills ? (zh ? "本局击杀" : "Kills") : (zh ? "本局收集" : "Collected");
@@ -1838,6 +2166,7 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
     const std::size_t size = ready ? (showRunKills_ ? kills->size() : loot->size()) : 0;
     if (size == 0) {
         runLootTooltipDelay.reset();
+        runKillTouchInspect.reset();
         TextStyle style;
         style.size = 16.0;
         style.align = Align::Centre;
@@ -1872,6 +2201,8 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
     canvas.clip();
     const auto first = static_cast<std::size_t>(runLootScroll_.offset / pitch) * columns;
     const Profile::Stack* hovered = nullptr;
+    const NetClient::RunKill* hoveredKill = nullptr;
+    std::vector<std::pair<std::size_t, Rect>> visibleKills;
     Rect hoveredCell;
     for (std::size_t i = first; i < size; ++i) {
         const double y = body.y + (i / columns) * pitch - runLootScroll_.offset;
@@ -1883,6 +2214,11 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
         tile.timeSeconds = ctx.timeSeconds;
         if (showRunKills_) {
             const auto& kill = (*kills)[i];
+            if (ctx.window.pointerIsTouch()) visibleKills.emplace_back(i, cell);
+            if (body.contains(mouse) && cell.contains(mouse)) {
+                hoveredKill = &kill;
+                hoveredCell = cell;
+            }
             tile.rarity = kill.rarity;
             tile.showName = false;
             drawItemTile(canvas, ctx.sprites, cell, tile);
@@ -1918,10 +2254,38 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
     }
     canvas.restore();
     drawListScrollbar(canvas, view, runLootScroll_, kPaper);
-    const int hoverKey = hovered ? hovered->petalIndex * kRarityCount + rarityIndex(hovered->rarity) : -1;
+    if (showRunKills_ && runKillTouchInspect.touch(ctx.window, ctx.timeSeconds, [&](Vec2 point) {
+            if (!body.contains(point)) return -1;
+            const auto hit = std::find_if(visibleKills.begin(), visibleKills.end(),
+                [&](const auto& entry) { return entry.second.contains(point); });
+            return hit == visibleKills.end() ? -1 : static_cast<int>(hit->first);
+        }, ctx.window.touchScrolling() || ctx.scrollbarOwnsPointer)) {
+        const auto inspected = std::find_if(visibleKills.begin(), visibleKills.end(),
+            [&](const auto& entry) { return entry.first == static_cast<std::size_t>(runKillTouchInspect.target); });
+        if (inspected != visibleKills.end()) {
+            const auto lines = runKillTooltipLines((*kills)[inspected->first], galleryOrbTier(ctx.net.profile()));
+            const Vec2 size = measureTooltip(lines);
+            const Vec2 at = tooltipAnchor(inspected->second, size, canvas.width(), canvas.height());
+            paintTooltip(canvas, at.x, at.y, lines);
+            return true;
+        }
+    }
+    int hoverKey = -1;
+    if (hovered) hoverKey = hovered->petalIndex * kRarityCount + rarityIndex(hovered->rarity);
+    if (hoveredKill) {
+        hoverKey = (static_cast<int>(content().petalCount()) + hoveredKill->mobIndex) *
+            kRarityCount + rarityIndex(hoveredKill->rarity);
+    }
     if (runLootTooltipDelay.update(hoverKey, ctx.timeSeconds, ctx.window.mouseDown(MouseButton::Left)) &&
-        hovered && !ctx.scrollbarOwnsPointer) {
+        (hovered || hoveredKill) && !ctx.scrollbarOwnsPointer) {
         const auto& profile = ctx.net.profile();
+        if (hoveredKill) {
+            const auto lines = runKillTooltipLines(*hoveredKill, galleryOrbTier(profile));
+            const Vec2 size = measureTooltip(lines);
+            const Vec2 at = tooltipAnchor(hoveredCell, size, canvas.width(), canvas.height());
+            paintTooltip(canvas, at.x, at.y, lines);
+            return true;
+        }
         const double reloadScale =
             profile.skills.reloadScale() *
             (1.0 - barReloadCut(content(), [&](int i) { return profile.equipped(content(), i); }, &profile.skills));
@@ -2102,6 +2466,7 @@ bool InventoryPanel::render(MenuContext& ctx) {
     const bool sortHovered = sortButton.contains(mouse);
     if (sortHovered && ctx.pressed()) {
         layout_->sortByCount = !layout_->sortByCount;
+        layout_->frozenCounts.clear();
         layout_->width = -1;
         scroll_.offset = 0.0;
         tooltipDelay.reset();

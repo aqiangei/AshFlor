@@ -1,6 +1,7 @@
 #include "test.h"
 
 #include "input_guard.h"
+#include "client/gameplay_input.h"
 
 #include <cmath>
 #include <cstdint>
@@ -462,4 +463,69 @@ TEST(thousands_of_random_aimed_movements_are_all_believed) {
         hand.rest(100 + (hand.noise() + 0.5) * 400);
     }
     CHECK(doubted == 0);
+}
+
+
+TEST(gameplay_input_sends_a_stationary_or_strafing_aim_change_before_the_heartbeat) {
+    using namespace flix;
+    for (double walk : {0.0, 1.0}) {
+        net::InputFrame last;
+        last.moveStrength = walk;
+        last.aimDistance = 200;
+        auto next = last;
+        next.aimAngle = kPi / 2;
+        CHECK(!shouldSendGameplayInput(next, last, 0.01, 19.9));
+        CHECK(shouldSendGameplayInput(next, last, 0.01, 20));
+        next.aimAngle = last.aimAngle;
+        next.aimDistance += 50;
+        CHECK(shouldSendGameplayInput(next, last, 0.01, 20));
+    }
+}
+
+TEST(gameplay_input_keeps_minor_or_inactive_pointer_motion_on_the_heartbeat) {
+    using namespace flix;
+    net::InputFrame last;
+    last.aimAngle = kPi - 0.03;
+    last.aimDistance = 200;
+    auto next = last;
+    next.aimAngle = -kPi + 0.04;
+    next.aimDistance += 2;
+    CHECK(!shouldSendGameplayInput(next, last, 0.01, 20));
+    next.aimAngle = 0;
+    last.aimDistance = next.aimDistance = 2;
+    CHECK(!shouldSendGameplayInput(next, last, 0.01, 20));
+    next.flags = last.flags = net::InputNoPetPointer;
+    next.aimDistance = 200;
+    CHECK(!shouldSendGameplayInput(next, last, 0.01, 20));
+    CHECK(shouldSendGameplayInput(next, last, net::kTickSeconds, 50));
+    next.flags |= net::InputAttack;
+    CHECK(shouldSendGameplayInput(next, last, 0.01, 20));
+}
+
+TEST(gameplay_input_continuous_aim_spends_the_regular_heartbeat_budget) {
+    using namespace flix;
+    for (int fps : {30, 60, 120, 240}) {
+        double credit = 0.0;
+        double lastSent = -1000.0;
+        net::InputFrame last;
+        last.aimDistance = 200;
+        int packets = 0;
+        for (int frame = 0; frame < 10 * fps; ++frame) {
+            const double now = frame * 1000.0 / fps;
+            credit += 1.0 / fps;
+            auto next = last;
+            next.aimAngle = wrapAngle(last.aimAngle + 0.5);
+            if (!shouldSendGameplayInput(next, last, credit, now - lastSent)) continue;
+            CHECK(now - lastSent >= 20.0);
+            credit = gameplayHeartbeatAfterSend(credit);
+            last = next;
+            lastSent = now;
+            ++packets;
+        }
+        CHECK(packets >= 199 && packets <= 201);
+        auto attack = last;
+        attack.flags |= net::InputAttack;
+        CHECK(shouldSendGameplayInput(attack, last, -net::kTickSeconds, 20.0));
+        CHECK(gameplayHeartbeatAfterSend(2.012) < net::kTickSeconds);
+    }
 }

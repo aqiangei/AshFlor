@@ -102,3 +102,21 @@ TEST(announced_jurassic_layouts_preserve_prestige_tier) {
     CHECK(translate(""," somewhere in Prestige I").find("已在声望 I 的某处生成！")!=std::string::npos);
     ui::setLanguage(previous);
 }
+
+TEST(pickup_announcements_put_the_exclamation_after_the_chinese_verb) {
+    const auto before = ui::language();
+    const std::string prefix = "<b style=\"color: #ff00ff;\">";
+    const std::string collector =
+        "<span style=\"color: #00ff00;\">@collector</span> "
+        "[<span style=\"color: yellow;\">Bloom!</span>]";
+    const std::string line = prefix + "A Super Rose has been collected by " + collector + "!</b>";
+
+    ui::setLanguage(ui::Language::Zh);
+    CHECK_EQ(ui::localizeChatText(line), prefix + "超级 玫瑰 已被 " + collector + " 拾取！</b>");
+    CHECK_EQ(ui::localizeChatText(prefix + "A Super Rose has been collected by " + collector + "</b>"),
+             prefix + "超级 玫瑰 已被 " + collector + " 拾取</b>");
+
+    ui::setLanguage(ui::Language::En);
+    CHECK_EQ(ui::localizeChatText(line), line);
+    ui::setLanguage(before);
+}

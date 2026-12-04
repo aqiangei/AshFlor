@@ -136,7 +136,7 @@ constexpr Pair kPetals[] = {
     {"jurassic_raptor_egg", "迅猛龙蛋"},
     {"wind", "风"},
     {"jurassic_pteranodon_egg", "翼龙蛋"},
-    {"antler", "鹿角"},
+    {"antler", "角骨"},
     {"jurassic_tyrannosaurus_egg", "霸王龙蛋"},
     {"crystal_leaf", "水晶叶"},
     {"amethyst", "紫水晶"},
@@ -478,7 +478,7 @@ constexpr Pair kPetals[] = {
     {"wing", "翅膀"},
     {"worker_ant_egg", "工蚁蛋"},
     {"worker_fire_ant_egg", "工火蚁蛋"},
-    {"worker_termite_egg", "工白蚁蛋"},
+    {"worker_termite_egg", "白工蚁蛋"},
     {"yggdrasil", "世界树"},
     {"yin_yang", "阴阳"},
     {"yucca", "丝兰"},
@@ -506,7 +506,7 @@ constexpr Pair kPetals[] = {
     {"void_halo", "虚空光环"},
     {"cucumber", "黄瓜"},
     {"water_stick", "水之杖"},
-    {"void_horn", "虚空号角"},
+    {"void_horn", "角"},
     {"void_kitty", "虚空小猫"},
     {"void_knife", "虚空小刀"},
     {"void_landmine", "虚空地雷"},
@@ -566,6 +566,7 @@ constexpr Pair kPetals[] = {
     {"magic_wing", "魔法翅膀"},
 };
 constexpr Pair kMobs[] = {
+    {"gift", "礼物"},
     {"arctic_centipede", "极地蜈蚣"},
     {"arctic_centipede_body", "极地蜈蚣"},
     {"arctic_spider_cave", "极地蜘蛛洞"},
@@ -626,7 +627,7 @@ constexpr Pair kMobs[] = {
     {"fire_ant_hole", "火蚁穴"},
     {"firefly", "萤火虫"},
     {"fly", "苍蝇"},
-    {"garbage", "垃圾"},
+    {"garbage", "垃圾袋"},
     {"glitch", "故障"},
     {"glitch_flower", "故障花"},
     {"golden_leafbug", "金色叶虫"},
@@ -688,7 +689,7 @@ constexpr Pair kMobs[] = {
     {"wasp", "胡蜂"},
     {"worker_ant", "工蚁"},
     {"worker_fire_ant", "工火蚁"},
-    {"worker_termite", "工白蚁"},
+    {"worker_termite", "白工蚁"},
     {"desert_ladybug", "沙漠瓢虫"},
     {"fire_ant_burrow", "火蚁巢穴"},
     {"nazar_beetle", "邪眼甲虫"},
@@ -817,7 +818,7 @@ constexpr Pair kPetalDescs[] = {
     {"ant_hole_egg", "孵化一个蚁穴宠物"},
     {"antennae", "允许你的花朵感知更远的敌人。"},
     {"assembler_egg", "孵化一个装配工宠物"},
-    {"azalea", "比玫瑰强得多"},
+    {"azalea", "比玫瑰强得多。"},
     {"baby_ant_egg", "孵化一个幼蚁宠物"},
     {"baby_fire_ant_egg", "孵化一个幼火蚁宠物"},
     {"baby_termite_egg", "孵化一个幼白蚁宠物"},
@@ -864,7 +865,7 @@ constexpr Pair kPetalDescs[] = {
     {"digger_egg", "孵化一个挖掘者宠物"},
     {"disc", "减少来自其他生物和花朵的碰撞伤害。"},
     {"dust_egg", "孵化一个尘埃宠物"},
-    {"egg", "孵化一个与你并肩作战的宠物"},
+    {"egg", "孵化与你并肩作战的宠物。"},
     {"evil_centipede_body_egg", "孵化一个邪恶蜈蚣身体宠物"},
     {"evil_centipede_egg", "孵化一个邪恶蜈蚣宠物"},
     {"explosive", "击中敌人时爆炸"},
@@ -997,7 +998,7 @@ constexpr Pair kPetalDescs[] = {
     {"wing", "来去如风。"},
     {"worker_ant_egg", "孵化一个工蚁宠物"},
     {"worker_fire_ant_egg", "孵化一个工火蚁宠物"},
-    {"worker_termite_egg", "孵化一个工白蚁宠物"},
+    {"worker_termite_egg", "孵化一个白工蚁宠物"},
     {"yggdrasil", "世界树上的一片枯叶。\n传说能使逝者复活。"},
     {"yin_yang", "这个神秘的花瓣以不可预测的方式影响花瓣的旋转。"},
     {"yucca", "仅在花朵处于防御状态时提供治疗。"},
@@ -1064,7 +1065,7 @@ constexpr Pair kPetalDescs[] = {
     {"void_gunpowder", "装备时提高导弹飞行速度，取最高加成。火药命中燃烧的野怪时造成五倍接触伤害。"},
     {"water_stick", "召唤四只水龙卷，超凡及以上召唤六只。它们会向野怪喷水，持续六秒。"},
     {"cucumber", "装备在主栏且未破损时，新召唤物的体型缩小。普通档缩小 3%，Apex 缩小 24%，多枚黄瓜依次缩小剩余半径。"},
-    {"void_horn", "召唤物伤害 +4%，品质每高一档再 +1.2%（超凡 +14.8%）。多件号角只取最高加成。"},
+    {"void_horn", "召唤物伤害 +4%，品质每高一档再 +1.2%（超凡 +14.8%）。装备多件时只取最高加成。"},
     {"void_kitty", "产自虚空的花瓣。"},
     {"void_landmine", "产自虚空的花瓣。"},
     {"void_mask", "装备时抵消部分中毒伤害。"},
@@ -1158,6 +1159,8 @@ const char* petalNameZh(const std::string& id) {
 }
 const char* petalSearchAliases(const std::string& id) {
     static constexpr Pair aliases[] = {
+        {"antler", "鹿角"},
+        {"void_horn", "虚空号角"},
         {"jurassic_pteranodon_egg", "翼手龙蛋 无齿翼龙蛋"},
         {"egg", "Ant Egg"},
         {"azalea", "杜鹃"},
@@ -1184,6 +1187,8 @@ const char* petalSearchAliases(const std::string& id) {
 }
 
 const char* petalNameTr(const std::string& id, const char* fallback) {
+    if (!zh() && id == "void_ufo_egg") return "UFO Egg";
+    if (!zh() && id == "magic_citron") return "Magic Citrine";
     if (!zh() && id == "arctic_corium") return "Arctic Corium";
     if (!zh() && id == "void_corium") return "Void Corium";
     if (!zh() && id == "arctic_stick") return "Arctic Branch";
@@ -1193,10 +1198,12 @@ const char* petalNameTr(const std::string& id, const char* fallback) {
     return lookup(kPetals, sizeof(kPetals) / sizeof(kPetals[0]), id, fallback);
 }
 const char* mobNameTr(const std::string& id, const char* fallback) {
+    if (!zh() && id == "titan") return "Titan";
     return lookup(kMobs, sizeof(kMobs) / sizeof(kMobs[0]), id, fallback);
 }
 
 constexpr Pair kMobDescs[] = {
+    {"gift", "罕见的游荡礼物，会掉落幸运草。"},
     {"jurassic_dodo", "威胁靠得太近时会追上去。"},
     {"jurassic_stegosaurus", "背上长有骨板的植食恐龙，尾击伤害较低。"},
     {"jurassic_raptor", "先绕着目标移动，再冲上去造成接触伤害。"},
@@ -1246,7 +1253,7 @@ constexpr Pair kMobDescs[] = {
     {"bio_assembler", "按当前整点配方合成花瓣。"},
     {"baby_ant", "虽软弱无力，却有远大的梦想。"},
     {"baby_fire_ant", "个头小，碰到它也会受伤。"},
-    {"baby_termite", "Weak and defenseless, but big dreams.\nThese creatures appear to be connected somehow."},
+    {"baby_termite", "尚且弱小，缺乏自保能力。这些白蚁似乎彼此相连。"},
     {"bee", "会蜇人，别碰它。"},
     {"beetle", "它饿了，而花是它最喜欢的食物。"},
     {"bubble", "“啵”"},
@@ -1303,7 +1310,7 @@ constexpr Pair kMobDescs[] = {
     {"shiny_ladybug", "闪闪发光"},
     {"soldier_ant", "它有翅膀，并时刻准备着使用它们。"},
     {"soldier_fire_ant", "很疼，对花朵有敌意"},
-    {"soldier_termite", "It's got wings and it's ready to use them.\nThese creatures appear to be connected somehow."},
+    {"soldier_termite", "长着翅膀，随时准备起飞。这些白蚁似乎彼此相连。"},
     {"spider", "吓人。"},
     {"sponge", "海绵-宝宝"},
     {"square", "这个形状……看起来很熟悉……"},
@@ -1320,7 +1327,7 @@ constexpr Pair kMobDescs[] = {
     {"wasp", "它们 生 气 了。"},
     {"worker_ant", "脾气有点暴躁，可能是一直在工作的缘故。"},
     {"worker_fire_ant", "受到攻击时会反击。"},
-    {"worker_termite", "It's a bit temperamental, probably from working all the time.\nThese creatures appear to be connected somehow."},
+    {"worker_termite", "脾气有些急躁，可能是因为一直在干活。这些白蚁似乎彼此相连。"},
 };
 
 const char* petalDescTr(const std::string& id, const char* fallback) {
@@ -1418,7 +1425,7 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
     if (id == "cancer" && !zh())
         return "Marks wild mobs of the same or lower tier. Ghosts and challenge enemies are immune. Marked mobs divide once on death, and copies grant no extra rewards. After ten seconds on the ring, Cancer is absorbed and reduces maximum health until treated with a Pill.";
     static constexpr struct { const char* id; const char* chinese; const char* english; } bilingualDescs[] = {
-        {"toilet_paper", "伤害随品质提高，数值见本品质伤害栏。装备时生命曾达到 90% 后，若一次受伤使生命降至 10% 或以下且存活，卫生纸自身伤害变为 10 倍，持续 8 秒。治疗、卸下或之后的救护不会中断爆发。再次达到 90% 生命可重新武装，单件即可生效。",
+        {"toilet_paper", "伤害随品质提高，数值见本品质伤害栏。装备时生命曾达到 90% 后，若一次伤害实际扣除生命，并在救护结算前留下 10% 或以下生命且未死亡，卫生纸自身伤害变为 10 倍，持续 8 秒。治疗、卸下或之后的救护不会中断爆发。再次达到 90% 生命可重新武装，单件即可生效。",
          "Damage scales with rarity; see this tier's damage stat. After reaching 90% health while equipped, survive a hit that leaves you at 10% health or less to deal 10 times this petal's damage for 8 seconds. Healing, unequipping or a later rescue does not interrupt the burst. Reach 90% health to rearm. One item is sufficient."},
         {"javascript", "程序组件，靠碰撞造成伤害。与 C++ 同属程序类，搭配时只计一类。",
          "Software component that deals contact damage. Counts as the same part type as C++."},
@@ -1678,7 +1685,7 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
          "Leaves empty spaces in your ring, changing the spacing of the other petals. Higher rarities leave more spaces."},
         {"void_elemental", "接触敌人会施加中毒、灼烧和霜冻。装备时提高移速，持续回复生命、法力和护盾。",
          "Contact poisons, burns and chills enemies. While equipped, it increases movement speed and restores health, mana and shield over time."},
-        {"void_kitty", "同阶或更低阶的花瓣及其弹体完全离开所有玩家的视野时，直接命中有机会造成四倍伤害。幸运提高触发概率。",
+        {"void_kitty", "同阶或更低阶的花瓣及其发射物完全离开所有玩家的视野时，直接命中有机会造成四倍伤害。幸运提高触发概率。",
          "When a petal of this rarity or lower, or its projectile, is outside every player's view, its direct hits can deal quadruple damage. Luck raises the chance."},
         {"void_landmine", "生成半秒后在花瓣所在处布雷。敌人靠近或地雷被击碎时会爆炸并造成击退。",
          "After half a second, plants a mine at the petal's position. It explodes and knocks enemies back when approached by an enemy or when broken."},
@@ -1741,6 +1748,17 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
     return lookup(kPetalDescs, sizeof(kPetalDescs) / sizeof(kPetalDescs[0]), id, fallback);
 }
 const char* mobDescTr(const std::string& id, const char* fallback) {
+    if (id == "bubble")
+        return trEnZh("When popped, it pushes the flower that popped it away. "
+                      "The push carries a stationary flower about 175 world units in open space; "
+                      "movement and walls change the actual distance.",
+                      "被击破时会把击破它的花朵向外推开。空地静止起步约 175 游戏单位，移动和墙体会改变实际距离。");
+    if (id == "jungle_ladybug")
+        return trEnZh("An aggressive ladybug that chases nearby flowers in the Jungle.",
+                      "栖息在丛林的凶猛瓢虫，会追逐附近的花朵。");
+    if (id == "hel_spider")
+        return trEnZh("A hostile spider that chases flowers passing through Hel.",
+                      "栖息在地狱的蜘蛛，会追逐路过的花朵。");
     if (id == "hel_centipede")
         return trEnZh("A segmented centipede that roams Hel.", "在地狱游走的多节蜈蚣。");
     if (id == "hel_centipede_body")

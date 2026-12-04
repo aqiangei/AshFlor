@@ -24,14 +24,14 @@ const role = fresh ? 'second' : third ? 'third' : 'first';
 const coordinated=process.env.FLORR_COORDINATED_RUN;
 assert(coordinated,'A coordinated run is required');
 const barrier=require('./coordinated-barrier.cjs')(coordinated,role);
-const publicEntry='http://'+target.host+':67/';
+const publicEntry='http://'+target.host+(third ? ':6868/' : ':67/');
 assert.equal(target.host, ({first:'202.189.8.109', second:'202.189.23.253', third:'103.91.210.16'})[role]);
 const transport = process.env.ASHFLOR_SERIAL_DEPLOY_TRANSPORT;
 assert(transport, 'Set ASHFLOR_SERIAL_DEPLOY_TRANSPORT to the operator transport');
 const host='root@'+(target.host||'154.219.105.161');
 const service = third ? 'florr-third' : fresh ? 'florr-fresh' : 'florrclone';
 const installOwner = third ? 'florr-third' : 'florrclone';
-const runtime = third ? '/usr/bin/node --experimental-websocket' : '/opt/florrclone/runtime/bin/node';
+const runtime = third ? '/usr/local/bin/node' : '/opt/florrclone/runtime/bin/node';
 const current = third ? '/opt/florrclone-third/current' : '/opt/'+service+'/current';
 const stateRoot = '/var/lib/'+service;
 const databaseFile = stateRoot + '/cpp-state/inventory.json';
@@ -42,7 +42,8 @@ const archiveFiles = ['transfer-archives.tar.gz','transfer-archives-manifest.jso
 let archiveProof;
 const maintenance = third ? stateRoot+'/maintenance' : fresh ? '/var/www/ashflor-direct-maintenance' : '/var/www/florrclone-maintenance';
 const marker = maintenance + '/enabled';
-const nginxConfig = fresh ? '/etc/nginx/sites-enabled/ashflor-preflight' : '/etc/nginx/conf.d/'+(third ? 'florr-third' : 'florrclone')+'.conf';
+const nginxConfig = fresh ? '/etc/nginx/sites-enabled/ashflor-preflight' : '/etc/nginx/conf.d/'+(third ? 'ashflor-third' : 'florrclone')+'.conf';
+const priorDirectThird = third ? current + '.previous-' + stamp : '';
 const publicPort = fresh ? 81 : 80;
 const backendPort = third ? 38788 : fresh ? 8789 : 8788;
 const backend = 'http://127.0.0.1:' + backendPort;
@@ -150,7 +151,9 @@ async function main(){
              'Unexpected independent instance command or save');
       ssh('test -f '+q(nginxConfig)+' && test ! -e '+q(marker)+' && install -d -m 755 '+q(maintenance));
     }
-    assert.match(old,/^\/opt\/florrclone\/releases\/[a-zA-Z0-9_-]+$/);
+    const directThird = third && old === current;
+    if (directThird) ssh('test -d '+q(current)+' && test ! -L '+q(current)+' && test ! -e '+q(priorDirectThird));
+    else assert.match(old,/^\/opt\/florrclone\/releases\/[a-zA-Z0-9_-]+$/);
     if(process.env.FLORR_EXPECTED_RELEASE)assert.equal(old,process.env.FLORR_EXPECTED_RELEASE,'Online release changed; coordinate before deploying');
     verifyHello(backendPort, noticeConfig.protocolVersion, noticeConfig.contentHash);
     const nextProtocol = Number(process.env.FLORR_NEXT_PROTOCOL_VERSION);
@@ -481,7 +484,14 @@ async function main(){
     ssh('install -o '+installOwner+' -g '+installOwner+' -m 600 '+q(remote+'/inventory.next.json')+' '+q(databaseNext));
     ssh('mv '+q(databaseNext)+' '+q(databaseFile));
     switchAttempted=true;
-    ssh('ln -s '+q(release)+' '+q(current+'.next')+' && mv -Tf '+q(current+'.next')+' '+q(current));
+    if (directThird) {
+      ssh('set -e; ln -s '+q(release)+' '+q(current+'.next')+
+        '; mv -T '+q(current)+' '+q(priorDirectThird)+
+        '; if ! mv -T '+q(current+'.next')+' '+q(current)+'; then mv -T '+
+        q(priorDirectThird)+' '+q(current)+'; exit 1; fi');
+    } else {
+      ssh('ln -s '+q(release)+' '+q(current+'.next')+' && mv -Tf '+q(current+'.next')+' '+q(current));
+    }
     report.maintenanceBonus=preserveMaintenanceBonus();
     ssh('systemctl start '+service);
     let healthy=false;
@@ -614,6 +624,13 @@ async function main(){
       // The maintenance gate has kept players out throughout this attempt.
       ssh('touch '+q(marker));
       ssh('systemctl stop '+service);
+      if (third && old === current && switchAttempted) {
+        // The first cutover moves a real directory before installing its link.
+        // If interruption came between those operations, put the prior directory back.
+        ssh('if test ! -e '+q(current)+' && test ! -L '+q(current)+
+          ' && test -d '+q(priorDirectThird)+' && test ! -L '+q(priorDirectThird)+
+          '; then mv -T '+q(priorDirectThird)+' '+q(current)+'; fi');
+      }
       const actualRelease=ssh('readlink -f '+q(current)).trim();
       assert(actualRelease===old||(switchAttempted&&actualRelease===release),'Unexpected active release; preserve the current save for review');
       if(saveInstallStarted){
@@ -631,7 +648,15 @@ async function main(){
         ssh('install -o '+installOwner+' -g '+installOwner+' -m 600 '+q(snapshot)+' '+q(restoreTemp)+
             ' && mv -Tf '+q(restoreTemp)+' '+q(databaseFile));
       }
-      if(actualRelease!==old)ssh('ln -sfnT '+q(old)+' '+q(current+'.rollback')+' && mv -Tf '+q(current+'.rollback')+' '+q(current));
+      if(actualRelease!==old) {
+        if (third && old === current) {
+          ssh('set -e; test -L '+q(current)+' && test -d '+q(priorDirectThird)+
+            ' && test ! -L '+q(priorDirectThird)+'; unlink '+q(current)+
+            '; mv -T '+q(priorDirectThird)+' '+q(current));
+        } else {
+          ssh('ln -sfnT '+q(old)+' '+q(current+'.rollback')+' && mv -Tf '+q(current+'.rollback')+' '+q(current));
+        }
+      }
       if(bonusHelper&&verifiedBackupHash)preserveMaintenanceBonus();
       ssh('systemctl start '+service);
     }

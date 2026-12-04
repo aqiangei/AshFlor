@@ -14,6 +14,8 @@
 
 namespace flix {
 
+inline constexpr double kConcentratedPoisonRate = 1.2;
+
 enum class SkillId : std::uint8_t {
     Health = 0,
     Loadout,
@@ -227,6 +229,10 @@ inline constexpr std::array<double, 3> kAntennaeFov = {0.25, 0.5, 1.0};
 inline constexpr std::array<double, 9> kLuckTalent = {
     0.1, 0.25, 0.45, 0.7, 1.0, 1.35, 1.75, 2.2, 2.7,
 };
+inline constexpr double diceBaseCriticalChance(bool magic, double luck) {
+    return (magic ? 0.02 : 0.05) + std::clamp(luck / kLuckTalent.back(), 0.0, 1.0) *
+           (magic ? 0.005 : 0.02);
+}
 /// Poison damage bonus fractions.
 inline constexpr std::array<double, 9> kPoisonBonus = {
     0.0625, 0.125, 0.1875, 0.25, 0.3125, 0.375, 0.4375, 0.5, 0.5625,

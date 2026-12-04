@@ -11,6 +11,8 @@
 #include "server/systems/movement.h"
 #include "server/systems/npcs.h"
 #include "server/systems/petals.h"
+#include "server/systems/spawning.h"
+#include "shared/game/prestige.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1023,13 +1025,13 @@ Entity addMob(Rig& rig, Vec2 at, const char* type = "critter") {
     return mob;
 }
 
-void ricochetCombatTick(Rig& rig, CombatSystem& combat) {
+void ricochetCombatTick(Rig& rig, CombatSystem& combat, double dt = net::kTickSeconds) {
     SpatialGrid grid;
     Query<Transform, Body> bodies{rig.world};
     bodies.each([&](Entity e, Transform& at, Body& body) {
         grid.insert(e, at.realm, at.position, body.radius);
     });
-    combat.run(rig.world, grid, rig.registry, rig.now, net::kTickSeconds,
+    combat.run(rig.world, grid, rig.registry, rig.now, dt,
                rig.commands, rig.events);
     rig.commands.flush();
 }
@@ -1802,6 +1804,29 @@ TEST(a_capacitor_holds_no_more_than_its_cap) {
     rig.tick();
     CHECK_EQ(countStrikes(rig), std::size_t(1));
     CHECK_NEAR(lastStrikeDamage(rig), kCapacitorMaxCharge, 1e-6);
+}
+
+TEST(a_capacitor_damages_a_live_mob_once_even_on_a_slow_tick) {
+    if (!contentLoaded()) return;
+    for (const double dt : {net::kTickSeconds, net::kTickSeconds * 3.0}) {
+        Rig rig;
+        CombatSystem combat;
+        const Entity mob = touchCapacitor(rig);
+        auto& health = rig.world.get<Health>(mob);
+        health.max = health.current = 10000.0;
+        rig.tick(10);
+        pullAway(rig, mob);
+        rig.tick();
+        CHECK_EQ(countStrikes(rig), std::size_t(1));
+        CHECK_NEAR(lastStrikeDamage(rig), kCapacitorMaxCharge, 1e-6);
+        const double before = rig.world.get<Health>(mob).current;
+        ricochetCombatTick(rig, combat, dt);
+        const double after = rig.world.get<Health>(mob).current;
+        CHECK_NEAR(before - after, kCapacitorMaxCharge, 1e-6);
+        rig.tick();
+        ricochetCombatTick(rig, combat, dt);
+        CHECK_NEAR(rig.world.get<Health>(mob).current, after, 1e-6);
+    }
 }
 
 TEST(a_capacitor_that_never_leaves_discharges_every_second) {
@@ -6308,6 +6333,104 @@ TEST(compass_points_to_nearest_hyper_or_apex_without_magnet_interference) {
     checkTarget(NULL_ENTITY);
 }
 
+TEST(compass_aims_from_its_position_after_the_orbit_step) {
+    if (!contentLoaded()) return;
+    Rig rig;
+    rig.equip(0, "compass");
+    rig.settleEquips();
+    const auto needle = rig.petals(0).at(0);
+    const Vec2 start = rig.world.get<Transform>(needle).position;
+    const Vec2 target = start + Vec2{2.0, 0.0};
+    wildMob(rig, target, Rarity::Ascendant);
+    auto& instance = rig.world.get<PetalInstance>(needle);
+    instance.ringVelocity = {1500.0, 0.0};
+    instance.compassScanAtMillis = 0;
+    rig.tick();
+    const Vec2 end = rig.world.get<Transform>(needle).position;
+    CHECK(end.x > target.x);
+    CHECK(offBearing(instance.facingAngle, end, target) < 0.15);
+}
+
+TEST(compass_can_locate_a_sleeping_hyper_on_the_shipped_prestige_ocean) {
+    const auto& data = testsupport::shippedContent();
+    Rig rig(data);
+    WorldMaps maps;
+    std::string error;
+    CHECK(maps.load(testsupport::dataDir(), &rig.terrain, error));
+    bool found = false;
+    const Realm realm = maps.realmOfId(std::string(prestigeMapPrefix(3)) + "ocean", found);
+    CHECK(found);
+    if (!found) return;
+    const auto* map = maps.forRealm(realm);
+    const MapElement* deepest = nullptr;
+    for (const auto& band : map->elements()) {
+        if (band.isSpawnBand() && !band.singular && band.forceRarity < 0 &&
+            (!deepest || deepest->difficulty < band.difficulty)) deepest = &band;
+    }
+    CHECK(deepest);
+    if (!deepest) return;
+    Rng rng{400};
+    Vec2 stand;
+    CHECK(map->spawnInElement(*deepest, rng, rig.terrain, stand));
+
+    SpawnSystem spawn;
+    spawn.worldMaps = &maps;
+    spawn.sizePlacementGrids(rig.terrain);
+    rig.system.spawning = &spawn;
+    auto& flower = rig.world.get<Transform>(rig.player);
+    flower = Transform{stand, 0.0, realm};
+    rig.world.get<PlayerLocation>(rig.player).viewport = {1920, 1080};
+    const auto populate = [&](const std::vector<RealmPoint>& viewers) {
+        rig.now += kPopulationIntervalMillis;
+        spawn.run(rig.world, rig.terrain, data, viewers, rng, rig.now, net::kTickSeconds, rig.commands);
+        rig.commands.flush();
+    };
+    std::vector<Vec2> known;
+    for (int i = 0; i < 50 && known.empty(); ++i) {
+        populate({{stand, realm}});
+        Query<MobType, Transform, AmbientMob>{rig.world}.each(
+            [&](Entity e, MobType& type, Transform& at, AmbientMob& ambient) {
+                if (at.realm == realm && ambient.zone != kInvalidIndex &&
+                    type.rarity == Rarity::Apex && !rig.world.has<Dead>(e)) known.push_back(at.position);
+            });
+    }
+    CHECK(!known.empty());
+    if (known.empty()) return;
+    rig.world.get<Transform>(rig.player).realm = Realm::Overworld;
+    rig.now += kLatentSleepDelayMillis;
+    populate({{stand, Realm::Overworld}});
+    std::vector<SpawnSystem::LatentSite> sites;
+    spawn.latentSites(realm, sites);
+    const auto slept = std::find_if(sites.begin(), sites.end(), [&](const auto& site) {
+        return site.rarity == Rarity::Apex &&
+            std::find(known.begin(), known.end(), site.position) != known.end();
+    });
+    CHECK(slept != sites.end());
+    if (slept == sites.end()) return;
+    const auto before = spawn.latentCount();
+    const Vec2 target = slept->position;
+    const Vec2 origin = target - Vec2{1, 0};
+    rig.world.get<Transform>(rig.player) = Transform{origin, 0.0, realm};
+    rig.equip(0, "compass");
+    rig.settleEquips();
+    const auto needle = rig.petals(0).at(0);
+    const auto apex = wildMob(rig, origin + Vec2{0, 2000}, Rarity::Ascendant);
+    rig.world.get<Transform>(apex).realm = realm;
+    rig.tick(20);
+    const auto& instance = rig.world.get<PetalInstance>(needle);
+    const Vec2 needleAt = rig.world.get<Transform>(needle).position;
+    CHECK(offBearing(instance.facingAngle, needleAt, target) < 0.15);
+    CHECK_EQ(spawn.latentCount(), before);
+
+    rig.world.get<Transform>(apex).position = origin;
+    rig.tick(20);
+    CHECK_EQ(instance.compassTarget, apex);
+    rig.world.get<Transform>(apex).realm = Realm::Overworld;
+    rig.tick(20);
+    CHECK(instance.compassTarget != apex);
+    CHECK(offBearing(instance.facingAngle, rig.world.get<Transform>(needle).position, target) < 0.15);
+}
+
 TEST(a_relic_raises_max_health_by_a_tenth_a_tier_and_marks_the_flower_a_sharer) {
     if (!contentLoaded()) return;
     Rig rig;
@@ -7778,7 +7901,7 @@ TEST(pharaoh_crown_permanent_hyper_promotes_tier_without_increasing_combat_budge
     const auto& type = rig.world.get<MobType>(pet);
     CHECK_EQ(type.configIndex, registry.mobIndex("mummy_beetle"));
     CHECK(type.rarity == Rarity::Apex);
-    CHECK(rig.world.get<Replicated>(pet).rarity == Rarity::Apex);
+    CHECK(rig.world.get<Replicated>(pet).rarity == Rarity::PermanentHyper);
     // Health, contact and duration match the ordinary Hyper crown.
     Rig ordinary(registry);
     ordinary.equip(0, "pharaoh_s_crown", Rarity::Apex);

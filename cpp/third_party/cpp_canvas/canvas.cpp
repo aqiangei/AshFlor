@@ -59,7 +59,14 @@ EM_JS(int, c2d_create, (const char* element, int width, int height, int virtualC
   }
   surface.width = width; surface.height = height;
   const id = Module.cppCanvasFreeContexts.length ? Module.cppCanvasFreeContexts.pop() : Module.cppCanvasContexts.length;
-  Module.cppCanvasContexts[id] = {surface, ctx: surface.getContext('2d', options), display, owned: !!virtualCanvas || !!display};
+  const item = {surface, ctx: surface.getContext('2d', options), display, owned: !!virtualCanvas || !!display};
+  // A restored context can draw again, but its old pixels have been erased.
+  // Retained pictures must be baked into a fresh surface even if the loss
+  // and restoration both happened while the tab was in the background.
+  if (virtualCanvas) {
+    surface.addEventListener('contextlost', () => { item.discarded = true; }, {once:true});
+  }
+  Module.cppCanvasContexts[id] = item;
   return id;
 });
 EM_JS(void, c2d_destroy, (int id), {
@@ -75,8 +82,8 @@ EM_JS(void, c2d_destroy, (int id), {
   Module.cppCanvasFreeContexts.push(id);
 });
 EM_JS(bool, c2d_can_draw, (int id), {
-  const ctx = Module.cppCanvasContexts?.[id]?.ctx;
-  return !!ctx && !ctx.isContextLost?.();
+  const item = Module.cppCanvasContexts?.[id];
+  return !!item?.ctx && !item.discarded && !item.ctx.isContextLost?.();
 });
 EM_JS(void, c2d_present, (int id, const char* target), {
   const item = Module.cppCanvasContexts[id], name = UTF8ToString(target);
@@ -85,7 +92,11 @@ EM_JS(void, c2d_present, (int id, const char* target), {
   if (canvas === item.surface) return;
   if (canvas.width !== item.surface.width) canvas.width = item.surface.width;
   if (canvas.height !== item.surface.height) canvas.height = item.surface.height;
-  const ctx=canvas.getContext('2d');ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;
+  // The first allocation of a mobile display context may fail temporarily.
+  // Retry on the next present with the same opaque, synchronized options.
+  const ctx = canvas.getContext('2d', canvas === item.display ? {alpha:false, desynchronized:false} : undefined);
+  if (!ctx || ctx.isContextLost?.()) return;
+  ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;
   ctx.globalCompositeOperation='copy';ctx.drawImage(item.surface,0,0);ctx.restore();
 });
 // The drawing calls do not cross into the page one at a time. Each one used
@@ -111,7 +122,7 @@ EM_JS(void, c2d_intern, (int id, const char* text), {
 });
 EM_JS(void, c2d_intern_reset, (), { Module.cppCanvasStrings = [""]; });
 EM_JS(void, c2d_flush, (int id, const int* ops, int count, const char* text, const float* paths), {
-  const x = Module.cppCanvasContexts[id].ctx, S = Module.cppCanvasStrings || [""];
+  const dest = Module.cppCanvasContexts[id], x = dest.ctx, S = Module.cppCanvasStrings || [""];
   // Read here, not hoisted: ALLOW_MEMORY_GROWTH detaches the views on a grow.
   const F = HEAPF32, I = HEAP32;
   let batchStart = 0;
@@ -134,8 +145,18 @@ EM_JS(void, c2d_flush, (int id, const int* ops, int count, const char* text, con
       // the buffer with everything else.
       case 50:{const P=Module.cppCanvasPaths.get(I[p+9]);if(P){const r=F[p+2]?'evenodd':'nonzero';F[p+1]===0?x.fill(P,r):F[p+1]===1?x.stroke(P):x.clip(P,r);}break;}
       case 57:if (Module.cppCanvasPaths) Module.cppCanvasPaths.delete(I[p+9]);break;
-      case 51:{const im=Module.cppCanvasContexts[I[p+9]].surface;F[p+5]?x.drawImage(im,F[p+1],F[p+2],F[p+3],F[p+4]):x.drawImage(im,F[p+1],F[p+2]);break;}
-      case 52:x.drawImage(Module.cppCanvasContexts[I[p+9]].surface,F[p+1],F[p+2],F[p+3],F[p+4],F[p+5],F[p+6],F[p+7],F[p+8]);break;
+      case 51:
+      case 52:{
+        const source = Module.cppCanvasContexts[I[p+9]];
+        // A tile or a menu can bake another cached picture. If any layer
+        // lost its pixels, rebuilding just that layer leaves the parent blank.
+        if (source.discarded && dest.owned && !dest.display) dest.discarded = true;
+        const im = source.surface;
+        if (I[p] === 52) x.drawImage(im,F[p+1],F[p+2],F[p+3],F[p+4],F[p+5],F[p+6],F[p+7],F[p+8]);
+        else if (F[p+5]) x.drawImage(im,F[p+1],F[p+2],F[p+3],F[p+4]);
+        else x.drawImage(im,F[p+1],F[p+2]);
+        break;
+      }
       // Geometry the page has not seen. It rides in the path arena rather
       // than going over on its own, so a path built fresh each frame -- a
       // health bar, a minimap run -- costs no crossing of its own. A key of
@@ -168,6 +189,11 @@ EM_JS(void, c2d_flush, (int id, const int* ops, int count, const char* text, con
       // Fall through for the ordinary Canvas2D draw.
       case 55:{
         const image = Module.cppCanvasImages.get(I[p+9]);
+        // Most embedded sprites use the context's current alpha as-is.
+        if (F[p+5] === 1) {
+          x.drawImage(image, F[p+1], F[p+2], F[p+3], F[p+4]);
+          break;
+        }
         const alpha = x.globalAlpha;
         x.globalAlpha = alpha * F[p+5];
         x.drawImage(image, F[p+1], F[p+2], F[p+3], F[p+4]);
@@ -202,7 +228,7 @@ EM_JS(void, c2d_put_pixels, (int id,const std::uint8_t* data,int sw,int sh,int d
 EM_JS(int, c2d_image_is_cached, (int key), {
   const cache = Module.cppCanvasImages;
   const image = cache?.get(key);
-  if (!image) return 0;
+  if (!image || image.cppCanvasDiscarded) return 0;
   image.cppCanvasLastUsed = ++Module.cppCanvasImageClock;
   return 1;
 });
@@ -224,6 +250,12 @@ EM_JS(void, c2d_image, (int id,int key,const std::uint8_t* data,int iw,int ih,do
   const budget = 64 * 1024 * 1024;
   const bytes = iw * ih * 4;
   let scratch = key ? cache.get(key) : undefined;
+  if (scratch?.cppCanvasDiscarded) {
+    cache.delete(key);
+    Module.cppCanvasImageBytes -= scratch.width * scratch.height * 4;
+    scratch.width = scratch.height = 0;
+    scratch = undefined;
+  }
   if (scratch === undefined) {
     // The caller flushed every queued draw before entering this upload path.
     // Drop the least recently used pixel storage explicitly while its size is
@@ -246,7 +278,19 @@ EM_JS(void, c2d_image, (int id,int key,const std::uint8_t* data,int iw,int ih,do
     }
     const pixels=new ImageData(new Uint8ClampedArray(HEAPU8.slice(data,data+iw*ih*4)),iw,ih);
     scratch = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(iw,ih) : document.createElement('canvas');
-    scratch.width=iw; scratch.height=ih; scratch.getContext('2d').putImageData(pixels,0,0);
+    scratch.width=iw; scratch.height=ih;
+    let upload = scratch.getContext('2d');
+    if (!upload || upload.isContextLost?.()) {
+      scratch = document.createElement('canvas');
+      scratch.width=iw; scratch.height=ih;
+      upload = scratch.getContext('2d');
+      if (!upload || upload.isContextLost?.()) {
+        const dest = Module.cppCanvasContexts[id];
+        if (dest.owned && !dest.display) dest.discarded = true;
+        return;
+      }
+    }
+    upload.putImageData(pixels,0,0);
     if (key && bytes <= budget) {
       if (iw <= 32 && ih <= 32 && Module.cppCanvasRasterBatch) {
         // Transparent borders avoid a difference in polygon edge antialiasing.
@@ -259,6 +303,7 @@ EM_JS(void, c2d_image, (int id,int key,const std::uint8_t* data,int iw,int ih,do
         }
         scratch.cppCanvasClearBorder = clear;
       }
+      scratch.addEventListener('contextlost', () => { scratch.cppCanvasDiscarded=true; }, {once:true});
       cache.set(key, scratch);
       Module.cppCanvasImageBytes += bytes;
     }

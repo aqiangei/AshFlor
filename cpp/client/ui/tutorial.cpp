@@ -85,6 +85,24 @@ constexpr TutorialStep kSteps[Tutorial::kStepCount] = {
      TutorialGesture::None},
 };
 
+constexpr TutorialStep kChineseSteps[Tutorial::kStepCount] = {
+    {"欢迎来到 AshFlor！", "先学会移动、使用和装备花瓣，<br>再把同品质的花瓣合成升级。", TutorialGesture::None},
+    {"移动", "按 W/A/S/D 或方向键移动。<br>现在试着移动一下。", TutorialGesture::Movement},
+    {"展开花瓣", "按住空格键展开花瓣，<br>碰到敌人即可造成伤害。<br>现在试一下。", TutorialGesture::ExtendPetals},
+    {"装备栏", "在屏幕底部装备战斗用的花瓣。<br>按 1–9 或 0 与对应备用槽互换。<br>按住 K 或 L 再按数字读取预设。", TutorialGesture::None},
+    {"背包", "按 Z 打开背包，查看已收集的物品。<br>把花瓣拖到装备栏即可装备。", TutorialGesture::OpenInventory},
+    {"装备花瓣", "试试把背包里的花瓣拖进装备槽。<br><em>可以搭配有不同能力的花瓣。</em>", TutorialGesture::EquipPetal},
+    {"合成", "按 C 打开合成面板。<br>用 5 片同种同品质花瓣尝试合成。", TutorialGesture::OpenCrafting},
+    {"怎样合成", "1. 点选至少有 5 片的材料。<br>2. 点击合成。<br>3. 成功可得到 1 片更高品质花瓣。<br><em>品质越高，成功率越低。</em>", TutorialGesture::None},
+    {"战斗提示", "花瓣接触敌人时会造成伤害。<br>每片花瓣有自己的生命值。<br>搭配进攻和防守花瓣来应对敌人。", TutorialGesture::None},
+    {"其他操作", "T 切换鼠标或键盘操控<br>H 切换碰撞框<br>+/- 缩放视野<br>Enter 打开聊天<br>Esc 打开设置，按键可在设置中调整", TutorialGesture::None},
+    {"教程完成", "去击败敌人、收集花瓣，<br>合成更高品质的花瓣吧！", TutorialGesture::None},
+};
+
+const TutorialStep& tutorialStep(int index) {
+    return language() == Language::Zh ? kChineseSteps[index] : kSteps[index];
+}
+
 /// The one step whose `highlightElement` can ever be seen -- see the note on
 /// `Tutorial::draw`.
 constexpr int kCraftingHighlightStep = 7;
@@ -427,7 +445,7 @@ void Tutorial::finish(ClientSettings& settings) {
 }
 
 bool Tutorial::conditionMet() const {
-    switch (kSteps[step_].gesture) {
+    switch (tutorialStep(step_).gesture) {
         case TutorialGesture::Movement:      return movementDetected_;
         case TutorialGesture::ExtendPetals:  return petalsExtended_;
         case TutorialGesture::OpenInventory: return inventoryOpened_;
@@ -455,7 +473,7 @@ Rect Tutorial::transformed(const Layout& l, Rect r) {
 
 Tutorial::Layout Tutorial::layout(int viewWidth, double nowSeconds) const {
     Layout out;
-    const TutorialStep& step = kSteps[step_];
+    const TutorialStep& step = tutorialStep(step_);
     const bool showNext = step.gesture == TutorialGesture::None;
 
     const std::vector<Word> words = parseDescription(step.description);
@@ -676,7 +694,7 @@ void Tutorial::update(Window& window, ClientSettings& settings, const Profile& p
 
     // The gestures are polled on a 100ms interval started when the step went
     // up, and the card waits another half second after the poll that sees one.
-    if (kSteps[step_].gesture != TutorialGesture::None) {
+    if (tutorialStep(step_).gesture != TutorialGesture::None) {
         if (advanceAt_ < 0 && conditionMet()) {
             const double since = std::max(0.0, nowSeconds - stepShownAt_);
             advanceAt_ = stepShownAt_ + 0.1 * std::ceil(since / 0.1) + 0.5;
@@ -727,7 +745,7 @@ void Tutorial::draw(Canvas& canvas, Rect highlightCard) {
         canvas.restore();
     }
 
-    const TutorialStep& step = kSteps[step_];
+    const TutorialStep& step = tutorialStep(step_);
 
     canvas.save();
     canvas.setGlobalAlpha(static_cast<float>(l.alpha));

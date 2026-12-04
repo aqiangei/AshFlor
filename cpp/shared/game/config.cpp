@@ -2283,7 +2283,8 @@ PetalStats buildPetalStats(const PetalConfig& c, Rarity r) {
     s.mana = c.burstMana * mana;
     s.manaChargeMillis = c.burstManaChargeMillis;
     s.passiveManaPerSecond = c.passiveMana * mana;
-    s.requiredMana = c.requiredMana * mana;
+    // Burrow timing is identical at every tier; the same cast has the same mana cost.
+    s.requiredMana = c.requiredMana * (c.id == "magic_shovel" ? 1.0 : mana);
     if (c.id == "magic_poo") {
         static constexpr std::array<double, kLadderRarityCount> range = {
             5, 6, 9, 14, 21, 30, 41, 54, 69, 86,

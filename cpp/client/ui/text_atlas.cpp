@@ -13,6 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "client/ui/text.h"
 #include "client/ui/text_run_key.h"
 
 namespace flix::ui {
@@ -82,29 +83,6 @@ EM_JS(int, text_atlas_font_ready, (const char* font, const char* text), {
   } catch (e) {
     return 1;
   }
-});
-// The ink box the page's own engine gives a run, left-aligned on an alphabetic
-// baseline: left, right, ascent, descent. Measured by the browser, once per
-// bake, rather than from the face's compiled-in numbers, so kerning and
-// fallback faces are in it -- it is the box of what will actually be drawn.
-// Ubuntu's kerning is not only ever a tightening: "AA" draws 3.7px wider per
-// pair at 100px than its advances say and "(j" 8.5px, so a box built from the
-// advances alone crops the end of a long run.
-EM_JS(void, text_atlas_measure, (const char* font, const char* text, float* out), {
-  let x = Module.textAtlasMeasure;
-  if (!x) {
-    const surface = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(1, 1) : document.createElement('canvas');
-    x = Module.textAtlasMeasure = surface.getContext('2d');
-  }
-  x.font = UTF8ToString(font);
-  x.textAlign = 'left';
-  x.textBaseline = 'alphabetic';
-  const m = x.measureText(UTF8ToString(text));
-  const o = out >> 2;
-  HEAPF32[o] = m.actualBoundingBoxLeft;
-  HEAPF32[o + 1] = m.actualBoundingBoxRight;
-  HEAPF32[o + 2] = m.actualBoundingBoxAscent;
-  HEAPF32[o + 3] = m.actualBoundingBoxDescent;
 });
 
 /// Where a baked run sits in the atlas, and where its pen pixel is inside it.
@@ -184,7 +162,7 @@ Baked bake(Atlas& a, const Key& key, const Waiting& run) {
     if (!text_atlas_font_ready(font.c_str(), run.text.c_str())) return Baked::Skip;
 
     float box[4] = {0, 0, 0, 0};
-    text_atlas_measure(font.c_str(), run.text.c_str(), box);
+    if (measureBrowserRun(font.c_str(), run.text.c_str(), box) < 0.0) return Baked::Skip;
     double minX = -box[0], maxX = box[1], minY = -box[2], maxY = box[3];
     if (!(std::isfinite(minX) && std::isfinite(maxX) && std::isfinite(minY) && std::isfinite(maxY)) ||
         maxX < minX || maxY < minY) {
@@ -220,6 +198,7 @@ Baked bake(Atlas& a, const Key& key, const Waiting& run) {
     if (page == a.pages.size())
         a.pages.push_back(std::make_unique<Canvas>(Canvas::createVirtual(kAtlasSide, kPageHeight)));
     Canvas& canvas = *a.pages[page];
+    if (!canvas.canDraw()) return Baked::Skip;
     const double subX = static_cast<double>(run.bucketX) / textrun::kSubpixel;
     const double subY = static_cast<double>(run.bucketY) / textrun::kSubpixel;
     const double cs = std::cos(run.angle) * run.scale, sn = std::sin(run.angle) * run.scale;
@@ -376,6 +355,8 @@ void prepareTextAtlas() {
     Atlas& a = atlas();
     ++a.frame;
     a.bakedLastFrame = 0;
+    if (std::any_of(a.pages.begin(), a.pages.end(), [](const auto& page) { return !page->canDraw(); }))
+        clear(a);
     if (a.cells.empty() && a.waiting.empty()) return;
 
     const int fonts = text_atlas_fonts();
