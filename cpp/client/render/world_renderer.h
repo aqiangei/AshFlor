@@ -106,6 +106,7 @@ struct Effect {
 /// together without having to be grouped.
 struct LightningBolt {
     std::vector<Vec2> points;
+    Rect inkBounds;
     double ageSeconds = 0;
     std::uint8_t ownership = 0;
 };
@@ -308,6 +309,8 @@ public:
         /// "Screen Shake", on by default as florr has it).
         bool screenShake = true;
         bool hideGamblerPetals = false;
+        bool mobDeathAnimation = true;
+        bool smoothImages = true;
     };
     Options options;
 

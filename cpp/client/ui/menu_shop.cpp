@@ -1222,7 +1222,14 @@ bool ShopPanel::render(MenuContext& ctx) {
 
     // The tooltip is an overlay: in particular the shop rim must not paint
     // through the text when the card straddles the panel's edge.
-    if (state.shown == ShopState::Modal::None && (touchTooltip || mouseTooltip)) {
+    const bool showOfferTooltip = state.shown == ShopState::Modal::None && (touchTooltip || mouseTooltip);
+#ifdef __EMSCRIPTEN__
+    EM_ASM({
+        const notice = document.getElementById('ashflor-server-renewal');
+        if (notice) notice.classList.toggle('shop-tooltip-visible', !!$0);
+    }, showOfferTooltip);
+#endif
+    if (showOfferTooltip) {
         const auto index = static_cast<std::size_t>(touchTooltip ? state.touchOfferTooltip.target : hoveredOffer);
         const ShopOffer& offer = state.offers[index];
         const auto lines = petalTooltipLines(offer.petalIndex, offer.rarity, SkillSet{}, 1.0);

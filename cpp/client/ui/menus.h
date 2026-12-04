@@ -130,6 +130,7 @@ enum class ControlAction : std::uint8_t {
     SwapLoadoutRows,
     ToggleAltDisplay,
     ThisRun,
+    TogglePetalRarityGlow,
     Count,
 };
 
@@ -316,6 +317,7 @@ struct ClientSettings {
     /// the control scheme it has always shipped with, and defaulting to that
     /// value would take it away from every existing player.
     bool useMouseControls = true;
+    int movementPercent = 100;
     /// Thin aim ray from the flower toward the cursor (AshFlor 移动辅助).
     /// On by default.
     bool movementHelper = true;
@@ -358,6 +360,9 @@ struct ClientSettings {
     int tutorialStep = 0;
     /// UI language. Default Chinese; English is opt-in via Settings.
     ui::Language language = ui::Language::Zh;
+    bool absorbWhitelistEnabled = false;
+    std::vector<std::string> absorbWhitelist;  ///< Stable petal IDs shared by their rarities.
+    bool showLinkedLoadoutArt = true;  ///< Show the linked petal on Mimic and Fission tiles.
 
     ClientSettings();
 
@@ -693,6 +698,7 @@ struct CraftSearchQuery {
     std::string name;
     std::optional<Rarity> rarity;
     std::uint32_t minimumCraftMaterials = 0;
+    bool quantityOrder = false;
 };
 CraftSearchQuery parseCraftSearch(const std::string&);
 void filterSlotTypes(std::vector<std::uint16_t>&, const std::string&, bool bilingual = false);
@@ -976,6 +982,7 @@ private:
     /// entire stack (Shift-click's behaviour). Survives close/reopen.
     bool fillAllMode_ = false;
     bool onlyCraftable_ = false;
+    bool quantityOrder_ = false;
     int bulkTarget_ = 2;
     bool bulkArmed_ = false;
     bool editingBlacklist_ = false;
@@ -1098,8 +1105,6 @@ private:
     SlotGrid grid_;
     std::string account_;
     std::vector<Staged> staged_;
-    bool whitelistMode_ = false;
-    std::unordered_set<std::uint16_t> whitelist_;
     bool bulkSelected_ = false;
     Rarity bulkTier_ = Rarity::Common;
     std::vector<RingTile> ring_;
@@ -2036,7 +2041,7 @@ private:
     /// A click (not a drag) on a loadout slot: click-to-use petals fire; else
     /// primary ↔ secondary in that column (either row).
     void clickLoadoutSlot(NetClient&, double timeSeconds, int slot);
-    void drawDragged(Canvas&, Window&, const SpriteCache&, double timeSeconds);
+    void drawDragged(Canvas&, Window&, const SpriteCache&, const Profile&, double timeSeconds);
     void activateStripSlot(int slot);
     /// While this client is steering another player's flower: a "Release
     /// <name>" chip under the strip, clear of the bottom column, and its click.
@@ -2085,6 +2090,7 @@ private:
     /// login screen's strip has no account and so never badges anything.
     int notificationsUnread_ = 0;
     bool guildInvitePending_ = false;
+    bool shopBonusClaimable_ = false;
     /// Whether this session has already asked for its first page. See the note
     /// in render(): the badge cannot count a feed nobody fetched.
     bool notificationsPrimed_ = false;

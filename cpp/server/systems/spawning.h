@@ -695,6 +695,8 @@ public:
         double difficulty = 0.0;
     };
     void latentSites(Realm realm, std::vector<LatentSite>& out) const;
+    /// Exact positions of previously live Hyper or Apex wild mobs sleeping in this realm.
+    void sleepingCompassSites(Realm realm, const ContentRegistry& content, std::vector<Vec2>& out) const;
 
     /// One biome's two boss clocks: the earliest server time a super it spawns
     /// may be upgraded to a unique, and to an apex. See

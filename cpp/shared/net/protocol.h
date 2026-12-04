@@ -18,6 +18,8 @@
 
 namespace flix::net {
 
+inline constexpr std::int64_t kSquadInviteTtlMillis = 30000;
+
 /// Identifies one connected client for the lifetime of its socket.
 using ConnectionId = std::uint32_t;
 
@@ -30,7 +32,7 @@ using ConnectionId = std::uint32_t;
 inline constexpr std::uint8_t kLevelLeaderboardRows = 100;
 inline constexpr std::uint8_t kGuildDirectoryPageSize = 8;
 inline constexpr std::uint8_t kClearLoadoutSlot = 255;
-inline constexpr std::uint16_t kProtocolVersion = 162; // Titan bulk forge carries the protected petal types.
+inline constexpr std::uint16_t kProtocolVersion = 163; // Guild roster and edit carry a display note.
 inline constexpr std::size_t kBossDamageRows = 3;
 inline constexpr std::size_t kBossDamageTargets = 6;
 inline constexpr std::uint32_t kBossDamageOwnUnavailable = UINT32_MAX;
@@ -171,9 +173,8 @@ enum class ClientMessage : std::uint8_t {
                         ///< silently, for anyone the database does not flag
                         ///< as an admin: a temporary grant does not open it.
                         ///< (Version 44.)
-    GuildEdit,          ///< str displayName, str description -- both replace
-                        ///< what the guild has. Leader only; the tag is the
-                        ///< guild's key and cannot be edited. (Version 45.)
+    GuildEdit,          ///< str displayName, str description, u8 editTagNote,
+                        ///< [str tagNote]. Leader only. The guild key stays fixed.
     TitanForge,         ///< u16 input petal, u8 mode (0 Eternal, 1 contested Hyper, 2 Eternal fragment,
                         ///< 3 timed hammer, 4 max Eternal batch, 5 permanent Hyper, 6 all bagged Eternal).
                         ///< All-type modes (6, or 5 with kNoPetal) append u16 count and u16 excluded petal IDs.
@@ -335,7 +336,7 @@ enum class ServerMessage : std::uint8_t {
                         ///<   f64 timestampMillis, str petalId }*, newest first.
                         ///< `more` is set when the page filled the requested
                         ///< limit, which is the TypeScript build's `hasMore`.
-    GuildUpdate,        ///< u8 joined, str tag, str displayName, str description,
+    GuildUpdate,        ///< u8 joined, str tag, str displayName, str description, str tagNote,
                         ///< str leader, u8 deputyCount, { str deputy }*, u16 memberCount,
                         ///< { str username, u8 online, str location, u64 lastSeenMillis, u8 sameShard }*.
                         ///< `joined` 0 is the TypeScript build's

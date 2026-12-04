@@ -1819,6 +1819,41 @@ TEST(opposing_shots_shoot_each_other_down) {
     CHECK(!a.world.has<Dead>(outgoing));
 }
 
+TEST(parallel_enemy_volleys_preserve_mixed_shot_targets_and_impact_order) {
+    const auto replay = [](unsigned workerCount) {
+        Arena a;
+        ServerWorkers workers(workerCount);
+        a.combat.workers = &workers;
+        a.combat.workerLimit = workerCount;
+        const Entity flower = a.player({100, 100});
+        const Entity mob = a.mob({200, 100}, 100);
+        std::vector<Entity> shots;
+        // Crossing the 128-shot threshold activates worker planning. Every
+        // volley has two hostile shots and a target at the same point.
+        for (unsigned group = 0; group < 52; ++group) {
+            const Vec2 at{1000.0 + (group % 13) * 100.0, 1000.0 + (group / 13) * 100.0};
+            for (int j = 0; j < 2; ++j)
+                shots.push_back(spawnDurableShot(a, at, {}, 3, 500, mob, NULL_ENTITY, 100, Team::Hostiles));
+            const Entity target = spawnDurableShot(a, at, {}, 1, 500, flower, flower, 100);
+            if (group % 3 == 1) a.world.remove<Faction>(target);
+            if (group % 3 == 2) a.world.get<Faction>(target).team = Team::Hostiles;
+            shots.push_back(target);
+        }
+        for (unsigned i = 0; i < shots.size(); ++i) a.world.add<NetId>(shots[i], NetId{i + 1});
+        a.stepWithServerGrid(0);
+        std::vector<std::pair<unsigned, double>> trace;
+        for (unsigned i = 0; i < shots.size(); ++i) {
+            const double hp = a.health(shots[i]);
+            if (i % 9 == 8) CHECK_EQ(hp, 100.0);
+            if (i % 9 == 2 || i % 9 == 5) CHECK(hp < 100.0);
+            trace.emplace_back(i, hp);
+        }
+        for (const auto& event : a.events.events()) trace.emplace_back(event.netId, event.amount);
+        return trace;
+    };
+    CHECK(replay(0) == replay(3));
+}
+
 TEST(shots_from_one_side_pass_through_each_other) {
     Arena a;
     const Entity player = a.player({500, 1000});
@@ -2589,6 +2624,26 @@ TEST(a_popped_bubble_mob_throws_its_flower_as_far_as_a_bubble_petal) {
     a.step(0.0, f.registry);
     CHECK(a.world.has<Dead>(grunt));
     CHECK_NEAR(a.world.get<Motion>(player).velocity.length(), 0.0, 1e-12);
+}
+
+TEST(a_popped_bubble_leaves_actively_burrowed_flowers_in_place) {
+    const Fixture& f = fixture();
+    CHECK(f.ok);
+    if (!f.ok) return;
+    for (const double until : {500.0, 1500.0}) {
+        Arena a;
+        const Entity player = a.player({1000, 1000});
+        const Entity bubble = a.mob({1060, 1000}, 1.0);
+        a.world.add<MobType>(bubble, MobType{f.bubble, Rarity::Common});
+        equipPetal(a, player, f.plain, Rarity::Common, {1035, 1000});
+        a.world.add<BurrowState>(player, BurrowState{until, true});
+        a.step(1000.0, f.registry);
+        CHECK(a.world.has<Dead>(bubble));
+        const auto& movement = a.world.get<Motion>(player);
+        const double expected = until > 1000.0 ? 0.0 : -shoveSpeed(kBubblePopDistance, net::kTickSeconds, true);
+        CHECK_NEAR(movement.velocity.x, expected, 1e-9);
+        CHECK_NEAR(movement.velocity.y, 0.0, 1e-9);
+    }
 }
 
 TEST(rarity_scales_a_petals_damage_off_the_config) {

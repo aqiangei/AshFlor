@@ -2932,6 +2932,8 @@ void GameServer::announceMob(std::uint16_t mobIndex, Rarity rarity,
     }
     chatHistory_.push_back({net::ChatChannel::System, "", remoteText, database_.nowMillis()});
     while (chatHistory_.size() > kChatHistoryLines) chatHistory_.pop_front();
+    if (localRealm && !summoned && rarity == Rarity::Ascendant)
+        addNotification("apex_spawn", remoteText);
     // Only the originating world publishes. Receiving worlds never learn the realm.
     if (localRealm && config_.authorityAuth) {
         Json event = Json::object();
@@ -3216,7 +3218,7 @@ void GameServer::replicate(double nowMillis, double wallMillis) {
                     const auto& entry = snapshotEntities_[slot] = Replicator::describe(world_, e, id, rep, at, nowMillis);
                     if (rep.kind == net::EntityKind::Mob || entry.drop) snapshotPriorityEntities_[realm].push_back(e);
                     mobPadding[realm] = std::max(mobPadding[realm], entry.radius * Replicator::kMobVisualReachPerRadius);
-                } else if (rep.kind == net::EntityKind::Mob) {
+                } else if (rep.kind == net::EntityKind::Mob || rep.kind == net::EntityKind::Npc) {
                     const auto* body = world_.tryGet<Body>(e);
                     if (body && std::isfinite(body->radius))
                         mobPadding[realm] = std::max(mobPadding[realm], body->radius * Replicator::kMobVisualReachPerRadius);
@@ -6034,6 +6036,8 @@ void GameServer::handleBulkCraftMythicUltra(Session& session, net::Connection& c
 
     session.nextBulkCraftMillis = wallClockMillis_ + 1500;
     // Craft the confirmed Ultra pools before adding anything from Mythic.
+    std::int64_t superProduced = 0;
+    std::int64_t ultraProduced = 0;
     for (std::size_t tier = 0; tier < sourceTiers.size(); ++tier) {
         for (std::uint16_t petal = 0; petal < petalCount; ++petal) {
             const auto count = confirmed[tier][petal];
@@ -6043,11 +6047,19 @@ void GameServer::handleBulkCraftMythicUltra(Session& session, net::Connection& c
             request.u8(static_cast<std::uint8_t>(sourceTiers[tier]));
             request.u32(count);
             ByteReader input(request.data(), request.size());
+            const auto resultRarity = upgradeRarity(sourceTiers[tier]);
+            const auto key = inventoryKey(petal);
+            const auto previous = record.itemCount(resultRarity, key);
             handleCraft(session, connection, input, true);
+            const auto produced = record.itemCount(resultRarity, key) - previous;
+            if (resultRarity == Rarity::Super) superProduced += produced;
+            else ultraProduced += produced;
         }
     }
     sendProfile(session, connection);
-    sendNotice(connection, net::NoticeSeverity::Info, "已按确认数量合成神话、究极材料。");
+    sendNotice(connection, net::NoticeSeverity::Info,
+               "神话、究极批量合成完成：究极 ×" + std::to_string(ultraProduced) +
+               "，超级 ×" + std::to_string(superProduced) + "。");
 }
 
 void GameServer::handleOracleShopForecast(Session& session, net::Connection& connection,
@@ -8611,6 +8623,7 @@ ByteWriter GameServer::guildRosterMessage(const Json& guild) {
     w.str(guild["name"].asString());
     w.str(guildDisplayName(guild));
     w.str(guild["description"].asString());
+    w.str(guild["tagNote"].asString());
     w.str(guild["leaderUsername"].asString());
     const auto deputies = guildDeputies(guild);
     w.u8(static_cast<std::uint8_t>(deputies.size()));
@@ -8976,16 +8989,19 @@ void GameServer::handleGuildEdit(Session& session, net::Connection& connection,
                                  ByteReader& reader) {
     const std::string displayName = reader.str();
     const std::string description = reader.str();
+    const bool editTagNote = reader.boolean();
+    const auto tagNote = editTagNote ? std::optional<std::string>{reader.str()} : std::nullopt;
     if (!reader.ok() || !session.authenticated()) return;
-    // An empty name edits only the announcement, retaining the current display name.
+    // An empty name retains the current display name.
     const std::optional<std::string> name = displayName.empty() ? std::nullopt
         : std::optional<std::string>{displayName};
-    guildEdit(session, connection, name, description);
+    guildEdit(session, connection, name, description, tagNote);
 }
 
 void GameServer::guildEdit(Session& session, net::Connection& connection,
                            const std::optional<std::string>& rawDisplayName,
-                           const std::optional<std::string>& rawDescription) {
+                           const std::optional<std::string>& rawDescription,
+                           const std::optional<std::string>& rawTagNote) {
     if (!session.authenticated()) return;
 
     const std::string guildName = guildNameForUser(session.username);
@@ -9000,7 +9016,7 @@ void GameServer::guildEdit(Session& session, net::Connection& connection,
         return;
     }
 
-    // Both checked before either is written, so a refusal changes nothing.
+    // Validate all supplied fields before changing the guild.
     std::string displayName;
     if (rawDisplayName) {
         displayName = trimmed(*rawDisplayName);
@@ -9022,12 +9038,21 @@ void GameServer::guildEdit(Session& session, net::Connection& connection,
         }
     }
 
+    const std::string tagNote = rawTagNote ? trimmed(*rawTagNote) : std::string();
+    if (rawTagNote && (tagNote.size() > 20 || !validGuildDescription(tagNote))) {
+        sendNotice(connection, net::NoticeSeverity::Warning,
+                   "Guild note must be one line of valid text (up to 20 UTF-8 bytes).");
+        return;
+    }
+
     const Json& stored = guild;
     const bool renamed = rawDisplayName && displayName != guildDisplayName(stored);
     const bool redescribed = rawDescription && description != stored["description"].asString();
-    if (!renamed && !redescribed) return;
+    const bool noteChanged = rawTagNote && tagNote != stored["tagNote"].asString();
+    if (!renamed && !redescribed && !noteChanged) return;
     if (renamed) guild["displayName"] = displayName;
     if (redescribed) guild["description"] = description;
+    if (noteChanged) guild["tagNote"] = tagNote;
     database_.markDirty();
 
     sendNotice(connection, net::NoticeSeverity::Good, "Guild updated.");

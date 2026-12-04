@@ -24,6 +24,7 @@
 //  * The camera follows the flower's drawn position as far as the viewport
 //    fits on the map. Near an edge, the flower moves off screen centre.
 
+#include "client/ease.h"
 #include "shared/game/realm.h"
 
 namespace flix {
@@ -35,6 +36,19 @@ public:
         fitZoomRange_ = fitZoomRange;
         followEdges_ = followEdges;
     }
+
+    // Move only the magic antennae's look-ahead. The flower, including a
+    // teleport or a terrain correction, stays on its current drawn position.
+    void advanceAimLookAhead(bool active, double angle, double dt) {
+        if (!active && aimLookAhead_ == Vec2{}) return;
+        const Vec2 target = active ? Vec2::fromAngle(angle, 80.0) : Vec2{};
+        static const double tau = easeTimeConstant(0.25);
+        easeToward(aimLookAhead_, target, tau, dt);
+        if ((aimLookAhead_ - target).lengthSq() < 1e-8) aimLookAhead_ = target;
+    }
+
+    void clearAimLookAhead() { aimLookAhead_ = {}; }
+    void followFlower(Vec2 drawn) { snapTo(drawn + aimLookAhead_); }
 
     void snapTo(Vec2 target) {
         target_ = target;
@@ -154,6 +168,7 @@ private:
     bool loadoutZoomInMotion_ = false;
     bool fitZoomRange_ = false;
     bool followEdges_ = false;
+    Vec2 aimLookAhead_{};
     Vec2 target_{};
     Vec2 centre_;
     Vec2 extent_;

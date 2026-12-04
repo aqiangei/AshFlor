@@ -579,10 +579,14 @@ std::string announcedPetalName(const std::string& id, const std::string& name) {
         const auto index = content().petalIndex(id);
         if (index < content().petalCount()) {
             const auto& petal = content().petal(index);
-            if (petal.name == name) return petalNameTr(petal.id, petal.name.c_str());
+            const bool legacyFrozenBlueberries = id == "arctic_blueberries" && name == "Blueberries";
+            if (petal.name == name || legacyFrozenBlueberries)
+                return petalNameTr(petal.id, petal.name.c_str());
         }
         return nameTr(name);
     }
+    // Before the frozen variant was renamed, this label identified either petal.
+    if (name == "Blueberries") return name;
     // Old chat history has only the English name. Treat a shared name as
     // ambiguous rather than choosing a different petal's translation.
     const PetalConfig* match = nullptr;
@@ -743,7 +747,9 @@ std::string localizeMarkupAware(std::string text) {
                 } else if (std::string(enVerb) == " has been forged by ") {
                     zhBody = entity + " 已被 " + rest + " 锻造";
                 } else if (std::string(enVerb) == " has been collected by ") {
-                    zhBody = entity + " 已被 " + rest + " 拾取";
+                    const bool exclaimed = !rest.empty() && rest.back() == '!';
+                    const auto collector = rest.substr(0, rest.size() - (exclaimed ? 1 : 0));
+                    zhBody = entity + " 已被 " + collector + (exclaimed ? " 拾取！" : " 拾取");
                 } else {
                     return false;
                 }
@@ -861,6 +867,12 @@ std::string localizeChatText(std::string text) {
 }
 
 std::string localizeNotificationText(const std::string& text, const std::string& petalId) {
+    if (startsWith(text, "<b data-mob='") && endsWith(text, "</b>")) {
+        const std::string localized = localizeChatText(text);
+        const auto first = localized.find('>');
+        if (first != std::string::npos && endsWith(localized, "</b>"))
+            return localized.substr(first + 1, localized.size() - first - 5);
+    }
     if (!zh()) return text;
     for (const auto& verb : {Pair{" has been crafted by ", " 合成了 "},
                             Pair{" has been forged by ", " 锻造了 "}}) {

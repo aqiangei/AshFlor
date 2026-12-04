@@ -945,6 +945,7 @@ struct MobAi {
     Vec2 blinkLanding;
     Realm blinkRealm = Realm::Overworld;
     double aggroSuppressedUntilMillis = 0.0;
+    double garbageContactUntilMillis = 0.0;
     /// Which way a crawling centipede head is bending: +1, -1, or 0 for one
     /// that has not crawled yet and picks a side on its first step. See
     /// MobAiSystem::crawl.

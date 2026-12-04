@@ -366,7 +366,7 @@ std::string serializeShape(const Shape& s) {
 
 enum class Act : std::uint8_t {
     None, Close, Tab, AddShape, SelectShape, MoveShape, DelShape, Step, Fill, Stroke,
-    AddVertex, DelVertex, TextMode, Publish, PublishSaved, Reset, Equip, Unequip, Delete,
+    AddVertex, DelVertex, TextMode, Publish, PublishSaved, EditDraft, Reset, Equip, Unequip, Delete,
     ConfirmDelete, CancelDelete, EquipBuiltIn, CopyAiPrompt, ReviewRefresh, ReviewApprove, ReviewReject,
 };
 
@@ -504,6 +504,7 @@ struct Studio {
     int dragVertex = 0;
 
     bool textMode = false;
+    bool editingDraftCopy = false;
     double promptCopyFeedbackUntil = 0.0;
     std::string textError;
     std::string textBuffer;
@@ -1090,7 +1091,8 @@ void Studio::drawFooter(Canvas& canvas, double timeSeconds) {
                  tr(Msg::SkinReset), reset, kNeutralFill);
     Action publish;
     publish.k = Act::Publish;
-    actionButton(canvas, {r.right() - kPublishW, r.y, kPublishW, r.h}, trEnZh("Save draft", "保存草稿"),
+    actionButton(canvas, {r.right() - kPublishW, r.y, kPublishW, r.h}, editingDraftCopy ? trEnZh("Save draft copy", "另存草稿")
+                                  : trEnZh("Save draft", "保存草稿"),
                  publish, kAccent);
 }
 
@@ -1224,6 +1226,12 @@ void Studio::drawBrowse(Canvas& canvas, const std::string& me, double timeSecond
             actionButton(canvas, {card.x + 8.0, actionsY, equipW, 24.0},
                          equipped ? tr(Msg::SkinEquipped) : tr(Msg::SkinEquip), equip,
                          equipped ? kAccent : kAccentPurple, kBodySize);
+        } else if (owned && skin.review == SkinReviewState::Draft) {
+            Action edit;
+            edit.k = Act::EditDraft;
+            edit.id = skin.id;
+            actionButton(canvas, {card.x + 8.0, actionsY, equipW, 24.0},
+                         trEnZh("Edit draft", "编辑草稿"), edit, kAccentPurple, kCaptionSize);
         } else {
             const char* status = skin.review == SkinReviewState::Pending ? trEnZh("Pending", "待审核")
                 : skin.review == SkinReviewState::Rejected ? trEnZh("Rejected", "未通过") : trEnZh("Draft", "草稿");
@@ -1707,7 +1715,26 @@ bool Studio::dispatch(MenuContext& ctx, const Action& a) {
         case Act::PublishSaved:
             ctx.net.publishSavedSkin(a.id, a.i != 0);
             break;
+        case Act::EditDraft: {
+            const auto* draft = ctx.net.findSkin(a.id);
+            const auto& username = ctx.net.profile().username;
+            if (!draft || username.empty() || sharedSkinRealm(draft->id) ||
+                draft->review != SkinReviewState::Draft ||
+                lowerCase(draft->author) != lowerCase(username)) break;
+            skinName = draft->name;
+            shapes = draft->shapes;
+            selected = shapes.empty() ? -1 : 0;
+            shapeScroll.offset = 0.0;
+            dragging = false;
+            editingDraftCopy = true;
+            textError.clear();
+            textField.blur();
+            if (textMode) enterTextMode();
+            tab = Tab::Create;
+            break;
+        }
         case Act::Reset:
+            editingDraftCopy = false;
             shapes = starterSkinShapes();
             selected = 0;
             textError.clear();
@@ -1756,9 +1783,6 @@ bool Studio::handleInput(MenuContext& ctx) {
     if (naming) {
         TextEditOptions typing;
         typing.maxBytes = kMaxSkinNameLen;
-        // The server's own filter is ASCII word characters, spaces and dashes,
-        // so anything wider would only be dropped by sanitizeSkinName.
-        typing.asciiOnly = true;
         editText(ctx.window, skinName, nameField, ctx.timeSeconds, typing);
         if (ctx.window.keyPressed(Key::Enter) || ctx.window.keyPressed(Key::Escape)) {
             skinName = sanitizeSkinName(skinName);

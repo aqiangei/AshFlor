@@ -572,6 +572,7 @@ void App::pollNetwork() {
         // Nothing is closed on death. An open panel and the icon strip keep
         // rendering behind the card, exactly as they do in the reference.
         deathCardVisible_ = true;
+        deathLootFirstRow_ = 0.0;
         screen_ = Screen::Dead;
     }
     // A yggdrasil put the body back on its feet. Read as a one-shot flag
@@ -754,6 +755,7 @@ void App::frame(double dt) {
     // persists across frames and a save() a screen forgot to balance would
     // otherwise compound frame after frame.
     canvas.resetTransform();
+    canvas.setImageSmoothingEnabled(menus_.settings().render.smoothImages);
     const float uiScale = static_cast<float>(window_.uiScale());
     canvas.scale(uiScale, uiScale);
     camera_.setViewport(window_.width(), window_.height(), window_.uiScaleMultiplier());
@@ -825,17 +827,7 @@ void App::frame(double dt) {
         const MapData* map = worldMaps_.forRealm(realm);
         const bool wave = map && map->templateId() == "wave";
         camera_.setWorldExtent(net_.terrain().cameraExtent(realm), wave, map && !wave);
-        Vec2 focus = selfDrawn;
-        if (screen_ == Screen::Playing && net_.view().self().mana >= 1) {
-            const auto& profile = net_.profile();
-            for (int i = 0; i < profile.loadoutSlotCount(); ++i) {
-                const auto item = profile.equipped(content(),i);
-                if (item.empty() || content().petal(item.configIndex).id != "magic_antennae") continue;
-                focus += Vec2::fromAngle(lastAimAngle_,80.0);
-                break;
-            }
-        }
-        camera_.snapTo(focus);
+        camera_.followFlower(selfDrawn);
         return selfDrawn;
     };
     if (screen_ == Screen::Playing || screen_ == Screen::Dead) {
@@ -852,7 +844,9 @@ void App::frame(double dt) {
         // where it WAS would sweep the view across a world it is not in.
         // Snapped exactly as the join does, then the stream takes over.
         Vec2 arrival;
-        if (net_.takeRealmChange(arrival)) net_.view().snapAll();
+        const bool changedRealm = net_.takeRealmChange(arrival);
+        if (changedRealm) net_.view().snapAll();
+        if (teleported || changedRealm) camera_.clearAimLookAhead();
         positionCamera();
     }
 
@@ -1005,6 +999,19 @@ void App::frame(double dt) {
         // here, and only while there is a world for them to float over --
         // leaving the game clears them outright.
         net_.ageChatBubbles(dt);
+        // Hit tests used the previous look-ahead that the player saw. Step
+        // it once, using the newly sampled aim, before painting the world.
+        bool lookAhead = false;
+        if (screen_ == Screen::Playing && net_.view().self().mana >= 1) {
+            for (int i = 0; i < profile.loadoutSlotCount(); ++i) {
+                const auto item = profile.equipped(content(), i);
+                if (!item.empty() && content().petal(item.configIndex).id == "magic_antennae") {
+                    lookAhead = true;
+                    break;
+                }
+            }
+        }
+        camera_.advanceAimLookAhead(lookAhead, lastAimAngle_, easeStep);
         // Settings and loadout zoom can change after the input pass.
         const Vec2 selfDrawn = positionCamera();
         prepareDarkness(selfDrawn);
@@ -1541,9 +1548,9 @@ void App::onReconnected() {
     if (!token.empty()) {
         autoLogin_ = AutoLogin::ResumingAfterDrop;
         net_.resumeSession(token);
-        net_.addSystemMessage("Reconnected to the server.");
+        net_.addSystemMessage(ui::trEnZh("Reconnected to the server.", "已重新连接到服务器。"));
     } else {
-        net_.addSystemMessage("Reconnected to the server. Please log in again.");
+        net_.addSystemMessage(ui::trEnZh("Reconnected to the server. Please log in again.", "已重新连接到服务器，请重新登录。"));
     }
 }
 
@@ -1662,6 +1669,7 @@ std::unique_ptr<Canvas> App::snapshotWindow() {
     const int height = canvas.pixelHeight();
     if (width <= 0 || height <= 0) return nullptr;
     auto snapshot = std::make_unique<Canvas>(Canvas::createVirtual(width, height));
+    if (!snapshot->canDraw()) return nullptr;
     snapshot->drawCanvas(canvas, 0, 0, static_cast<float>(width), static_cast<float>(height));
     return snapshot;
 }
@@ -1727,7 +1735,7 @@ void App::drawSceneWipe(Canvas& canvas) {
     canvas.arc(static_cast<float>(centreX), static_cast<float>(centreY),
                static_cast<float>(radius), static_cast<float>(kTau), 0.0f, true);
     canvas.clip();
-    if (wipe_.snapshot) {
+    if (wipe_.snapshot && wipe_.snapshot->canDraw()) {
         canvas.drawCanvas(*wipe_.snapshot, 0, 0, static_cast<float>(canvas.width()),
                           static_cast<float>(canvas.height()));
     } else {

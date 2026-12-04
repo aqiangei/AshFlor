@@ -13,7 +13,7 @@ inline constexpr Rarity pharaohCrownSummonRarity(Rarity crown) {
 }
 
 inline constexpr Rarity pharaohCrownSummonLabelRarity(Rarity crown) {
-    return crown == Rarity::Ascendant ? Rarity::Ascendant : pharaohCrownSummonRarity(crown);
+    return crown == Rarity::PermanentHyper || crown == Rarity::Ascendant ? crown : pharaohCrownSummonRarity(crown);
 }
 
 inline constexpr int pharaohCrownSummonSeconds(Rarity crown) {
@@ -76,8 +76,8 @@ inline constexpr HyperTechniqueInfo kHyperTechniques[] = {
      "While defending, converts 5 more percentage points of overheal into shields.",
      "防御时，溢出治疗转护盾的比例提高 5 个百分点。", 0.05},
     {"ankh", HyperTechnique::Preserved,
-     "Ankh retains its existing return-on-break rule.",
-     "安卡保留原有的破碎回传规则。", 0},
+     "If your flower is alive, breaking the Ankh teleports it to the break point. This does not revive it.",
+     "花朵存活时，生命之符破碎会将花朵传送到破碎处。该效果不复活花朵。", 0},
     {"antennae", HyperTechnique::WideSight,
      "See 11 times the default width, up from 10 at Eternal.",
      "可见范围宽度为默认的 11 倍，永恒为 10 倍。", 0.0},

@@ -674,10 +674,10 @@ private:
     // invite?" would be a second answer to it.
     void guildCreate(Session&, net::Connection&, const std::string& tag,
                      const std::string& displayName);
-    /// Replaces whichever of the two is given. Leader only. `/guild-rename`
-    /// and `/guild-description` each pass one; the panel's GuildEdit both.
+    /// Updates the supplied guild display fields. Leader only.
     void guildEdit(Session&, net::Connection&, const std::optional<std::string>& displayName,
-                   const std::optional<std::string>& description);
+                   const std::optional<std::string>& description,
+                   const std::optional<std::string>& tagNote = std::nullopt);
     void guildInvite(Session&, net::Connection&, const std::string& target);
     void guildKick(Session&, net::Connection&, const std::string& target);
     void guildTransfer(Session&, net::Connection&, const std::string& target);

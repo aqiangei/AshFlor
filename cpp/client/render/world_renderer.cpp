@@ -116,6 +116,9 @@ constexpr std::uint32_t kExplosionInner = 0xFFD700u;
 constexpr double kLightningLifeSeconds = 0.5;
 constexpr std::uint32_t kLightningColor = 0xFFFFFFu;
 constexpr double kLightningWidth = 2.65;
+constexpr double kMagicEyeHaloStart = 3.5;
+constexpr double kMagicEyeHaloGrowth = 8.0;
+constexpr double kMagicEyeHaloStroke = 1.2;
 /// How long one straight run of a bolt is before it breaks again, in world
 /// units. Random per bolt inside the range, so two arms of the same strike
 /// covering the same distance do not break in the same places.
@@ -696,28 +699,38 @@ int grainsDue(std::uint32_t netId, double from, double to) {
 /// arm anchored at both ends however hard it is shaken -- it starts where the
 /// strike landed and finishes on the mob, which is the whole point of drawing
 /// it.
-void buildLightningBolt(Vec2 from, Vec2 to, std::vector<Vec2>& out) {
+void buildLightningBolt(Vec2 from, Vec2 to, LightningBolt& bolt) {
+    auto& out = bolt.points;
     out.clear();
     out.push_back(from);
     const Vec2 delta = to - from;
     const double distance = delta.length();
-    if (distance <= 1e-9) {
-        out.push_back(to);
-        return;
-    }
-    const Vec2 direction = delta / distance;
-    const double runLength = kLightningSegmentMin + kLightningSegmentSpread * randomUnit();
-    const int runs = std::max(1, static_cast<int>(std::ceil(distance / runLength)));
-    const double half = distance / runs / 2.0;
-    out.reserve(static_cast<std::size_t>(runs) + 2);
-    for (int i = 0; i < runs; ++i) {
-        const double along = (2.0 * i + 1.0) * half;
-        const double jitterAngle = kTau * randomUnit();
-        const double jitter = half * randomUnit();
-        out.push_back({from.x + direction.x * along + std::cos(jitterAngle) * jitter,
-                       from.y + direction.y * along + std::sin(jitterAngle) * jitter});
+    Vec2 lo{std::min(from.x, to.x), std::min(from.y, to.y)};
+    Vec2 hi{std::max(from.x, to.x), std::max(from.y, to.y)};
+    if (distance > 1e-9) {
+        const Vec2 direction = delta / distance;
+        const double runLength = kLightningSegmentMin + kLightningSegmentSpread * randomUnit();
+        const int runs = std::max(1, static_cast<int>(std::ceil(distance / runLength)));
+        const double half = distance / runs / 2.0;
+        out.reserve(static_cast<std::size_t>(runs) + 2);
+        for (int i = 0; i < runs; ++i) {
+            const double along = (2.0 * i + 1.0) * half;
+            const double jitterAngle = kTau * randomUnit();
+            const double jitter = half * randomUnit();
+            const Vec2 point{from.x + direction.x * along + std::cos(jitterAngle) * jitter,
+                             from.y + direction.y * along + std::sin(jitterAngle) * jitter};
+            out.push_back(point);
+            lo = {std::min(lo.x, point.x), std::min(lo.y, point.y)};
+            hi = {std::max(hi.x, point.x), std::max(hi.y, point.y)};
+        }
     }
     out.push_back(to);
+    // Round joins and caps stay within half a stroke of these vertices.
+    // The magic eye's expanding tip extends beyond even its widest stroke.
+    const double reach = (bolt.ownership & net::LightningMagicEye)
+        ? kMagicEyeHaloStart + kMagicEyeHaloGrowth + kMagicEyeHaloStroke * 0.5
+        : kLightningWidth * 0.5;
+    bolt.inkBounds = {lo.x - reach, lo.y - reach, hi.x - lo.x + reach * 2, hi.y - lo.y + reach * 2};
 }
 
 /// Straight per-channel lerp, rounded the way the browser build rounds it.
@@ -1026,7 +1039,7 @@ void WorldRenderer::ingestEvents(WorldView& view) {
                 }
                 const auto shadow = mobShadows_.find(event.netId);
                 if (shadow == mobShadows_.end()) break;
-                if (dying_.size() < kMaxDyingMobs) {
+                if (options.mobDeathAnimation && dying_.size() < kMaxDyingMobs) {
                     DyingMob mob;
                     mob.netId = shadow->second.netId;
                     mob.position = event.position;
@@ -1085,7 +1098,7 @@ void WorldRenderer::ingestEvents(WorldView& view) {
                     if (bolts_.size() >= kMaxLightningBolts) break;
                     LightningBolt bolt;
                     bolt.ownership = event.flag;
-                    buildLightningBolt(from, target, bolt.points);
+                    buildLightningBolt(from, target, bolt);
                     if ((event.flag & net::LightningChained) != 0) from = target;
                     bolts_.push_back(std::move(bolt));
                 }
@@ -2137,6 +2150,11 @@ bool WorldRenderer::drawTerrainChunks(Canvas& canvas, const Camera& camera, cons
             const std::uint64_t key =
                 (static_cast<std::uint64_t>(ky) << 32) | static_cast<std::uint32_t>(kx);
             auto found = cache.chunks.find(key);
+            if (found != cache.chunks.end() && !found->second.bitmap.canDraw()) {
+                cache.bytes -= found->second.bytes;
+                cache.chunks.erase(found);
+                found = cache.chunks.end();
+            }
             if (found == cache.chunks.end()) {
                 const int area = (region.x1 - region.x0 + 1) * (region.y1 - region.y0 + 1);
                 const std::size_t bytes = static_cast<std::size_t>(width) * height * 4;
@@ -2146,14 +2164,16 @@ bool WorldRenderer::drawTerrainChunks(Canvas& canvas, const Camera& camera, cons
                 if (inBudget && width <= kMaxChunkSide && height <= kMaxChunkSide &&
                     makeRoom(bytes)) {
                     Canvas bitmap = Canvas::createVirtual(width, height);
-                    paintTerrainCells(bitmap, map, art, region, side, [&](int tx, int ty) {
-                        return Vec2{cornerAt(tx) - left, cornerAt(ty) - top};
-                    });
-                    found = cache.chunks.emplace(key, TerrainChunk{std::move(bitmap), bytes, 0})
-                                .first;
-                    cache.bytes += bytes;
                     ++bakes;
                     bakedCells += area;
+                    if (bitmap.canDraw()) {
+                        paintTerrainCells(bitmap, map, art, region, side, [&](int tx, int ty) {
+                            return Vec2{cornerAt(tx) - left, cornerAt(ty) - top};
+                        });
+                        found = cache.chunks.emplace(key, TerrainChunk{std::move(bitmap), bytes, 0})
+                                    .first;
+                        cache.bytes += bytes;
+                    }
                 }
             }
             if (found != cache.chunks.end()) {
@@ -2244,6 +2264,7 @@ bool WorldRenderer::placeGlitchBody(std::uint32_t seed, int side,
         atlas.tints = std::make_unique<Canvas>(Canvas::createVirtual(size * 2, size));
         atlas.size = size;
     }
+    if (!atlas.bodies->canDraw() || !atlas.tints->canDraw()) return false;
     // Shelf-packed, left to right and then down.
     if (glitchShelfX_ + cell > atlas.size) {
         glitchShelfX_ = 0;
@@ -2365,7 +2386,7 @@ void WorldRenderer::prepareGlitchAtlas(const EntityMap& entities, const Camera& 
         }
     }
     for (const DyingMob& dying : dying_) {
-        if (!onScreen(dying.position, dying.radius)) continue;
+        if (!options.mobDeathAnimation || !onScreen(dying.position, dying.radius)) continue;
         MobDraw mob;
         mob.netId = dying.netId;
         mob.position = dying.position;
@@ -4936,13 +4957,21 @@ void WorldRenderer::drawEntity(Canvas& canvas, const RemoteEntity& entity, const
                     constexpr float stampSide = 512, stampRadius = 244;
                     if (webStampCache_) {
                         auto& stamp = webStamps_[gilded];
-                        if (!stamp) {
+                        if (!stamp || !stamp->canDraw()) {
                             stamp = std::make_unique<Canvas>(Canvas::createVirtual(512, 512));
-                            stamp->translate(256, 256);
-                            paintWeb(*stamp, stampRadius);
+                            if (stamp->canDraw()) {
+                                stamp->translate(256, 256);
+                                paintWeb(*stamp, stampRadius);
+                            } else {
+                                stamp.reset();
+                            }
                         }
-                        const float side = static_cast<float>(radius * stampSide / stampRadius);
-                        canvas.drawCanvas(*stamp, -side * 0.5f, -side * 0.5f, side, side);
+                        if (stamp) {
+                            const float side = static_cast<float>(radius * stampSide / stampRadius);
+                            canvas.drawCanvas(*stamp, -side * 0.5f, -side * 0.5f, side, side);
+                        } else {
+                            paintWeb(canvas, radius);
+                        }
                     } else {
                         paintWeb(canvas, radius);
                     }
@@ -5300,6 +5329,10 @@ void WorldRenderer::drawSacrificeRituals(Canvas& canvas, const EntityMap& entiti
 void WorldRenderer::drawLightning(Canvas& canvas, const Camera& camera) const {
     if (bolts_.empty() || options.hideLightning) return;
     const double zoom = camera.zoom();
+    // Keep a device pixel for antialiasing, including at low render scales.
+    const double pixel = std::max(static_cast<double>(camera.viewportWidth()) / std::max(1, canvas.pixelWidth()),
+                                  static_cast<double>(camera.viewportHeight()) / std::max(1, canvas.pixelHeight()));
+    const Rect visible = camera.visibleWorld(pixel / zoom);
 
     canvas.save();
     // Round on both, or every joint in a hard-angled arm shows as a notch and
@@ -5311,7 +5344,7 @@ void WorldRenderer::drawLightning(Canvas& canvas, const Camera& camera) const {
         if ((bolt.ownership & net::LightningFromPet)
               ? (foreign ? options.hideOtherPets : options.hideOwnPets)
               : (foreign ? options.hideOtherPetals : options.hideOwnPetals)) continue;
-        if (bolt.points.size() < 2) continue;
+        if (bolt.points.size() < 2 || !bolt.inkBounds.intersects(visible)) continue;
         const double t = clamp(bolt.ageSeconds / kLightningLifeSeconds, 0.0, 1.0);
         canvas.setGlobalAlpha(static_cast<float>(1.0 - t));
         canvas.beginPath();
@@ -5343,9 +5376,9 @@ void WorldRenderer::drawLightning(Canvas& canvas, const Camera& camera) const {
 
         const Vec2 impact = camera.worldToScreen(bolt.points.back());
         ui::setStroke(canvas, 0x91E5FFu, 0.55 * (1.0 - t));
-        canvas.setLineWidth(static_cast<float>(1.2 * zoom));
+        canvas.setLineWidth(static_cast<float>(kMagicEyeHaloStroke * zoom));
         canvas.strokeCircle(static_cast<float>(impact.x), static_cast<float>(impact.y),
-                            static_cast<float>((3.5 + t * 8.0) * zoom));
+                            static_cast<float>((kMagicEyeHaloStart + t * kMagicEyeHaloGrowth) * zoom));
         ui::setFill(canvas, 0xEBFCFFu, 1.0 - t);
         canvas.fillCircle(static_cast<float>(impact.x), static_cast<float>(impact.y),
                           static_cast<float>((2.8 - t * 1.8) * zoom));
@@ -5405,7 +5438,8 @@ void WorldRenderer::draw(Canvas& canvas, const EntityMap& entities, const Camera
     glitchCells_.clear();
     glitchShelfX_ = glitchShelfY_ = glitchShelfRow_ = glitchShelfWidth_ = 0;
     if (glitchAtlas_.size > 0) {
-        if (glitchAtlas_.usedFrame + kGlitchAtlasIdleFrames < frame_) {
+        if (glitchAtlas_.usedFrame + kGlitchAtlasIdleFrames < frame_ ||
+            !glitchAtlas_.bodies->canDraw() || !glitchAtlas_.tints->canDraw()) {
             glitchAtlas_ = GlitchAtlas{};
         } else if (glitchAtlas_.overflowed && glitchAtlas_.size < kGlitchMaxAtlas) {
             const int size = glitchAtlasSize(glitchAtlas_.size * 2);
@@ -5664,7 +5698,7 @@ void WorldRenderer::draw(Canvas& canvas, const EntityMap& entities, const Camera
     // the same layer the live ones were drawn in, and take no label: a bar
     // over a corpse is the browser build's one suppression here.
     const auto drawDying = [&](const DyingMob& dying) {
-        if (!onScreen(dying.position, dying.radius)) return;
+        if (!options.mobDeathAnimation || !onScreen(dying.position, dying.radius)) return;
         MobDraw mob;
         mob.netId = dying.netId;
         mob.position = dying.position;
@@ -5695,6 +5729,8 @@ void WorldRenderer::draw(Canvas& canvas, const EntityMap& entities, const Camera
     };
 
     mobLabels_.clear();
+    std::vector<std::size_t> practicePlates;
+    const auto dummyType = content_ ? content_->mobIndex("target_dummy") : kInvalidIndex;
     playerPlates_.clear();
     for (const net::EntityKind kind : kOrder) {
         if (kind == net::EntityKind::Player) {
@@ -5850,7 +5886,12 @@ void WorldRenderer::draw(Canvas& canvas, const EntityMap& entities, const Camera
         chargeOps(ops_.mobs);
         const bool tinyLabels = canvas.width() > 0 && canvas.pixelWidth() > 0 &&
             kMobNameSize * camera.zoom() * canvas.pixelWidth() / canvas.width() < 2.0;
-        for (const MobDraw& mob : mobLabels_) {
+        for (std::size_t index = 0; index < mobLabels_.size(); ++index) {
+            const MobDraw& mob = mobLabels_[index];
+            if (!mob.npc && dummyType != kInvalidIndex && mob.typeIndex == dummyType) {
+                practicePlates.push_back(index);
+                continue;
+            }
             const bool compact = tinyLabels &&
                 distanceSq(mob.position, selfDrawn) > kSmallMobMarkerNearDistance * kSmallMobMarkerNearDistance;
             drawMobLabel(canvas, camera, mob, view, compact);
@@ -5866,6 +5907,9 @@ void WorldRenderer::draw(Canvas& canvas, const EntityMap& entities, const Camera
         if (entity->dead()) drawCorpseName(canvas, *entity, camera, at);
         else drawPlayerPlate(canvas, *entity, camera, at, timeSeconds);
     }
+    // Keep practice readouts visible through weapons, combat effects and player names.
+    for (const auto index : practicePlates)
+        drawMobLabel(canvas, camera, mobLabels_[index], view, false);
     chargeOps(ops_.labels);
     if (lightClipped) canvas.restore();
     // Last of all, over every body and every effect: what somebody is saying

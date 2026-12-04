@@ -190,6 +190,7 @@ struct Form {
     Field createName;
     Field createTag;
     Field editName;
+    Field editTagNote;
     Field editAbout;
     Field invitee;
     /// Who a kick confirm is about.
@@ -199,6 +200,7 @@ struct Form {
     void view() {
         mode = Mode::View;
         editName = {};
+        editTagNote = {};
         editAbout = {};
         invitee = {};
         member.clear();
@@ -454,6 +456,7 @@ bool GuildPanel::render(MenuContext& ctx) {
         f.view();
         f.mode = Mode::Edit;
         f.editName.value = guild.name;
+        f.editTagNote.value = guild.tagNote;
         f.editAbout.value = guild.description;
         auto& target = f.*field;
         target.state.focusAtEnd(target.value, ctx.timeSeconds);
@@ -510,9 +513,19 @@ bool GuildPanel::render(MenuContext& ctx) {
             text(canvas, guildLabel(guild.name, kNameSize, panel.w - 40), centreX, panel.y + kNameBaseline,
                  cardText(kNameSize, Align::Centre, Baseline::Alphabetic));
         }
-        text(canvas, "[" + guildLabel(guild.tag, kTagSize, panel.w - 64) + "]",
-             centreX, panel.y + kTagBaseline,
-             cardText(kTagSize, Align::Centre, Baseline::Alphabetic));
+        if (editing) {
+            const Rect noteField{centreX - kNameFieldWidth * 0.5, panel.y + 98.0,
+                                 kNameFieldWidth, kFieldHeight};
+            inputField(canvas, noteField, f.editTagNote.value,
+                       trEnZh("Bracket note (blank to show the tag)", "方括号备注（留空显示公会标签）"),
+                       f.editTagNote.state.focused, ctx.timeSeconds, &f.editTagNote.state);
+            fields.push_back({&f.editTagNote, noteField, kNameLimit, false});
+        } else {
+            const auto& bracketText = guild.tagNote.empty() ? guild.tag : guild.tagNote;
+            text(canvas, "[" + guildLabel(bracketText, kTagSize, panel.w - 64) + "]",
+                 centreX, panel.y + kTagBaseline,
+                 cardText(kTagSize, Align::Centre, Baseline::Alphabetic));
+        }
         aboutLines = wrapAbout(guild.description, kAboutWidth - kAboutInset * 2,
                                kAboutTextSize, kAboutMaxLines);
     } else {
@@ -924,7 +937,9 @@ bool GuildPanel::render(MenuContext& ctx) {
             return;
         }
         const bool nameChanged = f.editName.value != guild.name;
-        ctx.net.requestGuildEdit(nameChanged ? name : std::string(), trimmed(f.editAbout.value));
+        const std::string note = trimmed(f.editTagNote.value);
+        const auto newNote = note == guild.tagNote ? std::nullopt : std::optional<std::string>{note};
+        ctx.net.requestGuildEdit(nameChanged ? name : std::string(), trimmed(f.editAbout.value), newNote);
         f.view();
     };
     const auto sendInvite = [&] {
@@ -968,7 +983,7 @@ bool GuildPanel::render(MenuContext& ctx) {
         ctx.wantsText = true;
         TextEditOptions typing;
         typing.maxBytes = live.limit;
-        typing.asciiOnly = live.field != &f.editAbout;
+        typing.asciiOnly = live.field != &f.editAbout && live.field != &f.editTagNote;
         editText(ctx.window, live.field->value, live.field->state, ctx.timeSeconds, typing);
         // The server upper-cases a tag anyway; showing it that way as it is
         // typed is what tells the player case does not matter. Same length,

@@ -129,8 +129,8 @@ struct RemoteEntity {
     double angle = 0;
 
     /// Mob-only position history, stamped on the shared server timeline (see
-    /// WorldView::clockOffsetMillis_), one sample per snapshot whether or not
-    /// the snapshot mentioned it. Flowers deliberately have none: they
+    /// WorldView::clockOffsetMillis_). Every snapshot advances the timeline;
+    /// a stationary window needs only its endpoints. Flowers have none: they
     /// all ease at one rate so the viewer's flower and everyone else's move
     /// alike, and a buffer on one side of that breaks it.
     struct Sample {
@@ -138,11 +138,15 @@ struct RemoteEntity {
         Vec2 position;
     };
     std::vector<Sample> samples;
+    const Sample& latestSample() const {
+        return samples[oldestSample ? oldestSample - 1 : samples.size() - 1];
+    }
 
     /// Cut to the target on the next interpolate() instead of easing to it.
     /// Set for a fresh spawn, where there is no previous position to come
     /// from, and after a respawn or teleport.
     bool needsSnap = true;
+    std::uint8_t oldestSample = 0;  ///< Ring index once the playback history fills.
 
     double healthFraction = 1;
     /// What the health bar draws: `healthFraction` and `shieldFraction`,

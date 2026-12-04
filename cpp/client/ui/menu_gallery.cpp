@@ -641,6 +641,18 @@ void drawDropCard(Canvas& canvas, const SpriteCache& sprites, double cellX, doub
     tile.timeSeconds = timeSeconds;
     drawItemTile(canvas, sprites, {cardX, rowY, kCardSize, kCardSize}, tile);
 
+    if (cell.drop->itemType == "random" && cell.drop->petalIndex == kInvalidIndex) {
+        auto mark = galleryStyle(20.0, kPaper);
+        mark.align = Align::Centre;
+        mark.baseline = Baseline::Middle;
+        const double centre = cardX + kCardSize * 0.5;
+        text(canvas, "?", centre, rowY + kCardSize * 0.40, mark);
+        auto name = galleryStyle(9.0, kPaper);
+        name.align = Align::Centre;
+        name.baseline = Baseline::Middle;
+        text(canvas, trEnZh("Random", "随机花瓣"), centre, rowY + kCardSize * 0.78, name);
+    }
+
     // Aggregated branches can push the expected count past one drop per kill;
     // the display caps at 100% rather than printing a number no roll can mean.
     const std::string label = cell.probability < 0.01
@@ -805,6 +817,16 @@ void GalleryPanel::reset() {
     dropSearchField_.blur();
 }
 
+static void prioritizeExactPreviewMatches(std::vector<std::uint16_t>& matches, const std::string& query) {
+    if (query.empty()) return;
+    std::stable_partition(matches.begin(), matches.end(), [&](std::uint16_t i) {
+        const auto& petal = content().petal(i);
+        return lowerCase(petal.id) == query || lowerCase(petal.name) == query ||
+               std::string_view(petalNameZh(petal.id)) == query ||
+               lowerCase(petalNameTr(petal.id, petal.name.c_str())) == query;
+    });
+}
+
 void GalleryPanel::renderPetalPreview(MenuContext& ctx, const std::vector<std::uint16_t>& matches) {
     auto& canvas = ctx.canvas;
     const Rect panel = ctx.bounds;
@@ -967,6 +989,7 @@ bool GalleryPanel::render(MenuContext& ctx) {
         }
     }
     if (previewMode_) {
+        prioritizeExactPreviewMatches(matches, query);
         renderPetalPreview(ctx, matches);
         return !(ctx.pressed() && closeRect.contains(mouse));
     }
@@ -1043,7 +1066,7 @@ bool GalleryPanel::render(MenuContext& ctx) {
         bool heading;
     };
     std::vector<Label> labels;
-    std::vector<const char*> catalogNames;
+    std::vector<std::uint16_t> catalogPetals;
     std::vector<Cell> cells;
     cells.reserve(content().mobCount() * kTierColumns);
     double y = kContentTop;
@@ -1087,13 +1110,12 @@ bool GalleryPanel::render(MenuContext& ctx) {
         if (garbage < content().mobCount()) {
             for (const auto petal : matches) {
                 if (!dropIndex_[garbage * content().petalCount() + petal]) continue;
-                const auto& config = content().petal(petal);
-                catalogNames.push_back(petalNameTr(config.id, config.name.c_str()));
+                catalogPetals.push_back(petal);
             }
         }
-        const auto rows = (catalogNames.size() + catalogColumns - 1) / catalogColumns;
+        const auto rows = (catalogPetals.size() + catalogColumns - 1) / catalogColumns;
         y += rows * kRowLabelHeight;
-        if (catalogNames.empty()) {
+        if (catalogPetals.empty()) {
             labels.push_back({y + kRowLabelHeight * 0.5, trEnZh("No matching drops", "没有匹配的掉落物"), false});
             y += kRowLabelHeight;
         }
@@ -1189,12 +1211,23 @@ bool GalleryPanel::render(MenuContext& ctx) {
 
     const double catalogColumnWidth = view.w / catalogColumns;
     const TextStyle catalogStyle = galleryStyle(14.0, kPaper);
-    for (std::size_t i = 0; i < catalogNames.size(); ++i) {
+    for (std::size_t i = 0; i < catalogPetals.size(); ++i) {
         const double row = kContentTop + kGroupLabelHeight + (i / catalogColumns + 0.5) * kRowLabelHeight;
         if (row + kRowLabelHeight < bandTop || row - kRowLabelHeight > bandTop + view.h) continue;
         const double x = view.x + (i % catalogColumns) * catalogColumnWidth + 4.0;
-        text(canvas, ellipsize(catalogNames[i], 14.0, catalogColumnWidth - 8.0),
-             x, panel.y + row - scroll_.offset, catalogStyle);
+        const double centreY = panel.y + row - scroll_.offset;
+        constexpr double side = kRowLabelHeight - 2.0;
+        constexpr double labelOffset = side + 4.0;
+        const auto& petal = content().petal(catalogPetals[i]);
+        ItemTile tile;
+        tile.petalIndex = catalogPetals[i];
+        tile.rarity = petal.minRarity;
+        tile.showName = false;
+        tile.timeSeconds = ctx.timeSeconds;
+        drawItemTile(canvas, ctx.sprites, {x, centreY - side * 0.5, side, side}, tile);
+        text(canvas, ellipsize(petalNameTr(petal.id, petal.name.c_str()), 14.0,
+                               catalogColumnWidth - labelOffset - 8.0),
+             x + labelOffset, centreY, catalogStyle);
     }
 
     for (std::size_t i = 0; i < cells.size(); ++i) {
@@ -1326,6 +1359,12 @@ bool GalleryPanel::render(MenuContext& ctx) {
         // a weakness rather than one whose author simply wrote no armour.
         if (stats.armor != 0.0)
             stat(std::string(tipArmor()) + abbreviateNumber(stats.armor), 0.0, kStatArmor);
+        if (stats.poisonPerSecond > 0.0 && stats.poisonDurationMillis > 0.0) {
+            stat(std::string(trEnZh("Base contact poison: ", "接触基础毒伤：")) +
+                     abbreviateNumber(stats.poisonPerSecond) + trEnZh("/s · ", "/秒 · ") +
+                     fixedDecimals(stats.poisonDurationMillis / 1000.0, 2) + "s",
+                 0.0, kStatPoison);
+        }
         // Only the evasive few carry one, and it is the reason the fly takes
         // ten swings to kill -- the card is the one place that can say so.
         if (stats.evasion > 0.0) {
@@ -1364,6 +1403,20 @@ bool GalleryPanel::render(MenuContext& ctx) {
                 if (rate.probability <= 0.0) continue;
                 stat(std::string(rarityTr(rate.rarity)) + " " +
                          fixedDecimals(100.0 * rate.probability, 2) + "%", 0.0);
+            }
+            const auto personalRarity = personalBossRewardRarity(cell.rarity);
+            if (personalRarity != Rarity::Common) {
+                const std::string chance = fixedDecimals(100.0 * kApexPetalDropChance, 0) + "% ";
+                stat(chance + std::string(trEnZh("personal roll for one eligible visible petal at ",
+                                               "额外个人抽取一件符合条件的可见花瓣，品质：")) +
+                         rarityTr(personalRarity), 0.0);
+                stat(trEnZh("Requires 0.5% of max HP in personal damage.",
+                            "个人伤害须达到最大生命的 0.5%。"), 0.0);
+                if (cell.rarity == Rarity::Ascendant) {
+                    const std::string finisher = fixedDecimals(100.0 * kApexFinisherPetalDropChance, 0) + "%";
+                    stat(std::string(trEnZh("An eligible finishing blow raises the chance to ",
+                                           "达标补刀提高到 ")) + finisher, 0.0);
+                }
             }
             stat(trEnZh("Square always drops as Common.", "方块始终为普通品质。"), 0.0);
             stat(trEnZh("Petal minimum rarity still applies.", "花瓣仍受自身最低品质限制。"), 0.0);

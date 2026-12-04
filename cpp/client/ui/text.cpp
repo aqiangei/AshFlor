@@ -26,14 +26,33 @@ namespace {
 // The advance the browser gives `text` in `font` -- fallback faces included,
 // which is the point. A scratch context of its own, so measuring never
 // touches the state of one being drawn on.
-EM_JS(double, text_browser_width, (const char* font, const char* text), {
+EM_JS(double, text_browser_measure, (const char* font, const char* text, float* inkBounds), {
   let x = Module.textBrowserMeasure;
-  if (!x) {
-    const surface = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(1, 1) : document.createElement('canvas');
-    x = Module.textBrowserMeasure = surface.getContext('2d');
+  if (!x || x.isContextLost?.()) {
+    x = null;
+    if (typeof OffscreenCanvas !== 'undefined') {
+      try { x = new OffscreenCanvas(1, 1).getContext('2d'); } catch (e) {}
+    }
+    if (!x || x.isContextLost?.()) {
+      const surface = document.createElement('canvas');
+      surface.width = surface.height = 1;
+      x = surface.getContext('2d');
+    }
+    if (!x || x.isContextLost?.()) return -1;
+    Module.textBrowserMeasure = x;
   }
   x.font = UTF8ToString(font);
-  return x.measureText(UTF8ToString(text)).width;
+  x.textAlign = 'left';
+  x.textBaseline = 'alphabetic';
+  const m = x.measureText(UTF8ToString(text));
+  if (inkBounds) {
+    const i = inkBounds >> 2;
+    HEAPF32[i] = m.actualBoundingBoxLeft;
+    HEAPF32[i + 1] = m.actualBoundingBoxRight;
+    HEAPF32[i + 2] = m.actualBoundingBoxAscent;
+    HEAPF32[i + 3] = m.actualBoundingBoxDescent;
+  }
+  return m.width;
 });
 
 double browserTextWidth(const std::string& text, double size) {
@@ -41,7 +60,7 @@ double browserTextWidth(const std::string& text, double size) {
     // width would be of a different face from the one on screen.
     char font[64];
     std::snprintf(font, sizeof font, "bold %.3fpx Ubuntu, sans-serif", size);
-    return text_browser_width(font, text.c_str());
+    return measureBrowserRun(font, text.c_str());
 }
 #endif
 
@@ -87,6 +106,7 @@ double remembered(const std::string& text, double size, const Measure& measureRu
     const auto found = cache.find(key);
     if (found != cache.end()) return found->second;
     const double width = measureRun();
+    if (width < 0.0) return width;  // A lost browser context can recover on the next draw.
     if (cache.size() >= kMaxEntries) cache.clear();
     cache.emplace(std::move(key), width);
     return width;
@@ -118,6 +138,12 @@ bool readFile(const std::string& path, std::vector<std::uint8_t>& out) {
 #endif
 
 } // namespace
+
+#if defined(__EMSCRIPTEN__)
+double measureBrowserRun(const char* font, const char* text, float* inkBounds) {
+    return text_browser_measure(font, text, inkBounds);
+}
+#endif
 
 bool Fonts::init(const std::string& dataDir, std::string& errorOut) {
     FontState& s = state();
@@ -186,7 +212,8 @@ double measure(const std::string& text, double size) {
     // out at .notdef's width instead, a run of them overprints its
     // neighbours, so a run that needs a fallback is measured by the browser
     // that will draw it. Ordinary text never takes this path.
-    return remembered(text, size, [&] { return browserTextWidth(text, size); });
+    const double browserWidth = remembered(text, size, [&] { return browserTextWidth(text, size); });
+    return browserWidth >= 0.0 ? browserWidth : width;
 #else
     if (s.tabulated) return face_metrics::measure(text, static_cast<float>(size));
     return remembered(text, size, [&] { return s.face.measure(text, static_cast<float>(size)); });

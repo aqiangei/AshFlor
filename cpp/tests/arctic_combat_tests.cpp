@@ -3699,7 +3699,7 @@ TEST(reference_magic_marble_breaks_into_three_glass_shots_once) {
  CHECK_EQ(fragments(),3);r.combatTick(4400);CHECK_EQ(fragments(),3);
 }
 
-TEST(zorr_catalog_magic_marble_shatters_from_live_impacts_even_against_low_damage) {
+TEST(magic_marble_survives_light_hits_and_shatters_when_durability_runs_out) {
     for (const Rarity rarity : {Rarity::Common, Rarity::Unique, Rarity::Ascendant}) {
         ArcticBlast rig("magic_marble", rarity, "mana_orb");
         rig.equip(1, "mana_orb", rarity);
@@ -3716,10 +3716,16 @@ TEST(zorr_catalog_magic_marble_shatters_from_live_impacts_even_against_low_damag
         const Entity target = rig.mob(rig.world.get<Transform>(shot).position);
         rig.world.get<Health>(target) = {1e10, 1e10};
         rig.world.add<ContactDamage>(target).amount = 1.0;
-        for (int hit = 0; hit < kMagicMarbleImpactsBeforeShatter; ++hit) {
+        for (int hit = 0; hit < 8 && !rig.world.has<Dead>(shot); ++hit) {
             rig.combatTick(7150 + hit * 1250.0);
-            CHECK_EQ(rig.world.has<Dead>(shot), hit + 1 == kMagicMarbleImpactsBeforeShatter);
         }
+        CHECK(!rig.world.has<Dead>(shot));
+        if (rig.world.has<Dead>(shot)) continue;
+        const auto stats = rig.registry.petalStats(rig.registry.petalIndex("magic_marble"), rarity);
+        rig.world.get<ContactDamage>(target).amount =
+            stats.petalArmor + 2.0 * rig.world.get<Health>(shot).max;
+        rig.combatTick(7150 + 8 * 1250.0);
+        CHECK(rig.world.has<Dead>(shot));
         const auto fragments = Query<Projectile>{rig.world}.without<Dead>().collect();
         CHECK_EQ(fragments.size(), 3u);
         for (Entity e : fragments)

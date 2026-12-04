@@ -279,6 +279,58 @@ TEST(snapshot_ghost_ring_has_the_same_visibility_as_its_owner) {
     CHECK(client.entities().find(ghostId) != client.entities().end());
     CHECK(client.entities().find(petalId) != client.entities().end());
 }
+TEST(compass_visual_follows_snapshot_bearing_with_stationary_orbit) {
+    Fixture fixture;
+    const auto& registry = testsupport::shippedContent();
+    const auto compassIndex = registry.petalIndex("compass");
+    const Vec2 position{1080, 1000};
+    const Entity compass = fixture.world.create();
+    fixture.world.add<Transform>(compass, Transform{position, 0});
+    fixture.world.add<NetId>(compass, NetId{fixture.ids.next()});
+    auto& rep = fixture.world.add<Replicated>(compass);
+    rep.kind = net::EntityKind::Petal;
+    rep.typeIndex = compassIndex;
+    auto& instance = fixture.world.add<PetalInstance>(compass);
+    instance.configIndex = compassIndex;
+    instance.owner = fixture.viewer;
+
+    SpriteCache sprites;
+    CHECK(sprites.build(registry));
+    WorldRenderer renderer;
+    renderer.setContent(&registry);
+    renderer.setSprites(&sprites);
+    auto camera = testsupport::frameCamera(160, position);
+    camera.userZoom = 3;
+    WorldView client;
+    const auto redNeedle = [&](unsigned tick, double bearing) {
+        instance.facingAngle = bearing;
+        fixture.tick(client, tick, 1000.0 + tick * 50.0);
+        client.snapAll();
+        client.interpolate(1000.0 + tick * 50.0, 0.05);
+        Canvas canvas = Canvas::createVirtual(160, 160);
+        renderer.draw(canvas, client, camera, {1000, 1000}, 1.0);
+        const auto pixels = canvas.getImageData(55, 55, 50, 50);
+        Vec2 sum{};
+        int count = 0;
+        for (int y = 0; y < 50; ++y) {
+            for (int x = 0; x < 50; ++x) {
+                const auto* rgba = &pixels[4 * (50 * y + x)];
+                if (rgba[0] > 185 && rgba[1] < 120 && rgba[2] < 120 && rgba[3] > 200) {
+                    sum += Vec2{x - 24.5, y - 24.5};
+                    ++count;
+                }
+            }
+        }
+        CHECK(count > 10);
+        return count ? sum * (1.0 / count) : Vec2{};
+    };
+    // The wire carries only the new bearing when the quarry changes.
+    const Vec2 east = redNeedle(1, 0);
+    CHECK(east.x > 4 && std::abs(east.y) < 2);
+    const Vec2 north = redNeedle(2, -kPi / 2);
+    CHECK(north.y < -4 && std::abs(north.x) < 2);
+}
+
 TEST(attached_mark_snapshot_anchors_to_target_and_leaves_orbit) {
     Fixture f;
     const Entity petal = f.world.create();
@@ -1402,6 +1454,40 @@ TEST(a_mob_that_stops_is_drawn_where_it_stopped) {
     // Long after the last snapshot: the whole history has been played.
     client.interpolate(1e9, 1.0 / 60.0);
     CHECK_NEAR(client.entities().at(netIdOf(f.world, mob)).position.x, 1160.0, 1e-9);
+}
+
+TEST(mob_playback_preserves_stops_turns_and_the_first_step_after_a_long_pause) {
+    Fixture f;
+    const Entity mob = f.addMob({1100, 1000});
+    const auto id = netIdOf(f.world, mob);
+    WorldView client;
+    int tick = 0;
+    double now = 1000.0;
+    const auto sample = [&](double x) {
+        f.world.get<Transform>(mob).position.x = x;
+        now += 50;
+        f.tick(client, ++tick, now, now);
+        client.interpolate(now, 1.0 / 60);
+    };
+    const auto drawnAt = [&](double sampleTime) {
+        client.interpolate(sampleTime + kMobRenderDelayMillis, 1.0 / 60);
+        return client.entities().at(id).position.x;
+    };
+    for (int i = 0; i < 20; ++i) sample(1100);
+    CHECK_EQ(client.entities().at(id).samples.size(), 2u);
+    sample(1120);
+    CHECK_NEAR(drawnAt(now - 51), 1100, 1e-9);
+    CHECK_NEAR(drawnAt(now - 25), 1110, 1e-9);
+    // Return to the original point. Matching endpoints must not erase the
+    // excursion while it is still in the ten-snapshot playback window.
+    sample(1100);
+    for (int i = 0; i < 5; ++i) sample(1100);
+    CHECK_NEAR(drawnAt(now - 300), 1120, 1e-9);
+    for (int i = 0; i < 16; ++i) sample(1100);
+    CHECK_EQ(client.entities().at(id).samples.size(), 2u);
+    sample(1060);
+    CHECK_NEAR(drawnAt(now - 25), 1080, 1e-9);
+    CHECK_NEAR(drawnAt(now + 400), 1020, 1e-9);
 }
 
 TEST(a_mob_with_no_history_eases_rather_than_freezing) {
@@ -2726,9 +2812,32 @@ TEST(craft_attempts_and_material_cost_decode_and_accumulate) {
     NetClient client;net::Connection connection(-1,1,"test");
     const auto deliver=[&](ByteWriter& w){ByteReader r(w.data(),w.size());client.onMessage(connection,r);CHECK(r.ok());};
     ByteWriter auth;auth.u8(static_cast<std::uint8_t>(net::ServerMessage::AuthResult));auth.u8(0);auth.str("test-token");auth.str("player");auth.str("");deliver(auth);
-    const auto craft=[&](std::uint32_t tries,std::uint32_t spent){ByteWriter w;w.u8(static_cast<std::uint8_t>(net::ServerMessage::CraftResult));w.boolean(true);w.u16(2);w.u8(7);w.u32(2);w.u8(3);w.str("");w.u32(tries);w.u32(spent);deliver(w);};
-    craft(13,37);CHECK_EQ(client.craftOutcome().crafted,2);CHECK_EQ(client.craftOutcome().consumed,std::uint32_t(37));CHECK_EQ(client.craftAttemptCount(),std::uint64_t(13));
-    craft(7,20);CHECK_EQ(client.craftAttemptCount(),std::uint64_t(20));
+    const auto craft = [&](bool success, std::uint16_t petal, Rarity resultRarity,
+                           std::uint32_t tries, std::uint32_t spent) {
+        ByteWriter w;
+        w.u8(static_cast<std::uint8_t>(net::ServerMessage::CraftResult));
+        w.boolean(success);
+        w.u16(petal);
+        w.u8(static_cast<std::uint8_t>(resultRarity));
+        w.u32(success ? 2 : 0);
+        w.u8(3);
+        w.str("");
+        w.u32(tries);
+        w.u32(spent);
+        deliver(w);
+    };
+    craft(true, 2, Rarity::Rare, 13, 37);
+    CHECK_EQ(client.craftOutcome().crafted, 2);
+    CHECK_EQ(client.craftOutcome().consumed, std::uint32_t(37));
+    CHECK_EQ(client.craftAttemptCount(2, Rarity::Uncommon), std::uint64_t(13));
+    craft(false, 2, Rarity::Uncommon, 7, 20);
+    craft(true, 3, Rarity::Rare, 5, 15);
+    craft(false, 2, Rarity::Rare, 3, 8);
+    craft(false, 2, Rarity::Epic, 0, 0);
+    CHECK_EQ(client.craftAttemptCount(2, Rarity::Uncommon), std::uint64_t(20));
+    CHECK_EQ(client.craftAttemptCount(3, Rarity::Uncommon), std::uint64_t(5));
+    CHECK_EQ(client.craftAttemptCount(2, Rarity::Rare), std::uint64_t(3));
+    CHECK_EQ(client.craftAttemptCount(2, Rarity::Epic), std::uint64_t(0));
 }
 TEST(ported_petal_names_are_translated_in_inventory) {
     const auto old=ui::language();ui::setLanguage(ui::Language::Zh);

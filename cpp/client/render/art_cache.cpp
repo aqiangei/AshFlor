@@ -8,6 +8,7 @@
 #include <functional>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace flix {
 
@@ -82,16 +83,32 @@ Cache& cache() {
 
 void makeRoom(std::size_t bytes) {
     Cache& c = cache();
-    // Least recently used, one at a time. The live set is tiny and every
-    // member of it was touched this frame, so this only ever reaches sizes
-    // nothing is drawing at any more.
-    while (c.bytes + bytes > kMaxBytes && !c.entries.empty()) {
-        auto oldest = c.entries.begin();
-        for (auto it = c.entries.begin(); it != c.entries.end(); ++it) {
-            if (it->second.lastUsed < oldest->second.lastUsed) oldest = it;
-        }
-        c.bytes -= oldest->second.bytes;
-        c.entries.erase(oldest);
+    if (c.bytes + bytes <= kMaxBytes) return;
+    // Most misses need just one slot. Release the oldest without allocating.
+    const auto oldest = std::min_element(c.entries.begin(), c.entries.end(), [](const auto& a, const auto& b) {
+        return a.second.lastUsed < b.second.lastUsed;
+    });
+    if (oldest == c.entries.end()) return;
+    c.bytes -= oldest->second.bytes;
+    c.entries.erase(oldest);
+    if (c.bytes + bytes <= kMaxBytes) return;
+
+    // One large bitmap can displace hundreds of small tiles. Rank the rest
+    // once for this bake. Erasing a hash entry leaves other iterators valid.
+    using Iterator = decltype(c.entries)::iterator;
+    std::vector<Iterator> victims;
+    victims.reserve(c.entries.size());
+    for (auto it = c.entries.begin(); it != c.entries.end(); ++it) victims.push_back(it);
+    const auto newer = [](Iterator a, Iterator b) {
+        return a->second.lastUsed > b->second.lastUsed;
+    };
+    std::make_heap(victims.begin(), victims.end(), newer);
+    while (c.bytes + bytes > kMaxBytes && !victims.empty()) {
+        std::pop_heap(victims.begin(), victims.end(), newer);
+        const auto victim = victims.back();
+        victims.pop_back();
+        c.bytes -= victim->second.bytes;
+        c.entries.erase(victim);
     }
 }
 
@@ -195,10 +212,13 @@ bool drawCached(Canvas& canvas, const void* owner, std::uint64_t variant, double
                              static_cast<float>(static_cast<double>(phaseY) / kPhaseBuckets));
         }
         paint(bitmap, bakeW, bakeH);
+        if (!bitmap.canDraw()) return false;
         // A painter can populate the same shared cache during its bake.
         makeRoom(bytes);
-        found = c.entries.emplace(key, Entry{std::move(bitmap), bytes, ++c.clock}).first;
-        c.bytes += bytes;
+        const auto inserted = c.entries.emplace(key, Entry{std::move(bitmap), bytes, ++c.clock});
+        found = inserted.first;
+        if (inserted.second) c.bytes += bytes;
+        else found->second.lastUsed = c.clock;
     } else {
         found->second.lastUsed = ++c.clock;
     }

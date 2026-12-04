@@ -156,12 +156,24 @@ TEST(mythic_ultra_confirm_panel_handles_cancel_refresh_and_stale_requests_over_l
         return p.stackCount(rose, Rarity::Mythic) > approved;
     }));
     const auto gained = client.profile().stackCount(rose, Rarity::Mythic) - approved;
+    const auto superBefore = client.profile().stackCount(rose, Rarity::Super) +
+                             client.profile().stackCount(rock, Rarity::Super);
     CHECK(panel.render(ctx));
     CHECK_EQ(confirmedCraftBytes(client), 0u);
     click(buttons.confirm);
     CHECK_EQ(confirmedCraftBytes(client), 14u);
     CHECK(awaitProfile(h, client, [&](const Profile& p) {
         return p.stackCount(rose, Rarity::Mythic) < gained + 5 && p.stackCount(rock, Rarity::Mythic) < 5;
+    }));
+    const auto superProduced = client.profile().stackCount(rose, Rarity::Super) +
+                               client.profile().stackCount(rock, Rarity::Super) - superBefore;
+    CHECK(h.stepUntil({&client}, [&] {
+        const auto expected = "，超级 ×" + std::to_string(superProduced) + "。";
+        const auto& lines = client.chat();
+        return std::any_of(lines.begin(), lines.end(), [&](const auto& line) {
+            return line.text.find("神话、究极批量合成完成：究极 ×") != std::string::npos &&
+                   line.text.find(expected) != std::string::npos;
+        });
     }));
     CHECK(client.profile().stackCount(rose, Rarity::Mythic) >= gained);
     CHECK_EQ(client.profile().stackCount(basic, Rarity::Common), 100u);

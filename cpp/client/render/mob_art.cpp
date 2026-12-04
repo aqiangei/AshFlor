@@ -3491,8 +3491,9 @@ bool drawSmallMobPose(Canvas& canvas, MobArt art, const MobArtAttributes& attr,
     constexpr int tile = 192;
     constexpr double radius = 36.0;
     const bool spider = art == MobArt::Spider;
-    if (!sheet) {
+    if (!sheet || !sheet->canDraw()) {
         sheet = std::make_shared<Canvas>(Canvas::createVirtual(frames * tile, tile));
+        if (!sheet->canDraw()) return false;
         MobArtAttributes pose;
         pose.radius = radius;
         pose.baseColor = attr.baseColor;

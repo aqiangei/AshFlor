@@ -4599,6 +4599,19 @@ int SpawnSystem::latentCount() const {
     return static_cast<int>(total);
 }
 
+void SpawnSystem::sleepingCompassSites(Realm realm, const ContentRegistry& content, std::vector<Vec2>& out) const {
+    out.clear();
+    for (const SpawnZone& zone : zones_) {
+        if (zone.realm != realm) continue;
+        for (const LatentMob& record : zone.latent) {
+            // A replacement or an unvisited band slot has never been a live target.
+            if (!record.previouslyAwake || (record.rarity != Rarity::Apex && record.rarity != Rarity::Ascendant)) continue;
+            if (record.mobIndex < content.mobCount() && !content.mob(record.mobIndex).intangible)
+                out.push_back(record.position);
+        }
+    }
+}
+
 void SpawnSystem::latentSites(Realm realm, std::vector<LatentSite>& out) const {
     for (const SpawnZone& zone : zones_) {
         if (zone.realm != realm) continue;

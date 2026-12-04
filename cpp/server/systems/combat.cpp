@@ -554,6 +554,9 @@ struct CombatSystem::Queries {
     // Copy eligible targets in filing order so peaceful queries scan adjacent records.
     std::vector<FiledShot> nonPeacefulByCell;
     std::vector<std::size_t> nonPeacefulEnds;
+    // Target slots for hostile projectiles, in the original order within each cell.
+    std::vector<std::uint32_t> nonHostileSlots;
+    std::vector<std::size_t> nonHostileEnds;
     struct ContactPosition {
         Vec2 position{};
         std::size_t firstPossibleShove = SIZE_MAX;
@@ -931,7 +934,7 @@ DamageResult CombatSystem::applyDamageWithRuby(World& world, Entity victim, Enti
                 });
                 const auto* modifiers=world.tryGet<PlayerModifiers>(owner);
                 const double luck=modifiers?std::max(1.0,modifiers->luck):1.0;
-                if(!watched && rng_.chance(std::min(1.0,.125*luck)))amount*=4.0;
+                if(!watched && rng_.chance(std::min(1.0, kVoidKittyBaseDirectHitChance * luck)))amount*=4.0;
             }
         }
     }
@@ -1340,7 +1343,7 @@ DamageResult CombatSystem::applyDamageOnce(World& world, Entity victim, Entity s
         if (ring) for (Entity ward : ring->spawned) {
             auto* body = world.tryGet<PetalInstance>(ward);
             if (!body || !isStanding(world, ward) || content().petal(body->configIndex).id != "magic_nazar_amulet") continue;
-            if (++body->wardHits >= static_cast<unsigned>(2 + ladderIndex(body->rarity) / 3)) {
+            if (++body->wardHits >= magicNazarBlockedHits(body->rarity)) {
                 if (auto* hp = world.tryGet<Health>(ward)) hp->current = 0;
                 world.add<Dead>(ward, Dead{source});
             }
@@ -1366,7 +1369,7 @@ DamageResult CombatSystem::applyDamageOnce(World& world, Entity victim, Entity s
                             continue;
                         const auto* at = world.tryGet<Transform>(e);
                         if (at && at->realm == targetAt->realm)
-                            reduction = std::max(reduction, .025 + .008 * ladderIndex(amber->rarity));
+                            reduction = std::max(reduction, amberDamageReduction(amber->rarity));
                     }
                     amount *= 1.0 - reduction;
                 }
@@ -1393,7 +1396,7 @@ DamageResult CombatSystem::applyDamageOnce(World& world, Entity victim, Entity s
                     if (!at || !body || at->realm != mobAt->realm) continue;
                     const double reach = mobBody->radius + body->radius;
                     if (distanceSq(at->position, mobAt->position) < reach * reach)
-                        reduction = std::max(reduction, .04 + .009 * ladderIndex(scales->rarity));
+                        reduction = std::max(reduction, scalesContactDamageReduction(scales->rarity));
                 }
                 amount *= 1.0 - reduction;
             }
@@ -1744,7 +1747,7 @@ DamageResult CombatSystem::applyDamageOnce(World& world, Entity victim, Entity s
             if (const auto* pos = world.tryGet<Transform>(victim)) {
                 const auto origin = *pos;
                 const double power = modifiers->retaliationBlast * modifiers->petalDamageScale;
-                const double radius = explosionTalentRadius(world, victim, 85.0);
+                const double radius = explosionTalentRadius(world, victim, kMagicAntimatterBlastRadius);
                 Entity blast = world.create();
                 world.add<Transform>(blast, origin);
                 GroundEffect field{GroundEffectKind::Poison, victim, radius, 0, 1, Rarity::Common, power, 0};
@@ -1827,7 +1830,7 @@ DamageResult CombatSystem::applyDamageOnce(World& world, Entity victim, Entity s
         if (blade && species && location && world.has<MobTag>(victim) && !world.has<Pet>(victim) &&
             !world.has<NpcTag>(victim) && !isBossRarity(species->rarity) &&
             petalTier(species->rarity) <= petalTier(blade->rarity) &&
-            content().petal(blade->configIndex).id == "magic_void_scar" && rng_.chance(.15)) {
+            content().petal(blade->configIndex).id == "magic_void_scar" && rng_.chance(kMagicScarRecruitChance)) {
             if (auto* state = world.tryGet<PetalSlotState>(blade->owner); state && state->scarRecruits.size() < 4) {
                 for (std::size_t i = 0; i < content().petalCount(); ++i) {
                     const auto& egg = content().petal(i);
@@ -1988,7 +1991,7 @@ void CombatSystem::collapseClearedNest(World& world, Entity fallen, Entity kille
     awardBounty(world, nest);
 }
 
-void CombatSystem::popBubbles(World& world, const ContentRegistry& content) {
+void CombatSystem::popBubbles(World& world, const ContentRegistry& content, double nowMillis) {
     for (const DeathRecord& death : deaths_) {
         if (death.wasPlayer || !world.isAlive(death.entity)) continue;
         const MobType* type = world.tryGet<MobType>(death.entity);
@@ -2002,6 +2005,8 @@ void CombatSystem::popBubbles(World& world, const ContentRegistry& content) {
             !isStanding(world, flower)) {
             continue;
         }
+        const auto* burrow = world.tryGet<BurrowState>(flower);
+        if (burrow && burrow->active && nowMillis < burrow->untilMillis) continue;
         const Transform* bubble = world.tryGet<Transform>(death.entity);
         const Transform* at = world.tryGet<Transform>(flower);
         Motion* motion = world.tryGet<Motion>(flower);
@@ -2066,7 +2071,7 @@ void CombatSystem::resolveMobDeathBlasts(World& world, const SpatialGrid& grid,
             if(location && world.isAlive(state.owner) && nowMillis<state.expiresAtMillis) {
                 const auto origin=*location;
                 world.get<PlantedMine>(death.entity).detonated=true;
-                const double radius=explosionTalentRadius(world,state.owner,36.0+24.0*ladderIndex(state.rarity));
+                const double radius=explosionTalentRadius(world,state.owner,voidLandmineBlastRadius(state.rarity));
                 queryBodies(grid,origin.realm,origin.position,radius,candidates);
                 for(const Entity target:candidates) {
                     const auto* targetAt=world.tryGet<Transform>(target);
@@ -2074,9 +2079,9 @@ void CombatSystem::resolveMobDeathBlasts(World& world, const SpatialGrid& grid,
                        distanceSq(targetAt->position,origin.position)>radius*radius ||
                        !canHit(world,target,state.owner,nowMillis))continue;
                     const Vec2 offset=targetAt->position-origin.position;
-                    auto hit=applyDamage(world,target,state.owner,300.0*referenceOffenseScale(content.petal(content.petalIndex("void_landmine")),state.rarity)*state.combinationStrength,nowMillis);
+                    auto hit=applyDamage(world,target,state.owner,kVoidLandmineBaseDamage * referenceOffenseScale(content.petal(content.petalIndex("void_landmine")),state.rarity)*state.combinationStrength,nowMillis);
                     if(!hit.refused && !hit.dodged)applyKnockback(world,target,offset,
-                        (1.05+.02*ladderIndex(state.rarity))*100.0);
+                        voidLandmineBaseImpulse(state.rarity));
                 }
                 if(events_)events_->explosion(origin.position,radius,origin.realm);
             }
@@ -2094,8 +2099,8 @@ void CombatSystem::resolveMobDeathBlasts(World& world, const SpatialGrid& grid,
             for(int slot=0;slot<active;++slot) {
                 const auto& item=slots[slot];
                 if(item.empty() || content.petal(item.configIndex).id!="void_antimatter")continue;
-                const double radius=explosionTalentRadius(world,death.entity,150.0+15.0*ladderIndex(item.rarity));
-                const double damage=1200.0*referenceOffenseScale(content.petal(item.configIndex),item.rarity);
+                const double radius=explosionTalentRadius(world,death.entity,voidAntimatterBlastRadius(item.rarity));
+                const double damage=kVoidAntimatterBaseBlastDamage * referenceOffenseScale(content.petal(item.configIndex),item.rarity);
                 candidates.clear();queryBodies(grid,origin.realm,origin.position,radius,candidates);
                 for(const Entity target:candidates) {
                     const auto* position=world.tryGet<Transform>(target);
@@ -2551,7 +2556,10 @@ void CombatSystem::applyPoison(World& world, Entity victim, Entity source, doubl
 
     if (credited != NULL_ENTITY) if (const auto* tree=world.tryGet<PlayerSkillTree>(credited)) {
         perSecond *= 1.0 + tree->skills.poisonBonus();
-        if(tree->skills.concentratedPoison()){perSecond*=1.2;durationMillis/=1.2;}
+        if (tree->skills.concentratedPoison()) {
+            perSecond *= kConcentratedPoisonRate;
+            durationMillis /= kConcentratedPoisonRate;
+        }
     }
     if (world.has<MobTag>(source) && !world.has<Pet>(source) && hyperDefending(world, victim)) {
         durationMillis *= hyperAmount(wornHyperTechnique(world, content(), victim, "lotus"),
@@ -3069,7 +3077,7 @@ void CombatSystem::runWorldPhase(World& world, const SpatialGrid& grid,
     tickGroundEffects(world, grid, content, nowMillis, dt, bodyGridOnly);
     // Last, so a bubble that went down to poison, a petal or a shot this tick
     // -- in any phase -- pops all the same.
-    popBubbles(world, content);
+    popBubbles(world, content, nowMillis);
     resolveMobDeathBlasts(world, grid, content, nowMillis);
 
     if (tick_ % kCooldownPruneTicks == 0) {
@@ -3252,7 +3260,7 @@ void CombatSystem::tickAfflictions(World& world, const ContentRegistry& content,
         for (int slot = 0; slot < slots; ++slot) {
             const auto equipped = equippedPetal(content, loadout, slot);
             if (!equipped.empty() && content.petal(equipped.configIndex).id == "arctic_ice")
-                reduction += 15.0 * petalStrengthScale(equipped.rarity) * dt;
+                reduction += arcticIceBurnReductionPerSecond(equipped.rarity) * dt;
         }
         scale = std::max(0.0, 1.0 - reduction / scale);
     }
@@ -3585,7 +3593,10 @@ void CombatSystem::tickGroundEffects(World& world, const SpatialGrid& grid,
         if (nowMillis < field.activatesAtMillis) continue;
         auto& effect = world.get<GroundEffect>(field.effect);
         const bool blast = effect.showExplosion;
-        if (Lifetime* lifetime = world.tryGet<Lifetime>(field.effect)) {
+        // An area lightning strike is resolved once, even when this combat tick
+        // is longer than the burst's nominal lifetime.
+        const bool instantLightning = world.has<LightningBurst>(field.effect);
+        if (Lifetime* lifetime = world.tryGet<Lifetime>(field.effect); lifetime && !instantLightning) {
             lifetime->remainingSeconds -= dt;
             if (lifetime->remainingSeconds <= 0.0 && !blast) {
                 world.add<Dead>(field.effect);
@@ -3814,6 +3825,7 @@ void CombatSystem::tickGroundEffects(World& world, const SpatialGrid& grid,
                 applySlow(world, victim, field.slowFactor, duration, field.rarity, nowMillis);
             }
         }
+        if (instantLightning) world.add<Dead>(field.effect);
     }
 }
 
@@ -4095,10 +4107,10 @@ void CombatSystem::gatherPetals(World& world, const ContentRegistry& content, do
             source.damage *= 1.0 + 2.0 * std::clamp(progress ? progress->level : 1, 0, 250) / 250.0;
         }
         if (config.id == "magic_pearl")
-            source.damage *= 1.0 + std::clamp(petal.flightVelocity.length() / kPearlLaunchSpeed, 0.0, 1.0);
+            source.damage *= magicPearlSlideDamageMultiplier(petal.flightVelocity.length());
         if (config.id == "magic_void_trident") {
             const auto* motion = world.tryGet<Motion>(petal.owner);
-            source.damage *= 1.0 + 4.0 * std::clamp((motion ? motion->velocity.length() : 0.0) / (20.0 * kPlayerMaxSpeed), 0.0, 1.0);
+            source.damage *= magicTridentSpeedDamageMultiplier(motion ? motion->velocity.length() : 0.0);
         }
         if (config.id == "magic_void_scythe") source.damage += petal.scytheManaDamage * offenseScale;
         if (const auto* mods = world.tryGet<PlayerModifiers>(petal.owner); mods && petalTier(petal.rarity) <= mods->magicOpalTier)
@@ -4147,7 +4159,7 @@ void CombatSystem::gatherPetals(World& world, const ContentRegistry& content, do
             const auto* tree = world.tryGet<PlayerSkillTree>(petal.owner);
             const double luck = tree ? tree->skills.luck() : 0.0;
             const bool magic = config.id == "magic_dice";
-            source.critChance = (magic ? 0.02 : 0.05) + std::clamp(luck / kLuckTalent.back(), 0.0, 1.0) * (magic ? 0.005 : 0.02);
+            source.critChance = diceBaseCriticalChance(magic, luck);
             source.critMultiplier = magic ? 1000.0 : 35.0;
         }
         if (const auto* modifiers = world.tryGet<PlayerModifiers>(petal.owner);
@@ -4971,7 +4983,7 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
                     if (kind == "magic_neurotoxin") {
                         const Entity target = poolOwner(world, victim);
                         if (petalTier(rarityOf(world, target)) <= petalTier(inst.rarity))
-                            world.ensure<Afflictions>(target).veerUntilMillis = nowMillis + 5000;
+                            world.ensure<Afflictions>(target).veerUntilMillis = nowMillis + kMagicNeurotoxinMillis;
                     }
                     if (kind == "magic_bur") {
                         const double attack = bodyDamageOf(world, registry, victim);
@@ -5544,13 +5556,13 @@ void CombatSystem::collectShotCandidates(const World& world, const SpatialGrid& 
     queryBodies(grid, shot.realm, midpoint,
                 shot.radius + shot.flownLength * 0.5 + shot.travelled + kBroadphasePad,
                 entities, filed ? filed->player : NULL_ENTITY, filed && filed->peaceful,
-                shotReach, scratch, bodyGridOnly);
+                shotReach, scratch, bodyGridOnly, hostile && scratch != nullptr);
 
     for (const Entity victim : entities) {
         if (victim == shot.entity) continue;
         // An explicit hostile faction takes precedence over ownership and
         // never damages another hostile. Mirror reflection already ran.
-        if (hostile) {
+        if (hostile && !scratch) {
             const auto* victimFaction = world.tryGet<Faction>(victim);
             if (victimFaction && victimFaction->team == Team::Hostiles) continue;
         }
@@ -5564,6 +5576,7 @@ void CombatSystem::collectShotCandidates(const World& world, const SpatialGrid& 
         if (slot >= shotTargets_.size()) continue;
         const auto& target = shotTargets_[slot];
         if (target.entity != victim || (wildOnly && !target.wild)) continue;
+        if (scratch && hostile && target.hostile) continue;
         // Spawned mobs carry Knockback. A mob without it can instead be
         // moved immediately by an earlier projectile. Keep it in order even
         // if its frozen position would miss, and sweep it live when reached.
@@ -5581,6 +5594,7 @@ void CombatSystem::prepareShotImpacts(World& world, const SpatialGrid& grid,
     const unsigned limit = workers ? std::min(workerLimit, workers->count()) : 0;
     if (!limit || shots_.size() < 128) return;
 
+    bool hasHostileSource = false;
     std::fill(shotTargets_.begin(), shotTargets_.end(), ShotTarget{});
     queries_->meleeTargets.eachArchetype([&](Archetype& layout) {
         if (layout.has(componentId<DropTag>()) ||
@@ -5593,6 +5607,7 @@ void CombatSystem::prepareShotImpacts(World& world, const SpatialGrid& grid,
         const Transform* transforms = layout.data<Transform>();
         const Body* bodies = layout.data<Body>();
         const Projectile* projectiles=layout.data<Projectile>();
+        const auto* factions = layout.data<Faction>();
         for (std::size_t i = 0; i < layout.count(); ++i) {
             const Entity entity = entities[i];
             const auto slot = entityIndex(entity);
@@ -5600,11 +5615,35 @@ void CombatSystem::prepareShotImpacts(World& world, const SpatialGrid& grid,
             const auto& at = transforms[i];
             const double half = mobTypes ? squareMobHalfExtent(&mobTypes[i], bodies[i].radius) : 0.0;
             shotTargets_[slot] = {entity, at.position, bodies[i].radius, at.angle, half, wild, movesOnImpact};
-            if(projectiles)shotTargets_[slot].capsuleHalfWidth=projectiles[i].collisionHalfWidth;
+            auto& target = shotTargets_[slot];
+            target.hostile = factions && factions[i].team == Team::Hostiles;
+            if (projectiles) {
+                target.capsuleHalfWidth = projectiles[i].collisionHalfWidth;
+                hasHostileSource |= target.hostile;
+            }
         }
     });
 
     constexpr std::size_t batchSize = 24;
+    // Reflection has settled every faction for this read-only worker batch.
+    // In a dense enemy volley only the distinct opposing shots need a sweep.
+    auto& eligible = queries_->nonHostileSlots;
+    auto& ends = queries_->nonHostileEnds;
+    eligible.clear();
+    ends.clear();
+    if (hasHostileSource) {
+        for (const auto& run : shotRuns_) {
+            ends.push_back(eligible.size());
+            for (auto i = run.begin; i < run.end; ++i) {
+                const auto slot = shotCells_[i].slot;
+                const Entity e = filedShots_[slot].entity;
+                const auto index = entityIndex(e);
+                if (index < shotTargets_.size() && shotTargets_[index].entity == e &&
+                    !shotTargets_[index].hostile) eligible.push_back(slot);
+            }
+        }
+        ends.push_back(eligible.size());
+    }
     constexpr std::size_t maxImpactsPerLane = 16 * 1024;
     // Plan all sources in firing order. Each lane still bounds its impact
     // storage and falls back to a live sweep when that storage fills.
@@ -5835,7 +5874,7 @@ void CombatSystem::tickProjectiles(World& world, const SpatialGrid& grid,
         const double reloadInterval = hasStats ? stats.damageIntervalMillis
                                                : kPetalHitIntervalMillis;
         const bool summons = hasStats && config->projectile.summonMobIndex != kInvalidIndex;
-        const bool shatteringMarble = hasStats && config->id == "magic_marble";
+        const bool marble = hasStats && (config->id == "marble" || config->id == "magic_marble");
 
         for (const ShotImpact& impact : impacts_) {
             if (!world.isAlive(shot.entity) || world.has<Dead>(shot.entity)) break;
@@ -5855,7 +5894,6 @@ void CombatSystem::tickProjectiles(World& world, const SpatialGrid& grid,
             // Charged BEFORE the hit lands, because a victim marked Dead by it
             // no longer has the components this reads.
             const double rawCost = bodyDamageOf(world, content, impact.victim);
-            const bool marble = shatteringMarble || (hasStats && config->id == "marble");
             const double cost=marble && std::isfinite(rawCost)?std::max(0.0,rawCost-stats.petalArmor):rawCost;
             const bool victimIsShot = world.has<Projectile>(impact.victim);
             const bool victimIsMob = world.has<MobTag>(impact.victim);
@@ -5991,19 +6029,15 @@ void CombatSystem::tickProjectiles(World& world, const SpatialGrid& grid,
                 world.add<Dead>(shot.entity);
                 break;
             }
-            // Magic keeps the armor, but even a gentle impact wears the cracked shell.
-            const bool wearsShell = shatteringMarble && !hit.refused && !hit.dodged;
-            const double durabilitySpent = wearsShell
-                ? std::max(cost, health->max / kMagicMarbleImpactsBeforeShatter) : cost;
-            health->current -= durabilitySpent;
-            if (health->current <= (shatteringMarble ? health->max * 1e-9 : 0.0)) {
+            health->current -= cost;
+            if (health->current <= 0.0) {
                 health->current = 0.0;
                 world.add<Dead>(shot.entity);
                 break;
             }
             // Through it and still flying: the hit cost it, so it flashes.
-            const double share = health->max > 0.0 ? durabilitySpent / health->max : 0.0;
-            flashStruck(world, shot.entity, durabilitySpent, share, false);
+            const double share = health->max > 0.0 ? cost / health->max : 0.0;
+            flashStruck(world, shot.entity, cost, share, false);
         }
     }
     for (Entity terminal : terminalShots) {
@@ -6191,13 +6225,14 @@ void CombatSystem::fileShots(World& world) {
 void CombatSystem::queryShots(Realm realm, Vec2 center, double radius,
                               std::vector<Entity>& out, Entity excludePlayer,
                               bool excludePeacefulShots,
-                              std::optional<double> meleeRadius) const {
+                              std::optional<double> meleeRadius, bool frozenHostile) const {
     // PvE volleys already reject other peaceful shots. Skip their rows
     // entirely when the only eligible shots are elsewhere or absent.
     const auto& bounds = shotBounds_[realmIndex(realm)];
     const auto firstRow = excludePeacefulShots ? bounds.firstNonPeacefulRow : bounds.firstRow;
     const auto lastRow = excludePeacefulShots ? bounds.lastNonPeacefulRow : bounds.lastRow;
     if (firstRow > lastRow) return;
+    if (frozenHostile && queries_->nonHostileSlots.empty() && !queries_->nonHostileEnds.empty()) return;
     if (!std::isfinite(center.x) || !std::isfinite(center.y)) return;
     if (!(radius >= 0.0)) radius = 0.0;   // negative, and NaN
     // Widened by the biggest shot, because a shot is filed only under its
@@ -6234,7 +6269,13 @@ void CombatSystem::queryShots(Realm realm, Vec2 center, double radius,
                 }
                 out.push_back(shot.entity);
             };
-            if (excludePeacefulShots && !queries_->nonPeacefulEnds.empty()) {
+            if (frozenHostile && !queries_->nonHostileEnds.empty()) {
+                const auto run = it - shotRuns_.begin();
+                for (auto i = queries_->nonHostileEnds[run]; i < queries_->nonHostileEnds[run + 1]; ++i) {
+                    const auto& shot = filedShots_[queries_->nonHostileSlots[i]];
+                    if (!excludePeacefulShots || !shot.peaceful) append(shot);
+                }
+            } else if (excludePeacefulShots && !queries_->nonPeacefulEnds.empty()) {
                 const auto run = it - shotRuns_.begin();
                 for (auto i = queries_->nonPeacefulEnds[run]; i < queries_->nonPeacefulEnds[run + 1]; ++i)
                     append(queries_->nonPeacefulByCell[i]);
@@ -6258,7 +6299,7 @@ void CombatSystem::queryBodies(const SpatialGrid& grid, Realm realm, Vec2 center
                                std::vector<Entity>& out, Entity excludeShotPlayer,
                                bool excludePeacefulShots,
                                std::optional<double> meleeRadius, SpatialGrid::QueryScratch* scratch,
-                               bool bodyGridOnly) const {
+                               bool bodyGridOnly, bool frozenHostile) const {
     if (scratch) grid.query(realm, center, radius, out, *scratch);
     else grid.query(realm, center, radius, out);
     // The server's grid files no shots, but a focused simulation that builds
@@ -6268,7 +6309,7 @@ void CombatSystem::queryBodies(const SpatialGrid& grid, Realm realm, Vec2 center
                                  [&](Entity e) { return isFiledShot(e); }),
                   out.end());
     }
-    queryShots(realm, center, radius, out, excludeShotPlayer, excludePeacefulShots, meleeRadius);
+    queryShots(realm, center, radius, out, excludeShotPlayer, excludePeacefulShots, meleeRadius, frozenHostile);
 }
 
 void CombatSystem::pushFromImpact(World& world, Entity victim, Vec2 offset, double shotMass,

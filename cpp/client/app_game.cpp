@@ -12,6 +12,7 @@
 // card (player stays dead) -- its dim and its Enter shortcut go with it.
 
 #include "client/app.h"
+#include "client/gameplay_input.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -184,7 +185,7 @@ void drawDeathFlower(Canvas& canvas, const WorldRenderer& renderer, const Sprite
 
 } // namespace
 
-void App::sendInputFrame(double dt, bool periodic) {
+void App::sendInputFrame(double dt) {
     net::InputFrame input;
 
     // What the camera actually draws, in world units rather than pixels: the
@@ -284,6 +285,8 @@ void App::sendInputFrame(double dt, bool periodic) {
         input.moveStrength = 0.0;
     }
 
+    input.moveStrength *= settings.movementPercent / 100.0;
+
     // Aim follows the cursor, even under keyboard movement: where the petals
     // point and where you walk are separate decisions. A thumb cannot make
     // that second decision -- there is no second pointer to make it with --
@@ -361,15 +364,11 @@ void App::sendInputFrame(double dt, bool periodic) {
 
     const double now = renderClockMillis();
     net_.view().previewLocalControl(input, net_.terrain(), now, dt);
-    const bool moved = (input.moveStrength > 0) != (lastSentInput_.moveStrength > 0);
-    const bool turned = input.moveStrength > 0 &&
-                        std::abs(wrapAngle(input.moveAngle - lastSentInput_.moveAngle)) > kPi / 15.0;
-    const bool speedChanged = std::abs(input.moveStrength - lastSentInput_.moveStrength) >= 0.20;
-    const bool action = input.flags != lastSentInput_.flags;
-    if ((!periodic && !(moved || turned || speedChanged || action)) ||
-        now - lastInputSentMillis_ < 20.0) return;
+    inputAccumulator_ += dt;
+    if (!shouldSendGameplayInput(input, lastSentInput_, inputAccumulator_, now - lastInputSentMillis_)) return;
     input.sequence = ++inputSequence_;
     if (!net_.sendInput(input)) return;
+    inputAccumulator_ = gameplayHeartbeatAfterSend(inputAccumulator_);
     lastSentInput_ = input;
     lastInputSentMillis_ = now;
 }
@@ -441,8 +440,12 @@ void App::updatePlaying(double dt) {
             // handleKeys() declines those keys for its field; that is not a
             // second chance for chat to open and consume the same input.
             if (!consumed && !menus_.wantsText()) {
-                if (boundKeyPressed(window_, menus_.settings().controlKey(ControlAction::Chat)) ||
-                    pressedChatBox()) {
+                if (window_.keyPressed(Key::Slash) && !window_.ctrlHeld() && !window_.shiftHeld()) {
+                    chatOpen_ = true;
+                    chatDraft_ = "/";
+                    chatField_.focusAtEnd(chatDraft_, timeSeconds_);
+                } else if (boundKeyPressed(window_, menus_.settings().controlKey(ControlAction::Chat)) ||
+                           pressedChatBox()) {
                     chatOpen_ = true;
                 }
             }
@@ -451,11 +454,7 @@ void App::updatePlaying(double dt) {
 
     // Sample controls every rendered frame. Send button and direction changes
     // promptly, with the normal 20 Hz heartbeat and no catch-up burst.
-    inputAccumulator_ += dt;
-    const double step = net::kTickSeconds;
-    const bool periodic = inputAccumulator_ >= step;
-    if (periodic) inputAccumulator_ = std::fmod(inputAccumulator_, step);
-    sendInputFrame(dt, periodic);
+    sendInputFrame(dt);
 
     // The wheel zooms the camera unless a panel -- or the tutorial box, which
     // is a DOM element and eats the event before the canvas -- is over it, and
@@ -597,8 +596,7 @@ constexpr double kRunLootGridY = 65.0;    ///< top of the first row, from the pa
 constexpr double kRunLootBottom = 20.0;
 constexpr double kRunLootRadius = 6.0;
 constexpr double kRunLootShade = 0.55;
-/// The panel stops growing before it reaches the loadout bar. Rows past that
-/// are dropped from the end, which is the commonest tier.
+/// Keep the collection panel above the loadout bar.
 constexpr double kRunLootFloor = 260.0;
 
 } // namespace
@@ -626,9 +624,15 @@ void App::drawRunLoot(Canvas& canvas, double time) {
                              (kRunLootPitch - kRunLootTile)) / kRunLootPitch));
     const int wantRows = (static_cast<int>(shown.size()) + kRunLootColumns - 1) / kRunLootColumns;
     const int rows = std::min(wantRows, fitRows);
-    shown.resize(std::min(shown.size(), static_cast<std::size_t>(rows * kRunLootColumns)));
     const double height = kRunLootGridY + rows * kRunLootPitch -
                           (kRunLootPitch - kRunLootTile) + kRunLootBottom;
+
+    const Rect panel{left, top, width, height};
+    const Vec2 pointer{window_.mouseX(), window_.mouseY()};
+    if (net_.dead() && panel.contains(pointer))
+        deathLootFirstRow_ -= window_.wheelDelta();
+    deathLootFirstRow_ = std::clamp(deathLootFirstRow_, 0.0, static_cast<double>(wantRows - rows));
+    const int firstVisibleRow = static_cast<int>(deathLootFirstRow_);
 
     // Fades with the card's slide, so it leaves with it on Close.
     canvas.setGlobalAlpha(static_cast<float>(std::clamp(deathCardSlide_, 0.0, 1.0)));
@@ -645,7 +649,7 @@ void App::drawRunLoot(Canvas& canvas, double time) {
     text(canvas, tr(Msg::CollectedThisRun), left + width * 0.5, top + kRunLootTitleY, title);
 
     for (int row = 0; row < rows; ++row) {
-        const int first = row * kRunLootColumns;
+        const int first = (firstVisibleRow + row) * kRunLootColumns;
         const int inRow = std::min(kRunLootColumns, static_cast<int>(shown.size()) - first);
         const double rowWidth = kRunLootTile * inRow + (kRunLootPitch - kRunLootTile) * (inRow - 1);
         const double rowLeft = left + (width - rowWidth) * 0.5;

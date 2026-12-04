@@ -126,9 +126,12 @@ bool petPointer(World& world, Entity owner, Rarity petRarity, Vec2 ownerPosition
 /// integrator -- applied in both places it would land twice on one tick.
 double slowFactorOf(World& world, Entity self, double nowMillis) {
     const Afflictions* afflictions = world.tryGet<Afflictions>(self);
-    if (!afflictions) return 1.0;
+    const auto* ai = world.tryGet<MobAi>(self);
+    constexpr double kGarbageContactSpeed = 0.75;
+    const double contact = ai && nowMillis < ai->garbageContactUntilMillis ? kGarbageContactSpeed : 1.0;
+    if (!afflictions) return contact;
     const double slow = afflictions->slowed(nowMillis) ? afflictions->slowFactor : 1.0;
-    return std::min({clamp(slow, 0.0, 1.0), afflictions->frostSpeed(nowMillis),
+    return std::min({contact, clamp(slow, 0.0, 1.0), afflictions->frostSpeed(nowMillis),
                      afflictions->freezeSpeed(nowMillis)});
 }
 
@@ -3127,7 +3130,7 @@ void MobAiSystem::prepareTargets(const World& world, const Terrain& terrain, con
 
 bool MobAiSystem::validSilverfishLoad(World& world, Entity fish,
                                           const SilverfishLoad& load) const {
-    const auto valid = [&](Entity e, const char* id) {
+    const auto valid = [&](Entity e, const char* id, Rarity rarity) {
         const auto* type = world.tryGet<MobType>(e);
         const auto* at = world.tryGet<Transform>(e);
         const auto* hp = world.tryGet<Health>(e);
@@ -3135,9 +3138,9 @@ bool MobAiSystem::validSilverfishLoad(World& world, Entity fish,
         return world.isAlive(e) && type && at && hp && hp->alive() && ai &&
             !ai->sleeping && !world.has<Dead>(e) && !world.has<Pet>(e) &&
             type->configIndex < content().mobCount() && content().mob(type->configIndex).id == id &&
-            type->rarity == load.rarity && at->realm == load.realm && world.has<Body>(e);
+            type->rarity == rarity && at->realm == load.realm && world.has<Body>(e);
     };
-    if (!valid(fish, "silverfish") || !valid(load.bag, "garbage")) return false;
+    if (!valid(fish, "silverfish", load.fishRarity) || !valid(load.bag, "garbage", load.bagRarity)) return false;
     const auto* stableId = world.tryGet<NetId>(load.bag);
     if (!stableId || !stableId->value) return false;
     const auto& at = world.get<Transform>(fish);
@@ -3149,7 +3152,7 @@ bool MobAiSystem::validSilverfishLoad(World& world, Entity fish,
 void MobAiSystem::steerSilverfish(World& world, const Terrain& terrain,
                                   const SpatialGrid& grid, const SpatialGrid& playerTargets,
                                   double nowMillis, double dt) {
-    // Claim EXISTING same-rarity bags only. No spawn, inventory or reward mutation.
+    // A bag can be pursued or carried by one fish at a time.
     for (auto it = silverfishLoads_.begin(); it != silverfishLoads_.end();) {
         if (!validSilverfishLoad(world, it->first, it->second)) it = silverfishLoads_.erase(it);
         else ++it;
@@ -3175,30 +3178,38 @@ void MobAiSystem::steerSilverfish(World& world, const Terrain& terrain,
         const Vec2 homeward = home ? home->position - at->position : Vec2{};
         const double homeDistanceSq = homeward.lengthSq();
         const double radius = world.get<Body>(fish).radius;
-        const bool mustReturn = home && bag == NULL_ENTITY && homeDistanceSq > kBagReach * kBagReach &&
+        const auto* map = worldMaps ? worldMaps->forRealm(at->realm) : nullptr;
+        const bool sewers = map && map->templateId() == "sewers";
+        const double bagReach = sewers ? 500.0 : kBagReach;
+        const bool mustReturn = !sewers && home && bag == NULL_ENTITY && homeDistanceSq > kBagReach * kBagReach &&
             !terrain.segmentBlocked(at->position, home->position, at->realm) &&
             !trainingSegmentBlocked(trainingZones_, at->realm, at->position, home->position, radius);
         if (bag == NULL_ENTITY && !mustReturn) {
-            grid.query(at->realm, at->position, kBagReach, gridScratch_);
-            double best = kBagReach * kBagReach;
+            grid.query(at->realm, at->position, bagReach, gridScratch_);
+            double best = bagReach * bagReach;
             for (Entity e : gridScratch_) {
                 const auto* other = world.tryGet<MobType>(e);
                 const auto* pos = world.tryGet<Transform>(e);
                 const auto* health = world.tryGet<Health>(e);
                 const auto* stableId = world.tryGet<NetId>(e);
-                if (!stableId || !stableId->value || !other || !pos || !health || !health->alive() || world.has<Dead>(e) ||
+                const auto* bagAi = world.tryGet<MobAi>(e);
+                if (!stableId || !stableId->value || !other || !pos || !health || !health->alive() ||
+                    !bagAi || bagAi->sleeping || world.has<Dead>(e) ||
                     world.has<Pet>(e) || claimed.count(e) || !world.has<Body>(e) ||
-                    pos->realm != at->realm || other->rarity != type->rarity ||
+                    pos->realm != at->realm || (!sewers && other->rarity != type->rarity) ||
                     other->configIndex >= content().mobCount() || content().mob(other->configIndex).id != "garbage") continue;
                 const double gap = distanceSq(at->position, pos->position);
-                if (gap < best && !trainingSegmentBlocked(trainingZones_,at->realm,at->position,pos->position,world.get<Body>(fish).radius) && !terrain.segmentBlocked(at->position, pos->position, at->realm)) {
+                if ((gap < best || (gap == best && bag == NULL_ENTITY)) &&
+                    !trainingSegmentBlocked(trainingZones_, at->realm, at->position, pos->position, radius) &&
+                    !terrain.segmentBlocked(at->position, pos->position, at->realm)) {
                     bag = e; best = gap;
                 }
             }
             if (bag != NULL_ENTITY) {
                 const double touch = world.get<Body>(fish).radius + world.get<Body>(bag).radius + 12.0;
                 if (best <= touch * touch) {
-                    silverfishLoads_[fish] = {bag, type->rarity, at->realm, at->position};
+                    silverfishLoads_[fish] = {bag, type->rarity, world.get<MobType>(bag).rarity,
+                                             at->realm, at->position};
                     claimed.insert(bag);
                     load = silverfishLoads_.find(fish);
                 }
@@ -3207,10 +3218,10 @@ void MobAiSystem::steerSilverfish(World& world, const Terrain& terrain,
         const bool carrying = load != silverfishLoads_.end();
         Vec2 desired{};
         brain->target = NULL_ENTITY;
-        if (carrying || realmAggro_[realmIndex(at->realm)].raised) {
+        if (carrying || (sewers ? bag == NULL_ENTITY : realmAggro_[realmIndex(at->realm)].raised)) {
             ++stats_.targetScans;
             brain->target = acquireTarget(world, terrain, playerTargets, fish, at->position, at->realm,
-                                          900.0, !carrying, targetScratch_, world.get<Body>(fish).radius);
+                                          900.0, !carrying && !sewers, targetScratch_, radius);
         }
         if (brain->target != NULL_ENTITY) {
             desired = world.get<Transform>(brain->target).position - at->position;
@@ -3219,7 +3230,7 @@ void MobAiSystem::steerSilverfish(World& world, const Terrain& terrain,
         } else if (!carrying && bag != NULL_ENTITY) {
             claimed.insert(bag);
             desired = world.get<Transform>(bag).position - at->position;
-        } else if (!carrying) {
+        } else if (!carrying && !sewers) {
             Entity player = NULL_ENTITY; double best = 900.0 * 900.0;
             grid.query(at->realm, at->position, 900.0, gridScratch_);
             for (Entity e : gridScratch_) {

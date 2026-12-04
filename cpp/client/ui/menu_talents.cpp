@@ -469,8 +469,14 @@ std::vector<TipRow> description(SkillId skill, int tier) {
         case SkillId::Damage:
             row({{cn ? "身体伤害：" : "Body damage: "},
                  {fromTo(kDamageTalentBodyScale, tier), kStatDamage}});
-            row({{cn ? "花瓣伤害：" : "Petal damage: "},
-                 {fromTo(kDamageTalentPetalScale, tier), kStatDamage}});
+            if (tier == 0) {
+                row({{cn ? "花瓣伤害保持 100%。解锁下一级可升至 "
+                         : "Petal damage stays at 100%. The next tier raises it to "},
+                     {percent(scaleAt(kDamageTalentPetalScale, tier + 1)), kStatDamage}});
+            } else {
+                row({{cn ? "花瓣伤害：" : "Petal damage: "},
+                     {fromTo(kDamageTalentPetalScale, tier), kStatDamage}});
+            }
             break;
         case SkillId::Absorbing:
             row({{cn ? "打怪与吸收花瓣经验：" : "Monster and petal absorption XP: "},

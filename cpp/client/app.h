@@ -399,7 +399,7 @@ private:
     /// Nothing local acts on it: the flower's drawn position is the server's,
     /// eased (see client/interpolation.h). Producing one of these is the only
     /// thing the client does with a movement key.
-    void sendInputFrame(double dt, bool periodic);
+    void sendInputFrame(double dt);
 
     /// Whether a text field is taking this frame's keystrokes -- the chat
     /// line, a login field, or a panel's own search/code box. While one is,
@@ -750,6 +750,7 @@ private:
     /// container animation, which translates the whole stack down from above
     /// the screen and eases it back up again when the card goes away.
     double deathCardSlide_ = 0.0;
+    double deathLootFirstRow_ = 0.0;
     // -- HUD -----------------------------------------------------------------
     /// When invulnerability last ended, in app seconds; negative before the
     /// first time it does. The health bar fades from the invulnerable colour

@@ -391,7 +391,7 @@ void MovementSystem::runWorldPhase(World& world, const Terrain& terrain,
     // Separation last, once everything has moved -- the reference resolves
     // mob-vs-mob overlap in its combat phase for the same reason. A pass run
     // before the movers would have its work undone the same tick.
-    separateMobs(world, terrain, timing);
+    separateMobs(world, terrain, nowMillis, timing);
     // Summons must stop at the same solid NPC skin as flowers. Their AI
     // still presses toward a training target, maintaining contact damage.
     collectNpcDiscs();
@@ -954,7 +954,7 @@ void MovementSystem::moveMobs(World& world, const Terrain& terrain,
 
         Vec2 attempted = velocity * envScale;
         if (const auto* status = world.tryGet<Afflictions>(e); status && nowMillis < status->veerUntilMillis && velocity.lengthSq() > 0) {
-            const double bend = .7 * std::sin(nowMillis * .009);
+            const double bend = kMagicNeurotoxinMaxBendRadians * std::sin(nowMillis * .009);
             attempted = Vec2::fromAngle(velocity.angle() + bend, attempted.length());
         }
         const Vec2 from = transform.position;
@@ -1342,6 +1342,10 @@ void MovementSystem::buildSeparationSet(World& world, const Terrain& terrain) {
             entry.radius *= mobBodyContactScale(config.id);
             entry.noCollision = config.noMobCollision;
             entry.gardnChain = config.gardnChain;
+            if (config.id == "garbage" && worldMaps) {
+                const auto* map = worldMaps->forRealm(transform.realm);
+                entry.garbageBag = map && map->templateId() == "sewers";
+            }
         }
         if(entry.squareHalf>0) entry.fullRadius = entry.radius = entry.squareHalf * 1.4142135623730951;
         // High-tier Zatan have enormous combat bodies. A small personal space
@@ -1373,7 +1377,8 @@ void MovementSystem::buildSeparationSet(World& world, const Terrain& terrain) {
     });
 }
 
-void MovementSystem::separateMobs(World& world, const Terrain& terrain, WorldPhaseTiming* timing) {
+void MovementSystem::separateMobs(World& world, const Terrain& terrain, double nowMillis,
+                                  WorldPhaseTiming* timing) {
     using Clock = std::chrono::steady_clock;
     buildSeparationSet(world, terrain);
     if (separationSet_.empty()) return;
@@ -1383,8 +1388,12 @@ void MovementSystem::separateMobs(World& world, const Terrain& terrain, WorldPha
     // the order the set happens to be walked in. Mass plays no part -- the
     // separation is symmetric and driven purely by the two radii.
     const ContentRegistry& registry = content();
+    const auto silverfishIndex = registry.mobIndex("silverfish");
+    const auto isSilverfish = [&](Entity entity) {
+        return world.get<MobType>(entity).configIndex == silverfishIndex;
+    };
     const auto accumulatePush = [&](SeparationEntry& self, SeparationScratch& scratch) {
-        if (self.noCollision || anchoredAgainstKnockback(world, registry, self.entity)) return;
+        if (self.noCollision || (!self.garbageBag && anchoredAgainstKnockback(world, registry, self.entity))) return;
         // The grid files a mob under every cell its own circle touches, so a
         // query of this mob's radius plus the buffer already returns every
         // neighbour that can be inside the sum of the two radii.
@@ -1433,8 +1442,12 @@ void MovementSystem::separateMobs(World& world, const Terrain& terrain, WorldPha
                 continue;
             }
             if (other.emergingFrom == self.entity) continue;
+            // Silverfish move their own bags through the carry constraint.
+            if (self.garbageBag && (other.garbageBag || isSilverfish(other.entity) ||
+                anchoredAgainstKnockback(world, registry, other.entity))) continue;
+            self.garbageContact |= other.garbageBag && !self.garbageBag && !isSilverfish(self.entity);
             if (!(distance > 0.0)) {
-                if (self.zatanOwner != NULL_ENTITY) {
+                if (self.zatanOwner != NULL_ENTITY || self.garbageBag || other.garbageBag) {
                     // Coincident hatchlings need opposite normals on both worker lanes.
                     const auto lo = std::min(entityIndex(self.entity), entityIndex(other.entity));
                     const auto hi = std::max(entityIndex(self.entity), entityIndex(other.entity));
@@ -1477,6 +1490,12 @@ void MovementSystem::separateMobs(World& world, const Terrain& terrain, WorldPha
         if (entry.emergingFrom != NULL_ENTITY && !entry.insideParent) {
             if (HoleTether* tether = world.tryGet<HoleTether>(entry.entity)) {
                 tether->emerging = false;
+            }
+        }
+        if (entry.garbageContact) {
+            constexpr double kGarbageContactLingerMillis = 150.0;
+            if (auto* ai = world.tryGet<MobAi>(entry.entity)) {
+                ai->garbageContactUntilMillis = nowMillis + kGarbageContactLingerMillis;
             }
         }
         if (entry.push.x == 0.0 && entry.push.y == 0.0) continue;

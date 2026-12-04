@@ -156,9 +156,9 @@ TEST(friend_requests_are_mutual_and_blocking_stops_whispers_and_squad_invites) {
         return std::any_of(client.chat().begin(), client.chat().end(),
             [&](const ChatLine& line) { return line.text.find(fragment) != std::string::npos; });
     };
-    sender.sendChat("/friend add receiver");
+    sender.sendChat("/f add receiver");
     CHECK(h.stepUntil({&sender, &receiver}, [&] { return saw(receiver, "/friend accept sender"); }, 200));
-    receiver.sendChat("/friend accept sender");
+    receiver.sendChat("/f accept sender");
     CHECK(h.stepUntil({&sender, &receiver}, [&] { return saw(receiver, "好友设置已更新"); }, 200));
     sender.sendChat("/friend profile receiver");
     CHECK(h.stepUntil({&sender, &receiver}, [&] { return saw(sender, "@receiver · Lv."); }, 200));
@@ -562,22 +562,28 @@ TEST(a_guild_carries_a_display_name_and_only_its_leader_edits_it) {
     CHECK_EQ(member.guild().tag, std::string("ALPHA"));
     CHECK_EQ(member.guild().name, std::string("Alpha Squad"));
     CHECK(member.guild().description.empty());
+    CHECK(member.guild().tagNote.empty());
 
     // A member's edit changes nothing.
-    member.requestGuildEdit("Hijacked", "not yours");
-    CHECK(!h.stepUntil({&boss, &member}, [&] { return boss.guild().name == "Hijacked"; }, 40));
+    member.requestGuildEdit("Hijacked", "not yours", "fake note");
+    CHECK(!h.stepUntil({&boss, &member}, [&] {
+        return boss.guild().name == "Hijacked" || !boss.guild().tagNote.empty();
+    }, 40));
 
-    boss.requestGuildEdit("  Alpha Company ", "Weekly raids, all welcome");
+    boss.requestGuildEdit("  Alpha Company ", "Weekly raids, all welcome", "  Night raid  ");
     CHECK(h.stepUntil({&boss, &member},
                       [&] { return member.guild().description == "Weekly raids, all welcome"; },
                       200));
     // Trimmed, as every other name the server stores is.
     CHECK_EQ(member.guild().name, std::string("Alpha Company"));
+    CHECK_EQ(member.guild().tagNote, std::string("Night raid"));
+    CHECK_EQ(member.guild().tag, std::string("ALPHA"));
 
     const std::string announcement = "本周六晚八点组队，欢迎参加！";
     boss.requestGuildEdit("", announcement);
     CHECK(h.stepUntil({&boss, &member},
                       [&] { return member.guild().description == announcement; }, 200));
+    CHECK_EQ(member.guild().tagNote, std::string("Night raid"));
 
     // Invalid UTF-8, controls and overlong text leave the announcement intact.
     CHECK(!validGuildDescription("\xED\xA0\x80"));
@@ -589,6 +595,7 @@ TEST(a_guild_carries_a_display_name_and_only_its_leader_edits_it) {
     // Over the limits: refused whole, so the stored pair survives.
     boss.requestGuildEdit("Alpha Company", std::string(121, 'x'));
     boss.requestGuildEdit(std::string(21, 'n'), "short");
+    boss.requestGuildEdit("Rejected rename", "short", std::string(21, 'x'));
     CHECK(!h.stepUntil({&boss, &member}, [&] {
         return boss.guild().description.size() == 121 || boss.guild().description == "short";
     }, 40));
@@ -602,6 +609,7 @@ TEST(a_guild_carries_a_display_name_and_only_its_leader_edits_it) {
     CHECK_EQ(guild["name"].asString(), std::string("ALPHA"));
     CHECK_EQ(guild["displayName"].asString(), std::string("Alpha Company"));
     CHECK_EQ(guild["description"].asString(), announcement);
+    CHECK_EQ(guild["tagNote"].asString(), std::string("Night raid"));
 }
 
 TEST(the_guild_roster_places_members_in_their_biome_and_drops_them_on_disconnect) {

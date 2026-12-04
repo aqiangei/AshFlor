@@ -536,7 +536,8 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
                                    const std::string& message) {
     if (message.empty() || message[0] != '/') return false;
 
-    const std::string verb = verbOf(message);
+    const std::string command = verbOf(message);
+    const std::string verb = command == "/f" ? "/friend" : command;
     const std::string argument = argumentOf(message);
     const auto out = [&](const std::string& text) { sendSystem(connection, text); };
 
@@ -586,6 +587,25 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
     }
 
     if (verb == "/wave") {
+        if (argument == "rank" || argument == "rank last") {
+            const bool previous = argument == "rank last";
+            const auto rows = database_.waveWeeklyRanking(previous);
+            std::ostringstream report;
+            report << (previous ? "Wave 上周结算" : "Wave 本服周榜") << "（北京时间周一 00:00 换榜）";
+            if (rows.empty()) report << " · 暂无通关记录";
+            for (std::size_t i = 0; i < std::min<std::size_t>(10, rows.size()); ++i) {
+                report << "<br/>" << i + 1 << ". " << escapedMarkup(rows[i].username) << " · " << rows[i].cleared << " 波";
+            }
+            if (session.authenticated()) {
+                if (auto own = std::find_if(rows.begin(), rows.end(), [&](const auto& row) {
+                    return row.userId == session.userId;
+                }); own != rows.end()) {
+                    report << "<br/>你的排名 · " << std::distance(rows.begin(), own) + 1 << " · " << own->cleared << " 波";
+                }
+            }
+            out(report.str());
+            return true;
+        }
         if (!session.playing() || session.controlling != 0 ||
             session.controlledBy != 0 || !dungeons_) {
             out("当前状态无法操作试炼房。");
@@ -1481,7 +1501,7 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
         std::string help = "Available commands:\n";
         help += "/mark-return - Mark传送后返回原处<br/>";
         help += "/hyper-abandon [编号] - 主动放弃1份超凡，不返还材料（需要确认）<br/>";
-        help += "/wave start / resume / join 房号 / leave - 最多 " + std::to_string(kWaveMaxPlayers) +
+        help += "/wave start / resume / join 房号 / leave / rank [last] - 最多 " + std::to_string(kWaveMaxPlayers) +
                 " 人，可从已通关进度续打<br/>";
         help += "/dps / /dps reset - \u67e5\u770b\u6216\u6e05\u7a7a\u4e2a\u4eba\u6728\u6869\u4f24\u5bb3\u7edf\u8ba1<br/>";
         help += "/biome - Show the most populated biome <br/>";

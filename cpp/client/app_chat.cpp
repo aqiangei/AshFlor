@@ -279,6 +279,7 @@ constexpr ChatCommand kChatCommands[] = {
     {"/cmd", "Execute server command (alias)", true},
     {"/forcelocalplayerflags", "Set local player face/equip flags (client-only)", false},
     {"/squad-create", "Create a new squad ([public|private])", false},
+    {"/f", "好友命令简写，例如 /f add 玩家名", false},
     {"/squad-invite", "Invite a player to your squad", false},
     {"/squad-find-public", "List joinable public squads", false},
     {"/squad-guild-invites", "接收或屏蔽公会组队邀请：/squad-guild-invites on|off", false},

@@ -294,3 +294,38 @@ TEST(camera_loadout_zoom_eases_and_keeps_the_flower_centred) {
     for (int i = 0; i < 24; ++i) camera.approachLoadoutZoom(0.1, 1.0 / 60.0);
     CHECK_NEAR(camera.loadoutZoom, 0.1, 1e-8);
 }
+
+
+TEST(magic_antennae_turns_ease_only_the_camera_look_ahead) {
+    double reference = 0.0;
+    for (int hz : {60, 30, 120}) {
+        Camera camera;
+        const double dt = 1.0 / hz;
+        const Vec2 flower{2000, 2000};
+        for (int frame = 0; frame < hz; ++frame)
+            camera.advanceAimLookAhead(true, 0.0, dt);
+        camera.followFlower(flower);
+        CHECK_NEAR(camera.centre().x, flower.x + 80, 1e-4);
+
+        for (int frame = 0; frame < hz / 10; ++frame) {
+            camera.advanceAimLookAhead(true, kPi, dt);
+            camera.followFlower(flower);
+            if (!frame && hz == 60) CHECK_NEAR(camera.centre().x, flower.x + 40, 1e-4);
+        }
+        const double afterTurn = camera.centre().x - flower.x;
+        if (hz == 60) reference = afterTurn;
+        CHECK_NEAR(afterTurn, reference, 1e-4);
+        CHECK(afterTurn > -80 && afterTurn < -40);
+
+        // The offset can ease back when mana runs out, but must never smooth
+        // the underlying flower position or survive a fresh world entry.
+        camera.advanceAimLookAhead(false, 0, dt);
+        const Vec2 arrival{8000, 1200};
+        camera.followFlower(arrival);
+        CHECK(camera.centre().x > arrival.x + afterTurn);
+        CHECK(camera.centre().x < arrival.x);
+        camera.clearAimLookAhead();
+        camera.followFlower(arrival);
+        CHECK(camera.centre() == arrival);
+    }
+}

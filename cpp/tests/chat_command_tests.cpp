@@ -58,6 +58,29 @@ std::vector<Database::BackupInfo> reopenBackups(Harness& h) {
 
 } // namespace
 
+TEST(wave_rank_command_returns_current_and_previous_week_over_chat) {
+    Harness h("wave-rank-chat", [](const std::string& path) {
+        seedUser(path, "wave_ranker", "password7");
+        Database db;
+        std::string error;
+        if (!db.load(path, error)) { CHECK(false); return; }
+        const auto* account = db.findUser("wave_ranker");
+        if (!account) { CHECK(false); return; }
+        db.awardWaveStars(account->id, nullptr, 16);
+        CHECK(db.save());
+    });
+    if (!h.ready) { CHECK(false); return; }
+    NetClient player;
+    if (!loginAs(h, player, "wave_ranker", "password7")) { CHECK(false); return; }
+    player.joinGame(1280, 720);
+    CHECK(h.stepUntil({&player}, [&] { return player.status() == NetClient::Status::Playing; }));
+    CHECK(say(h, player, "/wave rank"));
+    CHECK(sawText(player, "1. wave_ranker"));
+    CHECK(sawText(player, "16"));
+    CHECK(say(h, player, "/wave rank last"));
+    CHECK(sawText(player, "Wave 上周结算"));
+}
+
 TEST(auto_squad_requires_two_opt_ins_in_the_same_map_near_the_same_level) {
     const double cell = kTileSize;
     const auto map = fixtureMap(24, 24, fixtureDoor("meadow", "Meadow", cell * 2, cell * 2,

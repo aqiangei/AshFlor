@@ -433,6 +433,7 @@ void App::updateLobby() {
 }
 
 void App::enterGame() {
+    camera_.clearAimLookAhead();
     net_.view().snapAll();
     // The join's spawn point: the first snapshot has not placed the body
     // yet, and the view's own self position is still zero.

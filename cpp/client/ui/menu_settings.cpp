@@ -67,7 +67,9 @@ EM_JS(int, flix_settings_fullscreen_active, (), {
 EM_JS(int, flix_settings_low_quality, (), {
     return window.flixLowMemoryGraphics === true;
 });
-EM_JS(void, flix_settings_change_quality, (int low), {
+EM_JS(void, flix_settings_change_quality, (int low, int chinese), {
+    if (low && !window.confirm(chinese ? '确定开启土豆模式并重新加载游戏吗？' :
+                                        'Enable Potato Mode and reload the game?')) return;
     const url = new URL(location.href);
     url.searchParams.set('quality', low ? 'low' : 'standard');
     location.assign(url);
@@ -100,6 +102,12 @@ namespace flix {
 using namespace flix::ui;
 
 namespace {
+
+void setTouchControlsChoice(ClientSettings& settings, bool selected) {
+    settings.requestMobile = selected;
+    settings.requestMobileChosen = true;
+    settings.settingsDirty = true;
+}
 
 // --- layout, straight from the browser panel's getLayout() ------------------
 
@@ -189,6 +197,7 @@ enum Toggle : int {
     kInvertDefend,
     kHideOtherPetals,
     kHideOwnPetals,
+    kShowLinkedLoadoutArt,
     kShowNotificationBadge,
     kShowDamageNumbers,
     kHideGamblerPetals,
@@ -204,7 +213,7 @@ enum Toggle : int {
     kToggleCount,
 };
 
-enum Slider : int { kRenderScale, kMobFramerate, kInterpolation, kUiScale, kCameraZoom, kRotationSpeed };
+enum Slider : int { kRenderScale, kMobFramerate, kInterpolation, kUiScale, kCameraZoom, kRotationSpeed, kMovementPercent };
 
 enum Button : int {
     kSaveControls,
@@ -291,8 +300,6 @@ struct PanelState {
     double tutorialResetArmedUntil = 0;
 
     PanelState() {
-        toggles[kMobDeathAnimation] = true;
-        toggles[kAntialiasing] = true;
         toggles[kGpuAcceleration] = true;
     }
 };
@@ -320,10 +327,13 @@ bool* toggleValue(PanelState& st, ClientSettings& settings, int id) {
         case kInvertDefend: return &settings.invertDefend;
         case kHideOtherPetals: return &settings.render.hideOtherPetals;
         case kHideOwnPetals: return &settings.render.hideOwnPetals;
+        case kShowLinkedLoadoutArt: return &settings.showLinkedLoadoutArt;
         case kShowNotificationBadge: return &settings.showNotificationBadge;
         case kShowDamageNumbers: return &settings.render.damageNumbers;
         case kHideGamblerPetals: return &settings.render.hideGamblerPetals;
         case kHideOtherPets: return &settings.render.hideOtherPets;
+        case kMobDeathAnimation: return &settings.render.mobDeathAnimation;
+        case kAntialiasing: return &settings.render.smoothImages;
         case kHideOutsideSquad: return &settings.hideOutsideSquad;
         case kHideOwnPets: return &settings.render.hideOwnPets;
         case kShowChat: return &settings.showChat;
@@ -473,7 +483,10 @@ struct Painter {
         bool* value = toggleValue(st, ctx.settings, toggleId);
 
         fillRound(canvas(), Rect{x, cy + 2.0, kCheckSize, kCheckSize}, 4.0, kCheckShell);
-        const std::uint32_t inner = *value ? kCheckOn : kCheckOff;
+        const bool enabled = toggleId == kRequestMobile
+            ? ctx.settings.touchControlsWanted(ctx.window.coarsePointer() || ctx.window.touchSeen())
+            : *value;
+        const std::uint32_t inner = enabled ? kCheckOn : kCheckOff;
         // Only the inner square lights up: there is no row-wide wash anywhere
         // in this panel.
         setFill(canvas(), hovered ? hsvScale(inner, 1.1) : inner);
@@ -485,12 +498,13 @@ struct Painter {
              bodyStyle(13.0, kPaper, kInk));
 
         if (click(row)) {
-            *value = !*value;
-            // Touching this row IS the choice, and the choice is what stops
-            // the device's own answer from overruling it -- see
-            // ClientSettings::touchControlsWanted.
-            if (toggleId == kShowExactValues) ctx.settings.settingsDirty = true;
-            if (toggleId == kRequestMobile) ctx.settings.requestMobileChosen = true;
+            if (toggleId == kRequestMobile) {
+                setTouchControlsChoice(ctx.settings, !enabled);
+            } else {
+                *value = !enabled;
+                if (toggleId == kShowExactValues || toggleId == kShowLinkedLoadoutArt)
+                    ctx.settings.settingsDirty = true;
+            }
         }
         cy += kRowStride;
     }
@@ -792,6 +806,13 @@ bool SettingsPanel::render(MenuContext& ctx) {
 
             p.checkbox(kNumberKeysUseItems, tr(Msg::NumberKeysUseItems));
             p.checkbox(kUseMouseControls, tr(Msg::UseMouseControls));
+            double movement = settings.movementPercent;
+            p.sliderRow(kMovementPercent, trEnZh("Movement speed: ", "移动速度："), "%", movement,
+                        1.0, 100.0, 1.0, 1.0, 0, kInk, 28.0);
+            if (settings.movementPercent != static_cast<int>(movement)) {
+                settings.movementPercent = static_cast<int>(movement);
+                settings.settingsDirty = true;
+            }
             p.checkbox(kRequestMobile, tr(Msg::RequestMobile));
             double rotation = net::rotationPercent(settings.rotationStep);
             p.sliderRow(kRotationSpeed, trEnZh("Petal rotation: ", "花瓣转速："), "%", rotation,
@@ -837,14 +858,15 @@ bool SettingsPanel::render(MenuContext& ctx) {
                 ? (zh ? "切换到标准画质（重载）" : "Standard graphics (reload)")
                 : (zh ? "低清土豆模式（重载）" : "Low graphics / Potato Mode (reload)");
             if (p.button(Rect{p.x, p.cy, p.w, 30.0}, quality, kActionFill, 14.0, 9902))
-                flix_settings_change_quality(lowQuality ? 0 : 1);
+                flix_settings_change_quality(lowQuality ? 0 : 1, zh ? 1 : 0);
             p.cy += 40.0;
 #endif
             p.checkbox(kClassicLoadoutBar, tr(Msg::ClassicLoadoutBar));
             p.checkbox(kShowHitboxes, tr(Msg::ShowHitboxes));
             p.checkbox(kHideOtherPetals, tr(Msg::HideOtherPetals));
-            p.checkbox(kHideOwnPetals, trEnZh("Hide Own Orbiting Petals", "隐藏自己的环绕花瓣"));
             p.checkbox(kHideGamblerPetals, trEnZh("Hide Gambler's Orbiting Petals", "隐藏赌徒环绕花瓣"));
+            p.checkbox(kShowLinkedLoadoutArt, trEnZh("Show linked petal icons for Mimic and Fission",
+                                                    "拟态和裂变显示关联花瓣图标"));
             if (ctx.net.haveSession()) {
                 const bool hidden = ctx.net.profile().hidePetalTypes;
                 const char* label = hidden
@@ -885,7 +907,7 @@ bool SettingsPanel::render(MenuContext& ctx) {
             }
             p.checkbox(kDynamicSkybox, tr(Msg::DynamicSkybox));
             p.checkbox(kMobDeathAnimation, tr(Msg::MobDeathAnimation));
-            p.checkbox(kAntialiasing, tr(Msg::Antialiasing));
+            p.checkbox(kAntialiasing, trEnZh("Smooth scaled images", "图像缩放平滑"));
             p.checkbox(kGpuAcceleration, tr(Msg::GpuAcceleration));
             if(ctx.window.coarsePointer()){
                 p.label(language()==Language::Zh?"移动端：完整帧显示，减少闪屏":"Mobile: complete-frame display",p.cy+10,12,kPaper,kInk);

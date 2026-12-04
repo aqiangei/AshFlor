@@ -47,13 +47,56 @@ function checkFrontendHtml(html) {
     'missing rendered startup background in index');
 }
 
+function renderDirectThird(conf, release, assetHashes) {
+  const marker = markers.third;
+  const entry = ' location = /index.html {';
+  assert(releasePath.test(release), 'Unexpected release directory');
+  const index = conf.match(/^ location = \/index\.html \{\n[\s\S]*?^ }$/m)?.[0];
+  assert(conf.includes(' root /opt/florrclone-third/current;') &&
+    index?.includes('if (-f ' + marker + ') { return 503; }') &&
+    conf.includes('proxy_pass http://127.0.0.1:38788;'),
+    'Third direct vhost is missing its root, maintenance gate or game upstream');
+  const assets = {};
+  const aliases = [];
+  for (const name of names) {
+    const digest = assetHashes[name];
+    assert(/^[a-f0-9]{64}$/.test(digest), 'Missing new digest: ' + name);
+    const uri = '/client-assets/sha256-' + digest + '/' + name;
+    assets[name] = uri;
+    if (!new RegExp('^ +location = ' + regexp(uri) + ' \{', 'm').test(conf)) {
+      const contentType = name === 'bundle.js' ? 'application/javascript' :
+        name === 'bundle.wasm' ? 'application/wasm' : 'application/octet-stream';
+      aliases.push(' location = ' + uri + ' {\n' +
+        '   alias ' + release + '/' + name + ';\n' +
+        '   default_type ' + contentType + ';\n' +
+        '   add_header Cache-Control "public, max-age=31536000, immutable";\n' +
+        '   add_header Access-Control-Allow-Origin "*";\n' +
+        ' }\n');
+    }
+  }
+  const routing = {assetBase: '/client-assets/' + path.posix.basename(release) + '/', assets};
+  const filter = "sub_filter 'FLIX_CLIENT_ASSET_ROUTING' '" +
+    Buffer.from(json(routing)).toString('base64url') + "';";
+  const previous = [...conf.matchAll(tokenPattern)];
+  assert(previous.length <= 1, 'Unexpected direct third homepage routing');
+  if (previous.length) {
+    conf = replaceOnce(conf, previous[0][0], filter, 'Ambiguous direct third homepage routing');
+  } else {
+    conf = replaceOnce(conf, entry, entry + '\n   ' + filter, 'Missing direct third homepage');
+  }
+  return replaceOnce(conf, entry, aliases.join('') + entry, 'Ambiguous direct third homepage');
+}
+
 // Only stage generated config through the deployment barrier. This function never performs I/O.
 function renderLiveFrontend(before, {role, old, release, assetHashes, mirrorWasmSha256}) {
   assert(Object.hasOwn(markers, role), 'Unknown role');
-  assert(releasePath.test(old) && releasePath.test(release) && release !== old, 'Unexpected release directories');
   const marker = markers[role];
   assert(before.includes('/api/server-status') && before.includes('/server-guide-live.js'),
     'Missing independent server guide routes');
+  if (role === 'third' && before.includes(' root /opt/florrclone-third/current;')) {
+    return renderDirectThird(before.replace(/\r\n/g, '\n'), release, assetHashes);
+  }
+  assert(releasePath.test(old) && releasePath.test(release) && release !== old, 'Unexpected release directories');
   const existing = readRouting(before);
   const oldBase = '/client-assets/' + path.posix.basename(old) + '/';
   const assetBase = '/client-assets/' + path.posix.basename(release) + '/';
@@ -72,10 +115,11 @@ function renderLiveFrontend(before, {role, old, release, assetHashes, mirrorWasm
     assert(!Object.hasOwn(existing, 'wasmMirror'), 'Unexpected upstream mirror on third');
   } else {
     const previous = new URL(existing.wasmMirror);
-    assert(previous.origin === 'http://103.91.210.16:67' && previous.pathname === existing.assets['bundle.wasm.bin'],
+    assert(['http://103.91.210.16:67', 'http://103.91.210.16:6868'].includes(previous.origin) &&
+      previous.pathname === existing.assets['bundle.wasm.bin'],
       'Existing mirror origin or path changed');
     assert.equal(mirrorWasmSha256, assetHashes['bundle.wasm.bin'], 'Mirror can only serve identical packed WASM');
-    next.wasmMirror = previous.origin + assets['bundle.wasm.bin'];
+    next.wasmMirror = 'http://103.91.210.16:6868' + assets['bundle.wasm.bin'];
   }
   const encoded = Buffer.from(json(next)).toString('base64url');
   const eol = before.includes('\r\n') ? '\r\n' : '\n';

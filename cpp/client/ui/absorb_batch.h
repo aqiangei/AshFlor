@@ -13,12 +13,7 @@ inline std::uint32_t absorbStackKey(std::uint16_t petalIndex, Rarity rarity) {
            static_cast<std::uint32_t>(rarityIndex(rarity));
 }
 
-// Skip entire stacks referenced by current or saved gear. Keep one copy of
-// each other eligible stack so batch selection only stages spare petals.
-inline auto bulkAbsorbCounts(const Profile& profile, const ContentRegistry& registry,
-                             Rarity ceiling = Rarity::Rare,
-                             const std::unordered_set<std::uint16_t>* whitelist = nullptr,
-                             Rarity floor = Rarity::Common) {
+inline auto bulkAbsorbProtectedStacks(const Profile& profile) {
     std::unordered_set<std::uint32_t> protectedStacks;
     const auto protect = [&](const auto& slots) {
         for (const auto& slot : slots)
@@ -26,7 +21,16 @@ inline auto bulkAbsorbCounts(const Profile& profile, const ContentRegistry& regi
     };
     protect(profile.loadout);
     for (const auto& preset : profile.presets) protect(preset);
+    return protectedStacks;
+}
 
+// Skip entire stacks referenced by current or saved gear. Keep one copy of
+// each other eligible stack so batch selection only stages spare petals.
+inline auto bulkAbsorbCounts(const Profile& profile, const ContentRegistry& registry,
+                             Rarity ceiling = Rarity::Rare,
+                             const std::unordered_set<std::uint16_t>* whitelist = nullptr,
+                             Rarity floor = Rarity::Common) {
+    const auto protectedStacks = bulkAbsorbProtectedStacks(profile);
     std::unordered_map<std::uint32_t, std::uint32_t> counts;
     for (const auto& stack : profile.inventory) {
         if ((whitelist && !whitelist->count(stack.petalIndex)) ||

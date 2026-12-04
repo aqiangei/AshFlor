@@ -32,10 +32,16 @@
 #include "client/ui/text.h"
 #include "client/ui/text_input.h"
 #include "shared/game/config.h"
+#include "shared/game/drop_rates.h"
 
 namespace flix {
 
 using namespace flix::ui;
+
+static const char* personalBossDamageCaption(Rarity rarity) {
+    if (personalBossRewardRarity(rarity) == Rarity::Common) return nullptr;
+    return trEnZh("0.5% max HP for personal roll", "最大生命的 0.5% · 个人高阶抽取");
+}
 
 namespace {
 
@@ -770,7 +776,8 @@ double App::drawBossBars(Canvas& canvas, bool altHeld, double hudBottom) {
         const double rankSize = clamp(10.0 / pointsPerUnit, 16.0, 30.0);
         const double rankWidth = clamp(205.0 / pointsPerUnit, barWidth,
                                        std::max(barWidth, window_.width() * .55));
-        const double rankHeight = (showOwnLine ? 5.0 : 3.8) * rankSize;
+        const char* floor = personalBossDamageCaption(boss.rarity);
+        const double rankHeight = ((showOwnLine ? 5.0 : 3.8) + (floor ? 1.2 : 0.0)) * rankSize;
         const double y = bottom + 4.0;
         const double x = centreX - rankWidth * .5;
         setFill(canvas, kBossTrack);
@@ -801,6 +808,11 @@ double App::drawBossBars(Canvas& canvas, bool altHeld, double hudBottom) {
                     trEnZh(" · ", " 名 · ") + formatNumber(ranking->ownDamage, altHeld);
             text(canvas, ellipsize(own, label.size, rankWidth - 10.0),
                  centreX, y + 4.4 * rankSize, label);
+        }
+        if (floor) {
+            label.fill = kPaper;
+            text(canvas, ellipsize(floor, label.size, rankWidth - 10.0),
+                 centreX, y + (showOwnLine ? 5.6 : 4.4) * rankSize, label);
         }
         bottom = y + rankHeight;
         barY += rankHeight;
@@ -997,11 +1009,12 @@ void App::drawLowHealthVignette(Canvas& canvas) {
     // a frame, and baked again only when the viewport changes shape.
     const int width = std::max(1, canvas.width() / kVignetteBitmapDivisor);
     const int height = std::max(1, canvas.height() / kVignetteBitmapDivisor);
-    if (!vignetteBitmap_ || width != vignetteWidth_ || height != vignetteHeight_) {
+    if (!vignetteBitmap_ || !vignetteBitmap_->canDraw() || width != vignetteWidth_ || height != vignetteHeight_) {
         bakeVignette(vignetteMask_, width, height);
         std::vector<std::uint8_t> rgba(vignetteMask_.size() * 4, 0);
         for (std::size_t i = 0; i < vignetteMask_.size(); ++i) rgba[i * 4 + 3] = vignetteMask_[i];
         vignetteBitmap_ = std::make_unique<Canvas>(Canvas::createVirtual(width, height));
+        if (!vignetteBitmap_->canDraw()) return;
         vignetteBitmap_->putImageData(rgba, width, height, 0, 0);
         vignetteWidth_ = width;
         vignetteHeight_ = height;

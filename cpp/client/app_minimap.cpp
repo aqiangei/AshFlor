@@ -92,6 +92,11 @@ constexpr double kMazeZoneTintAlpha = 0.30;
 
 enum class MapLabelPriority { Player, Guild, Self, Squad, Portal, RiftEntrance };
 
+const char* riftEntranceMinimapLabel(bool open) {
+    return open ? trEnZh("Rift Entrance", "裂隙入口")
+                : trEnZh("Rift (Closed)", "裂隙入口（关闭）");
+}
+
 struct MapDot {
     Vec2 position;
     double radius;
@@ -194,7 +199,8 @@ const Canvas* App::minimapStatic(bool rarityGlow) {
     const double density = window_.uiScale();
     const int cols = terrain.tileCols(realm);
     const int rows = terrain.tileRows(realm);
-    if (minimapStatic_ && minimapStaticGlow_ && minimapRealm_ == realm && minimapCols_ == cols &&
+    if (minimapStatic_ && minimapStaticGlow_ && minimapStatic_->canDraw() &&
+        minimapStaticGlow_->canDraw() && minimapRealm_ == realm && minimapCols_ == cols &&
         minimapRows_ == rows && minimapDensity_ == density) {
         return rarityGlow ? minimapStaticGlow_.get() : minimapStatic_.get();
     }
@@ -210,6 +216,7 @@ const Canvas* App::minimapStatic(bool rarityGlow) {
         // Everything below is written in design units, exactly as it was when
         // the bake was always kMinimapSize pixels square. This one line is
         // what buys it the display's real resolution.
+        if (!bake->canDraw()) return std::unique_ptr<Canvas>{};
         bake->scale(static_cast<float>(density), static_cast<float>(density));
         return bake;
     };
@@ -361,6 +368,7 @@ const Canvas* App::minimapStatic(bool rarityGlow) {
     // transparent layer of its own, with the teleporters over it, so the two
     // variants can share the one rasterisation instead of filling it twice.
     auto wallLayer = newBake();
+    if (!wallLayer) return nullptr;
     Canvas& walls = *wallLayer;
     Path2D run;
     bool runWater = false;
@@ -443,6 +451,7 @@ const Canvas* App::minimapStatic(bool rarityGlow) {
     // rasterised rather than being resampled through the design scale.
     const auto compose = [&](bool bands) {
         auto bake = newBake();
+        if (!bake) return bake;
         paintGround(*bake, bands);
         bake->save();
         bake->resetTransform();
@@ -536,6 +545,19 @@ void App::updateMinimapControls() {
     }
 }
 
+struct MinimapPlayerPolicy {
+    bool inRift = false;
+    bool allowsRosterMarkers() const { return !inRift; }
+    std::string label(std::string_view received, bool teammate) const {
+        if (inRift && !teammate) return ui::trEnZh("Rift Player", "裂隙玩家");
+        return received.empty() ? std::string(ui::tr(ui::Msg::Flower)) : std::string(received);
+    }
+};
+
+static MinimapPlayerPolicy minimapPlayerPolicy(const MapData* map) {
+    return {map && map->id().rfind("rift_", 0) == 0};
+}
+
 void App::drawMinimap(Canvas& canvas, bool expanded) {
     const Realm realm = net_.view().realm();
     if (realm == Realm::Arena) {
@@ -622,7 +644,7 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
         if (portal.rift) {
             const bool open = net_.riftOpen();
             dot(portal.centre, open ? 5.0 : 4.0, open ? 0xDAA7FFu : 0xA6A8B0u, true,
-                open ? trEnZh("Rift Entrance", "裂隙入口") : "", MapLabelPriority::RiftEntrance);
+                riftEntranceMinimapLabel(open), MapLabelPriority::RiftEntrance);
         } else {
             dot(portal.centre, portal.arcane ? 4.0 : 3.0, portal.arcane ? 0xBE9CEAu : 0x00FF00u,
                 true, portal.name, MapLabelPriority::Portal);
@@ -639,14 +661,15 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
         }
         return false;
     };
+    const auto* worldMaps = renderer_.worldMaps();
+    const auto playerPolicy = minimapPlayerPolicy(worldMaps ? worldMaps->forRealm(realm) : nullptr);
     std::vector<std::string> painted;
     painted.reserve(16);
     for (const auto& entry : net_.view().entities()) {
         const RemoteEntity& entity = entry.second;
         if (entity.kind != net::EntityKind::Player || entity.isSelf()) continue;
         const bool squadmate = squad.contains(entry.first);
-        const std::string label =
-            entity.name.empty() ? std::string(tr(Msg::Flower)) : entity.name;
+        const std::string label = playerPolicy.label(entity.name, squadmate);
         dot(entity.position, 4.0, squadmate ? 0xFF69B4u : kInk, squadmate, label,
             playerLabelPriority(net_.guild(), entity.guildName, squadmate));
         painted.push_back(label);
@@ -656,6 +679,7 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
     const std::string& selfAccount = net_.profile().username;
     const std::uint8_t myRealm = static_cast<std::uint8_t>(realm);
     for (const auto& row : net_.onlineRoster()) {
+        if (!playerPolicy.allowsRosterMarkers()) break;
         Vec2 at;bool projected=false;
         if(!row.mapPosition(myRealm,at,projected))continue;
         if (row.name == selfName || (!selfAccount.empty() && row.name == selfAccount)) continue;
@@ -922,7 +946,7 @@ void App::drawOnlineRoster(Canvas& canvas) {
 const Canvas* App::mazeMinimapStatic() {
     const Maze& maze = activeMaze();
     const double density = window_.uiScale();
-    if (mazeMinimapStatic_ && mazeMinimapDay_ == maze.day() && mazeMinimapDensity_ == density) {
+    if (mazeMinimapStatic_ && mazeMinimapStatic_->canDraw() && mazeMinimapDay_ == maze.day() && mazeMinimapDensity_ == density) {
         return mazeMinimapStatic_.get();
     }
     const int dim = maze.gridDim();
@@ -930,6 +954,7 @@ const Canvas* App::mazeMinimapStatic() {
 
     const int bakeSide = std::max(1, static_cast<int>(std::lround(kMinimapSize * density)));
     auto baked = std::make_unique<Canvas>(Canvas::createVirtual(bakeSide, bakeSide));
+    if (!baked->canDraw()) return nullptr;
     Canvas& map = *baked;
     map.scale(static_cast<float>(density), static_cast<float>(density));
     const double s = kMinimapSize / dim;   // design units per maze cell

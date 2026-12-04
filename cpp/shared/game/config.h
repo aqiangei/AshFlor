@@ -1424,6 +1424,89 @@ inline double baseRadiationRadius(const PetalConfig& config, Rarity rarity) {
 
 // Original boostUpwards / passiveBoost curves, expressed in native movement
 // units. These are directional additions, never multipliers of walking speed.
+inline constexpr double voidElementalSpeedBonus(Rarity rarity) {
+    const int tier = ladderIndex(rarity);
+    const int beyondSuper = std::max(0, tier - rarityIndex(Rarity::Super));
+    return (40.0 + tier * 7.5 + beyondSuper * 22.5) / kPlayerMaxSpeed;
+}
+inline constexpr double voidAntimatterBlastRadius(Rarity rarity) {
+    return 150.0 + 15.0 * ladderIndex(rarity);
+}
+inline constexpr double kVoidAntimatterBaseBlastDamage = 1200.0;
+inline constexpr double kMagicAntimatterBlastRadius = 85.0;
+inline constexpr double magicAntimatterBlastDamage(Rarity rarity) {
+    return 12.0 * petalDamageScale(rarity);
+}
+inline constexpr double kVoidLandmineBaseDamage = 300.0;
+inline constexpr double voidLandmineBaseImpulse(Rarity rarity) {
+    return (1.05 + .02 * ladderIndex(rarity)) * 100.0;
+}
+inline constexpr double voidLandmineBlastRadius(Rarity rarity) {
+    return 36.0 + 24.0 * ladderIndex(rarity);
+}
+inline constexpr double cryoBombFreezeMillis(Rarity rarity, bool magic) {
+    const int tier = ladderIndex(rarity);
+    return magic ? 150.0 + tier * 75.0 : 75.0 + tier * 32.0;
+}
+inline constexpr int voidDarkMatterEmptySlots(Rarity rarity) {
+    const int tier = ladderIndex(rarity);
+    return 3 + tier + (2 * tier * tier) / 5;
+}
+inline constexpr double voidRelativityMaxReloadScale(Rarity rarity) {
+    const int tier = ladderIndex(rarity);
+    return 1.08 + .05 * tier + .1 * std::max(0, tier - 7);
+}
+inline constexpr double arcticEarsAttackReach(Rarity rarity) {
+    const int tier = ladderIndex(rarity);
+    return 100.0 + 50.0 * tier + 100.0 * std::max(0, tier - 7);
+}
+inline constexpr double magicGunpowderBlastScale(Rarity rarity) {
+    return 1.05 + .025 * ladderIndex(rarity);
+}
+inline constexpr double magicRubberKnockbackReduction(Rarity rarity) {
+    return .08 * (1 + ladderIndex(rarity));
+}
+inline constexpr double kMagicNeurotoxinMaxBendRadians = .7;
+inline constexpr double kMagicNeurotoxinMillis = 5000.0;
+inline constexpr double kMagicBloodScytheMillis = 2000.0;
+inline constexpr double kMagicBloodScytheRawBurn = 2.0;
+inline constexpr double kMagicBloodScytheRawPoison = 2.5;
+inline constexpr double kMagicBloodScytheMaxHealthFraction = .025;
+inline constexpr double kPlayerWebMoveFactor = 0.5;
+inline constexpr double kMagicScytheBaseManaDamageCap = 85.0;
+inline constexpr double kVoidKittyBaseDirectHitChance = 0.125;
+inline constexpr double kMagicIceRoseReturnFrostMs = 500.0;
+inline constexpr double kMagicTridentSpeedForMaxDamage = 20.0 * kPlayerMaxSpeed;
+
+inline constexpr double bugattiSpeedBonus(Rarity rarity) {
+    const int tier = ladderIndex(rarity);
+    return 30.0 + tier * 60.0 + 69.0 * std::max(0, tier - 7);
+}
+inline constexpr double magicPearlSlideDamageMultiplier(double speed) {
+    return 1.0 + std::clamp(speed / kPearlLaunchSpeed, 0.0, 1.0);
+}
+inline constexpr double magicTridentSpeedDamageMultiplier(double speed) {
+    return 1.0 + 4.0 * std::clamp(speed / kMagicTridentSpeedForMaxDamage, 0.0, 1.0);
+}
+inline constexpr double magicBloomTravelFraction(Rarity rarity) {
+    return .10 + .06 * ladderIndex(rarity);
+}
+inline constexpr double magicPetalAndFlowerSizeReduction(Rarity rarity) {
+    return .025 * (1 + ladderIndex(rarity));
+}
+inline constexpr double voidZodiacReloadSpeedFactor(Rarity rarity) {
+    return 1.0 - (.05 + .018 * ladderIndex(rarity));
+}
+inline constexpr unsigned magicNazarBlockedHits(Rarity rarity) {
+    return 2u + ladderIndex(rarity) / 3;
+}
+inline constexpr double amberDamageReduction(Rarity rarity) {
+    return .025 + .008 * ladderIndex(rarity);
+}
+inline constexpr double scalesContactDamageReduction(Rarity rarity) {
+    return .04 + .009 * ladderIndex(rarity);
+}
+
 inline double balloonDriftSpeed(Rarity rarity) {
     const int t=ladderIndex(rarity);
     return (4.0+4.0*t+14.0*std::max(0,t-7))*kPlayerMaxSpeed/100.0;
@@ -1446,6 +1529,17 @@ inline double referenceOffenseScale(const PetalConfig& config,Rarity rarity) {
         return petalStrengthScale(Rarity::Unique) * 3.0 *
                (rarity == Rarity::Ascendant ? kAscendantPetalDamageScale : 1.0);
     return petalDamageScale(rarity);
+}
+
+inline constexpr double hellHoneyBurnPerSecond(Rarity rarity) {
+    return 35.0 * petalDamageScale(rarity);
+}
+inline constexpr double poisonHoneyDamagePerSecond(Rarity rarity) {
+    return 40.0 * petalDamageScale(rarity);
+}
+
+inline double helLightningBaseBurnRate(const PetalConfig& config, Rarity rarity) {
+    return 2.0 * referenceOffenseScale(config, rarity);
 }
 
 inline constexpr double kGasBombPoisonDurationMillis = 3000.0;
@@ -1622,7 +1716,6 @@ inline bool petalShredsShots(const PetalConfig& config) { return config.id == "p
 /// A carrot is a missile whose shot bounces off walls instead of flying over
 /// them.
 inline bool petalShotBounces(const PetalConfig& config) { return config.id == "carrot" || config.id == "marble" || config.id == "magic_marble"; }
-inline constexpr int kMagicMarbleImpactsBeforeShatter = 6;
 
 /// A tomato's hit grows the longer it has been out: florr's tooltip states it
 /// as a range, 5 ~ 70 at common (14x), and the class carries a one-second
@@ -1815,6 +1908,18 @@ inline constexpr double magicHemoglobinManaRegenScale(Rarity rarity) {
     return 1.05 + .07 * ladderIndex(rarity);
 }
 
+inline double arcticIceBurnReductionPerSecond(Rarity rarity) {
+    return 15.0 * petalStrengthScale(rarity);
+}
+
+inline double voidCopperLightningReduction(Rarity rarity) {
+    return 15.0 * petalStrengthScale(rarity);
+}
+
+inline constexpr double magicQuartzSkipChance(Rarity rarity) {
+    return .1 + .025 * std::max(0, ladderIndex(rarity) - 5);
+}
+
 inline constexpr double magicHemoglobinHealBonus(Rarity rarity) {
     return .025 + .025 * ladderIndex(rarity);
 }
@@ -1976,6 +2081,9 @@ inline bool petalIsSacrifice(const PetalConfig& config) {
 /// sacrifice's kind of petal here: no mob drops it, a `random` drop row never
 /// names it and the shop never sells it (petalHasOwnSource).
 inline constexpr const char* kChampionCrownPetalId = "champion_crown";
+inline constexpr double kMagicScarRecruitChance = 0.15;
+inline constexpr std::size_t kMaxPollenCloudsPerBody = 18;
+
 inline bool petalLendsBasic(const PetalConfig& config) {
     return config.id == kChampionCrownPetalId;
 }
@@ -2224,6 +2332,23 @@ inline double importedManaRecoveryApexScale(std::string_view id, Rarity rarity) 
             id == "magic_arctic_ice_rose" || id == "magic_fries" ||
             id == "magic_sunflower" || id == "magic_starfish" ||
             id == "magic_lily_pad" || id == "magic_vampire_fang") ? 1.40 : 1.0;
+}
+
+inline constexpr double kMagicDnaArcaneHatchChance = 0.05;
+inline double magicLilyPadFirstAllyMana(Rarity rarity) {
+    return 5.0 * petalManaScale(rarity) * importedManaRecoveryApexScale("magic_lily_pad", rarity);
+}
+
+inline double magicSunflowerPlantedMana(Rarity rarity) {
+    return 2.0 * petalManaScale(rarity) * importedManaRecoveryApexScale("magic_sunflower", rarity);
+}
+
+inline double magicTopazSummonArmor(Rarity rarity) {
+    return 2.5 * petalStrengthScale(rarity);
+}
+
+inline double magicStarfishHealPerSecond(Rarity rarity) {
+    return 1.25 * petalHealScale(rarity);
 }
 
 inline double magicStarfishManaPerSecond(Rarity rarity) {

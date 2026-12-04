@@ -31,7 +31,11 @@ public:
     static const std::string& dataDirectory();
 };
 
-#if !defined(__EMSCRIPTEN__)
+#if defined(__EMSCRIPTEN__)
+/// Measures with the browser's loaded faces. Optionally writes the left, right,
+/// ascent and descent ink extents. A negative advance means the canvas is unavailable.
+double measureBrowserRun(const char* font, const char* text, float* inkBounds = nullptr);
+#else
 /// Appends `text`'s glyph outlines to `path`, with the pen starting at the
 /// text origin. `x`/`y` are the origin, not a bounding box. Native only: the
 /// web build has no outlines.

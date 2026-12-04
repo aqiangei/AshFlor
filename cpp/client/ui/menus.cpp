@@ -201,6 +201,7 @@ const std::array<ControlMeta, kControlCount> kControls = {{
     {"Swap loadout rows",     Key::R,          MenuId::None},
     {"Toggle detail display (backup)", Key::G, MenuId::None},
     {"This Run",               Key::Y,          MenuId::None},
+    {"Toggle petal rarity glow", Key::Unknown,   MenuId::None},
 }};
 
 /// The two icon groups, which are NOT the same button at two positions.
@@ -601,10 +602,11 @@ bool beginLayer(Canvas& frame, std::unique_ptr<Canvas>& layer, Rect extent, Laye
     // The surface only ever grows, in steps of 64 as the glitch buffer does,
     // so a box that widens by a pixel -- a tile rocking, a window being
     // dragged wider -- does not reallocate it on every frame of the change.
-    if (!layer || layer->pixelWidth() < box.w || layer->pixelHeight() < box.h) {
+    if (!layer || !layer->canDraw() || layer->pixelWidth() < box.w || layer->pixelHeight() < box.h) {
         const int w = (std::max(box.w, layer ? layer->pixelWidth() : 0) + 63) / 64 * 64;
         const int h = (std::max(box.h, layer ? layer->pixelHeight() : 0) + 63) / 64 * 64;
         layer = std::make_unique<Canvas>(Canvas::createVirtual(w, h));
+        if (!layer->canDraw()) return false;
     }
     layer->clearRect(0, 0, static_cast<float>(box.w), static_cast<float>(box.h));
     layer->save();
@@ -723,6 +725,13 @@ const ControlMeta& controlMeta(ControlAction action) {
     return kControls[static_cast<std::size_t>(i)];
 }
 
+static void applyLoadoutArtworkPreference(ItemTile& artwork, std::uint16_t original, bool showLinked) {
+    if (!showLinked && original != kNoPetal && artwork.namePetalIndex == original) {
+        artwork.petalIndex = original;
+        artwork.namePetalIndex = kNoPetal;
+    }
+}
+
 ClientSettings::ClientSettings() {
     for (int i = 0; i < kMenuCount; ++i) {
         hotkeys[static_cast<std::size_t>(i)] = kMenus[static_cast<std::size_t>(i)].defaultKey;
@@ -769,9 +778,13 @@ bool ClientSettings::load(const std::string& path) {
     // five-tab line wherever in the file the two are.
     bool sawChatTabs = false;
     craftBlacklist.clear();
+    absorbWhitelist.clear();
+    absorbWhitelistEnabled = false;
     while (file >> key >> value) {
         const int number = std::atoi(value.c_str());
         if (key == "craftExclude") craftBlacklist.push_back(value);
+        else if (key == "absorbAllow") absorbWhitelist.push_back(value);
+        else if (key == "absorbWhitelist") absorbWhitelistEnabled = number != 0;
         else if (key == "names") render.names = number != 0;
         else if (key == "healthBars") render.healthBars = number != 0;
         else if (key == "damageNumbers") render.damageNumbers = number != 0;
@@ -781,6 +794,8 @@ bool ClientSettings::load(const std::string& path) {
         else if (key == "hitboxes") render.hitboxes = number != 0;
         else if (key == "hideOtherPetals") render.hideOtherPetals = number != 0;
         else if (key == "hideOwnPetals") render.hideOwnPetals = number != 0;
+        else if (key == "mobDeathAnimation") render.mobDeathAnimation = number != 0;
+        else if (key == "smoothImages") render.smoothImages = number != 0;
         else if (key == "hideGamblerPetals") render.hideGamblerPetals = number != 0;
         else if (key == "hideOtherPets") render.hideOtherPets = number != 0;
         else if (key == "hideOwnPets") render.hideOwnPets = number != 0;
@@ -825,6 +840,7 @@ bool ClientSettings::load(const std::string& path) {
         else if (key == "stats") showStats = number != 0;
         else if (key == "detailedStats") showDetailedStats = number != 0;
         else if (key == "exactValues") showExactValues = number != 0;
+        else if (key == "linkedLoadoutArt") showLinkedLoadoutArt = number != 0;
         else if (key == "hideMobAnnouncements") hideMobAnnouncements = number != 0;
         else if (key == "hideCraftAnnouncements") hideCraftAnnouncements = number != 0;
         else if (key == "petalRarityGlow") render.rarityGlow = number != 0;
@@ -847,6 +863,7 @@ bool ClientSettings::load(const std::string& path) {
         // the player had chosen; only ever written under the new name.
         else if (key == "biome") spawnChoice = (value == "-" ? std::string() : value);
         else if (key == "prestige") prestige = number != 0;
+        else if (key == "movementPercent" && number >= 1 && number <= 100) movementPercent = number;
         else if (key == "mouseControls") useMouseControls = number != 0;
         else if (key == "movementHelper") movementHelper = number != 0;
         else if (key == "invertAttack") invertAttack = number != 0;
@@ -896,6 +913,8 @@ bool ClientSettings::save(const std::string& path) const {
          << "hitboxes " << (render.hitboxes ? 1 : 0) << '\n'
          << "hideOtherPetals " << (render.hideOtherPetals ? 1 : 0) << '\n'
          << "hideOwnPetals " << (render.hideOwnPetals ? 1 : 0) << '\n'
+         << "mobDeathAnimation " << (render.mobDeathAnimation ? 1 : 0) << '\n'
+         << "smoothImages " << (render.smoothImages ? 1 : 0) << '\n'
          << "hideGamblerPetals " << (render.hideGamblerPetals ? 1 : 0) << '\n'
          << "hideOtherPets " << (render.hideOtherPets ? 1 : 0) << '\n'
          << "hideOwnPets " << (render.hideOwnPets ? 1 : 0) << '\n'
@@ -910,6 +929,7 @@ bool ClientSettings::save(const std::string& path) const {
          << "stats " << (showStats ? 1 : 0) << '\n'
          << "detailedStats " << (showDetailedStats ? 1 : 0) << '\n'
          << "exactValues " << (showExactValues ? 1 : 0) << '\n'
+         << "linkedLoadoutArt " << (showLinkedLoadoutArt ? 1 : 0) << '\n'
          << "hideMobAnnouncements " << (hideMobAnnouncements ? 1 : 0) << '\n'
          << "hideCraftAnnouncements " << (hideCraftAnnouncements ? 1 : 0) << '\n'
          << "petalRarityGlow " << (render.rarityGlow ? 1 : 0) << '\n'
@@ -925,6 +945,7 @@ bool ClientSettings::save(const std::string& path) const {
          // and an empty value would swallow the next key as its own.
          << "spawn " << (spawnChoice.empty() ? std::string("-") : spawnChoice) << '\n'
          << "prestige " << (prestige ? 1 : 0) << '\n'
+         << "movementPercent " << movementPercent << '\n'
          << "mouseControls " << (useMouseControls ? 1 : 0) << '\n'
          << "movementHelper " << (movementHelper ? 1 : 0) << '\n'
          << "invertAttack " << (invertAttack ? 1 : 0) << '\n'
@@ -943,6 +964,8 @@ bool ClientSettings::save(const std::string& path) const {
     // notifications, so a read mark older than that can never be asked about
     // again and would only grow this file forever. The tail is the newest.
     for (const auto& id : craftBlacklist) file << "craftExclude " << id << '\n';
+    if (absorbWhitelistEnabled) file << "absorbWhitelist 1\n";
+    for (const auto& id : absorbWhitelist) file << "absorbAllow " << id << '\n';
     constexpr std::size_t kReadMarkCap = 1000;
     const std::size_t firstMark =
         readNotifications.size() > kReadMarkCap ? readNotifications.size() - kReadMarkCap : 0;
@@ -1129,7 +1152,7 @@ bool MenuSystem::handleKeys(Window& window, NetClient& net) {
     // has the network client and the account's loadout to act with.
     //
     // Number keys swap the visible loadout in both the lobby and the game.
-    // Rotation, movement settings and preset chords belong to the game.
+    // Rotation and movement settings only apply in game.
     if (inGame_) {
         if (window.keyPressed(Key::Delete) && !unequipKeyHeld_) {
             unequipKeyHeld_ = true;
@@ -1162,7 +1185,7 @@ bool MenuSystem::handleKeys(Window& window, NetClient& net) {
             // preset you meant to load -- save is long-press on the tile, or
             // preset autosave, instead (#3928 / #3873).
             for (int bank = 0; bank < kLoadoutPresetBanks; ++bank) {
-                if (i >= kLoadoutPresetsPerBank || !inGame_ || !window.keyDown(kPresetBankKeys[bank])) continue;
+                if (i >= kLoadoutPresetsPerBank || !window.keyDown(kPresetBankKeys[bank])) continue;
                 pendingPreset_ = bank * kLoadoutPresetsPerBank + i;
                 pendingPresetSave_ = false;
                 pendingPresetConfirm_ = false;
@@ -1196,6 +1219,11 @@ bool MenuSystem::handleKeys(Window& window, NetClient& net) {
         }
         if (boundPressed(settings_.controlKey(ControlAction::ToggleHitboxes))) {
             settings_.render.hitboxes = !settings_.render.hitboxes;
+            return true;
+        }
+        if (boundPressed(settings_.controlKey(ControlAction::TogglePetalRarityGlow))) {
+            settings_.render.rarityGlow = !settings_.render.rarityGlow;
+            settings_.settingsDirty = true;
             return true;
         }
         if (net.status() == NetClient::Status::Playing && !net.dead() &&
@@ -1425,9 +1453,8 @@ void MenuSystem::drawIconStrip(Canvas& canvas, Window& window, double timeSecond
     for (int i = 0; i < kStripSlotCount; ++i) {
         const StripSlot& slot = strip()[static_cast<std::size_t>(i)];
         if (slot.action == StripAction::Exit) visible[static_cast<std::size_t>(i)] = inGame_;
-        // What changed and where to talk about it are read before a run, not
-        // during one: both belong to the title screen only.
-        else if (slot.action == StripAction::Feedback || slot.action == StripAction::Discord ||
+        // Feedback stays reachable during a run, using the same signed-in board.
+        else if (slot.action == StripAction::Discord ||
                  slot.action == StripAction::Qq || slot.action == StripAction::Github)
             visible[static_cast<std::size_t>(i)] = !inGame_;
         else if (slot.menu == MenuId::Wave)
@@ -1453,7 +1480,7 @@ void MenuSystem::drawIconStrip(Canvas& canvas, Window& window, double timeSecond
     };
     // On narrow title screens the trailing icons can sit outside the canvas.
     // Keep both links reachable together without moving the game HUD.
-    const bool compact = !inGame_ && canvas.width() < 850;
+    const bool compact = canvas.width() < 850;
     if (compact) {
         for (std::size_t at = 0; at < strip().size(); ++at) {
             const auto action = strip()[at].action;
@@ -1651,7 +1678,8 @@ void MenuSystem::drawIconStrip(Canvas& canvas, Window& window, double timeSecond
         // so nothing of it falls off the top.
         const int unread = slot.menu == MenuId::Notifications
             ? (settings_.showNotificationBadge ? notificationsUnread_ : 0) :
-                           slot.menu == MenuId::Guild && guildInvitePending_ ? 1 : 0;
+                           ((slot.menu == MenuId::Guild && guildInvitePending_) ||
+                             (slot.menu == MenuId::Shop && shopBonusClaimable_) ? 1 : 0);
         if (unread > 0) {
             const Vec2 at{r.right() + kBadgeOverhang - kBadgeRadius,
                           r.y - kBadgeOverhang + kBadgeRadius};
@@ -2047,9 +2075,11 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
                 const auto other = static_cast<std::size_t>(j);
                 const bool holdsOurs = before[other].petalIndex == slot.petalIndex &&
                                        before[other].rarity == slot.rarity;
-                const bool tookOurs = j < owned && before[at].live &&
-                                      shown[other].petalIndex == before[at].petalIndex &&
-                                      shown[other].rarity == before[at].rarity;
+                const bool tookOurs = j < owned &&
+                    (before[at].live
+                        ? shown[other].petalIndex == before[at].petalIndex &&
+                              shown[other].rarity == before[at].rarity
+                        : shown[other].empty());
                 if (holdsOurs && tookOurs) from = j;
             }
             const Rect home = layout.slots[at];
@@ -2334,6 +2364,7 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
                 }
             }
         }
+        applyLoadoutArtworkPreference(artwork, anim.petalIndex, settings_.showLinkedLoadoutArt);
         const Rect box{anim.cx - anim.w * 0.5, anim.cy - anim.h * 0.5, anim.w, anim.h};
         if (entry.rock) {
             target.save();
@@ -2828,7 +2859,7 @@ void MenuSystem::updateLoadoutInput(Window& window, NetClient& net, double timeS
 }
 
 void MenuSystem::drawDragged(Canvas& canvas, Window& window, const SpriteCache& sprites,
-                             double timeSeconds) {
+                             const Profile& profile, double timeSeconds) {
     // A petal dragged off the BAR is not drawn here: its own tile lifts off
     // the bar and rides the cursor, which is gardn's drag and the reason a
     // drop reads as putting something down rather than as a click that
@@ -2881,6 +2912,19 @@ void MenuSystem::drawDragged(Canvas& canvas, Window& window, const SpriteCache& 
     drawItemTile(canvas, sprites,
                  {-dragTile_.w * 0.5, -dragTile_.h * 0.5, dragTile_.w, dragTile_.h}, tile);
     canvas.restore();
+
+    const Vec2 pointer{window.mouseX(), window.mouseY()};
+    if (!window.pointerIsTouch() || window.touchScrolling() ||
+        !drag_.inventoryDragMoved(pointer)) return;
+
+    const double reloadScale = profile.skills.reloadScale() *
+        (1.0 - barReloadCut(content(), [&](int i) { return profile.equipped(content(), i); },
+                            &profile.skills));
+    const auto lines = petalTooltipLines(tile.petalIndex, tile.rarity, profile.skills, reloadScale);
+    const Rect anchor{pointer.x - side * 0.5, pointer.y - side * 0.5, side, side};
+    const auto size = measureTooltip(lines);
+    const auto at = tooltipAnchor(anchor, size, canvas.width(), canvas.height());
+    paintTooltip(canvas, at.x, at.y, lines);
 }
 
 // ---------------------------------------------------------------------------
@@ -3496,6 +3540,7 @@ void MenuSystem::render(Canvas& canvas, Window& window, NetClient& net, const Sp
 #endif
 
     guildInvitePending_ = net.guildInvite().waiting;
+    shopBonusClaimable_ = net.dropBonusUpdatedAt > 0 && net.dropBonusNextClaim <= net.dropBonusUpdatedAt;
     if (net.squadInvite().justArrived) {
         net.squadInvite().justArrived = false;
         if (open_ != MenuId::Crafting) close();
@@ -3676,7 +3721,7 @@ void MenuSystem::render(Canvas& canvas, Window& window, NetClient& net, const Sp
     // drop into the card must reach the card before the bar decides it landed
     // on nothing.
     updateLoadoutInput(window, net, timeSeconds);
-    drawDragged(canvas, window, sprites, timeSeconds);
+    drawDragged(canvas, window, sprites, net.profile(), timeSeconds);
 }
 
 void MenuSystem::drawInviteToasts(Canvas& canvas, Window& window, NetClient& net) {
@@ -3810,6 +3855,7 @@ void MenuSystem::drawReleaseChip(Canvas& canvas, Window& window, NetClient& net)
 void MenuSystem::renderStripOnly(Canvas& canvas, Window& window, double timeSeconds) {
     feedbackUsername_.clear();
     guildInvitePending_ = false;
+    shopBonusClaimable_ = false;
     // The login screen has the strip and nothing else. Whatever the last
     // screen left in the panel and bar state is cleared rather than carried
     // over, or a card nobody is painting would still be swallowing clicks.

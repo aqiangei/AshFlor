@@ -258,6 +258,9 @@
     </style>
 
 <style>
+  #ashflor-server-renewal.shop-tooltip-visible {
+    visibility: hidden;
+  }
   #ashflor-server-renewal {
     position: fixed;
     z-index: 5;
@@ -380,7 +383,7 @@
         <p>各服务器直连地址</p>
         <a data-server data-live-status data-transfer-realm="1" href="http://202.189.8.109:67/">一服 · 202.189.8.109:67</a>
         <a data-server data-live-status data-transfer-realm="2" href="http://202.189.23.253:67/">二服 · 202.189.23.253:67</a>
-        <a data-server data-live-status data-transfer-realm="3" href="http://103.91.210.16:67/">三服 · 103.91.210.16:67</a>
+        <a data-server data-live-status data-transfer-realm="3" href="http://103.91.210.16:6868/">三服 · 103.91.210.16:6868</a>
         <a data-server href="http://1.14.76.55/">四服 · 1.14.76.55</a>
         <a data-server href="http://154.219.105.164:3000/">五服 · 154.219.105.164:3000</a>
         <p>各服存档独立。</p>
@@ -600,6 +603,17 @@
     } catch (_) {} // Storage is optional. Continue loading the game normally.
   }
   const query = new URLSearchParams(location.search);
+  const loopbackHosts = ['localhost', '127.0.0.1', '[::1]'];
+  const localDiagnostics = loopbackHosts.includes(location.hostname);
+  const user = localDiagnostics ? query.get('user') : null;
+  const password = localDiagnostics ? query.get('password') : null;
+  if (query.has('user') || query.has('password')) {
+    query.delete('user');
+    query.delete('password');
+    const cleanUrl = new URL(location.href);
+    cleanUrl.search = query.toString();
+    try { history.replaceState(history.state, '', cleanUrl); } catch (_) {}
+  }
   const status = document.getElementById('loadingScreen');
   const canvas = document.getElementById('canvas');
   const stage = document.getElementById('loading-stage');
@@ -993,7 +1007,10 @@
   },500);
 
 
-  const host = query.get('host') || location.hostname || '127.0.0.1';
+  const diagnosticHost = localDiagnostics ? query.get('host') : null;
+  const diagnosticPort = localDiagnostics ? query.get('port') : null;
+  const host = loopbackHosts.includes(diagnosticHost)
+    ? diagnosticHost : location.hostname || '127.0.0.1';
   // A page URL with no explicit port was served on its scheme's default,
   // and that is the port the game dials too. Whatever fronts the server --
   // nginx, Cloudflare's proxy -- answers there and forwards to the server's
@@ -1002,7 +1019,9 @@
   // to go by, such as one opened from disk.
   const defaultPort = location.protocol === 'https:' ? '443'
                     : location.protocol === 'http:' ? '80' : '3000';
-  const port = query.get('port') || location.port || defaultPort;
+  const port = diagnosticPort && /^\d{1,5}$/.test(diagnosticPort) &&
+    Number(diagnosticPort) > 0 && Number(diagnosticPort) <= 65535
+    ? diagnosticPort : location.port || defaultPort;
 
   const defaultWebPort = port === '80' || port === '443';
   const currentServer = Array.from(serverNotice.querySelectorAll('[data-server]')).find(link =>
@@ -1010,10 +1029,7 @@
   if (currentServer) currentServer.setAttribute('aria-current', 'location');
 
   const args = ['--data', 'data', '--host', host, '--port', port];
-  // Credentials only from the URL (?user=&password=) for scripted captures.
-  // Ordinary players get guest / login UI with nothing prefilled.
-  const user = query.get('user');
-  const password = query.get('password');
+  // Loopback captures can still authenticate against a local game server.
   if (user !== null) args.push('--user', user);
   if (password !== null) args.push('--password', password);
   if (query.get('lobby') !== null) args.push('--lobby');
@@ -1022,7 +1038,9 @@
   // Forces the touch controls up on a desktop browser, which reports a mouse
   // and would otherwise never show them. For looking at them, not for playing.
   if (query.get('mobile') !== null) args.push('--mobile');
-  for (const line of query.getAll('chat')) args.push('--chat', line);
+  if (localDiagnostics) {
+    for (const line of query.getAll('chat')) args.push('--chat', line);
+  }
 
   // What the game is created with (createFlowrix, below). It is the page's
   // global Module too, unless a boot script runs: see the boot section.

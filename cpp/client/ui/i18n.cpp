@@ -21,7 +21,7 @@ constexpr Entry kTable[] = {
     {"Advanced", "高级"},
     {"Credits", "致谢"},
     {"Language", "语言"},
-    {"Chinese", "中文"},
+    {"中文", "中文"},
     {"English", "English"},
     {"Controls", "控制"},
     {"Hold K or L + 1-0: load a saved loadout", "按住 K 或 L + 1-0：读取已保存配装"},
@@ -235,6 +235,8 @@ const char* controlTitle(ControlAction action) {
     if (action == ControlAction::ToggleAltDisplay)
         return trEnZh("Toggle detail display (backup)", "详细显示备用键");
     switch (action) {
+        case ControlAction::TogglePetalRarityGlow:
+            return trEnZh("Toggle petal rarity glow", "切换花瓣稀有度光晕");
         case ControlAction::ThisRun: return trEnZh("This Run", "本局收集");
         case ControlAction::MoveUp: return tr(Msg::MoveUp);
         case ControlAction::MoveDown: return tr(Msg::MoveDown);
