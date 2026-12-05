@@ -32,7 +32,7 @@ using ConnectionId = std::uint32_t;
 inline constexpr std::uint8_t kLevelLeaderboardRows = 100;
 inline constexpr std::uint8_t kGuildDirectoryPageSize = 8;
 inline constexpr std::uint8_t kClearLoadoutSlot = 255;
-inline constexpr std::uint16_t kProtocolVersion = 163; // Guild roster and edit carry a display note.
+inline constexpr std::uint16_t kProtocolVersion = 164; // Notifications can carry Apex spawn records.
 inline constexpr std::size_t kBossDamageRows = 3;
 inline constexpr std::size_t kBossDamageTargets = 6;
 inline constexpr std::uint32_t kBossDamageOwnUnavailable = UINT32_MAX;
@@ -554,6 +554,7 @@ enum class NotificationKind : std::uint8_t {
     UniversalCraft,     ///< a universal forged at a titan (version 47)
     PermanentHyperForge,
     AscendantCraft,
+    AscendantSpawn,     ///< an Apex mob spawned in this world
 };
 
 enum class SkinReviewAction : std::uint8_t { List, Approve, Reject };

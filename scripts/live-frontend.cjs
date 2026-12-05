@@ -38,6 +38,21 @@ function readRouting(conf) {
   return JSON.parse(Buffer.from(encodings[0], 'base64url').toString('utf8'));
 }
 
+function readRetiringAssetAliases(conf, role) {
+  if (role === 'third' && conf.includes(' root /opt/florrclone-third/current;')) return {};
+  const {assets} = readRouting(conf);
+  return Object.fromEntries(names.map(name => {
+    const uri = assets[name];
+    const digest = new RegExp('^/client-assets/sha256-([a-f0-9]{64})/' + regexp(name) + '$').exec(uri)?.[1];
+    assert(digest, 'Unexpected prior asset location: ' + name);
+    const block = location(conf, uri, '=');
+    const aliases = [...block.matchAll(/^\s*alias (\/opt\/florrclone\/releases\/[a-zA-Z0-9_-]+\/[^\s;]+);\r?$/gm)];
+    assert(aliases.length === 1 && aliases[0][1].endsWith('/' + name),
+      'Unexpected prior active alias: ' + name);
+    return [name, {path: aliases[0][1], digest}];
+  }));
+}
+
 function checkFrontendHtml(html) {
   const tags = (html.match(/<meta\b[^>]*>/gi)||[]).filter(tag =>
     /\bname\s*=\s*["']?florr-client-assets(?=["'\s>])/i.test(tag) &&
@@ -88,7 +103,7 @@ function renderDirectThird(conf, release, assetHashes) {
 }
 
 // Only stage generated config through the deployment barrier. This function never performs I/O.
-function renderLiveFrontend(before, {role, old, release, assetHashes, mirrorWasmSha256}) {
+function renderLiveFrontend(before, {role, old, release, assetHashes, mirrorWasmSha256, verifiedRetiringAliases = {}}) {
   assert(Object.hasOwn(markers, role), 'Unknown role');
   const marker = markers[role];
   assert(before.includes('/api/server-status') && before.includes('/server-guide-live.js'),
@@ -139,7 +154,7 @@ function renderLiveFrontend(before, {role, old, release, assetHashes, mirrorWasm
   for (const name of names) {
     const oldUri = existing.assets[name];
     const oldBlock = location(rendered, oldUri, '=');
-    const oldAlias = 'alias ' + old + '/' + name + ';';
+    const oldAlias = 'alias ' + (verifiedRetiringAliases[name] || old + '/' + name) + ';';
     assert(oldBlock.includes(oldAlias), 'Prior active digest points at unexpected artifact: ' + name);
     if (assets[name] !== oldUri && !hasExact(rendered, assets[name])) {
       const clone = oldBlock.replace(oldUri, assets[name]).replace(oldAlias, 'alias ' + release + '/' + name + ';');
@@ -178,4 +193,4 @@ function renderLiveFrontend(before, {role, old, release, assetHashes, mirrorWasm
   return rendered;
 }
 
-module.exports = { checkFrontendHtml, renderLiveFrontend, readRouting };
+module.exports = { checkFrontendHtml, renderLiveFrontend, readRouting, readRetiringAssetAliases };

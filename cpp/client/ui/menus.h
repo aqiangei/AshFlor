@@ -166,6 +166,11 @@ bool boundKeyPressed(const Window& window, Key key);
 inline constexpr int kLoadoutBarPrimary = kLoadoutActiveSlots;
 inline constexpr int kLoadoutBarSecondary = kLoadoutActiveSlots;
 inline constexpr int kLoadoutBarSlots = kLoadoutBarPrimary + kLoadoutBarSecondary;
+inline constexpr std::array<Key, kLoadoutBarPrimary> kLoadoutKeys = {
+    Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5,
+    Key::Num6, Key::Num7, Key::Num8, Key::Num9, Key::Num0,
+    Key::Comma, Key::Period, Key::Backslash,
+};
 /// Hit-test index of the trash, one past the last real slot.
 inline constexpr int kLoadoutTrashSlot = kLoadoutBarSlots;
 
@@ -1418,6 +1423,7 @@ private:
 
     ui::Scroller scroll_;
     ui::Scroller previewScroll_;
+    ui::Scroller previewMatchesScroll_;
     bool previewMode_ = false;
     std::size_t previewPetal_ = 0;
     Rarity previewRarity_ = Rarity::Common;
@@ -1818,7 +1824,12 @@ public:
     void setTouchLayout(bool touch, const std::array<Rect, 5>& hitBounds) {
         touchLayout_ = touch;
         touchHitBounds_ = hitBounds;
+        if (!touch) {
+            mobilePresetSticky_ = false;
+            mobilePresetConfirm_ = -1;
+        }
     }
+    bool mobilePresetsOpen() const { return mobilePresetSticky_; }
     void setInGame(bool inGame) {
         if (inGame == inGame_) return;
         inGame_ = inGame;

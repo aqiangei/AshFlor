@@ -725,6 +725,17 @@ const ControlMeta& controlMeta(ControlAction action) {
     return kControls[static_cast<std::size_t>(i)];
 }
 
+static void applyMimicLoadoutArtwork(ItemTile& tile, const Profile& profile, int slot) {
+    if (slot < 0 || slot >= kLoadoutActiveSlots || tile.petalIndex == kNoPetal) return;
+    const auto& registry = content();
+    const auto& petal = registry.petal(tile.petalIndex);
+    if (!petalMimicsLeft(petal) && petal.id != "magic_mimic") return;
+    const auto copied = profile.equipped(registry, slot);
+    if (copied.empty() || copied.configIndex == tile.petalIndex) return;
+    tile.namePetalIndex = tile.petalIndex;
+    tile.petalIndex = copied.configIndex;
+}
+
 static void applyLoadoutArtworkPreference(ItemTile& artwork, std::uint16_t original, bool showLinked) {
     if (!showLinked && original != kNoPetal && artwork.namePetalIndex == original) {
         artwork.petalIndex = original;
@@ -1045,10 +1056,6 @@ void MenuSystem::close() {
 }
 
 void MenuSystem::noteMobileLoadoutGestures(bool swapRowsTap, bool presetsHeld, bool presetTap) {
-    if (!inGame_) {
-        mobilePresetSticky_ = false;
-        return;
-    }
     // Long hold arms a sticky L bank (ashflor / florr hold-X): it stays after
     // release so one finger can tap a tile to load or hold a tile ~0.42 s to
     // save. A later short tap on R cancels the bank instead of swapping rows.
@@ -1172,11 +1179,6 @@ bool MenuSystem::handleKeys(Window& window, NetClient& net) {
         }
     }
     if (inGame_ || net.haveSession()) {
-        static constexpr Key kLoadoutKeys[kLoadoutBarPrimary] = {
-            Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5,
-            Key::Num6, Key::Num7, Key::Num8, Key::Num9, Key::Num0,
-            Key::Comma, Key::Period, Key::Backslash,
-        };
         for (int i = 0; i < kLoadoutBarPrimary; ++i) {
             if (!window.keyPressed(kLoadoutKeys[i])) continue;
             // With K or L held the number names a saved loadout, not a slot:
@@ -1478,13 +1480,21 @@ void MenuSystem::drawIconStrip(Canvas& canvas, Window& window, double timeSecond
         stripRects_[at] = {x, kTopIcon.inset, kTopIcon.side, kTopIcon.side};
         x += kTopIcon.side + kTopIcon.gap;
     };
-    // On narrow title screens the trailing icons can sit outside the canvas.
-    // Keep both links reachable together without moving the game HUD.
+    // Reserve space at the start of an overflowing row for leaving a run.
+    // On narrow title screens the two links also need reachable positions.
     const bool compact = canvas.width() < 850;
-    if (compact) {
+    int topCount = 0;
+    for (std::size_t at = 0; at < strip().size(); ++at) {
+        if (visible[at] && strip()[at].topRow) ++topCount;
+    }
+    const double topRight = kTopIcon.inset + topCount * kTopIcon.side +
+                            std::max(0, topCount - 1) * kTopIcon.gap;
+    const bool pinExit = inGame_ && topRight + kTopIcon.inset > canvas.width();
+    if (compact || pinExit) {
         for (std::size_t at = 0; at < strip().size(); ++at) {
             const auto action = strip()[at].action;
-            if (visible[at] && (action == StripAction::Discord || action == StripAction::Feedback)) {
+            const bool quickLink = compact && (action == StripAction::Discord || action == StripAction::Feedback);
+            if (visible[at] && (quickLink || (pinExit && action == StripAction::Exit))) {
                 placeTopIcon(at);
             }
         }
@@ -1823,7 +1833,7 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
     const Profile& profile = net.profile();
     // Whether K or L (or mobile R long-press) is down this frame; see
     // presetBankShown_. Kept on loadoutPresetBank_ for the input pass.
-    const int presetBank = inGame_ ? presetBankShown_ : -1;
+    const int presetBank = inGame_ ? presetBankShown_ : (mobilePresetSticky_ ? 1 : -1);
     const bool secondaryHidden = presetBank >= 0;
     const int visibleSlots = profile.loadoutSlotCount();
     const int secondaryCols = secondaryHidden ? kLoadoutPresetsPerBank : visibleSlots;
@@ -2291,14 +2301,7 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
         const LoadoutTileAnim& anim = loadoutTiles_[at];
         ItemTile tile;
         tile.petalIndex = anim.petalIndex;
-        if (entry.slot < kLoadoutActiveSlots &&
-            anim.petalIndex != kNoPetal && petalMimicsLeft(content().petal(anim.petalIndex))) {
-            const auto copied = net.profile().equipped(content(), entry.slot);
-            if (!copied.empty()) {
-                tile.namePetalIndex = anim.petalIndex;
-                tile.petalIndex = copied.configIndex;
-            }
-        }
+        applyMimicLoadoutArtwork(tile, net.profile(), entry.slot);
         tile.rarity = anim.rarity;
         tile.loadoutSlot = entry.slot < kLoadoutActiveSlots ? entry.slot : -1;
         tile.timeSeconds = timeSeconds;

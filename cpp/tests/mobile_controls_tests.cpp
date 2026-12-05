@@ -390,3 +390,24 @@ TEST(mobile_right_controls_use_the_freed_sidebar_space) {
                             collapsed[i].y + collapsed[i].h / 2.0));
     }
 }
+
+TEST(lobby_presets_accept_a_same_frame_tap_without_arming_game_controls) {
+    Fixture f;
+    const Vec2 combat = f.controls.attackCentre();
+    f.controls.layoutLobbyPreset({100, 100, 86, 42});
+    CHECK(!f.controls.hits(combat.x, combat.y));
+    CHECK(f.controls.hits(143, 121));
+    f.feed({began(1, 143, 121), ended(1, 143, 121)});
+    CHECK(f.controls.consumePresetTap());
+    CHECK(!f.controls.consumePresetTap());
+
+    f.feed({began(2, 143, 121), ended(2, 220, 121)});
+    CHECK(!f.controls.consumePresetTap());
+    f.feed({began(3, 143, 121)});
+    CHECK(f.controls.presetPressed());
+    f.controls.layout(kPhoneWidth, kPhoneHeight, inGameLoadoutBarHeight());
+    f.feed({ended(3, 143, 121)});
+    CHECK(!f.controls.presetPressed());
+    CHECK(!f.controls.consumePresetTap());
+    CHECK(f.controls.hits(combat.x, combat.y));
+}

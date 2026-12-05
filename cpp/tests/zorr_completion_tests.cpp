@@ -66,9 +66,63 @@ TEST(zorr_completion_ring_magnet_cannot_pull_others_claims_other_maps_or_twice_p
  auto other=r.drop({5200,5010},Entity{9999},99);
  auto elsewhere=r.drop({5200,5020},r.player,17,Realm::Arena);
  auto claimed=r.drop({5200,5030});r.w.get<DropItem>(claimed).pickedUpBy.push_back({r.player,17});
- r.tickLoot();CHECK_NEAR(r.w.get<Transform>(shared).position.x,5182.0,1e-6);
+ r.tickLoot();CHECK_NEAR(r.w.get<Transform>(shared).position.x,5200.0,1e-6);
+ CHECK_EQ(r.w.get<DropItem>(shared).eligible.size(),std::size_t{1});
  CHECK_EQ(r.w.get<Transform>(other).position.x,5200);CHECK_EQ(r.w.get<Transform>(elsewhere).position.x,5200);
  CHECK_EQ(r.w.get<Transform>(claimed).position.x,5200);
+}
+TEST(shared_loot_magnet_only_moves_the_pullers_copy_and_stops_after_unequip) {
+ RingWorld r;
+ const Entity right=r.flower({5480,5000},18);
+ const Entity shared=r.drop({5200,5000});
+ auto& sharedItem=r.w.get<DropItem>(shared);
+ sharedItem.eligible.push_back({right,18});
+ sharedItem.quantity=3;
+ r.w.get<PlayerModifiers>(r.player).ringMagnetism=300.0;
+ r.tickLoot();
+ CHECK_NEAR(r.w.get<Transform>(shared).position.x,5200.0,1e-6);
+ CHECK(r.loot.pickups().empty());
+
+ Entity personal=NULL_ENTITY;
+ Query<DropTag,DropItem>{r.w}.each([&](Entity id,DropTag&,DropItem& item) {
+  if (id!=shared && claimed(item.eligible,r.player,17)) personal=id;
+ });
+ CHECK(personal!=NULL_ENTITY);if(personal==NULL_ENTITY)return;
+ CHECK_NEAR(r.w.get<Transform>(personal).position.x,5182.0,1e-6);
+ CHECK_EQ(r.w.get<Lifetime>(personal).remainingSeconds,r.w.get<Lifetime>(shared).remainingSeconds);
+ CHECK(!claimed(r.w.get<DropItem>(shared).eligible,r.player,17));
+ CHECK(!claimed(r.w.get<DropItem>(personal).eligible,right,18));
+
+ r.w.get<PlayerModifiers>(r.player).ringMagnetism=0.0;
+ r.tickLoot(1050);
+ CHECK_NEAR(r.w.get<Transform>(personal).position.x,5182.0,1e-6);
+ r.w.get<Transform>(right).position={5200,5000};
+ r.tickLoot(1100);
+ CHECK(!r.w.isAlive(shared));CHECK(r.w.isAlive(personal));
+ CHECK_EQ(r.loot.pickups().size(),std::size_t{1});
+ if(!r.loot.pickups().empty()) CHECK_EQ(r.loot.pickups().front().quantity,3u);
+ r.w.get<Transform>(r.player).position={5182,5000};
+ r.tickLoot(1150);
+ CHECK(!r.w.isAlive(personal));CHECK_EQ(r.loot.pickups().size(),std::size_t{1});
+ if(!r.loot.pickups().empty()) CHECK_EQ(r.loot.pickups().front().quantity,3u);
+}
+TEST(shared_loot_magnet_waits_for_room_in_the_current_realm) {
+ RingWorld r;
+ const Entity other = r.flower({5480,5000},18);
+ const Entity shared = r.drop({5200,5000});
+ r.w.get<DropItem>(shared).eligible.push_back({other,18});
+ Entity filler = NULL_ENTITY;
+ for (std::size_t i = 1; i < kMaxGroundDropsPerRealm; ++i) filler = r.drop({5900,5000});
+ r.w.get<PlayerModifiers>(r.player).ringMagnetism = 300.0;
+ r.tickLoot();
+ CHECK_EQ((Query<DropTag, DropItem>{r.w}.count()), kMaxGroundDropsPerRealm);
+ CHECK_EQ(r.w.get<DropItem>(shared).eligible.size(), std::size_t{2});
+ CHECK_NEAR(r.w.get<Transform>(shared).position.x, 5200.0, 1e-6);
+ r.w.destroy(filler);
+ r.tickLoot(1050);
+ CHECK_EQ((Query<DropTag, DropItem>{r.w}.count()), kMaxGroundDropsPerRealm);
+ CHECK_EQ(r.w.get<DropItem>(shared).eligible.size(), std::size_t{1});
+ CHECK(claimed(r.w.get<DropItem>(shared).eligible, other, 18));
 }
 TEST(zorr_completion_ring_recipe_growth_and_localization) {
  RingWorld r;const auto ring=r.c.petalIndex("ring"),magnet=r.c.petalIndex("ring_magnet");

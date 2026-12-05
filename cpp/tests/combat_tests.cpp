@@ -1854,6 +1854,35 @@ TEST(parallel_enemy_volleys_preserve_mixed_shot_targets_and_impact_order) {
     CHECK(replay(0) == replay(3));
 }
 
+TEST(parallel_projectile_body_candidates_refresh_between_ticks) {
+    Arena a;
+    ServerWorkers workers(1);
+    a.combat.workers = &workers;
+    a.combat.workerLimit = workers.count();
+    const Entity player = a.player({100, 100});
+    const Entity victim = a.mob({4000, 4000}, 100);
+    a.world.add<Knockback>(victim);
+    const Vec2 impactAt{1180, 1180};
+    for (int i = 0; i < 144; ++i) {
+        spawnDurableShot(a, impactAt, {}, 1, 500, player, player, 100);
+    }
+    const auto step = [&](double now) {
+        a.grid.clearForDistinctEntities();
+        Query<Transform, Body>{a.world}.without<ProjectileTag>().each(
+            [&](Entity entity, Transform& at, Body& body) {
+                a.grid.insert(entity, at.realm, at.position, body.radius);
+            });
+        a.combat.beginTick(a.world, a.noContent, now, net::kTickSeconds, a.events);
+        a.combat.runWorldPhase(a.world, a.grid, a.noContent, now, net::kTickSeconds, true);
+    };
+
+    step(0);
+    CHECK_EQ(a.health(victim), 100.0);
+    a.world.get<Transform>(victim).position = impactAt;
+    step(50);
+    CHECK(a.health(victim) < 100.0);
+}
+
 TEST(shots_from_one_side_pass_through_each_other) {
     Arena a;
     const Entity player = a.player({500, 1000});

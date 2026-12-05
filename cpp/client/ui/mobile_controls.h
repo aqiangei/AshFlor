@@ -51,6 +51,9 @@ public:
     /// edge: the bar is centred and reaches nearly to the edge on its own, so
     /// everything here hangs ABOVE it rather than below.
     void layout(int viewWidth, int viewHeight, double loadoutBarHeight, bool rightSidebarVisible = true);
+    void layoutLobbyPreset(Rect bounds);
+    bool presetPressed() const { return preset_.held; }
+    bool lobbyPresetMode() const { return presetOnly_; }
 
     /// Whether a finger landing here belongs to these controls.
     ///
@@ -121,6 +124,8 @@ private:
     /// at the origin, and would otherwise claim every touch in the top-left
     /// corner of the first frame it is asked about.
     bool placed_ = false;
+    bool presetOnly_ = false;
+    Rect lobbyPresetBounds_;
     /// Everything shrinks by this together, and it is 1 on any viewport wide
     /// enough to lay the controls out side by side -- which is every
     /// landscape one. See layout().
@@ -148,6 +153,7 @@ private:
     bool swapTapPending_ = false;
     bool presetTapPending_ = false;
 
+    bool hitsPreset(double x, double y) const;
     void moveKnob(double x, double y);
 };
 

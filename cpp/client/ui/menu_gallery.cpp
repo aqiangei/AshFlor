@@ -863,6 +863,51 @@ void GalleryPanel::renderPetalPreview(MenuContext& ctx, const std::vector<std::u
 
     const auto oldPetal = std::min(previewPetal_, matches.size() - 1);
     previewPetal_ = arrows(petalRow, oldPetal, matches.size());
+    const Rect rarityRow{petalRow.x, panel.y + kContentTop, width, kControlsHeight};
+    double detailTop = rarityRow.bottom() + kControlsGap;
+    bool resultsOwnPointer = false;
+    if (matches.size() > 1 && !trimmed(dropSearch_).empty() && width > kListScrollbarGutter) {
+        constexpr double rowHeight = 27.0;
+        constexpr double rowGap = 4.0;
+        const int columns = std::clamp(static_cast<int>((width - kListScrollbarGutter) / 125.0), 1, 3);
+        const std::size_t rows = (matches.size() + columns - 1) / columns;
+        const double contentHeight = rows * rowHeight - rowGap;
+        const double available = std::max(0.0, panel.bottom() - kPad - detailTop);
+        const double resultsHeight = std::min({contentHeight, 3.0 * rowHeight - rowGap, available * 0.35});
+        if (resultsHeight >= rowHeight - rowGap) {
+            const Rect results{petalRow.x, detailTop, width, resultsHeight};
+            auto& scroll = previewMatchesScroll_;
+            scroll.viewHeight = results.h;
+            scroll.contentHeight = contentHeight;
+            if (results.contains(mouse)) scroll.offset -= ctx.wheel() * rowHeight;
+            resultsOwnPointer = updateListScroll(ctx.window, results, scroll);
+            const Rect list = listScrollContent(results, scroll);
+            const double columnWidth = list.w / columns;
+            auto resultStyle = labelStyle;
+            resultStyle.size = 12.0;
+            canvas.save();
+            canvas.beginPath();
+            canvas.rect(list.x, list.y, list.w, list.h);
+            canvas.clip();
+            for (std::size_t i = 0; i < matches.size(); ++i) {
+                const double x = list.x + (i % columns) * columnWidth;
+                const double y = list.y + (i / columns) * rowHeight - scroll.offset;
+                const Rect choice{x, y, columnWidth - rowGap, rowHeight - rowGap};
+                if (choice.bottom() <= list.y || choice.y >= list.bottom()) continue;
+                const bool hovered = list.contains(mouse) && choice.contains(mouse);
+                if (hovered && !resultsOwnPointer && ctx.released()) previewPetal_ = i;
+                const auto& config = content().petal(matches[i]);
+                const auto name = ellipsize(petalNameTr(config.id, config.name.c_str()),
+                                           resultStyle.size, choice.w - 10.0);
+                drawSlotButton(canvas, choice, "",
+                               i == previewPetal_ ? std::optional{kGallerySkin.accent} : std::nullopt, hovered);
+                text(canvas, name, choice.x + choice.w * 0.5, choice.y + choice.h * 0.5, resultStyle);
+            }
+            canvas.restore();
+            drawListScrollbar(canvas, results, scroll, kGallerySkin.accent);
+            detailTop = results.bottom() + kControlsGap;
+        }
+    }
     const auto petal = matches[previewPetal_];
     const auto& config = content().petal(petal);
     const std::string petalLabel = petalNameTr(config.id, config.name.c_str());
@@ -883,7 +928,6 @@ void GalleryPanel::renderPetalPreview(MenuContext& ctx, const std::vector<std::u
     const auto current = std::find(choices.begin(), choices.end(), previewRarity_);
     const auto tierIndex = current == choices.end() ? 0u
         : static_cast<std::size_t>(current - choices.begin());
-    const Rect rarityRow{petalRow.x, panel.y + kContentTop, width, kControlsHeight};
     const auto chosen = choices[arrows(rarityRow, tierIndex, choices.size())];
     auto rarityStyle = labelStyle;
     rarityStyle.fill = rarityColor(chosen);
@@ -892,8 +936,7 @@ void GalleryPanel::renderPetalPreview(MenuContext& ctx, const std::vector<std::u
     if (oldPetal != previewPetal_ || previewRarity_ != chosen) previewScroll_ = {};
     previewRarity_ = chosen;
 
-    const Rect view{rarityRow.x, rarityRow.bottom() + kControlsGap, width,
-                    std::max(0.0, panel.bottom() - kPad - rarityRow.bottom() - kControlsGap)};
+    const Rect view{rarityRow.x, detailTop, width, std::max(0.0, panel.bottom() - kPad - detailTop)};
     if (view.w <= kListScrollbarGutter || view.h <= 0.0) return;
     auto lines = petalTooltipLines(petal, chosen, {}, 1.0);
     TooltipLine scope{trEnZh("Base stats · no gear or talents", "基础属性（无装备和天赋加成）"), 12.0};
@@ -901,16 +944,26 @@ void GalleryPanel::renderPetalPreview(MenuContext& ctx, const std::vector<std::u
     lines.insert(lines.begin() + std::min<std::size_t>(2, lines.size()), std::move(scope));
     const Vec2 size = measureTooltip(lines);
     const double scale = std::min(1.0, (view.w - kListScrollbarGutter) / size.x);
+    const double cardSide = std::min(48.0, view.w - kListScrollbarGutter);
+    const double cardHeight = cardSide + 2.0 * kControlsGap;
     previewScroll_.viewHeight = view.h;
-    previewScroll_.contentHeight = size.y * scale;
+    previewScroll_.contentHeight = cardHeight + size.y * scale;
     if (view.contains(mouse)) previewScroll_.offset -= ctx.wheel() * 100.0;
-    ctx.scrollbarOwnsPointer = updateListScroll(ctx.window, view, previewScroll_);
+    ctx.scrollbarOwnsPointer = updateListScroll(ctx.window, view, previewScroll_) || resultsOwnPointer;
     const Rect detail = listScrollContent(view, previewScroll_);
     canvas.save();
     canvas.beginPath();
     canvas.rect(detail.x, detail.y, detail.w, detail.h);
     canvas.clip();
-    canvas.translate(detail.x + (detail.w - size.x * scale) * 0.5, detail.y - previewScroll_.offset);
+    const double top = detail.y - previewScroll_.offset;
+    ItemTile tile;
+    tile.petalIndex = petal;
+    tile.rarity = chosen;
+    tile.showName = false;
+    tile.timeSeconds = ctx.timeSeconds;
+    drawItemTile(canvas, ctx.sprites,
+                 {detail.x + (detail.w - cardSide) * 0.5, top + kControlsGap, cardSide, cardSide}, tile);
+    canvas.translate(detail.x + (detail.w - size.x * scale) * 0.5, top + cardHeight);
     canvas.scale(scale, scale);
     paintTooltip(canvas, 0.0, 0.0, lines);
     canvas.restore();
@@ -969,6 +1022,7 @@ bool GalleryPanel::render(MenuContext& ctx) {
         scroll_.offset = 0.0;
         previewPetal_ = 0;
         previewScroll_ = {};
+        previewMatchesScroll_ = {};
     }
     const std::string query = trimmed(lowerCase(dropSearch_));
     const bool searching = !query.empty();
@@ -1434,6 +1488,12 @@ bool GalleryPanel::render(MenuContext& ctx) {
             if (usedTiers[static_cast<std::size_t>(i)]) columns.push_back(i);
         }
         const bool hasDrops = !rows.empty() && !columns.empty();
+        if (hasDrops && cell.rarity == Rarity::Unique) {
+            const std::string odds = fixedDecimals(100.0 * kWildEternalSharedPetalDropChance, 2) + "%";
+            stat(std::string(trEnZh("Eligible wild kill: ", "符合条件的野生击杀有 ")) + odds +
+                 trEnZh(" for one shared Eternal petal, rolled once per kill.",
+                        " 概率共享掉落 1 枚永恒花瓣，每次击杀只抽一次。"), 0.0);
+        }
         const auto rewardRarity = personalBossRewardRarity(cell.rarity);
         if (hasDrops && rewardRarity != Rarity::Common) {
             stat(std::string(rarityTr(rewardRarity)) +

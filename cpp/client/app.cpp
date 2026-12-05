@@ -290,7 +290,10 @@ bool App::start(const AppConfig& config, std::string& errorOut) {
     // touch section of Window's header for why the answer cannot wait.
     window_.setTouchClaimHandler([this](const TouchPoint& point) {
         if (menus_.capturesMouse({point.x,point.y})) return false;
-        return touchControlsVisible() && mobile_.hits(point.x, point.y);
+        const bool lobby = screen_ == Screen::Lobby && !net_.joinPending() && !menus_.anyOpen();
+        return (lobby ? mobile_.lobbyPresetMode() :
+                        touchControlsVisible() && !mobile_.lobbyPresetMode()) &&
+               mobile_.hits(point.x, point.y);
     });
 
     if (config.autoMenu != MenuId::None) menus_.toggle(config.autoMenu);
@@ -773,16 +776,22 @@ void App::frame(double dt) {
     // its side changes the viewport between one frame and the next, and the
     // claim handler is asked about a contact using whatever the last frame
     // placed.
-    mobile_.layout(window_.width(), window_.height(),
-                   inGameLoadoutBarHeight(menus_.settings().classicLoadoutBar,
-                                          window_.width(), net_.profile().loadoutSlotCount()),
-                   !menus_.settings().hudPanelsCollapsed);
+    const Rect lobbyPreset = screen_ == Screen::Lobby && !net_.joinPending() && !menus_.anyOpen()
+        ? lobbyPresetBounds(window_.width(), window_.height()) : Rect{};
+    if (screen_ == Screen::Lobby) {
+        mobile_.layoutLobbyPreset(lobbyPreset);
+    } else {
+        mobile_.layout(window_.width(), window_.height(),
+                       inGameLoadoutBarHeight(menus_.settings().classicLoadoutBar,
+                                              window_.width(), net_.profile().loadoutSlotCount()),
+                       !menus_.settings().hudPanelsCollapsed);
+    }
     // This frame's contacts, before any screen reads them. Here rather than in
     // updatePlaying because the frames the controls are NOT up for are the
     // ones that matter: dying, or a panel opening over a deflected stick, has
     // to drop what it was holding, and neither of those runs updatePlaying at
     // all -- a button left held would still be firing on the next game.
-    if (touchControlsVisible()) {
+    if (lobbyPreset.w > 0.0 || touchControlsVisible()) {
         auto contacts=window_.touchEvents();
         contacts.erase(std::remove_if(contacts.begin(),contacts.end(),[&](const TouchEvent& event){
             return event.phase==TouchPhase::Began &&

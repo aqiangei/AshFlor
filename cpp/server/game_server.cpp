@@ -598,6 +598,7 @@ net::NotificationKind notificationKind(const std::string& type) {
     if (type == "unique_craft") return net::NotificationKind::UniqueCraft;
     if (type == "apex_craft") return net::NotificationKind::ApexCraft;
     if (type == "ascendant_craft") return net::NotificationKind::AscendantCraft;
+    if (type == "apex_spawn") return net::NotificationKind::AscendantSpawn;
     if (type == "star_code") return net::NotificationKind::StarCode;
     if (type == "universal_craft") return net::NotificationKind::UniversalCraft;
     if (type == "permanent_hyper_forge") return net::NotificationKind::PermanentHyperForge;
@@ -7698,10 +7699,13 @@ void GameServer::handleSetSkin(Session& session, net::Connection& connection, By
     // Any choice on the built-in tab, including Default, replaces a custom skin.
     record.equippedSkinId.clear();
     database_.markDirty();
-    if (session.playing() && world_.isAlive(session.entity)) {
-        PlayerVisuals& visuals = world_.ensure<PlayerVisuals>(session.entity);
-        visuals.renderFlags = requested;
-        visuals.equippedSkinId.clear();
+    if (session.playing()) {
+        for (const Entity body : bodiesOf(session)) {
+            if (!world_.isAlive(body)) continue;
+            PlayerVisuals& visuals = world_.ensure<PlayerVisuals>(body);
+            visuals.renderFlags = requested;
+            visuals.equippedSkinId.clear();
+        }
     }
     sendProfile(session, connection);
 }
@@ -8074,12 +8078,15 @@ void GameServer::handleEquipSkin(Session& session, net::Connection& connection,
     // over the same body.
     if (!id.empty()) record.renderFlags = PlayerRenderNone;
     database_.markDirty();
-    if (session.playing() && world_.isAlive(session.entity)) {
-        // Onto the live body too, or the change waits for the next respawn:
+    if (session.playing()) {
+        // Apply to the live bodies now, so the change reaches the next snapshot:
         // the snapshot reads the component, never the account row.
-        PlayerVisuals& visuals = world_.ensure<PlayerVisuals>(session.entity);
-        visuals.renderFlags = record.renderFlags;
-        visuals.equippedSkinId = id;
+        for (const Entity body : bodiesOf(session)) {
+            if (!world_.isAlive(body)) continue;
+            PlayerVisuals& visuals = world_.ensure<PlayerVisuals>(body);
+            visuals.renderFlags = record.renderFlags;
+            visuals.equippedSkinId = id;
+        }
     }
 }
 

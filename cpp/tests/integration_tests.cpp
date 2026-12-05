@@ -598,7 +598,14 @@ TEST(a_client_redials_a_server_that_restarted) {
 }
 
 TEST(two_players_see_each_other_move) {
-    Harness h("twoplayers");
+    // Use a clear map so spawning and collision cannot change the movement
+    // that this test is checking through the second player's snapshot.
+    const std::string dir = testsupport::twoMapDataDir("twoplayers");
+    struct FixtureCleanup {
+        const std::string& dir;
+        ~FixtureCleanup() { testsupport::removeDataDir(dir); }
+    } cleanup{dir};
+    Harness h("twoplayers", {}, dir, 0);
     if (!h.ready) { CHECK(false); return; }
 
     NetClient alice, bob;
@@ -614,39 +621,20 @@ TEST(two_players_see_each_other_move) {
 
     // The nameplate carries the flower's name, not the account's, so the two
     // bodies are told apart below by the name sent here.
-    alice.joinGame(1280, 720, {}, "alice");
-    bob.joinGame(1280, 720, {}, "bob");
+    alice.joinGame(1280, 720, "meadow", "alice");
+    bob.joinGame(1280, 720, "meadow", "bob");
     CHECK(h.stepUntil({&alice, &bob}, [&] {
         return alice.status() == NetClient::Status::Playing &&
                bob.status() == NetClient::Status::Playing;
     }));
 
-    // Stand them next to each other. Spawns are scattered across the map's
-    // beginner zone, which is thousands of units wide -- far enough apart that
-    // whether two arrivals can see one another is a coin toss, and this test is
-    // about replication, not about where the map puts people.
     World& world = h.server.world();
-    Entity bobBody = NULL_ENTITY;
-    Vec2 aliceAt{};
+    const Vec2 aliceAt{6 * kTileSize, 6 * kTileSize};
     Query<PlayerTag, PlayerAccount, Transform> bodies{world};
-    bodies.each([&](Entity e, PlayerTag&, PlayerAccount& account, Transform& transform) {
-        if (account.username == "alice") aliceAt = transform.position;
-        else if (account.username == "bob") bobBody = e;
+    bodies.each([&](Entity, PlayerTag&, PlayerAccount& account, Transform& transform) {
+        if (account.username == "alice") transform.position = aliceAt;
+        else if (account.username == "bob") transform.position = aliceAt + Vec2{400, 120};
     });
-    CHECK(bobBody != NULL_ENTITY);
-    if (bobBody != NULL_ENTITY) world.get<Transform>(bobBody).position = aliceAt + Vec2{60, 0};
-
-    // And clear the ground in front of them. The door is a single tile inside
-    // the garden's common band, which the band fill stocked before anyone
-    // arrived, and a mob standing (or wandering) in Alice's lane shoves her
-    // sideways as she runs through it -- a real collision, not a replication
-    // fault, and not what this test measures.
-    std::vector<Entity> bystanders;
-    Query<MobTag, Transform> mobs{world};
-    mobs.each([&](Entity e, MobTag&, Transform& transform) {
-        if (distanceSq(transform.position, aliceAt) < 4000.0 * 4000.0) bystanders.push_back(e);
-    });
-    for (Entity e : bystanders) world.destroy(e);
 
     CHECK(h.stepUntil({&alice, &bob}, [&] {
         return playersVisibleTo(alice) >= 2 && playersVisibleTo(bob) >= 2;
@@ -657,6 +645,7 @@ TEST(two_players_see_each_other_move) {
     const std::uint32_t aliceNetId = alice.view().self().netId;
     CHECK(aliceNetId != 0);
     CHECK(bob.view().entities().count(aliceNetId) == 1);
+    if (bob.view().entities().count(aliceNetId) != 1) return;
     const Vec2 before = bob.view().entities().at(aliceNetId).targetPosition;
 
     net::InputFrame input;
@@ -669,6 +658,7 @@ TEST(two_players_see_each_other_move) {
     }
 
     CHECK(bob.view().entities().count(aliceNetId) == 1);
+    if (bob.view().entities().count(aliceNetId) != 1) return;
     const Vec2 after = bob.view().entities().at(aliceNetId).targetPosition;
     // Forty ticks at full speed is well over a second of running; less than a
     // hundred units means input is not reaching the simulation.

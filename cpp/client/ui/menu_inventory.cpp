@@ -969,6 +969,11 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         special("治疗间隔：", "Healing interval: ", kIodineHealIntervalMillis / 1000.0, "s");
         special("治疗半径：", "Healing radius: ", iodineHealRadius(rarity));
     }
+    if (config.id == "magic_iodine") {
+        special("每跳基础回魔：", "Base mana restored per pulse: ", 2.0 * petalManaScale(rarity));
+        special("回魔间隔：", "Mana pulse interval: ", kIodineHealIntervalMillis / 1000.0, "s");
+        special("回魔半径：", "Mana pulse radius: ", iodineHealRadius(rarity));
+    }
     if(config.burrowDurationMillis>0){
         special("潜地准备：", "Burrow charge: ",config.burrowChargeMillis/1000.0,"s");
         special("潜地持续：", "Burrow duration: ",config.burrowDurationMillis/1000.0,"s");
@@ -1595,6 +1600,19 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         special("扣血概率：", "Health loss chance: ", 100.0 - success, "%");
         special("失败扣除最大生命：", "Max health lost on failure: ", 15.0, "%");
     }
+    if (config.id == "feather") {
+        special("移动时移速加成：+", "Movement speed while moving: +",
+                100.0 * featherMoveSpeedBonus(rarity), "%");
+        special("移动时每秒扣除最大生命：", "Max health lost per second while moving: ",
+                100.0 * featherHealthCostPerSecond(rarity), "%");
+        lines.emplace_back(chinese ? "未破损时生效，多枚各项取最高值，最多扣至 1 点生命。"
+                                   : "Works while intact, uses the highest equipped amount per effect, and leaves at least 1 HP.", 12.0);
+    }
+    if (config.id == "electron_missile" || config.id == "magic_electron_missile" ||
+        config.id == "arctic_electron_missile") {
+        special("命中后基础闪电连锁次数：", "Base lightning chain bounces on impact: ",
+                electronMissileChainBounces(config.id, rarity));
+    }
     if (config.id == "void_lithium") {
         special("基础闪电首击伤害：", "Base first lightning hit: ",
                 config.radiation.pulseDamage * referenceOffenseScale(config, rarity) * kRadiationDamageScale);
@@ -1616,6 +1634,11 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         special("达到最大伤害所需移速：", "Movement speed for maximum direct damage: ", speedRatio, "×");
         special("直接伤害倍率上限：", "Maximum direct damage multiplier: ",
                 magicTridentSpeedDamageMultiplier(kMagicTridentSpeedForMaxDamage), "×");
+    }
+    if (config.id == "arctic_ice_rose") {
+        special("治疗后自身移速和花瓣转速降低：", "Self movement and petal rotation reduction after healing: ",
+                (1.0 - kIceRoseSelfFrostFactor) * 100.0, "%");
+        special("自身霜冻时长：", "Self-frost duration: ", kIceRoseSelfFrostMs / 1000.0, "s");
     }
     if (config.id == "magic_arctic_ice_rose")
         special("回收法力时自身霜冻时长：", "Self-frost on mana return: ", kMagicIceRoseReturnFrostMs / 1000.0, "s");
@@ -2740,8 +2763,16 @@ bool InventoryPanel::render(MenuContext& ctx) {
         const bool alt = ctx.altMode;
         const Vec2 size = measureTooltip(lines, 0.0, 0.0, alt);
         const Rect tipRect{originX+cell.rect.x,originY+cell.rect.y,cell.rect.w,cell.rect.h};
-        const Vec2 at = tooltipAnchor(tipRect, size, canvas.width(), canvas.height());
-        paintTooltip(canvas, at.x, at.y, lines, 0.0, 0.0, alt);
+        const double scale = holdTip
+            ? std::min({1.0, std::max(1.0, canvas.width() - 16.0) / size.x,
+                        std::max(1.0, canvas.height() - 16.0) / size.y})
+            : 1.0;
+        const Vec2 at = tooltipAnchor(tipRect, size * scale, canvas.width(), canvas.height());
+        canvas.save();
+        canvas.translate(at.x, at.y);
+        canvas.scale(scale, scale);
+        paintTooltip(canvas, 0.0, 0.0, lines, 0.0, 0.0, alt);
+        canvas.restore();
     }
 
     const double lookupWidth = std::min(206.0, view.w);

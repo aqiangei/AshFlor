@@ -369,8 +369,8 @@ std::vector<TipRow> description(SkillId skill, int tier) {
     char buffer[128];
     switch (skill) {
         case SkillId::Particle:
-            row({{cn ? "自身粒数大于 " : "Adds 1 particle when the petal has over "},
-                 {std::to_string(5 - tier), kStatDamage},
+            row({{cn ? "自身粒数至少为 " : "Adds 1 particle when the petal has at least "},
+                 {std::to_string(6 - tier), kStatDamage},
                  {cn ? " 时，额外增加 1 粒。" : " particles."}});
             row({{cn ? "只加 1 粒。升级会降低门槛，各级效果不累加。"
                      : "Adds 1 in total. Higher tiers lower the threshold."}});
@@ -645,7 +645,13 @@ std::vector<TipRow> tooltipRows(SkillId skill, int tier, const Profile& profile,
 constexpr double kIconExtent = 35.0 * 0.89;
 
 void drawIcon(Canvas& canvas, SkillId id, int /*tier*/, Vec2 at, double size) {
-    const char* svg = talentSvg(id == SkillId::MovementSpeed ? SkillId::Rotation : id);
+    const char* svg = talentSvg(id);
+    if (id == SkillId::MovementSpeed) {
+        svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'>"
+              "<g fill='none' stroke='#fff' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'>"
+              "<path d='M11 40h57m-19-18 19 18-19 18M13 27h17M13 53h17'/>"
+              "</g></svg>";
+    }
     if (id == SkillId::PetDamage) svg = talentSvg(SkillId::Summoner);
     if (id == SkillId::ManaRegen) svg = talentSvg(SkillId::Medic);
     if (id == SkillId::RadiationReach || id == SkillId::RadiationPower) {

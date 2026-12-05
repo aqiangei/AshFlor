@@ -43,6 +43,45 @@ using namespace flix::ui;
 
 namespace {
 
+std::vector<std::string> titleControlHints(const ClientSettings& settings, bool touch, int slots) {
+    if (touch) {
+        return {trEnZh("Controls:", "操作："),
+                trEnZh("Move with the on-screen joystick", "使用屏幕摇杆移动"),
+                trEnZh("Hold the attack button to extend petals", "按住攻击按钮伸出花瓣"),
+                trEnZh("Tap a loadout item to select it", "点按配装栏物品以选择")};
+    }
+    std::string swapKeys;
+    for (int i = 0; i < std::clamp(slots, 0, kLoadoutBarPrimary); ++i) {
+        if (!swapKeys.empty()) swapKeys += " / ";
+        swapKeys += keyName(kLoadoutKeys[i]);
+    }
+    auto keyHint = [&](ControlAction action, const char* en, const char* zh) {
+        return std::string(trEnZh("Press ", "按 ")) + keyName(settings.controlKey(action)) + trEnZh(en, zh);
+    };
+    std::vector<std::string> hints = {trEnZh("Controls:", "操作："),
+        settings.useMouseControls ? trEnZh("Move toward the pointer", "跟随鼠标移动")
+                                  : trEnZh("Arrow keys to move", "方向键移动"),
+    };
+    if (settings.controlKey(ControlAction::ExtendPetals) != Key::Unknown) {
+        hints.push_back(keyHint(ControlAction::ExtendPetals, " to extend petals", " 伸出花瓣"));
+    }
+    if (settings.controlKey(ControlAction::Inventory) != Key::Unknown) {
+        hints.push_back(keyHint(ControlAction::Inventory, " to open the inventory", " 打开背包"));
+    }
+    hints.push_back(trEnZh("Click a loadout item to select it", "点击配装栏物品以选择"));
+    if (!swapKeys.empty()) {
+        hints.push_back(std::string(trEnZh("Swap with secondary loadout: ", "切换副配装花瓣：")) + swapKeys);
+    }
+    if (settings.controlKey(ControlAction::ToggleMouseControls) != Key::Unknown) {
+        hints.push_back(keyHint(ControlAction::ToggleMouseControls,
+                                " to switch movement controls in game", " 在局内切换移动操控"));
+    }
+    if (settings.classicLoadoutBar) {
+        hints.push_back(trEnZh("Use Delete to unequip the selected petal", "用 Delete 卸下选中的花瓣"));
+    }
+    return hints;
+}
+
 /// florrclone biome button fills (`bg` in the client biome table). Doors
 /// authored without a colour used to fall through as grey (#ccc); the tab
 /// row wore that grey too.
@@ -310,8 +349,13 @@ void App::updateLobby() {
                insideInclusive(r, mouse);
     };
 
-    // A release anywhere ends the press, including one a panel swallowed --
-    // otherwise a button stays lit after a click that went somewhere else.
+    if (mobile_.consumePresetTap()) {
+        nameField_.blur();
+        chatOpen_ = false;
+        menus_.noteMobileLoadoutGestures(false, false, true);
+    }
+
+    // Release an ordinary lobby button even when a panel swallowed the click.
     if (window_.mouseReleased(MouseButton::Left)) pressedControl_.clear();
 
     const auto& streak = net_.dailyStreak();
@@ -839,6 +883,17 @@ std::string App::pickerTabOf(const std::string& choiceId) const {
     return "garden";
 }
 
+Rect App::lobbyPresetBounds(int viewWidth, int viewHeight) const {
+    const bool touch = config_.forceTouchControls || menus_.settings().touchControlsWanted(
+        coarsePointer_ || window_.touchSeen());
+    if (!touch || !net_.haveSession() || net_.profile().loadout.empty()) return {};
+    constexpr double presetWidth = 86.0;
+    const double rowWidth = std::min(440.0, viewWidth - 24.0);
+    if (rowWidth < 260.0) return {};
+    return {(viewWidth + rowWidth) * 0.5 - presetWidth, viewHeight * 0.5 - 119.0,
+            presetWidth, 42.0};
+}
+
 App::LobbyLayout App::lobbyLayout(int viewWidth, int viewHeight) const {
     // Measure the picker from the centre so its rows keep the same gaps on
     // every viewport. Reserve room below the second row for the XP gauge.
@@ -848,6 +903,14 @@ App::LobbyLayout App::lobbyLayout(int viewWidth, int viewHeight) const {
     LobbyLayout layout;
     layout.name = {centreX - 200.0, centreY - 119.0, 280.0, 42.0};
     layout.ready = {centreX + 120.0, centreY - 119.0, 120.0, 42.0};
+    layout.presets = lobbyPresetBounds(viewWidth, viewHeight);
+    if (layout.presets.w > 0.0) {
+        constexpr double gap = 8.0;
+        constexpr double readyWidth = 96.0;
+        layout.ready = {layout.presets.x - gap - readyWidth, layout.name.y, readyWidth, layout.name.h};
+        layout.name.x = viewWidth - layout.presets.right();
+        layout.name.w = layout.ready.x - gap - layout.name.x;
+    }
 
     // Each row is sized to fit the frame on its own, so neither wraps:
     // wrapping would put the picker on top of the loadout bar. The frame is
@@ -980,6 +1043,13 @@ void App::drawLobby(Canvas& canvas, double time) {
     readyStyle.textSize = 18.0;
     button(canvas, layout.ready, tr(Msg::Ready), freeMouse && insideInclusive(layout.ready, mouse),
            freeMouse && pressedControl_ == "start", readyStyle);
+    if (layout.presets.w > 0.0) {
+        ButtonStyle presetStyle = readyStyle;
+        presetStyle.fill = menus_.mobilePresetsOpen() ? 0xA9692Cu : 0xCB8A3Eu;
+        button(canvas, layout.presets, trEnZh("Presets", "配装"),
+               freeMouse && layout.presets.contains(mouse),
+               mobile_.presetPressed(), presetStyle);
+    }
 
     TextStyle label;
     label.size = 18.0;
@@ -1071,33 +1141,17 @@ void App::drawLobby(Canvas& canvas, double time) {
     hint.size = 14.0;
     hint.align = Align::Centre;
     hint.baseline = Baseline::Top;
-    const std::string movementHint = std::string(trEnZh("Press ", "按 ")) +
-        keyName(menus_.settings().controlKey(ControlAction::ToggleMouseControls)) +
-        trEnZh(" to switch between mouse and keyboard controls", " 在鼠标/键盘操控间切换");
-    const char* lines[] = {
-        trEnZh("Controls:", "操作："),
-        trEnZh("Arrow keys to move", "方向键移动"),
-        trEnZh("Hold space to extend petals", "按住空格伸出花瓣"),
-        trEnZh("Press Z to open the inventory.", "按 Z 打开背包。"),
-        trEnZh("Click a loadout item to use it.", "点击配装栏物品以使用。"),
-        trEnZh("Press number keys 1-9 to swap items with secondary loadout",
-               "按数字键 1-9 与副配装交换物品"),
-        movementHint.c_str(),
-        trEnZh("Use Q and E to swap petals", "用 Q / E 交换花瓣"),
-        trEnZh("Use Delete to unequip the selected petal", "用 Delete 卸下选中的花瓣"),
-    };
-    // The last two lines name the keys that arm and empty the trash slot,
-    // which only the classic bar has. The modern one uses different controls, so
-    // it must not go on advertising them.
-    const std::size_t shown =
-        std::size(lines) - (menus_.settings().classicLoadoutBar ? 0u : 2u);
+    const auto& settings = menus_.settings();
+    const bool touch = config_.forceTouchControls ||
+        settings.touchControlsWanted(coarsePointer_ || window_.touchSeen());
+    const auto lines = titleControlHints(settings, touch, net_.profile().loadoutSlotCount());
     // Below the loadout bar, which occupies centreY+50 to centreY+260 and
     // paints a different amount of that box depending on which shape it is in
     // -- the modern metrics hang the number captions under the second row,
     // where the classic ones keep them above the first.
     double y = centreY + titleHintsOffsetY(menus_.settings().classicLoadoutBar);
-    for (std::size_t i = 0; i < shown; ++i) {
-        text(canvas, lines[i], centreX, y, hint);
+    for (const auto& line : lines) {
+        text(canvas, line, centreX, y, hint);
         y += 20.0;
     }
 

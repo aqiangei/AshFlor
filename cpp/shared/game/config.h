@@ -1476,6 +1476,20 @@ inline constexpr double kPlayerWebMoveFactor = 0.5;
 inline constexpr double kMagicScytheBaseManaDamageCap = 85.0;
 inline constexpr double kVoidKittyBaseDirectHitChance = 0.125;
 inline constexpr double kMagicIceRoseReturnFrostMs = 500.0;
+inline constexpr double kIceRoseSelfFrostFactor = .75;
+inline constexpr double kIceRoseSelfFrostMs = 500.0;
+
+inline constexpr double featherMoveSpeedBonus(Rarity rarity) {
+    return .05 + .007 * ladderIndex(rarity);
+}
+inline constexpr double featherHealthCostPerSecond(Rarity rarity) {
+    return .006 + .001 * ladderIndex(rarity);
+}
+inline constexpr int electronMissileChainBounces(std::string_view id, Rarity rarity) {
+    const int base = id == "void_plasma" ? 3 : id == "magic_electron_missile" ? 2 : 5;
+    return base + ladderIndex(rarity) / 2;
+}
+
 inline constexpr double kMagicTridentSpeedForMaxDamage = 20.0 * kPlayerMaxSpeed;
 
 inline constexpr double bugattiSpeedBonus(Rarity rarity) {

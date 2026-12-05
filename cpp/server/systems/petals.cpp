@@ -2694,9 +2694,9 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                         aggregate.modifiers.jurassicAmuletFlatDamage, .35 * petalDamageScale(equipped.rarity));
                 }
                 if (!slot.broken && worn.id == "feather" && !stationary) {
-                    featherSpeed = std::max(featherSpeed, .05 + .007 * tier);
+                    featherSpeed = std::max(featherSpeed, featherMoveSpeedBonus(equipped.rarity));
                     aggregate.featherCostPerSecond = std::max(
-                        aggregate.featherCostPerSecond, .006 + .001 * tier);
+                        aggregate.featherCostPerSecond, featherHealthCostPerSecond(equipped.rarity));
                 }
                 if (worn.id == "void_dizzy") {
                     dizzyBonus = std::max(dizzyBonus, voidDizzyDamageBonus(equipped.rarity));
@@ -4681,7 +4681,7 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
                         healPlayer(world, player, heal, nowMillis);
                         if (config.id == "magic_fries" && wantsMana) restoreMana(world, player, stats.mana);
                         if (config.id == "arctic_ice_rose")
-                            world.ensure<Afflictions>(player).applyFrost(0.75, 500.0, nowMillis);
+                            world.ensure<Afflictions>(player).applyFrost(kIceRoseSelfFrostFactor, kIceRoseSelfFrostMs, nowMillis);
                     } else if (wantsShield) {
                         const auto* modifiers = world.tryGet<PlayerModifiers>(player);
                         const double scale = modifiers ? modifiers->chloroplastShieldScale : 1.0;
@@ -7325,7 +7325,7 @@ void PetalSystem::landShots(World& world, const ContentRegistry& registry,
                 const bool magic = config.id == "magic_electron_missile";
                 const double scale = referenceOffenseScale(config,landing.rarity)*landing.effectStrength;
                 const bool plasma=config.id=="void_plasma";
-                const int bounces = (plasma?3:magic ? 2 : 5) + ladderIndex(landing.rarity) / 2;
+                const int bounces = electronMissileChainBounces(config.id, landing.rarity);
                 strikeLightning(world, landing.owner, landing.at,
                                 (plasma?8.0:magic ? 7.0 : 3.0) * scale, landing.rarity,
                                 nowMillis, bounces, .50, false, landing.victim, false,
