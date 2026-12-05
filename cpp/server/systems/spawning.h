@@ -852,7 +852,7 @@ private:
     /// stocking pass spaces itself against, which is why it runs before one,
     /// and notes the band mobs that have VANISHED since the last census (see
     /// returnVanished).
-    void takeCensus(World& world, const ContentRegistry& content,
+    bool takeCensus(World& world, const ContentRegistry& content,
                     const std::vector<Viewer>& viewers, double nowMillis,
                     CommandBuffer& commands);
     void runNests(World& world, const Terrain& terrain, const ContentRegistry& content,
@@ -1102,12 +1102,12 @@ private:
     /// not carry.
     std::optional<Query<PlayerTag, Transform>> playerBodies_;
 
-    void refillStarvedPrestigeBand(World&, const Terrain&, const ContentRegistry&, double nowMillis);
+    void refillEmptyNaturalRoom(World&, const Terrain&, const ContentRegistry&, double nowMillis);
     struct LowTierGap {
         Vec2 anchor;
         Realm realm;
         double since;
-        double lastSeen;
+        double lastTried;
     };
     std::unordered_map<Entity, LowTierGap> lowTierGaps_;
     std::array<double, kMaxRealms> nextSparseRefill_{};

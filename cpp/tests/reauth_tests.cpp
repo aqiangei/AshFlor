@@ -1,6 +1,7 @@
 #include "test.h"
 
 #include "client/net_client.h"
+#include "scoped_chat_language.h"
 #include "server/db.h"
 #include "server/game_server.h"
 #include "server_harness.h"
@@ -476,6 +477,7 @@ TEST(a_full_admins_socket_signing_in_as_somebody_else_keeps_no_console) {
 }
 
 TEST(a_new_account_on_the_socket_inherits_no_squad_and_no_invitation) {
+    const testsupport::ScopedChatLanguage english(ui::Language::En);
     // A squad, and an invitation to one, are keyed by the CONNECTION, and a
     // socket can change account under both: Log Out keeps the socket, and a
     // sign-in is accepted on a socket that already holds one. Whoever signed

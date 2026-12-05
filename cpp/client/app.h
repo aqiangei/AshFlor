@@ -222,6 +222,7 @@ private:
     struct LobbyLayout {
         Rect name;
         Rect ready;
+        Rect presets;
         std::vector<Rect> tabs;
         std::vector<Rect> doors;
         Rect pickerView;
@@ -232,6 +233,7 @@ private:
         /// The yellow Prestige arrow at the left end of the tab row.
         Rect prestige;
     };
+    Rect lobbyPresetBounds(int viewWidth, int viewHeight) const;
     LobbyLayout lobbyLayout(int viewWidth, int viewHeight) const;
     /// One button of the picker's first row: a biome, or one of the three
     /// synthetic choices that stand alone. `choices` indexes spawnChoices_.

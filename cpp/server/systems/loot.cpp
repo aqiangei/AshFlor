@@ -580,7 +580,7 @@ void LootSystem::maintainDrops(double dt, CommandBuffer& commands) {
 }
 
 void LootSystem::attractRingDrops(World& world, const SpatialGrid& grid, double dt) {
-    struct Pull { Entity player; Vec2 at; double gap; double speed; };
+    struct Pull { Entity player; net::ConnectionId owner; Vec2 at; double gap; double speed; };
     std::unordered_map<Entity, Pull> pulls;
     collectors_->each([&](Entity player, PlayerTag&, Transform& at, PlayerModifiers& mods) {
         const auto* hp = world.tryGet<Health>(player);
@@ -603,12 +603,15 @@ void LootSystem::attractRingDrops(World& world, const SpatialGrid& grid, double 
             const auto old = pulls.find(candidate);
             if (old == pulls.end() || gap < old->second.gap ||
                 (gap == old->second.gap && player < old->second.player))
-                pulls[candidate] = {player, at.position, gap, speed};
+                pulls[candidate] = {player, owner, at.position, gap, speed};
         }
     });
     // One bounded movement per drop, regardless of overlapping rings or players.
     const double elapsed = std::clamp(dt, 0.0, 0.1);
-    for (const auto& [entity, pull] : pulls) {
+    std::optional<std::array<std::size_t, kMaxRealms>> splitDropsByRealm;
+    for (const auto& entry : pulls) {
+        const auto entity = entry.first;
+        const auto& pull = entry.second;
         auto& at = world.get<Transform>(entity);
         const Vec2 delta = pull.at - at.position;
         const double distance = std::sqrt(pull.gap);
@@ -616,8 +619,47 @@ void LootSystem::attractRingDrops(World& world, const SpatialGrid& grid, double 
         const double step = std::min(pull.speed * elapsed, distance);
         const Vec2 next = at.position + delta * (step / distance);
         if (terrain && terrain->segmentBlocked(at.position, next, at.realm)) continue;
-        at.position = terrain ? terrain->resolveCircle(next, kDropWallRadius, at.realm) : next;
-        world.get<DropItem>(entity).terrainSettled = false;
+        const Vec2 settled = terrain ? terrain->resolveCircle(next, kDropWallRadius, at.realm) : next;
+        if (settled.x == at.position.x && settled.y == at.position.y) continue;
+
+        auto& drop = world.get<DropItem>(entity);
+        const auto caller = [&](const LootClaim& claim) { return claim.matches(pull.player, pull.owner); };
+        const bool othersWaiting = !drop.singleCopy && std::any_of(drop.eligible.begin(), drop.eligible.end(),
+            [&](const LootClaim& claim) {
+                return !caller(claim) && !claimed(drop.pickedUpBy, claim.body, claim.owner);
+            });
+        if (othersWaiting) {
+            // One rolled item can stand for several separate copies. Move only
+            // the puller's copy and leave the other owners' position untouched.
+            const auto* life = world.tryGet<Lifetime>(entity);
+            if (!life || drops_->count() >= kMaxGroundDrops) continue;
+            const auto realm = at.realm;
+            const auto region = realmIndex(realm);
+            if (drops_->count() >= kMaxGroundDropsPerRealm && !splitDropsByRealm) {
+                splitDropsByRealm.emplace();
+                drops_->each([&](Entity, DropTag&, Transform& position, Lifetime&, DropItem& item) {
+                    if (!item.singleCopy && !item.humansOnly && !item.riftPrize)
+                        ++(*splitDropsByRealm)[realmIndex(position.realm)];
+                });
+            }
+            if (splitDropsByRealm && !drop.humansOnly &&
+                (*splitDropsByRealm)[region] >= kMaxGroundDropsPerRealm) continue;
+            const double remaining = life->remainingSeconds;
+            const auto quantity = drop.quantity;
+            const bool humansOnly = drop.humansOnly;
+            const auto copy = spawnDrop(world, drop.configIndex, drop.rarity, settled, realm, {pull.player});
+            if (copy == NULL_ENTITY) continue;
+            if (splitDropsByRealm && !humansOnly) ++(*splitDropsByRealm)[region];
+            auto& personal = world.get<DropItem>(copy);
+            personal.quantity = quantity;
+            personal.humansOnly = humansOnly;
+            world.get<Lifetime>(copy).remainingSeconds = remaining;
+            auto& eligible = world.get<DropItem>(entity).eligible;
+            eligible.erase(std::remove_if(eligible.begin(), eligible.end(), caller), eligible.end());
+            continue;
+        }
+        at.position = settled;
+        drop.terrainSettled = false;
     }
 }
 
@@ -1310,7 +1352,7 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
         // belongs to the kill, so bonus trials, parties and splitting bodies
         // do not turn it into several independent chances.
         if (mobRarity == Rarity::Unique && !wave && !visibleGarbage &&
-            !world.has<InheritedLootClaims>(corpse) && rng.chance(0.0003)) {
+            !world.has<InheritedLootClaims>(corpse) && rng.chance(kWildEternalSharedPetalDropChance)) {
             std::vector<Entity> recipients;
             for (const Entity claimant : baseEligible) {
                 const auto* account = world.tryGet<PlayerAccount>(claimant);

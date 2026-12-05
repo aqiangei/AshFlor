@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "server_harness.h"
+#include "scoped_chat_language.h"
 #include "client/ui/i18n.h"
 #include "server/bot_identity.h"
 #include "server/db.h"
@@ -556,16 +557,8 @@ TEST(a_boss_from_the_console_is_announced_to_the_whole_server) {
     CHECK(!sawText(client, "Super Bee has spawned"));
 }
 
-// The test client keeps chat in whichever language was set last, and the suite
-// does not promise which that is; these read the English line the server sent.
-struct EnglishChat {
-    ui::Language before = ui::language();
-    EnglishChat() { ui::setLanguage(ui::Language::En); }
-    ~EnglishChat() { ui::setLanguage(before); }
-};
-
 TEST(a_hyper_spawn_names_its_map_to_the_players_on_another_and_no_more) {
-    const EnglishChat english;
+    const ScopedChatLanguage english(ui::Language::En);
     Harness h("boss-announce-map", {});
     if (!h.ready) { CHECK(false); return; }
     const std::uint16_t bee = content().mobIndex("bee");
@@ -608,7 +601,7 @@ TEST(a_hyper_spawn_names_its_map_to_the_players_on_another_and_no_more) {
 }
 
 TEST(an_eternal_is_announced_when_a_ritual_summons_it_and_not_when_it_spawns) {
-    const EnglishChat english;
+    const ScopedChatLanguage english(ui::Language::En);
     Harness h("eternal-summon-announce", {});
     if (!h.ready) { CHECK(false); return; }
     const std::uint16_t bee = content().mobIndex("bee");
@@ -2056,6 +2049,7 @@ TEST(a_squad_forms_talks_and_disbands) {
 }
 
 TEST(the_florr_squad_shorthands_are_the_long_commands) {
+    const ScopedChatLanguage chinese(ui::Language::Zh);
     Harness h("cmd-squad-short", [](const std::string& path) {
         seedUser(path, "lead", "password7");
         seedUser(path, "mate", "password7");
@@ -2087,6 +2081,7 @@ TEST(the_florr_squad_shorthands_are_the_long_commands) {
 }
 
 TEST(a_squad_invite_is_refused_when_it_should_be) {
+    const ScopedChatLanguage english(ui::Language::En);
     Harness h("cmd-squad-refuse", [](const std::string& path) {
         seedUser(path, "one", "password7");
         seedUser(path, "two", "password7");
@@ -2117,6 +2112,7 @@ TEST(a_squad_invite_is_refused_when_it_should_be) {
 }
 
 TEST(a_squad_cannot_span_biomes) {
+    const ScopedChatLanguage english(ui::Language::En);
     // A squad is a party you are PLAYING with: the party bar, the pink
     // minimap dots and the shared loot ranking all say "these people are
     // here". Two flowers on two maps are none of that, and a squad across
@@ -2133,12 +2129,16 @@ TEST(a_squad_cannot_span_biomes) {
     NetClient away;
     CHECK(loginAs(h, here, "here", "password7"));
     CHECK(loginAs(h, away, "away", "password7"));
-    here.joinGame(1280, 720, "garden", "here");
-    away.joinGame(1280, 720, "desert", "away");
+    here.joinGame(1280, 720, "garden:spawn", "here");
+    away.joinGame(1280, 720, "desert:spawn", "away");
     CHECK(h.stepUntil({&here, &away}, [&] {
         return here.status() == NetClient::Status::Playing &&
                away.status() == NetClient::Status::Playing;
     }));
+    bool foundDesert = false;
+    const Realm desert = h.server.worldMaps().realmOfId("desert", foundDesert);
+    CHECK(foundDesert && away.view().realm() == desert);
+    CHECK(here.view().realm() == Realm::Overworld);
 
     CHECK(say(h, here, "/squad-create public"));
     CHECK(say(h, here, "/squad-invite away"));
@@ -2159,7 +2159,7 @@ TEST(a_squad_cannot_span_biomes) {
     // Same biome: the ordinary rules, unchanged.
     away.leaveGame();
     h.step(3, {&here, &away});
-    away.joinGame(1280, 720, "garden", "away");
+    away.joinGame(1280, 720, "garden:spawn", "away");
     CHECK(h.stepUntil({&here, &away},
                       [&] { return away.status() == NetClient::Status::Playing; }));
     CHECK(say(h, away, "/squad-join " + squadId));
@@ -2172,7 +2172,7 @@ TEST(a_squad_cannot_span_biomes) {
     // the title screen and press play on another door.
     away.leaveGame();
     h.step(3, {&here, &away});
-    away.joinGame(1280, 720, "desert", "away");
+    away.joinGame(1280, 720, "desert:spawn", "away");
     CHECK(h.stepUntil({&here, &away},
                       [&] { return away.status() == NetClient::Status::Playing; }));
     h.step(5, {&here, &away});
@@ -3104,6 +3104,7 @@ TEST(delete_guests_keeps_a_guest_that_actually_played) {
 // invite nobody who was not already in the world, while one in the garden
 // could invite anybody, and squads looked broken in every biome but the first.
 TEST(a_squad_outside_the_garden_can_invite_someone_with_no_body_yet) {
+    const ScopedChatLanguage english(ui::Language::En);
     Harness h("cmd-squad-biome", [](const std::string& path) {
         seedUser(path, "digger", "password7");
         seedUser(path, "lobbyist", "password7");
@@ -3118,9 +3119,9 @@ TEST(a_squad_outside_the_garden_can_invite_someone_with_no_body_yet) {
     CHECK(loginAs(h, lobbyist, "lobbyist", "password7"));
     CHECK(loginAs(h, gardener, "gardener", "password7"));
 
-    digger.joinGame(1280, 720, "desert", "digger");
+    digger.joinGame(1280, 720, "desert:spawn", "digger");
     CHECK(h.stepUntil({&digger}, [&] { return digger.status() == NetClient::Status::Playing; }));
-    gardener.joinGame(1280, 720, "garden", "gardener");
+    gardener.joinGame(1280, 720, "garden:spawn", "gardener");
     CHECK(h.stepUntil({&gardener}, [&] { return gardener.status() == NetClient::Status::Playing; }));
     h.step(5, {&digger, &lobbyist, &gardener});
 
@@ -3660,7 +3661,7 @@ TEST(termites_out_in_the_open_share_a_hit_with_the_ones_near_them) {
 }
 
 TEST(an_apex_pickup_is_announced_with_the_kill_lines_credit) {
-    const EnglishChat english;
+    const ScopedChatLanguage english(ui::Language::En);
     // Picking up an apex petal tells the server, crediting the collector the
     // way a boss kill credits its top dealer. A unique is collected silently.
     Harness h("cmd-apex-pickup", [](const std::string& path) {
@@ -3759,7 +3760,7 @@ TEST(a_boss_no_player_killed_is_still_announced) {
 }
 
 TEST(killall_announces_the_bosses_it_removes) {
-    EnglishChat language;
+    const ScopedChatLanguage language(ui::Language::En);
     // killall removes mobs without killing them, so the death path never sees
     // them; it announces the bosses it clears itself, with nobody credited.
     Harness h("cmd-killall-announce", [](const std::string& path) {

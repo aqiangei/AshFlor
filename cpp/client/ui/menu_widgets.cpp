@@ -432,8 +432,8 @@ Vec2 tooltipAnchor(Rect anchor, Vec2 size, double viewWidth, double viewHeight) 
     if (x + size.x > viewWidth) x = anchor.x - size.x - 10.0;
     double y = anchor.y;
     if (y + size.y > viewHeight) y = viewHeight - size.y - 10.0;
-    if (y < 0) y = 10.0;
-    return {x, y};
+    return {std::clamp(x, 0.0, std::max(0.0, viewWidth - size.x)),
+            std::clamp(y, 0.0, std::max(0.0, viewHeight - size.y))};
 }
 
 // ---------------------------------------------------------------------------

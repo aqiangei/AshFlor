@@ -727,6 +727,10 @@ void drawItemTile(Canvas& canvas, const SpriteCache& sprites, Rect rect, const I
 
     const bool filled = !tile.empty && tile.petalIndex != kNoPetal;
     const bool greyed = filled && tile.greyed;
+    const std::string_view id = filled ? std::string_view(content().petal(tile.petalIndex).id)
+                                       : std::string_view{};
+    const bool magic = filled && (content().isMagicForm(tile.petalIndex) || id.substr(0, 6) == "magic_");
+    const bool arcticFission = id == "arctic_fission" || id == "magic_arctic_fission";
     const std::uint32_t base = tile.empty ? tile.emptyFill
                                : greyed   ? kGreyedFace
                                           : rarityColor(tile.rarity);
@@ -755,6 +759,20 @@ void drawItemTile(Canvas& canvas, const SpriteCache& sprites, Rect rect, const I
                      static_cast<float>(kPlateSide), static_cast<float>(kPlateSide),
                      static_cast<float>(kPlateRadius));
     canvas.fill();
+    if (magic) {
+        // Keep the outer edge and the face in the rarity colour. The blue
+        // band lives in the rim where the reload sweep cannot cover it.
+        constexpr float inset = 2.5f;
+        constexpr float rimSide = kPlateSide - 2.0f * inset;
+        canvas.beginPath();
+        canvas.roundRect(-rimSide * 0.5f, -rimSide * 0.5f, rimSide, rimSide, kPlateRadius);
+        canvas.setLineWidth(3.25f);
+        setStroke(canvas, greyed ? 0x284D73u : 0x123F86u);
+        canvas.stroke();
+        canvas.setLineWidth(1.6f);
+        setStroke(canvas, greyed ? 0x85B6D5u : 0x74DDFFu);
+        canvas.stroke();
+    }
     // The face drains downward as the petal loses health, uncovering the plate
     // that is already under it -- so a full tile is the flat rarity square it
     // has always been, and a dead one is the plate's darker shade all through.
@@ -899,6 +917,28 @@ void drawItemTile(Canvas& canvas, const SpriteCache& sprites, Rect rect, const I
     }
 
     canvas.restore();  // unclip
+
+    if (arcticFission) {
+        // A snowflake distinguishes the Arctic branch even on blue rarities
+        // and on the smallest inventory tiles where names are hidden.
+        constexpr float x = -18.0f;
+        constexpr float y = -18.0f;
+        setFill(canvas, 0x113C63u);
+        canvas.beginPath();
+        canvas.arc(x, y, 6.8f, 0.0f, static_cast<float>(kTau));
+        canvas.fill();
+        setStroke(canvas, 0xDBF7FFu);
+        canvas.setLineWidth(1.3f);
+        canvas.beginPath();
+        for (int arm = 0; arm < 3; ++arm) {
+            const double angle = arm * kPi / 3.0;
+            const float dx = static_cast<float>(std::cos(angle) * 4.4);
+            const float dy = static_cast<float>(std::sin(angle) * 4.4);
+            canvas.moveTo(x - dx, y - dy);
+            canvas.lineTo(x + dx, y + dy);
+        }
+        canvas.stroke();
+    }
 
     // The counter's pill: the border itself, swollen around the number and
     // centred on the border's mid-line. Outside the face clip, so neither the

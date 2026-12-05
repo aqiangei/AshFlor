@@ -86,6 +86,8 @@ void circle(Canvas& canvas, Vec2 centre, double radius) {
 } // namespace
 
 void MobileControls::layout(int viewWidth, int viewHeight, double loadoutBarHeight, bool rightSidebarVisible) {
+    if (presetOnly_) reset();
+    presetOnly_ = false;
     placed_ = true;
 
     constexpr double attackHit = kAttackRadius * kButtonHitSlack;
@@ -130,8 +132,21 @@ double MobileControls::stickHitRadius() const {
     return placed_ ? kStickHitRadius * scale_ : 0.0;
 }
 
+void MobileControls::layoutLobbyPreset(Rect bounds) {
+    if (!presetOnly_ || bounds.w <= 0.0) reset();
+    presetOnly_ = true;
+    placed_ = bounds.w > 0.0;
+    lobbyPresetBounds_ = bounds;
+}
+
+bool MobileControls::hitsPreset(double x, double y) const {
+    if (presetOnly_) return lobbyPresetBounds_.contains({x, y});
+    return within(presetCentre_, x, y, kPresetRadius * kButtonHitSlack * scale_);
+}
+
 std::array<Rect, 5> MobileControls::hitBounds() const {
     if (!placed_) return {};
+    if (presetOnly_) return {Rect{}, Rect{}, Rect{}, Rect{}, lobbyPresetBounds_};
     const auto bounds = [](Vec2 centre, double radius) {
         return Rect{centre.x - radius, centre.y - radius, 2 * radius, 2 * radius};
     };
@@ -145,12 +160,13 @@ std::array<Rect, 5> MobileControls::hitBounds() const {
 
 bool MobileControls::hits(double x, double y) const {
     if (!placed_) return false;
+    if (presetOnly_) return hitsPreset(x, y);
     const double stickR = kStickHitRadius * scale_;
     if (within(stickCentre_, x, y, stickR) ||
         within(attackCentre_, x, y, kAttackRadius * kButtonHitSlack * scale_) ||
         within(retractCentre_, x, y, kRetractRadius * kButtonHitSlack * scale_) ||
         within(swapCentre_, x, y, kSwapRadius * kButtonHitSlack * scale_) ||
-        within(presetCentre_, x, y, kPresetRadius * kButtonHitSlack * scale_)) {
+        hitsPreset(x, y)) {
         return true;
     }
     // Leave a short approach below the joystick without claiming the chat
@@ -178,10 +194,11 @@ void MobileControls::update(const std::vector<TouchEvent>& events, double timeSe
         const TouchPoint& point = event.point;
         switch (event.phase) {
             case TouchPhase::Began:
-                if (within(presetCentre_, point.x, point.y, kPresetRadius * kButtonHitSlack * scale_)) {
+                if (hitsPreset(point.x, point.y)) {
                     if (!preset_.held) preset_ = {point.id, true};
                     break;
                 }
+                if (presetOnly_) break;
                 // First free control the finger is over, in left-to-right
                 // combat order after the stick. A finger that lands on a
                 // control already held belongs to nothing: the second thumb on
@@ -226,8 +243,7 @@ void MobileControls::update(const std::vector<TouchEvent>& events, double timeSe
                 if (attack_.is(point.id)) attack_.held = false;
                 if (retract_.is(point.id)) retract_.held = false;
                 if (preset_.is(point.id)) {
-                    presetTapPending_ = within(presetCentre_, point.x, point.y,
-                                               kPresetRadius * kButtonHitSlack * scale_);
+                    presetTapPending_ = hitsPreset(point.x, point.y);
                     preset_.held = false;
                 }
                 if (swap_.is(point.id)) {

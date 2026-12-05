@@ -154,9 +154,16 @@ static void checkApexSacrificeSummon(Rarity rarity) {
     // centre; the star is five times the mob.
     while (h.clock < killedAt + kSacrificeRitualMillis - 100.0) h.step(1, {&alice});
     CHECK_EQ(apexMobsNear(world, at, 400.0, summoned), 0);
-    CHECK(h.stepUntil({&alice}, [&] { return apexMobsNear(world, at, 400.0, summoned) == 1; }, 10));
+    CHECK(h.stepUntil({&alice}, [&] {
+        const auto* active = world.tryGet<SacrificeRitual>(ritual);
+        return active && active->mob != NULL_ENTITY;
+    }, 10));
+    if (!world.has<SacrificeRitual>(ritual)) return;
     const SacrificeRitual& answered = world.get<SacrificeRitual>(ritual);
     CHECK(answered.mob != NULL_ENTITY);
+    if (answered.mob == NULL_ENTITY) return;
+    CHECK_EQ(world.get<MobType>(answered.mob).rarity, summoned);
+    CHECK(distance(world.get<Transform>(answered.mob).position, at) <= 400.0);
     CHECK_NEAR(answered.radius,
                world.get<Body>(answered.mob).radius * kSacrificeRitualRadiusScale, 1e-6);
     // The summoned mob is flagged, so its own star does not grey it.

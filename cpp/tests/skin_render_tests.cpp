@@ -258,3 +258,40 @@ TEST(public_builtin_skins_replace_custom_skins_and_survive_rejoining) {
     player.requestSkin(PlayerRenderNone);
     CHECK(isWearing(PlayerRenderNone, ""));
 }
+
+TEST(changing_skin_updates_both_live_split_bodies) {
+    Harness h("split-skin", [](const std::string& path) { seedPublicSkin(path, "splitter"); },
+              flix::testsupport::dataDir(), 0);
+    NetClient player;
+    if (!h.ready || !joinAs(h, player, "splitter")) { CHECK(false); return; }
+
+    const auto index = content().petalIndex(kSplitterPetalId);
+    if (index == kInvalidIndex || !h.server.grantAdmin(player.sessionToken())) { CHECK(false); return; }
+    player.sendChat(std::string("/admin give splitter ") + kSplitterPetalId + " common 1");
+    if (!h.stepUntil({&player}, [&] { return player.profile().stackCount(index, Rarity::Common) > 0; })) {
+        CHECK(false); return;
+    }
+    player.setLoadoutSlot(0, index, Rarity::Common);
+    World& world = h.server.world();
+    const auto bothWear = [&](std::uint32_t flags, const std::string& id) {
+        return h.stepUntil({&player}, [&] {
+            int owned = 0;
+            int wearing = 0;
+            Query<PlayerTag, PlayerAccount, PlayerVisuals>{world}.each(
+                [&](Entity, PlayerTag&, PlayerAccount& account, PlayerVisuals& visuals) {
+                    if (account.username != "splitter") return;
+                    ++owned;
+                    if (visuals.renderFlags == flags && visuals.equippedSkinId == id) ++wearing;
+                });
+            return owned == 2 && wearing == 2;
+        }, 25);
+    };
+
+    if (!bothWear(PlayerRenderNone, "")) { CHECK(false); return; }
+    player.equipSkin("sk_test");
+    CHECK(bothWear(PlayerRenderNone, "sk_test"));
+    player.requestSkin(PlayerRenderPumpkin);
+    CHECK(bothWear(PlayerRenderPumpkin, ""));
+    player.requestSkin(PlayerRenderNone);
+    CHECK(bothWear(PlayerRenderNone, ""));
+}

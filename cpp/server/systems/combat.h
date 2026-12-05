@@ -714,6 +714,8 @@ private:
     };
     struct ShotScratch {
         SpatialGrid::QueryScratch grid;
+        std::optional<std::array<int, 5>> bodyCells;
+        std::vector<Entity> bodies;
         std::vector<Entity> candidates;
         std::vector<ShotCandidate> planned;
     };
@@ -804,7 +806,7 @@ private:
     void collectShotCandidates(const World& world, const SpatialGrid& grid, const ShotSource& shot,
                                bool wildOnly, bool bodyGridOnly, bool frozen,
                                std::vector<Entity>& entities, std::vector<ShotCandidate>& hits,
-                               SpatialGrid::QueryScratch* scratch = nullptr) const;
+                               ShotScratch* scratch = nullptr) const;
     void prepareShotImpacts(World& world, const SpatialGrid& grid, bool bodyGridOnly);
     /// The reference Mirror: a shot that could hurt the mirror's flower, and
     /// outranks the mirror by at most one tier, turns back on its shooter as
@@ -994,9 +996,8 @@ private:
         bool peaceful = false;
     };
     std::vector<FiledShot> filedShots_;
-    /// filedShots_ slot by entity INDEX, or kNoShotSlot. The handle stored in
-    /// the slot is compared on every read, because the world recycles indices.
-    static constexpr std::uint32_t kNoShotSlot = 0xFFFFFFFFu;
+    /// Last filed slot by entity index. Bounds and full handle checks reject
+    /// stale slots after either the index or the filing list is reused.
     std::vector<std::uint32_t> shotSlot_;
 
     // Only body geometry and roles that stay fixed during contact. Positions,

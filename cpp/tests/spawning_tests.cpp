@@ -6587,16 +6587,53 @@ TEST(shipped_biomes_are_checked_for_selective_farm_drift) {
     }
 }
 
-TEST(astral_rooms_share_existing_ambient_reserve_in_all_three_tracks) {
+TEST(a_natural_target_at_the_standard_viewport_edge_prevents_empty_room_refill) {
+    WorldMaps maps;
+    makeBandedWorld(maps, {}, "bee 100%");
+    Sim sim;
+    sim.spawner.worldMaps = &maps;
+    constexpr Vec2 at{20000.0, 20000.0};
+    const auto flower = sim.world.create();
+    sim.world.add<PlayerTag>(flower);
+    sim.world.add<Transform>(flower, Transform{at, 0, Realm::Overworld});
+    sim.world.add<Body>(flower, Body{25.0, 1.0});
+    sim.world.add<Health>(flower, Health{100, 100});
+    sim.world.add<PlayerLocation>(flower, PlayerLocation{{1920, 1080}});
+
+    const auto target = sim.world.create();
+    sim.world.add<MobTag>(target);
+    sim.world.add<Transform>(target, Transform{at + Vec2{800, 0}, 0, Realm::Overworld});
+    sim.world.add<Body>(target, Body{35.0, 1.0});
+    sim.world.add<Health>(target, Health{100, 100});
+    sim.world.add<MobType>(target, MobType{shipped().mobIndex("bee"), Rarity::Common, 1.0});
+    sim.world.add<AmbientMob>(target);
+    sim.world.add<KeepAwake>(target);
+
+    for (int tick = 0; tick < 60; ++tick) sim.jump(500, {at});
+    CHECK(sim.world.isAlive(target));
+    CHECK_EQ(sim.spawner.census().sparseProbeTotal, 0);
+}
+
+TEST(natural_rooms_share_existing_ambient_reserve_at_capacity) {
     Terrain terrain;
     WorldMaps maps;
     std::string error;
     CHECK(maps.load(testsupport::dataDir(), &terrain, error));
     const auto& content = shipped();
     const auto bee = content.mobIndex("bee");
-    constexpr Vec2 room{35264.0, 3904.0};
+    const std::pair<const char*, Vec2> rooms[] = {
+        {"zorr_astral", {35264, 3904}},
+        {"prestige_zorr_astral", {35264, 3904}},
+        {"prestige_2_zorr_astral", {35264, 3904}},
+        {"prestige_3_sewers", {16741, 16753}}, // Middle natural band.
+        {"prestige_3_sewers", {29407, 9960}},  // Deep natural band.
+        {"prestige_desert", {3765, 44285}},
+        {"prestige_2_garden", {12636, 9191}},
+        {"prestige_3_ocean", {40532, 29337}},
+        {"pyramid_west", {9221, 9430}},
+    };
 
-    for (const char* id : {"zorr_astral", "prestige_zorr_astral", "prestige_2_zorr_astral"}) {
+    for (const auto& [id, room] : rooms) {
         bool found = false;
         const Realm realm = maps.realmOfId(id, found);
         CHECK(found);
@@ -6613,9 +6650,9 @@ TEST(astral_rooms_share_existing_ambient_reserve_in_all_three_tracks) {
         CommandBuffer commands{world};
         SpawnSystem spawner;
         spawner.worldMaps = &roomMaps;
-        spawner.mobCap = 256;
+        spawner.mobCap = 450;
         // Fill the ordinary allowance on another map before anyone enters.
-        for (int i = 0; i < 128; ++i) {
+        for (int i = 0; i < spawner.mobCap - 128; ++i) {
             const Entity mob = world.create();
             world.add<MobTag>(mob);
             world.add<Transform>(mob, Transform{{2000.0 + (i % 16) * 120.0,
@@ -6626,26 +6663,118 @@ TEST(astral_rooms_share_existing_ambient_reserve_in_all_three_tracks) {
             world.add<KeepAwake>(mob);
         }
 
-        Rng rng{666};
-        spawner.run(world, terrain, content, {}, rng, 50000, net::kTickSeconds, commands);
+        Rng rng{400};
+        spawner.run(world, terrain, content, {}, rng, 50, net::kTickSeconds, commands);
         commands.flush();
-        CHECK(spawner.census().mobs >= 128);
-        for (int tick = 1; tick <= 40; ++tick) {
+        CHECK(spawner.census().mobs >= spawner.mobCap - 128);
+        const Entity flower = world.create();
+        world.add<PlayerTag>(flower);
+        world.add<Transform>(flower, Transform{room, 0, realm});
+        world.add<Body>(flower, Body{25, 1});
+        world.add<Health>(flower, Health{100, 100});
+        world.add<PlayerLocation>(flower, PlayerLocation{{1920, 1080}});
+        for (int tick = 1; tick <= 240; ++tick) {
             spawner.run(world, terrain, content, {{room, realm}}, rng,
-                        50000 + tick * net::kTickMillis, net::kTickSeconds, commands);
+                        50 + tick * net::kTickMillis, net::kTickSeconds, commands);
             commands.flush();
             CHECK(spawner.census().mobs <= spawner.mobCap);
         }
 
         int visible = 0;
-        Query<AmbientMob, Transform> mobs{world};
+        const Vec2 centre = boundedViewportCentre(room, {1920, 1080}, terrain.cameraExtent(realm));
+        Query<AmbientMob, Transform, Body> mobs{world};
         mobs.without<Dead>();
-        mobs.each([&](Entity, AmbientMob&, Transform& at) {
-            if (at.realm == realm && distanceSq(room, at.position) <= 950.0 * 950.0 &&
+        mobs.each([&](Entity, AmbientMob& ambient, Transform& at, Body& body) {
+            if (at.realm != realm || ambient.zone == kInvalidIndex) return;
+            const double dx = std::max(0.0, std::abs(at.position.x - centre.x) - 960.0);
+            const double dy = std::max(0.0, std::abs(at.position.y - centre.y) - 540.0);
+            if (dx * dx + dy * dy <= body.radius * body.radius &&
                 !terrain.segmentBlocked(room, at.position, realm)) ++visible;
         });
+        if (visible == 0) std::printf("Empty reserve room on %s\n", id);
         CHECK(visible > 0);
     }
+}
+
+TEST(stationary_prestige_sewer_room_refills_when_ambient_budget_is_full) {
+    Terrain terrain;
+    WorldMaps full;
+    std::string error;
+    CHECK(full.load(testsupport::dataDir(), &terrain, error));
+    bool found = false;
+    const Realm realm = full.realmOfId("prestige_2_sewers", found);
+    CHECK(found);
+    if (!found) return;
+
+    const auto slot = static_cast<std::size_t>(worldMapSlot(realm));
+    std::vector<MapData> selected(slot + 1);
+    for (std::size_t i = 0; i < slot; ++i) selected[i].setId("unused_" + std::to_string(i));
+    selected[slot] = *full.forRealm(realm);
+    WorldMaps maps;
+    maps.adoptMaps(std::move(selected));
+    World world;
+    CommandBuffer commands{world};
+    SpawnSystem spawner;
+    spawner.worldMaps = &maps;
+    spawner.mobCap = 450;
+    spawner.sizePlacementGrids(terrain);
+    const auto& content = shipped();
+    const auto bee = content.mobIndex("bee");
+    // Fill the ordinary allowance on a separate map, leaving only the reserve.
+    for (int i = 0; i < spawner.mobCap - 128; ++i) {
+        const Entity mob = world.create();
+        world.add<MobTag>(mob);
+        world.add<Transform>(mob, Transform{{1000.0 + (i % 64) * 80.0, 1000.0 + (i / 64) * 80.0}, 0, Realm::Overworld});
+        world.add<Body>(mob, Body{10, 1});
+        world.add<MobType>(mob, MobType{bee, Rarity::Common, 1.0});
+        world.add<AmbientMob>(mob);
+        world.add<KeepAwake>(mob);
+    }
+
+    const Vec2 at = terrain.resolveCircle({29206, 3689}, kPlayerBaseRadius, realm);
+    const Vec2 viewport{1920, 1080};
+    const auto addViewer = [&](Vec2 position) {
+        const Entity viewer = world.create();
+        world.add<PlayerTag>(viewer);
+        world.add<Transform>(viewer, Transform{position, 0, realm});
+        world.add<Body>(viewer, Body{25, 1});
+        world.add<Health>(viewer, Health{100, 100});
+        world.add<PlayerLocation>(viewer, PlayerLocation{viewport});
+        return viewer;
+    };
+    const Entity stationaryViewer = addViewer(at);
+    std::vector<RealmPoint> viewers{{at, realm}};
+    for (int i = 0; i < 7; ++i) {
+        const Vec2 requested = at + Vec2::fromAngle(i * 6.283185307 / 7, 360.0 + (i % 3) * 180.0);
+        const Vec2 legal = terrain.resolveCircle(requested, kPlayerBaseRadius, realm);
+        if (distance(legal, requested) <= 100 && distance(legal, at) >= 100) {
+            addViewer(legal);
+            viewers.push_back({legal, realm});
+        }
+    }
+    const Vec2 centre = boundedViewportCentre(at, viewport, terrain.cameraExtent(realm));
+    Rng rng{407};
+    std::vector<Entity> cleared;
+    for (int tick = 1; tick <= 480; ++tick) {
+        const double now = tick * net::kTickMillis;
+        spawner.run(world, terrain, content, viewers, rng, now, net::kTickSeconds, commands);
+        commands.flush();
+        for (Entity mob : cleared) if (world.isAlive(mob)) world.destroy(mob);
+        cleared.clear();
+        CHECK(spawner.census().mobs <= spawner.mobCap);
+        if (tick < 120 || tick % 10 != 0) continue;
+        Query<AmbientMob, MobType, Transform, Body>{world}.each(
+            [&](Entity mob, AmbientMob&, MobType& type, Transform& where, Body& body) {
+                if (where.realm != realm || type.rarity >= Rarity::Unique) return;
+                const double dx = std::max(0.0, std::abs(where.position.x - centre.x) - viewport.x * 0.5);
+                const double dy = std::max(0.0, std::abs(where.position.y - centre.y) - viewport.y * 0.5);
+                if (dx * dx + dy * dy <= body.radius * body.radius &&
+                    !terrain.segmentBlocked(at, where.position, realm)) cleared.push_back(mob);
+            });
+        for (Entity mob : cleared) world.add<Dead>(mob);
+    }
+    CHECK(spawner.census().sparsePlacedTotal > 0);
+    CHECK(distanceSq(world.get<Transform>(stationaryViewer).position, at) == 0.0);
 }
 
 TEST(managed_super_deaths_do_not_also_refill_ordinary_population) {

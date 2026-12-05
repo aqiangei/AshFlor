@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { renderLiveFrontend } = require('./live-frontend.cjs');
+const { renderLiveFrontend, readRetiringAssetAliases } = require('./live-frontend.cjs');
 
 const thirdConfig = `server {
  listen 80 default_server;
@@ -49,4 +49,32 @@ test('a direct third vhost fails preflight if its index maintenance gate is miss
     'if (-f /missing/enabled)'), {
     role: 'third', old: legacy, release: first, assetHashes: hashes,
   }), /maintenance gate/);
+});
+
+test('a reused immutable asset can stay in its earlier release after verification', () => {
+  const assets = Object.fromEntries(assetNames.map(name => [name, `/client-assets/sha256-${hashes[name]}/${name}`]));
+  const route = Buffer.from(JSON.stringify({
+    assetBase: '/client-assets/cpp-release-one/', assets,
+    wasmMirror: 'http://103.91.210.16:6868' + assets['bundle.wasm.bin'],
+  })).toString('base64url');
+  const reused = '/opt/florrclone/releases/cpp-older/bundle.js';
+  const home = ['/', '/index.html'].map(uri => [
+    `    location = ${uri} {`, `        root ${first};`,
+    '        if (-f /var/www/florrclone-maintenance/enabled) { return 503; }',
+    `        sub_filter 'FLIX_CLIENT_ASSET_ROUTING' '${route}';`, '    }',
+  ].join('\n'));
+  const aliases = assetNames.map(name => [
+    `    location = ${assets[name]} {`, `        alias ${name === 'bundle.js' ? reused : first + '/' + name};`, '    }',
+  ].join('\n'));
+  const before = ['/api/server-status /server-guide-live.js', ...home, ...aliases].join('\n');
+  const found = readRetiringAssetAliases(before, 'first');
+  assert.deepEqual(found['bundle.js'], {path: reused, digest: hashes['bundle.js']});
+  const verified = Object.fromEntries(Object.entries(found).map(([name, info]) => [name, info.path]));
+  const after = renderLiveFrontend(before, {role: 'first', old: first, release: second,
+    assetHashes: {...hashes, 'bundle.js': 'a'.repeat(64)}, mirrorWasmSha256: hashes['bundle.wasm.bin'],
+    verifiedRetiringAliases: verified});
+  assert(after.includes('alias ' + reused + ';'));
+  assert(after.includes('alias ' + second + '/bundle.js;'));
+  assert.throws(() => readRetiringAssetAliases(before.replace(reused, '/var/lib/invalid/bundle.js'), 'first'),
+    /Unexpected prior active alias/);
 });

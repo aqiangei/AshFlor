@@ -108,7 +108,7 @@ function installNginx(localFile, backupFile) {
       ' && { nginx -t && systemctl reload nginx || { cp '+q(backupFile)+' '+q(nginxConfig)+
       '; nginx -t && systemctl reload nginx; exit 1; }; }');
 }
-const {renderLiveFrontend}=require('./live-frontend.cjs');
+const {renderLiveFrontend,readRetiringAssetAliases}=require('./live-frontend.cjs');
 const {mustKeepNewestSave}=require('./coordinated-rollback-boundary.cjs');
 async function main(){
   const announcements=require("./deploy-coordinated-announcement.cjs");
@@ -222,11 +222,14 @@ async function main(){
     const frontendBefore=ssh('cat '+q(nginxConfig));
     const frontendSha=crypto.createHash('sha256').update(frontendBefore).digest('hex');
     const mirrorWasmSha256=process.env.FLORR_THIRD_WASM_BIN_SHA256;
+    const verifiedRetiringAliases={};
+    for(const [name,asset] of Object.entries(readRetiringAssetAliases(frontendBefore,role))){
+      assert.equal(ssh('sha256sum -- '+q(asset.path)).split(/\s/)[0],asset.digest,
+        'Prior public asset hash differs from its route: '+name);
+      verifiedRetiringAliases[name]=asset.path;
+    }
     fs.writeFileSync(path.join(local,'nginx-client-assets.conf'),
-        renderLiveFrontend(frontendBefore,{role,old,release,assetHashes,mirrorWasmSha256,
-          retiringFrontend:process.env.FLORR_RETIRING_FRONTEND,
-          retiringIndexRoot:process.env.FLORR_RETIRING_INDEX_ROOT,
-          retiringAssetHashes:JSON.parse(process.env.FLORR_RETIRING_ASSET_HASHES || 'null')}));
+        renderLiveFrontend(frontendBefore,{role,old,release,assetHashes,mirrorWasmSha256,verifiedRetiringAliases}));
     // Announce while players are still connected, before the maintenance gate.
     // Only an echoed Admin-channel broadcast counts as delivery confirmation.
     assert(!bootstrap && preserveSave,'Coordinated maintenance requires standard announcements and save preservation');

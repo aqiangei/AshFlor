@@ -5541,7 +5541,7 @@ void CombatSystem::collectShotCandidates(const World& world, const SpatialGrid& 
                                         const ShotSource& shot, bool wildOnly, bool bodyGridOnly,
                                         bool frozen, std::vector<Entity>& entities,
                                         std::vector<ShotCandidate>& hits,
-                                        SpatialGrid::QueryScratch* scratch) const {
+                                        ShotScratch* scratch) const {
     const auto* filed = filedShot(shot.entity);
     const auto* faction = world.tryGet<Faction>(shot.entity);
     const bool hostile = faction && faction->team == Team::Hostiles;
@@ -5553,30 +5553,28 @@ void CombatSystem::collectShotCandidates(const World& world, const SpatialGrid& 
     if (!queries_->needsLooseShotBounds[realmIndex(shot.realm)]) {
         shotReach = shot.radius + shot.flownLength * 0.5 + 1e-6;
     }
-    queryBodies(grid, shot.realm, midpoint,
-                shot.radius + shot.flownLength * 0.5 + shot.travelled + kBroadphasePad,
-                entities, filed ? filed->player : NULL_ENTITY, filed && filed->peaceful,
-                shotReach, scratch, bodyGridOnly, hostile && scratch != nullptr);
-
-    for (const Entity victim : entities) {
-        if (victim == shot.entity) continue;
+    const double radius = shot.radius + shot.flownLength * 0.5 + shot.travelled + kBroadphasePad;
+    const Entity excludePlayer = filed ? filed->player : NULL_ENTITY;
+    const bool excludePeaceful = filed && filed->peaceful;
+    const auto collect = [&](Entity victim) {
+        if (victim == shot.entity) return;
         // An explicit hostile faction takes precedence over ownership and
         // never damages another hostile. Mirror reflection already ran.
         if (hostile && !scratch) {
             const auto* victimFaction = world.tryGet<Faction>(victim);
-            if (victimFaction && victimFaction->team == Team::Hostiles) continue;
+            if (victimFaction && victimFaction->team == Team::Hostiles) return;
         }
         if (!frozen) {
-            if (!isShootable(world, victim) || (wildOnly && !isWildMob(world, victim))) continue;
+            if (!isShootable(world, victim) || (wildOnly && !isWildMob(world, victim))) return;
             if (auto impact = sweepLiveShotTarget(world, shot, victim))
                 hits.push_back({*impact, false});
-            continue;
+            return;
         }
         const auto slot = entityIndex(victim);
-        if (slot >= shotTargets_.size()) continue;
+        if (slot >= shotTargets_.size()) return;
         const auto& target = shotTargets_[slot];
-        if (target.entity != victim || (wildOnly && !target.wild)) continue;
-        if (scratch && hostile && target.hostile) continue;
+        if (target.entity != victim || (wildOnly && !target.wild)) return;
+        if (scratch && hostile && target.hostile) return;
         // Spawned mobs carry Knockback. A mob without it can instead be
         // moved immediately by an earlier projectile. Keep it in order even
         // if its frozen position would miss, and sweep it live when reached.
@@ -5585,7 +5583,31 @@ void CombatSystem::collectShotCandidates(const World& world, const SpatialGrid& 
         } else if (auto impact = sweepShotTarget(shot, target)) {
             hits.push_back({*impact, false});
         }
+    };
+
+    const Vec2 min{midpoint.x - radius, midpoint.y - radius};
+    const Vec2 max{midpoint.x + radius, midpoint.y + radius};
+    if (scratch && bodyGridOnly && radius >= 0.0 &&
+        std::isfinite(min.x) && std::isfinite(min.y) && std::isfinite(max.x) && std::isfinite(max.y)) {
+        // Adjacent shots often query exactly the same body buckets. The grid
+        // is frozen for this batch, and its deduplicated order depends only
+        // on the realm and the clamped cell rectangle.
+        const std::array<int, 5> cells{static_cast<int>(shot.realm),
+            grid.cellX(shot.realm, min.x), grid.cellX(shot.realm, max.x),
+            grid.cellY(shot.realm, min.y), grid.cellY(shot.realm, max.y)};
+        if (scratch->bodyCells != cells) {
+            grid.query(shot.realm, midpoint, radius, scratch->bodies, scratch->grid);
+            scratch->bodyCells = cells;
+        }
+        for (Entity victim : scratch->bodies) collect(victim);
+        entities.clear();
+        queryShots(shot.realm, midpoint, radius, entities, excludePlayer, excludePeaceful,
+                   shotReach, hostile);
+    } else {
+        queryBodies(grid, shot.realm, midpoint, radius, entities, excludePlayer, excludePeaceful,
+                    shotReach, scratch ? &scratch->grid : nullptr, bodyGridOnly, hostile && scratch);
     }
+    for (Entity victim : entities) collect(victim);
 }
 
 void CombatSystem::prepareShotImpacts(World& world, const SpatialGrid& grid,
@@ -5649,7 +5671,10 @@ void CombatSystem::prepareShotImpacts(World& world, const SpatialGrid& grid,
     // storage and falls back to a live sweep when that storage fills.
     shotPlans_.resize(shots_.size());
     shotScratch_.resize(limit + 1);
-    for (auto& scratch : shotScratch_) scratch.planned.clear();
+    for (auto& scratch : shotScratch_) {
+        scratch.planned.clear();
+        scratch.bodyCells.reset();
+    }
     workers->run((shotPlans_.size() + batchSize - 1) / batchSize, limit,
                  [&](std::size_t batch, unsigned lane) {
         auto& scratch = shotScratch_[lane];
@@ -5659,7 +5684,7 @@ void CombatSystem::prepareShotImpacts(World& world, const SpatialGrid& grid,
             if (shot.terminal || scratch.planned.size() == maxImpactsPerLane) continue;
             const auto begin = scratch.planned.size();
             collectShotCandidates(world, grid, shot, shot.wildOnly, bodyGridOnly, true,
-                                  scratch.candidates, scratch.planned, &scratch.grid);
+                                  scratch.candidates, scratch.planned, &scratch);
             if (scratch.planned.size() > maxImpactsPerLane) {
                 scratch.planned.resize(begin);
                 continue;
@@ -5761,6 +5786,10 @@ void CombatSystem::tickProjectiles(World& world, const SpatialGrid& grid,
     std::vector<Entity> terminalShots;
     for (std::size_t index = 0; index < shots_.size(); ++index) {
         const ShotSource& shot = shots_[index];
+        const auto* plan = index < shotPlans_.size() ? &shotPlans_[index] : nullptr;
+        // Only movement spends range. An empty worker plan for a shot
+        // still in flight has no impacts or expiry to resolve on this thread.
+        if (plan && plan->ready && plan->begin == plan->end) continue;
         if (!world.isAlive(shot.entity) || world.has<Dead>(shot.entity)) continue;
         Projectile* projectile = world.tryGet<Projectile>(shot.entity);
         if (projectile == nullptr) continue;
@@ -5777,14 +5806,12 @@ void CombatSystem::tickProjectiles(World& world, const SpatialGrid& grid,
         }
         const bool wildOnly = projectile->wildOnly;
 
-        const auto* plan = index < shotPlans_.size() ? &shotPlans_[index] : nullptr;
-        const bool planned = plan && plan->ready && shot.wildOnly == wildOnly;
+        const bool planned = plan && plan->ready;
         if (!planned) {
             liveShotCandidates_.clear();
             // An overflowing worker leaves its immutable target geometry available.
             // Movable targets are swept live, in the original hit order.
-            const bool reuseTargets = plan && !plan->ready && shot.wildOnly == wildOnly &&
-                                      projectile->remainingDistance > 0.0;
+            const bool reuseTargets = plan && projectile->remainingDistance > 0.0;
             collectShotCandidates(world, grid, shot, wildOnly, bodyGridOnly, reuseTargets,
                                   candidates_, liveShotCandidates_);
         }
@@ -5874,7 +5901,12 @@ void CombatSystem::tickProjectiles(World& world, const SpatialGrid& grid,
         const double reloadInterval = hasStats ? stats.damageIntervalMillis
                                                : kPetalHitIntervalMillis;
         const bool summons = hasStats && config->projectile.summonMobIndex != kInvalidIndex;
-        const bool marble = hasStats && (config->id == "marble" || config->id == "magic_marble");
+        const std::string_view ammoId = hasStats ? std::string_view(config->id) : std::string_view{};
+        const bool marble = ammoId == "marble" || ammoId == "magic_marble";
+        const bool electron = ammoId == "electron_missile" || ammoId == "arctic_electron_missile" ||
+                              ammoId == "magic_electron_missile";
+        const bool impactEffect = electron || ammoId == "void_plasma" || ammoId == "magic_rocket" ||
+            ammoId == "magic_grapes" || ammoId == "magic_arctic_blueberries" || ammoId == "magic_cherry";
 
         for (const ShotImpact& impact : impacts_) {
             if (!world.isAlive(shot.entity) || world.has<Dead>(shot.entity)) break;
@@ -5899,12 +5931,12 @@ void CombatSystem::tickProjectiles(World& world, const SpatialGrid& grid,
             const bool victimIsMob = world.has<MobTag>(impact.victim);
 
             double shotDamage = damage;
-            if (const auto* mods = world.tryGet<PlayerModifiers>(owner); hasStats && mods && petalTier(rarity) <= mods->magicOpalTier)
+            const auto* mods = hasStats ? world.tryGet<PlayerModifiers>(owner) : nullptr;
+            if (mods && petalTier(rarity) <= mods->magicOpalTier)
                 if (const auto* roll = world.tryGet<MagicOpalRoll>(owner)) shotDamage *= roll->multiplier;
-            if (hasStats && content.petal(petalIndex).id == "magic_job_application" && isCorrupted(world, impact.victim))
+            if (ammoId == "magic_job_application" && isCorrupted(world, impact.victim))
                 shotDamage *= 100.0;
-            if (const auto* modifiers = world.tryGet<PlayerModifiers>(owner);
-                hasStats && modifiers && modifiers->opalTiers[petalTier(rarity)]) {
+            if (mods && mods->opalTiers[petalTier(rarity)]) {
                 const int tier = std::min(petalTier(rarity), rarityIndex(Rarity::Apex));
                 if (rng_.chance(1.0 / (12.0 - tier)))
                     shotDamage *= 1.5 + tier * (1.5 / 8.0);
@@ -5940,20 +5972,12 @@ void CombatSystem::tickProjectiles(World& world, const SpatialGrid& grid,
 
             // Recorded rather than answered: a summon is a create, and this
             // loop may not change the world's shape under the shot.
-            const bool electron = hasStats &&
-                (content.petal(petalIndex).id == "electron_missile" || content.petal(petalIndex).id=="arctic_electron_missile" ||
-                 content.petal(petalIndex).id == "magic_electron_missile");
-            const bool plasma=hasStats && content.petal(petalIndex).id=="void_plasma";
             const auto* landed = world.tryGet<Projectile>(shot.entity);
             if (landed && landed->coralElements && !hit.refused && !hit.dodged && !hit.killed) {
                 const double rate = landed->damage * .2;
                 applyBurn(world, impact.victim, shot.entity, rate, nowMillis);
                 applyPoison(world,impact.victim,shot.entity,rate,2000,nowMillis,true);
             }
-            const auto& ammoId = hasStats ? content.petal(petalIndex).id : std::string{};
-            const bool magicImpact = hasStats && (ammoId == "magic_rocket" || ammoId == "magic_grapes" ||
-                ammoId == "magic_arctic_blueberries" || ammoId == "magic_cherry");
-            const bool impactEffect = electron || plasma || magicImpact;
             if (!hit.refused && (victimIsMob ? (summons || impactEffect) :
                                (impactEffect && isPracticeDummy(world, content, impact.victim)))) {
                 shotLandings_.push_back({owner, slot, petalIndex, rarity, shot.realm,
@@ -6068,11 +6092,6 @@ std::uint64_t shotCellKey(Realm realm, std::uint32_t row, std::uint32_t column) 
 } // namespace
 
 void CombatSystem::fileShots(World& world) {
-    // Retire last phase's slots before the list they index is dropped.
-    for (const FiledShot& filed : filedShots_) {
-        const std::uint32_t index = entityIndex(filed.entity);
-        if (index < shotSlot_.size()) shotSlot_[index] = kNoShotSlot;
-    }
     filedShots_.clear();
     shotCells_.clear();
     shotRuns_.clear();
@@ -6102,7 +6121,7 @@ void CombatSystem::fileShots(World& world) {
             if (index >= shotSlot_.size()) {
                 shotSlot_.resize(std::max<std::size_t>(static_cast<std::size_t>(index) + 1,
                                                        shotSlot_.size() * 2),
-                                 kNoShotSlot);
+                                 UINT32_MAX);
             }
             const std::uint32_t slot = static_cast<std::uint32_t>(filedShots_.size());
             shotSlot_[index] = slot;
@@ -6291,7 +6310,7 @@ const CombatSystem::FiledShot* CombatSystem::filedShot(Entity e) const {
     const std::uint32_t index = entityIndex(e);
     if (index >= shotSlot_.size()) return nullptr;
     const std::uint32_t slot = shotSlot_[index];
-    if (slot == kNoShotSlot || filedShots_[slot].entity != e) return nullptr;
+    if (slot >= filedShots_.size() || filedShots_[slot].entity != e) return nullptr;
     return &filedShots_[slot];
 }
 
