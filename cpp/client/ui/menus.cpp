@@ -798,6 +798,7 @@ bool ClientSettings::load(const std::string& path) {
         else if (key == "absorbWhitelist") absorbWhitelistEnabled = number != 0;
         else if (key == "names") render.names = number != 0;
         else if (key == "healthBars") render.healthBars = number != 0;
+        else if (key == "hideMobHealthBars") render.hideMobHealthBars = number != 0;
         else if (key == "damageNumbers") render.damageNumbers = number != 0;
         else if (key == "showNotificationBadge") showNotificationBadge = number != 0;
         else if (key == "damageNumberUnit" && number >= 0 && number <= 2)
@@ -918,6 +919,7 @@ bool ClientSettings::save(const std::string& path) const {
     if (!file) return false;
     file << "names " << (render.names ? 1 : 0) << '\n'
          << "healthBars " << (render.healthBars ? 1 : 0) << '\n'
+         << "hideMobHealthBars " << (render.hideMobHealthBars ? 1 : 0) << '\n'
          << "damageNumberUnit " << static_cast<int>(render.damageNumberUnit) << '\n'
          << "damageNumbers " << (render.damageNumbers ? 1 : 0) << '\n'
          << "showNotificationBadge " << (showNotificationBadge ? 1 : 0) << '\n'
@@ -1056,20 +1058,19 @@ void MenuSystem::close() {
 }
 
 void MenuSystem::noteMobileLoadoutGestures(bool swapRowsTap, bool presetsHeld, bool presetTap) {
-    // Long hold arms a sticky L bank (ashflor / florr hold-X): it stays after
-    // release so one finger can tap a tile to load or hold a tile ~0.42 s to
-    // save. A later short tap on R cancels the bank instead of swapping rows.
-    if (presetsHeld) mobilePresetSticky_ = true;
+    // Tap the dedicated preset button to cycle closed → L → K → closed.
+    // R long-press still opens L, and a short R tap closes either bank.
+    if (presetsHeld && mobilePresetBank_ < 0) mobilePresetBank_ = 1;
     if (presetTap) {
-        mobilePresetSticky_ = !mobilePresetSticky_;
+        mobilePresetBank_ = mobilePresetBank_ < 0 ? 1 : mobilePresetBank_ - 1;
         mobilePresetConfirm_ = -1;
     }
     if (swapRowsTap) {
-        if (mobilePresetSticky_) mobilePresetSticky_ = false;
+        if (mobilePresetBank_ >= 0) mobilePresetBank_ = -1;
         else pendingRowSwap_ = true;
         mobilePresetConfirm_ = -1;
     }
-    if (mobilePresetSticky_ || presetsHeld) presetBankShown_ = 1;
+    if (mobilePresetBank_ >= 0) presetBankShown_ = mobilePresetBank_;
 }
 
 namespace {
@@ -1442,7 +1443,8 @@ void MenuSystem::activateStripSlot(int index) {
     toggle(slot.menu);
 }
 
-void MenuSystem::drawIconStrip(Canvas& canvas, Window& window, double timeSeconds) {
+void MenuSystem::drawIconStrip(Canvas& canvas, Window& window, double timeSeconds,
+                               int remainingTalentPoints) {
     stripRects_.fill(Rect{});
 
     const Vec2 mouse{window.mouseX(), window.mouseY()};
@@ -1686,11 +1688,12 @@ void MenuSystem::drawIconStrip(Canvas& canvas, Window& window, double timeSecond
         // its centre inside the button by the rest of its diameter -- and the
         // strip's own inset from the screen edge is wider than the overhang,
         // so nothing of it falls off the top.
-        const int unread = slot.menu == MenuId::Notifications
-            ? (settings_.showNotificationBadge ? notificationsUnread_ : 0) :
-                           ((slot.menu == MenuId::Guild && guildInvitePending_) ||
-                             (slot.menu == MenuId::Shop && shopBonusClaimable_) ? 1 : 0);
-        if (unread > 0) {
+        const bool talentBadge = slot.menu == MenuId::Talents;
+        const int badgeCount = talentBadge ? remainingTalentPoints :
+            slot.menu == MenuId::Notifications ? (settings_.showNotificationBadge ? notificationsUnread_ : 0) :
+            ((slot.menu == MenuId::Guild && guildInvitePending_) ||
+             (slot.menu == MenuId::Shop && shopBonusClaimable_) ? 1 : 0);
+        if (badgeCount > 0) {
             const Vec2 at{r.right() + kBadgeOverhang - kBadgeRadius,
                           r.y - kBadgeOverhang + kBadgeRadius};
             setFill(canvas, kPaper);
@@ -1713,8 +1716,12 @@ void MenuSystem::drawIconStrip(Canvas& canvas, Window& window, double timeSecond
             count.fill = kPaper;
             count.strokeWidth = 0;
             count.align = Align::Centre;
-            text(canvas, unread > 99 ? "99+" : std::to_string(unread),
-                 at.x, at.y, count);
+            const std::string badgeLabel = !talentBadge && badgeCount > 99 ? "99+" : std::to_string(badgeCount);
+            if (talentBadge) {
+                const double width = measure(badgeLabel, count.size);
+                if (width > 0.0) count.size *= std::min(1.0, (2 * kBadgeRadius - 3.0) / width);
+            }
+            text(canvas, badgeLabel, at.x, at.y, count);
         }
         canvas.restore();
 
@@ -1833,7 +1840,7 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
     const Profile& profile = net.profile();
     // Whether K or L (or mobile R long-press) is down this frame; see
     // presetBankShown_. Kept on loadoutPresetBank_ for the input pass.
-    const int presetBank = inGame_ ? presetBankShown_ : (mobilePresetSticky_ ? 1 : -1);
+    const int presetBank = inGame_ ? presetBankShown_ : mobilePresetBank_;
     const bool secondaryHidden = presetBank >= 0;
     const int visibleSlots = profile.loadoutSlotCount();
     const int secondaryCols = secondaryHidden ? kLoadoutPresetsPerBank : visibleSlots;
@@ -1876,7 +1883,7 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
         loadoutTooltipDelay.reset();
         loadoutGrabbable_.fill(false);
         loadoutPresetBank_ = -1;
-        mobilePresetSticky_ = false;
+        mobilePresetBank_ = -1;
         selectedSecondary_ = -1;
         pendingCycle_ = 0;
         pendingSwapSlot_ = -1;
@@ -1979,7 +1986,7 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
         }
         // Load or save finishes the mobile R pick -- close the sticky L bank
         // the way ashflor clears mobile_l_preset_pick after a slot tap.
-        if (mobilePresetConfirm_ < 0) mobilePresetSticky_ = false;
+        if (mobilePresetConfirm_ < 0) mobilePresetBank_ = -1;
     }
 
     // The bar's box is not fixed. It moves wholesale between the two screens
@@ -2477,7 +2484,7 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
     }
 
     mobilePresetConfirmRect_ = {};
-    if (!touchLayout_ || open_ != MenuId::None || !mobilePresetSticky_) mobilePresetConfirm_ = -1;
+    if (!touchLayout_ || open_ != MenuId::None || mobilePresetBank_ < 0) mobilePresetConfirm_ = -1;
     if (mobilePresetConfirm_ >= 0) {
         const double width = std::min(310.0, canvas.width() - 16.0);
         const double top = std::max(8.0, loadoutRects_[0].y - 101.0);
@@ -2774,7 +2781,7 @@ void MenuSystem::updateLoadoutInput(Window& window, NetClient& net, double timeS
         pendingPreset_ = loadoutPresetBank_ * kLoadoutPresetsPerBank +
                          (loadoutPressSlot_ - kLoadoutBarPrimary);
         pendingPresetSave_ = true;
-        pendingPresetConfirm_ = mobilePresetSticky_ && window.pointerIsTouch();
+        pendingPresetConfirm_ = mobilePresetBank_ >= 0 && window.pointerIsTouch();
         loadoutPressSaved_ = true;
     }
 
@@ -3680,7 +3687,7 @@ void MenuSystem::render(Canvas& canvas, Window& window, NetClient& net, const Sp
     // one number for all three cannot say which of them to make quieter.
     const auto strip = [&] {
         const int before = canvasOpsMark();
-        drawIconStrip(canvas, window, timeSeconds);
+        drawIconStrip(canvas, window, timeSeconds, net.profile().talentPoints());
         opsStrip_ += canvasOpsMark() - before;
     };
     const auto bar = [&] {
@@ -3875,7 +3882,7 @@ void MenuSystem::renderStripOnly(Canvas& canvas, Window& window, double timeSeco
     accountSlotShown_ = false;
     releaseRect_ = Rect{};
     squadInviteToastRect_ = {};
-    drawIconStrip(canvas, window, timeSeconds);
+    drawIconStrip(canvas, window, timeSeconds, 0);
 }
 
 double MenuSystem::reservedLeft() const {

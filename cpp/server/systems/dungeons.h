@@ -135,7 +135,7 @@ private:
         Realm returnRealm = Realm::Overworld;
         Vec2 returnAt;
         std::uint64_t starsEarned = 0;
-        bool qualifiedForStars = false;
+        bool qualifiedForClear = false;
         unsigned bonusHammers = 0;
         bool dailyCapReached = false;
     };
@@ -149,13 +149,13 @@ private:
     };
     struct WaveRoom {
         Realm realm = Realm::Overworld;
+        Realm sourceRealm = Realm::Overworld;
+        std::vector<std::pair<std::uint16_t, double>> roster;
         std::string code;
         std::vector<WaveMember> members;
         std::vector<WaveRound> rounds;
         std::uint64_t round = 0;
         std::uint64_t cleared = 0;
-        bool resume = false;
-        bool largePartyStarted = false;
         double readyAtMillis = 0.0;
         double nextBatchMillis = 0.0;
         double cleanupUntilMillis = 0.0;

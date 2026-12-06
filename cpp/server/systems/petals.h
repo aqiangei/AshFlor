@@ -266,6 +266,8 @@ public:
     int volleyEntityLimit = 0;
     static void advanceMarbleReloadsInSlowTick(World& world, const ContentRegistry& registry,
                                                double previousMillis, double excessMillis);
+    static double secondaryActionReadyAt(const World& world, Entity player,
+                                         const PetalConfig& config, const PetalInstance& petal);
     void onKill(World&, const ContentRegistry&, Entity player, double nowMillis);
     /// Count the live borrowed Basics after combat, just before snapshots.
     void refreshCrownLoanCounters(World& world, const ContentRegistry& registry);
@@ -637,7 +639,7 @@ private:
     /// The whole ring state rather than the one slot's: a squad is counted and
     /// replaced per SLOT, so eggs of one type stack -- two sticks keep a pair
     /// of sandstorms each -- but capped per PLAYER (kMaxPetEntitiesPerPlayer).
-    void maintainPets(World& world, const ContentRegistry& registry, Entity player,
+    bool maintainPets(World& world, const ContentRegistry& registry, Entity player,
                       std::uint8_t slot, const PetalConfig& config, Rarity rarity,
                       PetalSlotState& state);
     /// One action of a TIMED summoner (PetalConfig::petLifetimeMillis): pays

@@ -2582,22 +2582,7 @@ int Database::awardWaveStars(const std::string& userId, bool* reachedDailyCap, s
     const auto now = nowMillis();
     const std::int64_t today = now / 86400000;
     PlayerRecord& record = progress(userId);
-    // A qualified clear counts as progress even after reaching the star cap.
-    const auto best = std::min<std::uint64_t>(round, std::numeric_limits<std::uint32_t>::max());
-    if (best > waveBestCleared(userId)) {
-        record.extra["waveBestCleared"] = static_cast<double>(best);
-        markDirty();
-    }
-    if (const auto* account = findUserById(userId); account && best > 0) {
-        const auto key = std::to_string(waveWeek(now));
-        if (static_cast<double>(best) > storedTable("waveWeekly")[key][userId]["cleared"].asDouble()) {
-            auto& weekly = rawTable("waveWeekly")[key][userId];
-            weekly["username"] = account->username;
-            weekly["cleared"] = static_cast<double>(best);
-            weekly["reachedAt"] = static_cast<double>(now);
-            markDirty();
-        }
-    }
+    recordWaveClear(userId, round);
     const Json& prior = std::as_const(record.extra)["waveStars"];
     const auto lastDay = static_cast<std::int64_t>(prior["day"].asDouble(-1.0));
     if (lastDay > today) return 0;
@@ -2615,6 +2600,27 @@ int Database::awardWaveStars(const std::string& userId, bool* reachedDailyCap, s
     record.stars += award;
     markDirty();
     return award;
+}
+
+void Database::recordWaveClear(const std::string& userId, std::uint64_t round) {
+    if (round == 0) return;
+    const auto now = nowMillis();
+    PlayerRecord& record = progress(userId);
+    const auto best = std::min<std::uint64_t>(round, std::numeric_limits<std::uint32_t>::max());
+    if (best > waveBestCleared(userId)) {
+        record.extra["waveBestCleared"] = static_cast<double>(best);
+        markDirty();
+    }
+    if (const auto* account = findUserById(userId); account && best > 0) {
+        const auto key = std::to_string(waveWeek(now));
+        if (static_cast<double>(best) > storedTable("waveWeekly")[key][userId]["cleared"].asDouble()) {
+            auto& weekly = rawTable("waveWeekly")[key][userId];
+            weekly["username"] = account->username;
+            weekly["cleared"] = static_cast<double>(best);
+            weekly["reachedAt"] = static_cast<double>(now);
+            markDirty();
+        }
+    }
 }
 
 bool Database::awardWaveBonusHammer(const std::string& userId) {

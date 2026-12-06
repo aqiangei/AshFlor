@@ -216,6 +216,7 @@ public:
     const Terrain* terrain = nullptr;
     /// Keeps random scattering on the corpse side of walls in partitioned maps.
     std::function<bool(Realm)> protectDropScatter;
+    std::function<bool(Realm)> isWaveRealm;
 
     /// Called for each pickup as it happens, in addition to pickups(). Either
     /// is enough; the callback exists for a runtime that would rather not walk

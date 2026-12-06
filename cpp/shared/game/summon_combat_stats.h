@@ -6,6 +6,9 @@
 
 namespace flix {
 
+/// Shared limit for ordinary summoned bodies, including individual segments.
+inline constexpr int kMaxPetEntitiesPerPlayer = 30;
+
 struct PharaohCrownCombatStats {
     double health;
     double contactDamage;

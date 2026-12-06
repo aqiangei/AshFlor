@@ -882,8 +882,12 @@ bool CraftingPanel::render(MenuContext& ctx) {
         if (hovered) {
             phase_ = Phase::Idle;
             stageFromGrid(hovered->petalIndex, hovered->rarity);
+            return true;
         }
-        return true;
+        if (!bulkRun.contains(mouse) && !craftAllRect.contains(mouse)) return true;
+        // A new bulk action dismisses the previous result and goes through
+        // the same confirmation and availability checks as an idle panel.
+        phase_ = Phase::Idle;
     }
 
     if (phase_ == Phase::Idle && blacklistButton.contains(mouse)) {

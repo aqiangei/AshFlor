@@ -786,6 +786,14 @@ std::vector<GalleryDropPreview> galleryDropPreview(std::uint16_t mob,Rarity rari
     return out;
 }
 
+static std::uint16_t directDropSearchTiers(const MobConfig& mob, const std::uint16_t* dropTiers,
+                                           const std::vector<std::uint16_t>& matches) {
+    if (mob.id == "garbage") return 0;
+    std::uint16_t tiers = 0;
+    for (const auto petal : matches) tiers |= dropTiers[petal];
+    return tiers;
+}
+
 void GalleryPanel::buildDropIndex(int orbTier) {
     indexedOrbTier_ = orbTier;
     const std::size_t petalCount = content().petalCount();
@@ -1099,9 +1107,11 @@ bool GalleryPanel::render(MenuContext& ctx) {
 
     std::vector<std::uint16_t> mobTiers(content().mobCount(), 0);
     if (searching && !garbageCatalog_) {
-        for (std::size_t mob = 0; mob < mobTiers.size(); ++mob)
-            for (const auto petal : matches)
-                mobTiers[mob] |= dropIndex_[mob * content().petalCount() + petal];
+        const auto petalCount = content().petalCount();
+        for (std::size_t mob = 0; mob < mobTiers.size(); ++mob) {
+            mobTiers[mob] = directDropSearchTiers(
+                content().mob(mob), dropIndex_.data() + mob * petalCount, matches);
+        }
     }
 
     // --- layout ------------------------------------------------------------
@@ -1444,8 +1454,25 @@ bool GalleryPanel::render(MenuContext& ctx) {
             stat(trEnZh("XP and drops are awarded once for the whole animal.",
                         "经验和掉落按整条水蛭结算一次。"), 0.0);
         } else {
-            stat("XP: " + abbreviateNumber(stats.xp * mobKillXpMultiplier(cell.rarity)), 0.0);
+            stat(std::string(trEnZh("Base kill XP: ", "击杀基础经验：")) +
+                     abbreviateNumber(stats.xp * mobKillXpMultiplier(cell.rarity)), 0.0);
         }
+
+        const auto showBossDamageFloor = [&] {
+            const std::string damage = fixedDecimals(std::ceil(lootDamageFloor(stats.health)), 0);
+            stat(std::string(trEnZh("Personal roll: 0.5% of max HP, about ",
+                                     "个人额外抽取：最大生命的 0.5%，约 ")) + damage +
+                     trEnZh(" damage at the bestiary's HP.", " 点伤害（按图鉴生命值）。"), 0.0);
+            lines.back().maxWidth = 280.0;
+            if (cell.rarity == Rarity::Apex) {
+                stat(trEnZh("Ordinary loot accepts positive damage. Below 0.5%, contribution rewards are reduced.",
+                            "普通掉落按有效正伤害参与，低于 0.5% 时个人参与收益折减。"), 0.0);
+            } else {
+                stat(trEnZh("Ordinary loot uses the same damage threshold and still has limited slots.",
+                            "普通掉落也按这条伤害门槛核定，且有获奖名额限制。"), 0.0);
+            }
+            lines.back().maxWidth = 280.0;
+        };
 
         std::array<bool, kDropColumns> usedTiers{};
         if(config.id=="garbage") {
@@ -1464,8 +1491,7 @@ bool GalleryPanel::render(MenuContext& ctx) {
                 stat(chance + std::string(trEnZh("personal roll for one eligible visible petal at ",
                                                "额外个人抽取一件符合条件的可见花瓣，品质：")) +
                          rarityTr(personalRarity), 0.0);
-                stat(trEnZh("Requires 0.5% of max HP in personal damage.",
-                            "个人伤害须达到最大生命的 0.5%。"), 0.0);
+                showBossDamageFloor();
                 if (cell.rarity == Rarity::Ascendant) {
                     const std::string finisher = fixedDecimals(100.0 * kApexFinisherPetalDropChance, 0) + "%";
                     stat(std::string(trEnZh("An eligible finishing blow raises the chance to ",
@@ -1498,8 +1524,7 @@ bool GalleryPanel::render(MenuContext& ctx) {
         if (hasDrops && rewardRarity != Rarity::Common) {
             stat(std::string(rarityTr(rewardRarity)) +
                      trEnZh(" column: chance per eligible kill", "列为每次达标击杀的概率"), 0.0);
-            stat(trEnZh("Your own damage must reach 0.5% of the boss's max HP.",
-                        "个人伤害须达到首领最大生命的 0.5%。"), 0.0);
+            showBossDamageFloor();
             if (cell.rarity == Rarity::Ascendant) {
                 stat(trEnZh("Finishing blow: deal the final damage that kills the boss.",
                             "补刀指造成击杀首领的最后一击。"), 0.0);

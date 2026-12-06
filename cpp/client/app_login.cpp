@@ -423,7 +423,8 @@ void App::drawConnectionState(Canvas& canvas, double time) {
     if (screen_ == Screen::Disconnected) {
         style.fill = kDanger;
         text(canvas,
-             net_.lastError().empty() ? "Disconnected" : ("Disconnected: " + net_.lastError()),
+             net_.lastError().empty() ? std::string(trEnZh("Disconnected", "连接已断开"))
+                                      : trEnZh("Disconnected: ", "连接已断开：") + net_.lastError(),
              canvas.width() * 0.5, canvas.height() * 0.5, style);
         // Said only while it is true. A handshake the server REFUSED is not
         // redialled -- see NetClient::handleWelcome -- and promising a
@@ -490,9 +491,11 @@ void App::drawSessionReplaced(Canvas& canvas, double time) {
     TextStyle reason;
     reason.size = 24.0;
     reason.align = Align::Centre;
-    text(canvas,
-         net_.lastError().empty() ? "You logged in from another tab or device."
-                                  : net_.lastError(),
+    constexpr std::string_view otherSession = "You logged in from another tab or device.";
+    const auto& detail = net_.lastError();
+    text(canvas, detail.empty() || detail == otherSession
+             ? trEnZh(otherSession.data(), "你的账号已在另一个标签页或设备登录。")
+             : detail,
          centreX, layout.reasonY, reason);
 
     TextStyle hint;
@@ -503,7 +506,7 @@ void App::drawSessionReplaced(Canvas& canvas, double time) {
     ButtonStyle play;
     play.fill = kAccent;
     play.textSize = 22.0;
-    button(canvas, layout.play, "Play on this tab", over,
+    button(canvas, layout.play, trEnZh("Play on this tab", "在此标签页继续游戏"), over,
            over && window_.mouseDown(MouseButton::Left), play);
 }
 

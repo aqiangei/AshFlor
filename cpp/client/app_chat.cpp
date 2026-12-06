@@ -543,7 +543,7 @@ void chatRun(Canvas& canvas, const std::string& s, double x, double baseline, do
     style.size = size;
     style.baseline = Baseline::Alphabetic;
     style.fill = kInk;
-    style.stroke = kInk;
+    style.stroke = fill == rarityColor(Rarity::Apex) ? 0xFFFFFFu : kInk;
 
     if (alpha >= 1.0) {
         style.fill = fill;
@@ -642,12 +642,18 @@ std::vector<ChatToken> chatLineTokens(const ChatLine& line) {
         signature(line.author, kChatAuthorGrey);
     }
 
-    // The wire carries markup, not plain text: every boss announcement is a
-    // <b style="color: ..."> and every multi-line command answer is joined
-    // with <br/>. Splitting the raw string on spaces printed the tags as
-    // words; parseMarkup turns them back into styling.
+    // Player messages keep their own channel and author without styled text.
+    // The server can still style announcements and channel notices.
+    const bool playerMessage = tab >= 0 && tab != kTabAdmin && !line.author.empty();
+    std::vector<MarkupSpan> spans;
+    if (playerMessage) {
+        spans.emplace_back();
+        spans.back().text = line.text;
+    } else {
+        spans = parseMarkup(line.text);
+    }
     bool afterWhitespace = true;
-    for (const MarkupSpan& span : parseMarkup(line.text)) {
+    for (const MarkupSpan& span : spans) {
         if (span.lineBreak) {
             ChatToken token{{}, kChatTextSize, kPaper, false, false, false, true, false};
             token.code = span.code;
@@ -1321,7 +1327,7 @@ void App::drawChat(Canvas& canvas, double time, bool compact) {
         // that press: the bands are tight around the glyphs, so hovering over
         // the chat still shoots.
         const MenuId open = menus_.open();
-        ui::TextCaptureScope capture(open != MenuId::Talents && open != MenuId::Crafting);
+        ui::TextCaptureScope capture(open != MenuId::Talents && open != MenuId::Crafting && open != MenuId::Skins);
 
         // The lines stack UP from the newest, whose last row sits just above
         // the panel's bottom; the offset the wheel builds moves the whole

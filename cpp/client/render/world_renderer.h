@@ -311,6 +311,7 @@ public:
         bool hideGamblerPetals = false;
         bool mobDeathAnimation = true;
         bool smoothImages = true;
+        bool hideMobHealthBars = false;
     };
     Options options;
 

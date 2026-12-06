@@ -829,6 +829,24 @@ std::string localizeMarkupAware(std::string text) {
 
 std::string localizeChatText(std::string text) {
     if (!zh() || text.empty()) return text;
+    constexpr char batchCraftPrefix[] = "一键合成完成：本次各档产出 ";
+    if (startsWith(text, batchCraftPrefix)) {
+        std::size_t at = sizeof(batchCraftPrefix) - 1;
+        while (at < text.size()) {
+            const auto labelEnd = text.find(" ×", at);
+            if (labelEnd == std::string::npos) break;
+            const auto label = std::string_view(text).substr(at, labelEnd - at);
+            const auto match = std::find(kRarityLabels.begin(), kRarityLabels.end(), label);
+            if (match != kRarityLabels.end()) {
+                const auto rarity = static_cast<Rarity>(match - kRarityLabels.begin());
+                text.replace(at, labelEnd - at, rarityNameZh(rarity));
+            }
+            const auto next = text.find("，", at);
+            if (next == std::string::npos) break;
+            at = next + sizeof("，") - 1;
+        }
+        return text;
+    }
     if (text == "Chat report received.") return "已收到发言举报。";
     if (text == "This report has already been counted.") return "本次举报已计入。";
     if (text == "This player cannot receive another report now.") return "该玩家当前无法再次被举报。";

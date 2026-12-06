@@ -1284,26 +1284,11 @@ bool GameServer::start(const ServerConfig& config, std::string& errorOut) {
         if (!session || !session->authenticated() || session->entity != entity) return 0;
         return database_.waveBestCleared(session->userId);
     };
-    dungeons_->waveAward = [this](Entity entity, std::uint64_t cleared, bool bonus) -> DungeonSystem::WaveAward {
-        auto* session = sessionForEntity(entity);
-        if (!session || !session->authenticated() || session->entity != entity) return {};
-        auto* live = world_.tryGet<PlayerProgress>(entity);
-        bool reachedDailyCap = false;
-        const int stars = database_.awardWaveStars(session->userId, &reachedDailyCap, cleared);
-        const bool hammer = bonus && database_.awardWaveBonusHammer(session->userId);
-        if (stars <= 0 && !hammer) return {0, reachedDailyCap};
-        if (live && stars > 0) {
-            live->stars += stars;
-            database_.progress(session->userId).stars = live->stars;
-        }
-        session->profileDue = true;
-        if (auto* connection = listener_.find(session->connection)) {
-            std::string message = "试炼第 " + std::to_string(cleared) + " 波通关";
-            if (stars > 0) message += " · +" + std::to_string(stars) + " 星星";
-            if (hammer) message += " · +1 永恒限时锤（1 小时）";
-            sendNotice(*connection, net::NoticeSeverity::Good, message);
-        }
-        return {stars, reachedDailyCap, hammer};
+    dungeons_->waveAward = [this](Entity entity, std::uint64_t cleared, bool) -> DungeonSystem::WaveAward {
+        const auto* session = sessionForEntity(entity);
+        if (session && session->authenticated() && session->entity == entity)
+            database_.recordWaveClear(session->userId, cleared);
+        return {};
     };
     dungeons_->waveRevived = [this](Entity entity) {
         auto& health = world_.get<Health>(entity);
@@ -1324,6 +1309,10 @@ bool GameServer::start(const ServerConfig& config, std::string& errorOut) {
     };
     loot_->terrain = terrain_.get();
     loot_->immutableWorldTerrain = true;
+    loot_->isWaveRealm = [this](Realm realm) {
+        const auto* map = worldMaps_.forRealm(realm);
+        return map && map->templateId() == "wave";
+    };
     loot_->protectDropScatter = [this](Realm realm) {
         const auto* map = worldMaps_.forRealm(realm);
         return map && map->biome() == "pyramid";
@@ -2909,9 +2898,10 @@ void GameServer::announceMob(std::uint16_t mobIndex, Rarity rarity,
         mapName = prestigeLevel ? std::string(tier) + " Jurassic" : "Jurassic";
     }
     const auto opening = [&](bool showMap) {
+        const char* article = rarity == Rarity::Ascendant ? "An " : "A ";
         return "<b data-mob='" + escapedMarkup(mob.id) + "'" +
             (showMap ? " data-map='" + escapedMarkup(mapId) + "'" : std::string()) +
-            " style=\"color: " + color + ";\">A " + rarityLabel(rarity) + " " + mob.name +
+            " style=\"color: " + color + ";\">" + article + rarityLabel(rarity) + " " + mob.name +
             (summoned ? " has been summoned" : " has spawned");
     };
     const bool prestigeSpawn = !summoned &&
@@ -3676,7 +3666,7 @@ void GameServer::onMessage(net::Connection& connection, ByteReader& reader) {
             ByteWriter status;
             status.u8(static_cast<std::uint8_t>(net::ServerMessage::WaveRoomStatus));
             status.u8(dungeons_ ? dungeons_->waveOccupancy() : 0);
-            status.boolean(database_.waveDailyStarCapReached(session->userId));
+            status.boolean(false); // Reserved former daily star-cap indicator.
             connection.send(status);
             break;
         }
@@ -7191,7 +7181,11 @@ void GameServer::bankKills() {
         if (world_.has<StemCellOffspring>(death.entity)) continue;
         if (const auto* subdivision = world_.tryGet<CancerSubdivision>(death.entity);
             subdivision && subdivision->spawnedCopy) continue;
-        const bool waveEnemy = world_.has<WaveEnemy>(death.entity);
+        const auto* at = world_.tryGet<Transform>(death.entity);
+        const auto* map = at ? worldMaps_.forRealm(at->realm) : nullptr;
+        const bool waveEnemy = world_.has<WaveEnemy>(death.entity) ||
+                               (map && map->templateId() == "wave");
+        const bool inRift = at && isRiftRealm(at->realm);
         const MobType* type = world_.tryGet<MobType>(death.entity);
         if (type == nullptr) continue;
 
@@ -7290,8 +7284,7 @@ void GameServer::bankKills() {
             session->profileDue = true;
         }
 
-        const auto* at = world_.tryGet<Transform>(death.entity);
-        if (!waveEnemy && (!at || !isRiftRealm(at->realm))) announceBossDefeat(death.entity, *type, ranked);
+        if (!waveEnemy && !inRift) announceBossDefeat(death.entity, *type, ranked);
     }
 }
 
@@ -10482,20 +10475,24 @@ bool GameServer::transportMarkedPlayer(Entity target, Entity marker, Rarity rari
                                  pads.markOrigin, {world_.get<Transform>(target).position, realm}};
     victim->hasDeathSite = false;
     if (auto* connection = listener_.find(victim->connection)) {
+        const auto* caster = sessionForEntity(marker);
+        const std::string by = caster && !caster->displayName.empty()
+            ? "「" + escapedMarkup(caster->displayName) + "」的"
+            : "一名玩家的";
         if (holdUntil > 0.0) {
             const std::string destination = toVoid ? "虚空" : frozen ? "极地" : "地狱";
             sendNotice(*connection, net::NoticeSeverity::Info,
-                "Apex 印记已将你送到" + destination +
+                by + "Apex 印记已将你送到" + destination +
                 "，2 分钟内无法离开。时间结束后可正常传送或使用 /mark-return；5 分钟内免疫其他印记。");
         } else if (toVoid) {
             sendSystem(*connection,
-                "虚空之印：已传送至虚空，可用 /mark-return 返回原处。5分钟内免疫其他印记。");
+                by + "虚空之印已将你送到虚空，可用 /mark-return 返回原处。5分钟内免疫其他印记。");
         } else if (frozen) {
             sendSystem(*connection,
-                "冰封印记：已被传送到极地，可用 /mark-return 返回。5分钟内免疫其他印记。");
+                by + "冰封印记已将你送到极地，可用 /mark-return 返回。5分钟内免疫其他印记。");
         } else {
             sendNotice(*connection, net::NoticeSeverity::Info,
-                "Mark：已传送至地狱，可用 /mark-return 返回原处。5 分钟内免疫其他印记。");
+                by + "印记已将你送到地狱，可用 /mark-return 返回原处。5 分钟内免疫其他印记。");
         }
     }
     return true;

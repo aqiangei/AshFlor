@@ -600,7 +600,7 @@ bool AccountPanel::render(MenuContext& ctx) {
     if (!ctx.net.haveSession()) {
         // The strip only offers this card with a session, so this is the
         // mid-game drop: nothing here could be sent.
-        p.note("Not connected to the server.", kPaper);
+        p.note(trEnZh("Not connected to the server.", "尚未连接到服务器。"), kPaper);
     } else {
         // --- who --------------------------------------------------------------
         text(canvas, tr(Msg::SignedInAs), contentX, p.cy + 8.0, bodyStyle(13.0, kNoteFill));

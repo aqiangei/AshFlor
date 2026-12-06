@@ -1502,7 +1502,7 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
         help += "/mark-return - Mark传送后返回原处<br/>";
         help += "/hyper-abandon [编号] - 主动放弃1份超凡，不返还材料（需要确认）<br/>";
         help += "/wave start / resume / join 房号 / leave / rank [last] - 最多 " + std::to_string(kWaveMaxPlayers) +
-                " 人，可从已通关进度续打<br/>";
+                " 人，按开房地图选怪，起始波取全队等级的一半的平均值<br/>";
         help += "/dps / /dps reset - \u67e5\u770b\u6216\u6e05\u7a7a\u4e2a\u4eba\u6728\u6869\u4f24\u5bb3\u7edf\u8ba1<br/>";
         help += "/biome - Show the most populated biome <br/>";
         help += "/boss-timers - Show each biome's unique/apex cooldown <br/>";

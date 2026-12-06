@@ -7478,6 +7478,34 @@ TEST(water_stick_hatches_graded_waterspouts_on_its_own_clock) {
     }
 }
 
+TEST(avocado_enlarges_only_eligible_new_hatchlings_and_does_not_stack) {
+    const auto& registry = testsupport::shippedContent();
+    for (const auto eggTier : {Rarity::Super, Rarity::Unique}) {
+        Rig control(registry), avocado(registry);
+        avocado.equip(1, "avocado", Rarity::Super);
+        avocado.equip(2, "avocado", Rarity::Super);
+        avocado.equip(kLoadoutActiveSlots, "avocado", Rarity::Ascendant);
+        for (Rig* rig : {&control, &avocado}) {
+            rig->equip(0, "beetle_egg", eggTier);
+            CHECK(rig->tickUntil([&] { return rig->petCount() > 0; }, 800));
+        }
+        const auto original = Query<Pet>{control.world}.collect();
+        const auto grown = Query<Pet>{avocado.world}.collect();
+        CHECK(!original.empty());
+        CHECK_EQ(original.size(), grown.size());
+        for (std::size_t i = 0; i < std::min(original.size(), grown.size()); ++i) {
+            const auto from = original[i];
+            const auto to = grown[i];
+            const double scale = eggTier == Rarity::Super ? 1.08 : 1.0;
+            CHECK_NEAR(avocado.world.get<Body>(to).radius,
+                       control.world.get<Body>(from).radius * scale, 1e-8);
+            CHECK_NEAR(avocado.healthOf(to), control.healthOf(from), 1e-8);
+            CHECK_NEAR(avocado.world.get<ContactDamage>(to).amount,
+                       control.world.get<ContactDamage>(from).amount, 1e-8);
+        }
+    }
+}
+
 TEST(cucumber_stacks_radius_reduction_without_changing_combat_stats) {
     const auto& registry = testsupport::shippedContent();
     for (const auto& [tier, scale] : std::array<std::pair<Rarity, double>, 4>{{
@@ -10254,4 +10282,21 @@ TEST(slow_marble_reload_keeps_ready_and_replaced_slots_ready) {
         CHECK_EQ(ready[2], 1000.0);
         CHECK_EQ(ready[3], i < 2 ? 1375.0 : 1025.0);
     }
+}
+
+TEST(shipped_evasion_talismans_keep_independent_rolls_at_each_loadout_size) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    Rig rig(content());
+    const auto chance = [&] { return rig.world.get<PlayerModifiers>(rig.player).evasion; };
+    rig.equip(0, "talisman_of_evasion", Rarity::Common);
+    rig.tick();
+    CHECK_NEAR(chance(), 0.03, 1e-9);
+
+    for (int slot = 0; slot < kLoadoutActiveSlots; ++slot) {
+        rig.equip(slot, "talisman_of_evasion", Rarity::Ascendant);
+        rig.tick();
+        CHECK_NEAR(chance(), 1.0 - std::pow(0.70, slot + 1), 1e-9);
+    }
+    CHECK(chance() < 1.0);
 }

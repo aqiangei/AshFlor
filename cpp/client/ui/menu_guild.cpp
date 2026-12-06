@@ -892,7 +892,8 @@ bool GuildPanel::render(MenuContext& ctx) {
                 footerQuestion(f.member);
                 rightButtons({{isGuildDeputy(f.member) ? (zh ? "撤销副会长" : "Remove deputy")
                                                                : (zh ? "设为副会长" : "Make deputy"), GuildAction::SetDeputy},
-                              {"Kick member...", GuildAction::Kick}, {"Cancel", GuildAction::Cancel}},
+                              {trEnZh("Kick member...", "踢出公会…"), GuildAction::Kick},
+                              {trEnZh("Cancel", "取消"), GuildAction::Cancel}},
                              kCloseFace, kCloseRim);
                 break;
             case Mode::ConfirmTransfer:
@@ -901,8 +902,9 @@ bool GuildPanel::render(MenuContext& ctx) {
                              kCloseFace, kCloseRim);
                 break;
             case Mode::ConfirmKick:
-                footerQuestion("Kick " + f.member + "?");
-                rightButtons({{"Kick", GuildAction::Confirm}, {"Cancel", GuildAction::Cancel}},
+                footerQuestion(zh ? "将 " + f.member + " 踢出公会？" : "Kick " + f.member + "?");
+                rightButtons({{trEnZh("Kick", "踢出公会"), GuildAction::Confirm},
+                              {trEnZh("Cancel", "取消"), GuildAction::Cancel}},
                              kCloseFace, kCloseRim);
                 break;
         }

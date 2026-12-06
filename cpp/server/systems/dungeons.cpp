@@ -12,6 +12,7 @@
 #include "shared/game/components.h"
 #include "shared/game/content_report.h"
 #include "shared/game/rarity.h"
+#include "shared/game/wave_rules.h"
 
 namespace flix {
 
@@ -231,8 +232,6 @@ namespace {
 constexpr std::uint32_t kWaveLobbyMillis = 30000;
 constexpr double kWaveStallMillis = 180000.0;
 constexpr double kWaveBatchMillis = 2000.0;
-constexpr int kWaveExtraEnemies = 4;
-constexpr int kWaveCleanupThreshold = 4;
 constexpr double kWaveCleanupMillis = 15000.0;
 constexpr std::uint64_t kWaveLevelGateRound = 400;
 constexpr int kWaveLevelGateMinimum = 250;
@@ -249,96 +248,47 @@ std::uint32_t waveRoundDurationMillis(std::uint64_t round) {
     return 60000 + static_cast<std::uint32_t>(lateWaves) * 750;
 }
 
-int waveSwarmBatch(double elapsedMillis) {
-    // Adapted from flooooio's MIT-licensed flat-top Gaussian (d4cdef8).
-    // See docs/licenses/flooooio-MIT.txt. At our two-second cadence, the
-    // original 7.5-batch rise reaches its plateau at 15 seconds.
-    const double beforePeak = std::max(0.0, 7.5 - elapsedMillis / kWaveBatchMillis);
-    return static_cast<int>(std::lround(1.0 + 25.0 * std::exp(-0.5 * beforePeak * beforePeak)));
-}
-
-net::WaveTheme waveTheme(std::uint64_t round) {
-    if (round == 0) return net::WaveTheme::Normal;
-    if (round % 10 == 0) return net::WaveTheme::HyperBoss;
-    if (round % 5 == 0) return net::WaveTheme::EternalBoss;
-    if (round % 20 == 7) return net::WaveTheme::Bubble;
-    if (round % 20 == 13) return net::WaveTheme::Sandstorm;
-    if (round % 20 == 17) return net::WaveTheme::Golden;
-    return net::WaveTheme::Normal;
-}
-
-const char* waveBonusMob(net::WaveTheme theme) {
-    if (theme == net::WaveTheme::Bubble) return "bubble";
-    if (theme == net::WaveTheme::Sandstorm) return "sandstorm";
-    if (theme == net::WaveTheme::Golden) return "golden_leafbug";
-    return nullptr;
-}
-
-// Biome roster adapted from flooooio (MIT), with the remaining old-Florr
-// species filled in from the Waves wiki. See docs/third-party/flooooio.txt.
-struct WaveMob {
-    const char* id;
-    unsigned firstWave;
-    double weight;
-};
-
-const char* rollWaveMob(Rng& rng, std::uint64_t wave) {
-    static constexpr WaveMob garden[] = {
-        {"bee", 1, 50}, {"baby_ant", 1, 50}, {"ladybug", 1, 50},
-        {"worker_ant", 2, 50},
-        {"spider", 3, 50}, {"hornet", 3, 50}, {"soldier_ant", 3, 50},
-        {"jungle_ladybug", 3, 20},
-        {"digger", 4, 2},
+// Use the creator's authored ambient species, excluding fixed encounters
+// and mobs that only appear through a special spawn path.
+std::vector<std::pair<std::uint16_t, double>> waveRoster(const MapData& map, const ContentRegistry& content) {
+    std::vector<std::pair<std::uint16_t, double>> roster;
+    const auto add = [&](std::uint16_t mob, double weight) {
+        if (mob == kInvalidIndex || weight <= 0.0 || !std::isfinite(weight)) return;
+        const auto& spec = content.mob(mob);
+        if (spec.neverAmbient || spec.dungeon.present) return;
+        const auto it = std::find_if(roster.begin(), roster.end(),
+            [&](const auto& entry) { return entry.first == mob; });
+        if (it == roster.end()) roster.emplace_back(mob, weight);
+        else it->second = std::max(it->second, weight);
     };
-    static constexpr WaveMob desert[] = {
-        {"sandstorm", 1, 200}, {"cactus", 1, 200},
-        {"beetle", 2, 200}, {"scorpion", 3, 200}, {"shiny_ladybug", 3, 1},
-        {"desert_ladybug", 3, 80},
-        {"soldier_fire_ant", 4, 80}, {"digger", 4, 4},
+    const auto addName = [&](const std::string& name, double weight) {
+        const auto group = content.mobGroupIndex(name);
+        if (group == kInvalidIndex) {
+            add(content.mobIndex(name), weight);
+            return;
+        }
+        const auto& members = content.mobGroup(group).members;
+        double total = 0.0;
+        for (const auto& member : members) total += std::max(0.0, member.weight);
+        if (total <= 0.0 || !std::isfinite(total)) return;
+        for (const auto& member : members)
+            add(member.mob, weight * (member.weight / total));
     };
-    static constexpr WaveMob ocean[] = {
-        {"bubble", 1, 1}, {"sponge", 1, 1}, {"shell", 1, 1},
-        {"crab", 2, 1}, {"starfish", 3, 1}, {"jellyfish", 3, 1},
-    };
-    struct Roster {
-        const WaveMob* first;
-        const WaveMob* last;
-    };
-    static constexpr Roster biomes[] = {
-        {std::begin(garden), std::end(garden)},
-        {std::begin(desert), std::end(desert)},
-        {std::begin(ocean), std::end(ocean)},
-    };
-    // A room visits all three rosters in order. Unlocks are based on the
-    // overall wave, so later visits keep the full biome roster.
-    const auto& roster = biomes[((wave - 1) / 3) % std::size(biomes)];
-    double weight = 0;
-    for (auto mob = roster.first; mob != roster.last; ++mob) {
-        if (mob->firstWave <= wave) weight += mob->weight;
+    for (const auto& band : map.elements()) {
+        if (!band.isSpawnBand() || band.singular || band.forceRarity >= 0) continue;
+        double total = 0.0;
+        for (const auto& row : band.mobDistribution) total += std::max(0.0, row.weight);
+        if (total <= 0.0 || !std::isfinite(total)) continue;
+        for (const auto& row : band.mobDistribution) addName(row.name, row.weight / total);
     }
-    double roll = rng.range(0, weight);
-    for (auto mob = roster.first; mob != roster.last; ++mob) {
-        if (mob->firstWave > wave) continue;
-        roll -= mob->weight;
-        if (roll < 0) return mob->id;
-    }
-    return roster.first->id;
+    if (roster.empty()) addName(map.defaultMobGroup(), 1.0);
+    return roster;
 }
 
-// Footprint caps for the 4096-wide room. Ordinary rounds stay close to the
-// wild size of their tier (a size-1 Ultra is 261 in the open) so each tier
-// reads bigger than the last; the solo bosses stop where they still fit a
-// ring around a party pressed into a corner. Swarm rounds keep the compact
-// caps so a 26-strong surge fits around the party.
-double waveRadiusLimit(Rarity rarity, bool swarm) {
-    if (swarm) return rarity == Rarity::Super ? 110.0 : 92.0;
-    if (rarity == Rarity::Apex) return 600.0;
-    if (rarity == Rarity::Unique) return 480.0;
-    if (rarity == Rarity::Super) return 300.0;
-    if (rarity == Rarity::Ultra) return 240.0;
-    if (rarity == Rarity::Mythic) return 170.0;
-    if (rarity == Rarity::Legendary) return 120.0;
-    return 92.0;
+double waveRadiusLimit(Rarity rarity) {
+    if (rarity == Rarity::Apex) return 190.0;
+    if (rarity == Rarity::Unique) return 165.0;
+    return 145.0;
 }
 }
 
@@ -385,7 +335,7 @@ net::WaveHud DungeonSystem::waveHudFor(const World& world, Entity player, double
         std::clamp(room->readyAtMillis - nowMillis, 0.0, static_cast<double>(duration)));
     const auto round = static_cast<std::uint32_t>(std::min<std::uint64_t>(
         room->round, std::numeric_limits<std::uint32_t>::max()));
-    return {round, remaining, duration, waveTheme(room->round)};
+    return {round, remaining, duration, net::WaveTheme::Normal};
 }
 
 bool DungeonSystem::waveExterior(const World& world, Entity player, Realm& realm) const {
@@ -418,7 +368,7 @@ std::string DungeonSystem::waveCommand(World& world, const Terrain& terrain, Ent
     const bool resume = action == "resume";
     const bool start = action == "start" || resume;
     const bool join = action.rfind("join ", 0) == 0;
-    if (!start && !join) return "/wave start 从第 1 波开房，/wave resume 按进度开房，/wave join 房号 加入，/wave leave 退出。";
+    if (!start && !join) return "/wave start 按等级开房，/wave resume 按等级开房，/wave join 房号 加入，/wave leave 退出。";
     if (const auto* room = waveRoomFor(world, player))
         return "你已在 试炼房内，房号 " + room->code + "。";
     const auto* at = world.tryGet<Transform>(player);
@@ -443,7 +393,7 @@ std::string DungeonSystem::waveCommand(World& world, const Terrain& terrain, Ent
             return &other != &*selected && other.code == selected->code;
         }));
         selected->readyAtMillis = nowMillis + kWaveLobbyMillis;
-        selected->resume = resume;
+        selected->sourceRealm = at->realm;
     } else {
         selected = std::find_if(waveRooms_.begin(), waveRooms_.end(), [&](const auto& room) {
             return !room.code.empty() && action.compare(5, std::string::npos, room.code) == 0;
@@ -451,12 +401,9 @@ std::string DungeonSystem::waveCommand(World& world, const Terrain& terrain, Ent
         if (selected == waveRooms_.end()) return "试炼房号无效。";
         if (!meetsWaveLevelGate(world, player, selected->round)) return "第 400 波起需要达到 250 级。";
         const bool lobbyClosed = selected->round != 0 || nowMillis >= selected->readyAtMillis;
-        if (lobbyClosed && (selected->resume || selected->largePartyStarted ||
-                            selected->members.size() > kWaveStandardPlayers))
-            return "试炼房准备期已结束，无法中途加入。";
-        const auto seatLimit = lobbyClosed ? kWaveStandardPlayers : kWaveMaxPlayers;
-        if (selected->members.size() >= static_cast<std::size_t>(seatLimit))
-            return "试炼房已满。超过四人须在准备期入队。";
+        if (lobbyClosed) return "试炼房准备期已结束，无法中途加入。";
+        if (selected->members.size() >= static_cast<std::size_t>(kWaveMaxPlayers))
+            return "试炼房已满。";
     }
 
     auto& room = *selected;
@@ -470,29 +417,21 @@ std::string DungeonSystem::waveCommand(World& world, const Terrain& terrain, Ent
         if (start) room = {};
         return "当前状态暂时无法进入试炼。";
     }
-    if (room.round != 0)
-        return "已进入 试炼房 " + room.code + "，当前第 " + std::to_string(room.round) +
-               " 波。对当波任一怪物造成至少 1% 伤害即可参与该波结算。";
-    if (room.resume)
-        return "已进入续打房 " + room.code + "。准备结束后按队员最高通关波次和等级确定起点。";
-    return "已进入 试炼房 " + room.code + "，请看顶部准备倒计时。第 11 波起难度和通关星星提高。永恒／超凡每服分别每 6／12 分钟最多结算一次。";
+    return "已进入 试炼房 " + room.code +
+        "。按开房地图选怪，起始波按全员等级的一半取平均。击败指定怪物可拾取掉落。";
 }
 
 std::uint64_t DungeonSystem::firstWave(const World& world, const WaveRoom& room) const {
-    if (!room.resume || !waveBestCleared) return 1;
+    if (room.members.empty()) return 1;
     std::uint64_t total = 0;
-    std::uint64_t teamLimit = std::numeric_limits<std::uint64_t>::max();
+    bool meetsLateGate = true;
     for (const auto& member : room.members) {
         const auto* progress = world.tryGet<PlayerProgress>(member.player);
-        const auto levelLimit = static_cast<std::uint64_t>(std::max(1, progress ? progress->level / 2 : 1));
-        const std::uint64_t best = waveBestCleared(member.player);
-        total += std::min(levelLimit, best > 15 ? best - 15 : 1);
-        // The team bonus can reduce the replay to 10 waves, but cannot
-        // skip ahead of a member who has yet to clear them.
-        teamLimit = std::min(teamLimit, std::min(levelLimit, best > 10 ? best - 10 : 1));
+        total += waveStartingRound(progress ? progress->level : 1);
+        meetsLateGate &= meetsWaveLevelGate(world, member.player, kWaveLevelGateRound);
     }
-    if (room.members.size() == 1) return total;
-    return std::min(teamLimit, total / room.members.size() + 5);
+    const auto average = total / room.members.size();
+    return meetsLateGate ? average : std::min(average, kWaveLevelGateRound - 1);
 }
 
 void DungeonSystem::leaveWave(World& world, const WaveMember& member) {
@@ -506,16 +445,9 @@ void DungeonSystem::leaveWave(World& world, const WaveMember& member) {
 
 void DungeonSystem::summarizeWave(const WaveRoom& room, const WaveMember& member, const std::string& reason) const {
     if (!waveSummary) return;
-    std::string summary = "试炼结算\n通关 " + std::to_string(room.cleared) +
-        " 波 · 本局 +" + std::to_string(member.starsEarned) + " 星星";
-    if (member.bonusHammers != 0) summary += " · +" + std::to_string(member.bonusHammers) + " 限时锤";
-    summary += "\n" + reason;
-    if (member.dailyCapReached) summary += "\n已领满每日 200,000 星星";
-    else if (member.starsEarned == 0) {
-        if (room.cleared == 0) summary += "\n本局未通关任何一波";
-        else if (!member.qualifiedForStars) summary += "\n需对当波至少一只怪造成 1% 伤害";
-        else summary += "\n星星暂未结算";
-    }
+    std::string summary = "试炼结算\n通关 " + std::to_string(room.cleared) + " 波\n" + reason;
+    if (room.cleared > 0 && !member.qualifiedForClear)
+        summary += "\n需对当波至少一只怪造成 1% 伤害才计入个人成绩";
     waveSummary(member.player, summary);
 }
 
@@ -588,10 +520,9 @@ void DungeonSystem::runWave(WaveRoom& room, World& world, const Terrain& terrain
         for (auto& member : room.members) {
             if (std::find(round.participants.begin(), round.participants.end(), member.player) ==
                 round.participants.end()) continue;
-            member.qualifiedForStars = true;
+            member.qualifiedForClear = true;
             if (waveAward) {
-                const auto reward = waveAward(member.player, round.number,
-                                              waveBonusMob(waveTheme(round.number)) != nullptr);
+                const auto reward = waveAward(member.player, round.number, false);
                 member.starsEarned += reward.stars;
                 if (reward.bonusHammer) ++member.bonusHammers;
                 member.dailyCapReached |= reward.dailyCapReached;
@@ -634,7 +565,11 @@ void DungeonSystem::runWave(WaveRoom& room, World& world, const Terrain& terrain
     const int budgetPlayers = std::min(players, kWaveStandardPlayers);
     const Vec2 extent = terrain.realmExtent(room.realm);
     const Vec2 centre = extent * 0.5;
-    if (!clearedCurrent && timedOut && liveEnemies > kWaveCleanupThreshold) {
+    if (!clearedCurrent && timedOut) {
+        if (room.rounds.empty() || room.rounds.back().queued != room.rounds.back().size) {
+            closeWave(room, world, commands, "当前波未能在限时内完成出怪。");
+            return;
+        }
         if (room.cleanupUntilMillis == 0.0) {
             room.cleanupUntilMillis = nowMillis + kWaveCleanupMillis;
             for (const auto& active : room.rounds) {
@@ -644,9 +579,19 @@ void DungeonSystem::runWave(WaveRoom& room, World& world, const Terrain& terrain
             }
         }
         if (nowMillis < room.cleanupUntilMillis) return;
+        closeWave(room, world, commands, "当前波未能在限时内清完。");
+        return;
     }
     if (clearedCurrent || nowMillis >= room.readyAtMillis) {
-        if (room.round == 0) room.lastProgressMillis = nowMillis;
+        if (room.round == 0) {
+            room.lastProgressMillis = nowMillis;
+            if (const auto* map = worldMaps->forRealm(room.sourceRealm))
+                room.roster = waveRoster(*map, content);
+            if (room.roster.empty()) {
+                closeWave(room, world, commands, "开房地图没有可用于试炼的自然怪物。");
+                return;
+            }
+        }
         if (room.round == std::numeric_limits<std::uint64_t>::max()) {
             closeWave(room, world, commands, "队伍已结束挑战");
             return;
@@ -659,13 +604,10 @@ void DungeonSystem::runWave(WaveRoom& room, World& world, const Terrain& terrain
             return;
         }
         WaveRound next;
-        if (room.round == 0) room.largePartyStarted = players > kWaveStandardPlayers;
         room.round = nextRound;
         next.number = nextRound;
         if (players > kWaveStandardPlayers) next.largePartySize = players;
-        next.size = room.round % 5 == 0 ? 1 : 12 + kWaveExtraEnemies + (budgetPlayers - 1) * 4 +
-            2 * static_cast<int>(std::min<std::uint64_t>(room.round - 1, 8));
-        if (waveBonusMob(waveTheme(next.number))) next.size += next.size / 2;
+        next.size = waveEnemyCount(nextRound, players);
         next.enemies.reserve(next.size);
         room.rounds.push_back(std::move(next));
         room.readyAtMillis = nowMillis + waveRoundDurationMillis(room.round);
@@ -687,21 +629,8 @@ void DungeonSystem::runWave(WaveRoom& room, World& world, const Terrain& terrain
         liveEnemies >= liveLimit || spawning.census().mobs >= spawning.mobCap) return;
     room.nextBatchMillis = nowMillis + kWaveBatchMillis;
 
-    constexpr Rarity tiers[] = {Rarity::Epic, Rarity::Legendary, Rarity::Mythic, Rarity::Ultra, Rarity::Ultra};
-    const auto tier = tiers[std::min<std::uint64_t>(round.number - 1, 4)];
-    const double healthScale = 1.12 + 0.09 * static_cast<double>(
-        std::min<std::uint64_t>(round.number - 1, 24));
-    const double lateProgress = round.number > 10
-        ? static_cast<double>(std::min<std::uint64_t>(round.number - 10, 20)) : 0.0;
-    const auto theme = waveTheme(round.number);
     const double elapsed = nowMillis - (room.readyAtMillis - waveRoundDurationMillis(round.number));
-    // Legacy Florr's waves build to a surge. The themed rounds put more of
-    // their budget in each pack, while the Eternal and Hyper waves are solo bosses.
-    const int batchSize = waveBonusMob(theme) ? waveSwarmBatch(elapsed) :
-                          elapsed < 6000.0 ? 2 : elapsed < 16000.0 ? 4 : 10;
-    const bool hyper = theme == net::WaveTheme::HyperBoss;
-    const bool eternal = theme == net::WaveTheme::EternalBoss;
-    const char* rewardMob = waveBonusMob(theme);
+    const int batchSize = elapsed < 6000.0 ? 2 : elapsed < 16000.0 ? 4 : 8;
     std::array<Vec2, kWaveMaxPlayers> anchors{};
     int standing = 0;
     for (const auto& member : room.members) {
@@ -718,31 +647,30 @@ void DungeonSystem::runWave(WaveRoom& room, World& world, const Terrain& terrain
         if (at.realm == room.realm)
             meteors.emplace_back(at.position, sanitizeCollisionRadius(body.radius));
     });
-    // Keep the average number of drop rolls per clear as the pack grows.
-    const int dropBudgetPlayers = round.largePartySize > 0 ? kWaveStandardPlayers : budgetPlayers;
-    const int originalBudget = 12 + (dropBudgetPlayers - 1) * 4 +
-        2 * static_cast<int>(std::min<std::uint64_t>(round.number - 1, 8));
-    const double dropChance = (rewardMob ? 0.50 : 0.25) * originalBudget / round.size;
-    // From wave 150 onward, normal packs use more Supers. Keep the expected
-    // number of loot-enabled monsters of each rarity at its previous budget.
-    const bool mixedLatePack = round.number >= 150 && theme == net::WaveTheme::Normal;
-    const int oldSupers = (round.size + 3) / 4;
-    const int newSupers = (round.size + 1) / 2;
-
     for (int batch = 0; batch < batchSize && round.queued < round.size &&
          liveEnemies < liveLimit && spawning.census().mobs < spawning.mobCap; ++batch) {
         const int slot = round.queued;
-        const bool elite = round.number >= 8 && slot % (mixedLatePack ? 2 : round.number >= 20 ? 4 : 8) == 0;
-        const Rarity rarity = hyper ? Rarity::Apex : eternal ? Rarity::Unique : elite ? Rarity::Super : tier;
-        const char* mob = hyper || eternal ? "beetle" : rewardMob ? rewardMob :
-            rollWaveMob(rng, round.number);
-        const auto type = content.mobIndex(mob);
-        if (type == kInvalidIndex) break;
+        const Rarity rarity = waveEnemyRarity(round.number, slot);
+        const auto available = [&](std::uint16_t mob) {
+            return rarityIndex(content.mob(mob).minRarity) <= rarityIndex(rarity);
+        };
+        double total = 0.0;
+        for (const auto& [mob, weight] : room.roster)
+            if (available(mob)) total += weight;
+        if (total <= 0.0) {
+            closeWave(room, world, commands, "开房地图没有符合当波品质的自然怪物。");
+            return;
+        }
+        std::uint16_t type = kInvalidIndex;
+        double roll = rng.range(0.0, total);
+        for (const auto& [mob, weight] : room.roster) {
+            if (!available(mob)) continue;
+            type = mob;
+            roll -= weight;
+            if (roll < 0.0) break;
+        }
         const auto& config = content.mob(type);
-        // The mixed pack keeps its Super stats but uses the same footprint
-        // limit for both tiers, so extra Super bodies do not block the queue.
-        const double radiusLimit = waveRadiusLimit(mixedLatePack ? Rarity::Ultra : rarity,
-                                                   rewardMob != nullptr);
+        const double radiusLimit = waveRadiusLimit(rarity);
         const double radius = std::min(radiusLimit,
                                        content.mobStats(type, rarity).radius * config.maxRandomSize());
         // Rotate through survivors and approach from different bearings.
@@ -792,7 +720,7 @@ void DungeonSystem::runWave(WaveRoom& room, World& world, const Terrain& terrain
         findSpawn(inner, step, false);
         // A full late pack contains large bodies. Reserve more space behind
         // the inner packs if their original spawn ring is already occupied.
-        if (!position && round.number > 30 && theme == net::WaveTheme::Normal)
+        if (!position)
             findSpawn(1120.0, 360.0, true);
         if (!position) break;
         const Entity enemy = spawning.spawnMob(world, terrain, content, type, rarity, *position,
@@ -801,12 +729,9 @@ void DungeonSystem::runWave(WaveRoom& room, World& world, const Terrain& terrain
         if (enemy == NULL_ENTITY) break;
         // Keep the standard hit ledger to check participation in this wave.
         world.get<Bounty>(enemy).xp = 0.0;
-        const double rarityDropScale = !mixedLatePack ? 1.0 : elite
-            ? static_cast<double>(oldSupers) / newSupers
-            : static_cast<double>(round.size - oldSupers) / (round.size - newSupers);
-        const bool canDrop = hyper || eternal || rng.chance(dropChance * rarityDropScale);
-        const int lootSlots = round.largePartySize > 0 ? kWaveStandardPlayers : 0;
-        world.add<WaveEnemy>(enemy, WaveEnemy{canDrop, round.number, false, lootSlots});
+        // The loot system keeps independent server-wide high-tier cooldowns.
+        const bool canDrop = waveLootSlot(round.number, slot, round.size);
+        world.add<WaveEnemy>(enemy, WaveEnemy{canDrop, round.number, false, kWaveStandardPlayers});
         world.add<KeepAwake>(enemy);
         if (auto* ai = world.tryGet<MobAi>(enemy)) {
             if (ai->kind != AiKind::Sandstorm) ai->kind = AiKind::Hostile;
@@ -825,25 +750,13 @@ void DungeonSystem::runWave(WaveRoom& room, World& world, const Terrain& terrain
         // The checked Wave position fits the capped body and preserves spacing.
         world.get<Transform>(enemy).position = *position;
         auto& health = world.get<Health>(enemy);
-        if (hyper) {
-            // Use the Hyper beetle's behaviour with the trial's health and damage.
-            const double strength = 2.0 + 0.5 * static_cast<double>(
-                std::min<std::uint64_t>(round.number / 5 - 1, 8));
-            health.max = content.mobStats(type, Rarity::Super).health * strength;
-        } else if (eternal) {
-            health.max = content.mobStats(type, Rarity::Super).health * 1.5;
-        }
-        health.max *= healthScale * (1.0 + 0.02 * lateProgress);
+        // Retain the tier's combat stats without multiplying full Hyper packs
+        // by the old single-boss difficulty curve.
         // Keep the health to clear per player at the four-player baseline,
         // without adding bodies or raising damage taken from individual hits.
         if (round.largePartySize > 0)
             health.max *= static_cast<double>(round.largePartySize) / kWaveStandardPlayers;
         health.current = health.max;
-        if (auto* contact = world.tryGet<ContactDamage>(enemy)) {
-            // Trial bosses retain their own contact tuning.
-            if (hyper || eternal) contact->amount = content.mobStats(type, Rarity::Unique).damage;
-            contact->amount *= 1.0 + 0.01 * lateProgress;
-        }
         round.enemies.push_back(enemy);
         ++round.queued;
         ++liveEnemies;

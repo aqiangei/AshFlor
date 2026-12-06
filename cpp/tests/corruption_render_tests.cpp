@@ -97,7 +97,7 @@ TEST(magic_eye_replaces_both_eyes_and_keeps_the_third_eye_independent) {
     CHECK(changes(render(EquipMagicEye), both, 78, 83, 57, 68) > 0);
 }
 
-TEST(a_mecha_wasp_only_draws_the_gray_stinger_while_loaded) {
+TEST(a_mecha_wasp_only_draws_the_mechanical_missile_while_loaded) {
     const auto& content = testsupport::shippedContent();
     SpriteCache sprites;
     CHECK(sprites.build(content, testsupport::dataDir()));
@@ -128,14 +128,12 @@ TEST(a_mecha_wasp_only_draws_the_gray_stinger_while_loaded) {
             count += matches(image[i], image[i + 1], image[i + 2]);
         return count;
     };
-    const auto darkGray = [](int r, int g, int b) { return r == 68 && g == 68 && b == 68; };
     const auto missileRed = [](int r, int g, int b) { return r > 145 && g < 80 && b < 80; };
     for (double radius : {32.0, 48.0}) {
         for (double angle : {0.0, kPi}) {
             const auto loaded = draw(true, angle, radius);
             const auto unloaded = draw(false, angle, radius);
-            CHECK(pixels(loaded, darkGray) > pixels(unloaded, darkGray) + 5);
-            CHECK_EQ(pixels(loaded, missileRed), 0);
+            CHECK(pixels(loaded, missileRed) > 0);
             CHECK_EQ(pixels(unloaded, missileRed), 0);
         }
     }

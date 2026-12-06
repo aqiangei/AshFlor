@@ -972,7 +972,6 @@ constexpr Pair kPetalDescs[] = {
     {"sponge_egg", "孵化一个海绵宠物"},
     {"square", "这个形状……看起来很熟悉……"},
     {"square_egg", "孵化一个方块宠物"},
-    {"starfish", "在花朵生命值低于75%时治疗花朵。"},
     {"starfish_egg", "孵化一个海星宠物"},
     {"stick", "神秘的树枝，能动用风的力量。"},
     {"stinger", "伤害高但非常脆弱。每根刺针命中后独立施加 3 秒毒伤。"},
@@ -1331,6 +1330,16 @@ constexpr Pair kMobDescs[] = {
 };
 
 const char* petalDescTr(const std::string& id, const char* fallback) {
+    if (id == "avocado" && zh())
+        return "主栏完整时，同档或更低品质的蛋新孵化出的宠物半径增加 8%。效果不叠加。试炼第 101 波起有小概率掉落。";
+    if (id == "shovel")
+        return trEnZh("Defend once ready to burrow for four seconds. One Super or higher shovel can keep "
+                      "burrowing while you defend. Ordinary body hits from worms and Desert Centipedes "
+                      "cannot reach you underground.",
+                      "准备后防御可下潜 4 秒。超级及以上单铲可持续防御接潜。下潜时，蠕虫和沙漠蜈蚣的普通体伤无法命中。");
+    if (id == "starfish")
+        return trEnZh("Boosts flower health regeneration below the health threshold shown in the details.",
+                      "花朵生命值低于详情所示阈值时，额外提高生命恢复速度。");
     if (id == "nazar_amulet")
         return trEnZh("The amulet itself does not lose durability. At Hyper or above, defending can trigger its damage reduction.",
                       "护符自身不损耗耐久。超凡及以上可在防御时触发护符减伤。");
@@ -1378,7 +1387,6 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
             {"paranormal_goggles", "Lets you see and damage ghosts. Reduces view range by 20%."},
             {"poker_chip", "The chip independently has a 90% chance to dodge ordinary damage. It does not protect your flower or dodge lightning, and is immune to poison."},
             {"ruby", "Lightning can strike the same target again. Each extra strike rolls separately, with a limit. Only the strongest Ruby applies."},
-            {"shovel", "Defend once ready to burrow for four seconds. One Super or higher shovel can keep burrowing while you defend."},
             {"talisman_of_evasion", "Has a chance to dodge enemy attacks."},
             {"timed_mjolnir", "Trade 15 Super Fragments for a Timed Eternal Hammer. It expires one hour after redemption, including time offline. Each copy has its own timer. It cannot enter Hyper contests."},
             {"totem", "Killing a mob grants health regeneration for ten seconds."},
@@ -1793,6 +1801,19 @@ const char* mobDescTr(const std::string& id, const char* fallback) {
     };
     for (const auto& description : bioDescriptions)
         if (id == description.id) return zh() ? description.chinese : description.english;
+
+    if (id == "mecha_crab")
+        return trEnZh("A mechanical crab from the Computer biome. It chases nearby flowers.",
+                      "电脑区域的机械螃蟹，会追逐靠近的花朵。");
+    if (id == "mecha_spider")
+        return trEnZh("A mechanical spider that picks up speed when it pursues a flower.",
+                      "机械蜘蛛发现目标后会加速追逐花朵。");
+    if (id == "mecha_wasp")
+        return trEnZh("A mechanical wasp that fires mechanical missiles at its target.",
+                      "机械胡蜂会朝目标发射机械导弹。");
+    if (id == "mecha_flower")
+        return trEnZh("A hostile flower found in the Computer biome.",
+                      "电脑区域中会主动攻击玩家的机械花。");
 
     if (!zh() && id == "jurassic_fossil")
         return "Three bones orbit the fossil. The fossil itself has armor.";

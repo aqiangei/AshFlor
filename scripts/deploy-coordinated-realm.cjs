@@ -30,7 +30,6 @@ const transport = process.env.ASHFLOR_SERIAL_DEPLOY_TRANSPORT;
 assert(transport, 'Set ASHFLOR_SERIAL_DEPLOY_TRANSPORT to the operator transport');
 const host='root@'+(target.host||'154.219.105.161');
 const service = third ? 'florr-third' : fresh ? 'florr-fresh' : 'florrclone';
-const installOwner = third ? 'florr-third' : 'florrclone';
 const runtime = third ? '/usr/local/bin/node' : '/opt/florrclone/runtime/bin/node';
 const current = third ? '/opt/florrclone-third/current' : '/opt/'+service+'/current';
 const stateRoot = '/var/lib/'+service;
@@ -65,6 +64,7 @@ const scp=(a,b)=>a.startsWith(host+':')
   : run('python',[transport,role,'upload',a,b.slice(host.length+1)]);
 const q=s=>"'"+s.replace(/'/g,"'\\''")+"'";
 let gated=false,locked=false,stopped=false,saveInstallStarted=false,switchAttempted=false,mayHaveOpened=false,verifiedBackupHash='',old='',bonusStoppedAt=0,bonusGatedAt=0,bonusConfirmedStoppedAt=0,bonusHelper='';
+let installOwner, installGroup;
 let freezeDropBonus=false;
 function preserveMaintenanceBonus(){
   assert(bonusHelper&&bonusStoppedAt>0,'Maintenance bonus preparation missing');
@@ -138,6 +138,15 @@ async function main(){
     assert(ssh('if test -e /etc/florrclone/shard-game.json || test -e /var/lib/florrclone-shards/authority.snapshot; then echo SHARDED; else echo LEGACY; fi').trim()==='LEGACY',
       'Shared-account servers require deploy-with-backup.cjs --cluster CONFIG');
     ssh('mkdir '+q(stateRoot+'/deploy.lock'));locked=true;
+    const identity = Object.fromEntries(ssh('systemctl show '+service+' -p User -p Group')
+      .trim().split(/\r?\n/).map(line => line.split('=')));
+    assert.match(identity.User || '', /^[a-z_][a-z0-9_-]*$/);
+    assert.match(identity.Group || '', /^[a-z_][a-z0-9_-]*$/);
+    assert(identity.User !== 'root' && identity.Group !== 'root', 'Deployment requires an unprivileged save owner');
+    const saveOwner = ssh('stat -c "%U:%G" '+q(databaseFile)).trim();
+    assert.equal(saveOwner, identity.User+':'+identity.Group, 'Game service user and group must match the current save');
+    installOwner=q(identity.User);
+    installGroup=q(identity.Group);
     old=ssh('readlink -f '+q(current)).trim();
     if (fresh || third) {
       const queuePolicy = third ? ['0'] : ['0','1'];
@@ -220,6 +229,7 @@ async function main(){
     scp(waitingFile,host+':'+maintenance+'/maintenance.next.html');
     ssh('chmod 644 '+q(maintenance+'/maintenance.next.html')+' && mv '+q(maintenance+'/maintenance.next.html')+' '+q(maintenance+'/maintenance.html'));
     const frontendBefore=ssh('cat '+q(nginxConfig));
+    const directFrontend=third && frontendBefore.includes(' root /opt/florrclone-third/current;');
     const frontendSha=crypto.createHash('sha256').update(frontendBefore).digest('hex');
     const mirrorWasmSha256=process.env.FLORR_THIRD_WASM_BIN_SHA256;
     const verifiedRetiringAliases={};
@@ -441,8 +451,8 @@ async function main(){
         const stagedArchive = remote + '/reviewed-transfer-source.json';
         scp(localArchive, host + ':' + stagedArchive);
         ssh('set -eu; test ! -L ' + q(archiveDir) + '; install -d -m700 -o ' + installOwner +
-          ' -g ' + installOwner + ' ' + q(archiveDir) + '; chmod 600 ' + q(stagedArchive) +
-          '; chown ' + installOwner + ':' + installOwner + ' ' + q(stagedArchive) +
+          ' -g ' + installGroup + ' ' + q(archiveDir) + '; chmod 600 ' + q(stagedArchive) +
+          '; chown ' + installOwner + ':' + installGroup + ' ' + q(stagedArchive) +
           '; if ! test -f ' + q(saved) + '; then cp --preserve=mode,ownership ' + q(stagedArchive) + ' ' + q(saved + '.next') +
           ' && mv -T ' + q(saved + '.next') + ' ' + q(saved) + '; fi');
         next = candidateFile;
@@ -484,7 +494,7 @@ async function main(){
     }
     // All validation and the local backup gate have completed at this point.
     saveInstallStarted=true;
-    ssh('install -o '+installOwner+' -g '+installOwner+' -m 600 '+q(remote+'/inventory.next.json')+' '+q(databaseNext));
+    ssh('install -o '+installOwner+' -g '+installGroup+' -m 600 '+q(remote+'/inventory.next.json')+' '+q(databaseNext));
     ssh('mv '+q(databaseNext)+' '+q(databaseFile));
     switchAttempted=true;
     if (directThird) {
@@ -587,8 +597,9 @@ async function main(){
         /\bname\s*=\s*["']?florr-client-assets(?=["'\s>])/i.test(item));
       const meta=tag?.match(/\bcontent\s*=\s*["']?([A-Za-z0-9_-]+)/i);
       assert(meta && /data:image\/svg\+xml;base64,/.test(html),'Loaded homepage is missing asset routing or background');
+      const guideRoute = third && directFrontend ? '/api/server-status' : '/server-guide-live.js';
       assert(html.includes('id=ashflor-shop-link') && html.includes('同意并打开链动小铺') &&
-        html.includes('/server-guide-live.js'), 'Loaded homepage is missing the store agreement or independent guide');
+        html.includes(guideRoute), 'Loaded homepage is missing the store agreement or server guide');
       const routing=JSON.parse(Buffer.from(meta[1],'base64url').toString());
       for(const file of clientAssets.assetNames)
         assert.equal(routing.assets[file],clientAssets.cacheAssetPath(file,assetHashes),'Loaded homepage references a different '+file);
@@ -648,7 +659,7 @@ async function main(){
           q(remoteArchiveTool)+' restore '+[remote,databaseFile,verifiedBackupHash,snapshot,quarantine].map(q).join(' ')));
         fs.writeFileSync(path.join(local,'transfer-archives-rollback.json'),JSON.stringify(recoveredArchives));
         const restoreTemp=databaseFile+'.rollback-'+stamp;
-        ssh('install -o '+installOwner+' -g '+installOwner+' -m 600 '+q(snapshot)+' '+q(restoreTemp)+
+        ssh('install -o '+installOwner+' -g '+installGroup+' -m 600 '+q(snapshot)+' '+q(restoreTemp)+
             ' && mv -Tf '+q(restoreTemp)+' '+q(databaseFile));
       }
       if(actualRelease!==old) {

@@ -2051,6 +2051,38 @@ TEST(a_sandstorm_pet_catches_up_when_its_owner_stops_inside_the_leash) {
     CHECK_NEAR(sim.velocityOf(storm).length(), 0.0, 1.0);
 }
 
+TEST(a_sandstorm_pet_finishes_a_chase_beyond_its_escort_circle) {
+    if (!contentReady()) return;
+    Sim sim;
+    MovementSystem movement;
+    CombatSystem combat;
+    EventQueue events;
+    const Entity owner = sim.spawnPlayer(kOrigin);
+    const Entity storm = sim.spawnMob("sandstorm", kOrigin + Vec2{80, 0});
+    sim.world.add<Pet>(storm, Pet{owner, 0});
+    sim.world.get<Faction>(storm).team = Team::Players;
+    const Entity prey = sim.spawnMob("rock", kOrigin + Vec2{190, 0});
+    sim.spawnMob("rock", kOrigin + Vec2{0, 195});
+    sim.world.get<Health>(prey) = Health{1e6, 1e6};
+    bool hit = false;
+    for (int i = 0; i < 120 && !hit; ++i) {
+        sim.tickIntent();
+        movement.runWorldPhase(sim.world, sim.terrain, sim.now, sim.dt);
+        sim.rebuildGrid();
+        combat.beginTick(sim.world, content(), sim.now, sim.dt, events);
+        combat.runContactPhase(sim.world, sim.grid, content(), sim.now);
+        hit = sim.world.get<Health>(prey).current < 1e6;
+        events.clear();
+    }
+    CHECK(hit);
+    CHECK(sim.gap(storm, owner) > kSandstormPetHomeDistance);
+
+    sim.world.get<Motion>(owner).velocity = {-kPlayerMaxSpeed, 0};
+    sim.tickIntent();
+    CHECK_EQ(sim.brainOf(storm).target, NULL_ENTITY);
+    CHECK(sim.velocityOf(storm).x < 0.0);
+}
+
 TEST(an_egg_summon_reaches_a_distant_wild_mob_then_returns) {
     CHECK(contentReady());
     Sim sim;

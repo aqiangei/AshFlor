@@ -11,6 +11,16 @@ inline constexpr double kApexPetalDropChance = 0.02;
 inline constexpr double kApexFinisherPetalDropChance = 0.03;
 inline constexpr double kWildEternalSharedPetalDropChance = 0.0003;
 
+/// The least damage a contender must have dealt to a mob of `mobMaxHealth` to
+/// be paid for it: 0.5% of the mob's health, measured against the ledger, which
+/// holds the damage SWUNG rather than what fitted in the health left.
+///
+/// Divided rather than multiplied by 0.005, so a round health lands on an exact
+/// floor and a contender who did exactly 0.5% is not refused by a rounding ulp.
+inline constexpr double lootDamageFloor(double mobMaxHealth) {
+    return mobMaxHealth > 0.0 ? mobMaxHealth / 200.0 : 0.0;
+}
+
 inline constexpr Rarity personalBossRewardRarity(Rarity mobRarity) {
     if (mobRarity == Rarity::Ascendant) return Rarity::Ascendant;
     if (mobRarity == Rarity::Apex) return Rarity::PermanentHyper;

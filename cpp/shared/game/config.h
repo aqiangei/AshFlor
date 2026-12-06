@@ -1779,6 +1779,9 @@ inline double magicCandlestickSuccessChance(Rarity rarity) {
 
 inline bool petalCutsReload(const PetalConfig& config) { return config.id == "golden_leaf" || config.id == "magic_golden_leaf"; }
 
+inline double magicBurArmorShredShare(Rarity rarity) { return 0.02 + 0.035 * ladderIndex(rarity); }
+inline double magicBurArmorShredCap(Rarity rarity) { return 12.0 * petalStrengthScale(rarity); }
+
 /// A disc blunts the collisions its flower takes -- florr's "Reduces damage
 /// taken from collisions with mobs and flowers". Worn, never out: florr gives
 /// it no body on the ring, as it gives the relic none.
@@ -2349,6 +2352,14 @@ inline double importedManaRecoveryApexScale(std::string_view id, Rarity rarity) 
 }
 
 inline constexpr double kMagicDnaArcaneHatchChance = 0.05;
+inline double magicVampireFangBodyHitMana(Rarity rarity) {
+    return 2.25 * petalManaScale(rarity) * importedManaRecoveryApexScale("magic_vampire_fang", rarity);
+}
+
+inline constexpr double magicZodiacManaSurcharge(Rarity rarity) {
+    return .04 + .025 * ladderIndex(rarity);
+}
+
 inline double magicLilyPadFirstAllyMana(Rarity rarity) {
     return 5.0 * petalManaScale(rarity) * importedManaRecoveryApexScale("magic_lily_pad", rarity);
 }

@@ -608,7 +608,6 @@ void LootSystem::attractRingDrops(World& world, const SpatialGrid& grid, double 
     });
     // One bounded movement per drop, regardless of overlapping rings or players.
     const double elapsed = std::clamp(dt, 0.0, 0.1);
-    std::optional<std::array<std::size_t, kMaxRealms>> splitDropsByRealm;
     for (const auto& entry : pulls) {
         const auto entity = entry.first;
         const auto& pull = entry.second;
@@ -634,23 +633,14 @@ void LootSystem::attractRingDrops(World& world, const SpatialGrid& grid, double 
             const auto* life = world.tryGet<Lifetime>(entity);
             if (!life || drops_->count() >= kMaxGroundDrops) continue;
             const auto realm = at.realm;
-            const auto region = realmIndex(realm);
-            if (drops_->count() >= kMaxGroundDropsPerRealm && !splitDropsByRealm) {
-                splitDropsByRealm.emplace();
-                drops_->each([&](Entity, DropTag&, Transform& position, Lifetime&, DropItem& item) {
-                    if (!item.singleCopy && !item.humansOnly && !item.riftPrize)
-                        ++(*splitDropsByRealm)[realmIndex(position.realm)];
-                });
-            }
-            if (splitDropsByRealm && !drop.humansOnly &&
-                (*splitDropsByRealm)[region] >= kMaxGroundDropsPerRealm) continue;
             const double remaining = life->remainingSeconds;
             const auto quantity = drop.quantity;
             const bool humansOnly = drop.humansOnly;
             const auto copy = spawnDrop(world, drop.configIndex, drop.rarity, settled, realm, {pull.player});
             if (copy == NULL_ENTITY) continue;
-            if (splitDropsByRealm && !humansOnly) ++(*splitDropsByRealm)[region];
             auto& personal = world.get<DropItem>(copy);
+            // This is one existing claim, independent of the ordinary shared drop cap.
+            personal.singleCopy = true;
             personal.quantity = quantity;
             personal.humansOnly = humansOnly;
             world.get<Lifetime>(copy).remainingSeconds = remaining;
@@ -926,6 +916,11 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
             continue;
         }
         const auto* wave = world.tryGet<WaveEnemy>(corpse);
+        if (!wave && isWaveRealm && isWaveRealm(transform->realm)) {
+            world.add<LootAwarded>(corpse);
+            continue;
+        }
+        const auto waveNumber = wave ? wave->round : 0;
         const bool waveBoss = wave && (type->rarity == Rarity::Unique || type->rarity == Rarity::Apex);
         double& waveReady = type->rarity == Rarity::Apex ? nextWaveHyperLootMillis_ : nextWaveEternalLootMillis_;
         if (wave && (!wave->canDrop || (waveBoss && nowMillis < waveReady))) {
@@ -1061,6 +1056,13 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
         // from everybody else. kRarityCount is "no orb worn", which is almost
         // every flower in the game, and then nothing splits.
         const auto baseEligible=eligible_;
+        // A small extra roll for the support petal uses the same qualified
+        // recipients and the same high-tier cooldown as this corpse's loot.
+        if (waveNumber >= 101) {
+            const auto avocado = content.petalIndex("avocado");
+            if (avocado != kInvalidIndex && rng.chance(0.02))
+                stackDrop(avocado, mobRarity, at, realm, baseEligible);
+        }
         anyUltraOrHigher = false;
         bossFloorPaid.clear();
         bossFloor = hyperKill && !wave && !visibleGarbage &&

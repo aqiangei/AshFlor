@@ -25,6 +25,7 @@ namespace {
 constexpr double kDirectionEpsilonSq = 1e-9;
 
 /// A pet's owner counts as standing still below this, in units per second.
+constexpr double kSandstormOwnerMovingSpeed = 1.0;
 
 /// A pet orders its prey by tier first, distance second. One tier is worth
 /// more than every unit of range a pet can have, so the sum stays an exact
@@ -2340,8 +2341,7 @@ Vec2 MobAiSystem::steerSandstormPet(World& world, const Terrain& terrain, Transf
 
     // Restore the moving owner's original escort pace. When the owner
     // stops, let the storm close the remaining gap instead of freezing.
-    constexpr double kOwnerMovingSpeed = 1.0;
-    if (ownerMotion && ownerSpeed > kOwnerMovingSpeed) {
+    if (ownerSpeed > kSandstormOwnerMovingSpeed) {
         return ownerMotion->velocity * kSandstormPetSpeedFactor;
     }
     Vec2 desired{};
@@ -2531,9 +2531,13 @@ void MobAiSystem::steerPet(World& world, const Terrain& terrain, const SpatialGr
         ai.target = NULL_ENTITY;
         desired = steerSandstormPet(world, terrain, transform, ai, owner, ownerPosition, speed,
                                     slow);
-        // The storm only hunts while settled beside a stationary owner.
-        // Following and returning take priority over any target.
-        if (!ai.petReturning && speed > 0.0 && desired.lengthSq() <= kDirectionEpsilonSq) {
+        const auto* ownerMotion = world.tryGet<Motion>(owner);
+        const bool ownerStill = !ownerMotion || ownerMotion->velocity.lengthSq() <=
+            kSandstormOwnerMovingSpeed * kSandstormOwnerMovingSpeed;
+        // Start a hunt beside a stationary owner. Finish it even after
+        // crossing the escort circle, provided the prey remains in range.
+        const bool readyToHunt = previous != NULL_ENTITY || desired.lengthSq() <= kDirectionEpsilonSq;
+        if (!ai.petReturning && speed > 0.0 && ownerStill && readyToHunt) {
             const auto prey = acquirePetPrey(world, terrain, grid, self, ownerPosition, transform.realm,
                                              previous, false, 2.0 * kSandstormPetHomeDistance,
                                              nowMillis, targetScratch_);

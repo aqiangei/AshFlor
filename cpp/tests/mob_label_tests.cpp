@@ -104,6 +104,16 @@ int pixelsOf(std::uint32_t color, const char* id, bool pet = false,
 /// Pixels of health-bar green in one frame holding a single mob of `id`.
 int healthBarPixels(const char* id) { return pixelsOf(ui::kHealth, id); }
 
+TEST(hide_mob_health_bars_leaves_owned_and_other_summon_bars_visible) {
+    WorldRenderer::Options options;
+    CHECK(healthBarPixels("ladybug") > 0);
+    const int summonBefore = pixelsOf(ui::kHealth, "ladybug", true);
+    CHECK(summonBefore > 0);
+    options.hideMobHealthBars = true;
+    CHECK_EQ(pixelsOf(ui::kHealth, "ladybug", false, &options), 0);
+    CHECK_EQ(pixelsOf(ui::kHealth, "ladybug", true, &options), summonBefore);
+}
+
 /// Pixels of `color` laid over the black ground at any real coverage. Text at
 /// ten units is antialiased right through -- no pixel of a glyph is ever the
 /// exact fill -- but over black every one of them is that fill scaled down,

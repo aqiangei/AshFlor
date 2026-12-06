@@ -4145,25 +4145,9 @@ void WorldRenderer::drawMobBody(Canvas& canvas, const Camera& camera, const MobD
             const double distance = stingerMuzzleDistance(mob.radius, radius) * diameter /
                                     (mob.radius * 2.0);
             const Vec2 muzzle = art + Vec2::fromAngle(heading, distance);
-            if (id == "mecha_wasp") {
-                // The loaded tail is part of the silhouette at every mob tier.
-                const double length = diameter * 0.28;
-                canvas.save();
-                canvas.translate(muzzle.x, muzzle.y);
-                canvas.rotate(heading);
-                ui::setFill(canvas, 0x444444u);
-                canvas.beginPath();
-                canvas.moveTo(length * .60, 0);
-                canvas.lineTo(-length * .40, -length * .23);
-                canvas.lineTo(-length * .40, length * .23);
-                canvas.closePath();
-                canvas.fill();
-                canvas.restore();
-            } else {
-                sprites_->drawPetal(canvas, ammo, mob.rarity, muzzle.x, muzzle.y,
-                                    radius * kProjectileArtPerRadius * petalArtScale(&petal) * zoom,
-                                    heading, timeSeconds);
-            }
+            sprites_->drawPetal(canvas, ammo, mob.rarity, muzzle.x, muzzle.y,
+                                radius * kProjectileArtPerRadius * petalArtScale(&petal) * zoom,
+                                heading, timeSeconds);
         }
     }
     if (id == "arctic_centipede" && config->segmentCount == 0) {
@@ -4320,7 +4304,7 @@ void WorldRenderer::drawMobLabel(Canvas& canvas, const Camera& camera, const Mob
     const double opacity = std::min(mob.plateOpacity, 1.0);
     canvas.save();
 
-    if (options.healthBars) {
+    if (options.healthBars && (!options.hideMobHealthBars || mob.pet || mob.npc)) {
         // An NPC's plate is a mob's plate with the bar in its invulnerable
         // state: full whatever the wire says -- which is what the server keeps
         // it at anyway -- in the pale yellow a flower's bar turns under
