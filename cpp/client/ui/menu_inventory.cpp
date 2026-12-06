@@ -13,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -278,6 +279,7 @@ void layoutRun(Grid& grid, const std::vector<Cell>& entries, double left, double
 /// build's speed boosts, health potions and shields became powder, roses and
 /// shells where an account loads (server/db.cpp).
 using InventoryCounts = std::vector<std::array<std::uint32_t, kRarityCount>>;
+enum class InventorySort { Default, Quantity, Reload };
 
 InventoryCounts snapshotInventoryCounts(const Profile& profile) {
     InventoryCounts counts(content().petalCount());
@@ -289,7 +291,22 @@ InventoryCounts snapshotInventoryCounts(const Profile& profile) {
     return counts;
 }
 
-Grid buildGrid(const Profile& profile, double innerWidth, bool stacked, const InventoryCounts* order,
+std::vector<TooltipLine> inventoryQuantityLines(const Profile& profile, const Cell& cell, bool stacked) {
+    std::vector<TooltipLine> rows;
+    rows.push_back({trEnZh("In inventory: ", "背包持有：") + std::to_string(cell.count), 14.0});
+    if (!stacked) return rows;
+    for (int tier = rarityIndex(cell.rarity) - 1; tier >= 0; --tier) {
+        const Rarity rarity = clampRarity(tier);
+        const auto count = profile.stackCount(cell.petalIndex, rarity);
+        if (count == 0) continue;
+        rows.push_back({std::string(rarityTr(rarity)) + " ×" + std::to_string(count),
+                        12.0, rarityColor(rarity)});
+    }
+    return rows;
+}
+
+Grid buildGrid(const Profile& profile, double innerWidth, bool stacked, InventorySort sort,
+               const InventoryCounts& order,
                const std::string& needle, const std::vector<bool>* dropTypes) {
     const auto query = parseCraftSearch(needle);
     const int highestTier = query.rarity ? rarityIndex(*query.rarity) : kRarityCount - 1;
@@ -302,9 +319,18 @@ Grid buildGrid(const Profile& profile, double innerWidth, bool stacked, const In
     };
 
     const auto layoutEntries = [&](std::vector<Cell>& entries) {
-        if (order) {
+        if (sort == InventorySort::Reload) {
+            const auto reloadTime = [](const Cell& cell) {
+                return content().petal(cell.petalIndex).noPhysics
+                    ? std::numeric_limits<double>::infinity()
+                    : content().petalStats(cell.petalIndex, cell.rarity).reloadMillis;
+            };
+            std::stable_sort(entries.begin(), entries.end(), [&](const Cell& a, const Cell& b) {
+                return reloadTime(a) < reloadTime(b);
+            });
+        } else if (sort == InventorySort::Quantity) {
             const auto initialCount = [&](const Cell& cell) {
-                const auto& counts = (*order)[cell.petalIndex];
+                const auto& counts = order[cell.petalIndex];
                 if (!stacked || query.rarity) return counts[rarityIndex(cell.rarity)];
                 for (int tier = highestTier; tier >= lowestTier; --tier) {
                     if (counts[tier] != 0) return counts[tier];
@@ -696,7 +722,11 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
 
     if (technique && technique->technique != HyperTechnique::GhostSight) {
         const bool zh = language() == Language::Zh;
-        TooltipLine special{std::string(zh ? "超凡机制 · " : "Hyper technique · ") +
+        const bool apexOverride = rarity == Rarity::Ascendant &&
+            technique != hyperTechniqueInfo(config.id, Rarity::Apex);
+        const char* title = apexOverride ? trEnZh("Apex technique · ", "Apex 机制 · ")
+                                        : trEnZh("Hyper technique · ", "超凡机制 · ");
+        TooltipLine special{std::string(title) +
                             (zh ? technique->chinese : technique->english), 12.0, kPaper};
         special.gapBefore = 6.0;
         special.maxWidth = kTooltipWrapWidth;
@@ -924,6 +954,12 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         special("魔力低于一半时额外每秒回血：", "Additional healing per second below half mana: ",
                 magicStarfishHealPerSecond(rarity));
     }
+    if (config.id == "magic_void_zodiac") {
+        special("主栏每片增加的基础耗魔：+", "Base mana cost increase per active copy: +",
+                magicZodiacManaSurcharge(rarity) * 100.0, "%");
+        lines.push_back({chinese ? "同栏多片加成相加，再结算法力消耗减免。"
+                                 : "Add active copies together, then apply mana cost reductions.", 12.0});
+    }
     if (config.id == "magic_dna") {
         special("魔法宠物变为奥术的概率：", "Arcane chance per magical hatchling: ", kMagicDnaArcaneHatchChance * 100.0, "%");
         lines.push_back({language() == Language::Zh
@@ -933,6 +969,9 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     if (config.id == "dna" || config.id == "magic_dna") {
         special("单片每次孵化基础突变概率：", "Base mutation chance per hatch with one DNA: ",
                 kDnaChancePerSource * 100.0, "%");
+        lines.push_back({chinese
+            ? "对可突变的蛋，实际概率为基础概率 × 符合品质的 DNA 片数 × 角色总幸运（至少为 1）。"
+            : "For eggs that can mutate, multiply the base chance by eligible DNA copies and your total Luck (at least 1).", 12.0});
     }
     if ((config.id == "dna" || config.id == "magic_dna") && rarity == Rarity::Ascendant) {
         special("每片为原生 Apex 蛋宠增加生命与伤害：+", "Health and damage per copy for eggs that hatch at Apex: +",
@@ -1271,6 +1310,13 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
             use.maxWidth = kTooltipWrapWidth;
             lines.push_back(std::move(use));
         }
+        if (config.id == "magic_stick") {
+            special("普通召唤物共用上限：", "Shared standard summon cap: ", kMaxPetEntitiesPerPlayer);
+            TooltipLine cap{trEnZh("Other standard summons use the same cap. Permanent sandstorms reserve their places first.",
+                                  "其他普通召唤物也会占用名额，常驻沙尘暴优先占位。"), 12.0};
+            cap.maxWidth = kTooltipWrapWidth;
+            lines.push_back(std::move(cap));
+        }
         if(apex && petalIsEgg(config))lines.push_back({chinese?"H护甲：己方召唤物受到不高于蛋稀有度的野怪体伤时，单次最多损失35%最大生命；不抵挡玩家、毒素或技能。":"H escort armour: wild body hits up to the egg tier deal at most 35% of summon max health per hit; no protection from players, poison or abilities.",12.0});
         if(config.id=="egg"||config.id=="beetle_egg")lines.push_back({chinese?"蛋壳不造成接触伤害；蛋壳破碎不会收回已孵化召唤物。":"The shell deals no contact damage; breaking it does not recall hatched pets.",12.0});
         if (config.petLifetimeMillis > 0) special("召唤持续：", "Summon lifetime: ", config.petLifetimeMillis / 1000.0, "s");
@@ -1281,6 +1327,13 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
             const double incubation = authoredDelay * (config.petSummonTiers ? skills.reloadScale() : 1.0);
             const double rate = petalIsEgg(config) ? skills.effectScale(SkillId::SecondaryReload) : 1.0;
             special("孵化等待：", "Hatch delay: ", std::max(incubation / rate, net::kTickMillis) / 1000.0, "s");
+            if (config.petSummonTiers && petalIsEgg(config)) {
+                TooltipLine timing{chinese
+                    ? "标题旁是蛋壳的装填时间，金叶只缩短装填。蛋壳出现后开始孵化。"
+                    : "The header shows shell reload. Golden Leaves shorten shell reload. Incubation begins once the shell appears.", 12.0};
+                timing.maxWidth = kTooltipWrapWidth;
+                lines.push_back(std::move(timing));
+            }
         }
         if (summon.ai != AiKind::Sandstorm) lines.push_back({chinese
             ? "自动索敌优先主人 600 范围内的高阶怪。主人侧上限 1250，灯泡可提高。空闲离主人 900、战斗中 1650 后回跟。光标指挥优先。"
@@ -1368,12 +1421,20 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
             ? "每次同一槽补出血刺只扣血一次：取血刺基础伤害的 5% 与花朵最大生命的 2.5% 中较低者，至少保留 1 点生命。"
             : "Pay once when a slot replenishes: 5% of base stinger damage, capped at 2.5% of your maximum health. Leaves at least 1 HP.", 12.0});
     }
+    if (config.id == "magic_peas") {
+        special("每颗蓝莓的基础生成耗魔：", "Base mana per blueberry formed: ", stats.requiredMana);
+        special("整组基础生成耗魔：", "Base mana for the full cluster: ", stats.requiredMana * stats.count);
+    }
     if (config.id == "magic_blood_stinger" && stats.count > 1)
         special("每根血刺的基础生成耗魔：", "Base mana per stinger formed: ", stats.requiredMana);
     if (config.id == "vampire_fang" || config.id == "magic_vampire_fang") {
         const double healing = (config.id == "vampire_fang" ? 1.2 : 0.5) * petalHealScale(rarity);
         special("每次承受野怪体伤的基础回复：", "Base healing per incoming mob body hit: ",
                 healing * kPlayerHealMultiplier, " HP");
+        if (config.id == "magic_vampire_fang") {
+            special("每次承受野怪体伤的基础回魔：", "Base mana per incoming mob body hit: ",
+                    magicVampireFangBodyHitMana(rarity));
+        }
     }
     if (stats.armorPerStack > 0) {
         special("每层护甲：", "Armor per stack: ", stats.armorPerStack);
@@ -1455,8 +1516,12 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     if (config.id == "void_copper_rod")
         special("每次固定抵消雷电伤害（取最高）：", "Lightning damage blocked per hit (highest applies): ",
                 voidCopperLightningReduction(rarity));
-    if (config.id == "magic_quartz")
+    if (config.id == "magic_quartz") {
         special("跳过二次蓄力概率：", "Chance to skip secondary charge: ", magicQuartzSkipChance(rarity) * 100.0, "%");
+        lines.emplace_back(
+            std::string(trEnZh("Highest eligible petal rarity: ", "最高适用花瓣品质：")) +
+                rarityTr(petalGameplayRarity(rarity)), 12.0);
+    }
     if (config.id == "mysterious_powder")
         lines.push_back({trEnZh("Bonuses from multiple Mysterious Powders add together.",
                                "多片神秘粉末的移速加成相加。"), 12.0});
@@ -1737,7 +1802,9 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         special("持续喷射时间：","Boost duration: ",nitroUseMillis(rarity)/1000.0,"s");
     }
     if (stats.conditionalHealPerSecond > 0) {
-        special("低于75%生命时治疗：", "Healing below 75% health: ",
+        special("额外回血低于此生命比例时生效：", "Bonus healing activates below: ",
+            100.0 * hyperAmount(technique, HyperTechnique::StarfishWindow, 0.75), "%");
+        special("生效时额外治疗：", "Bonus healing while active: ",
             stats.conditionalHealPerSecond * healTalent * kPlayerHealMultiplier, chinese ? "/秒" : "/s");
         special("基础条件治疗：", "Base conditional healing: ", stats.conditionalHealPerSecond, chinese ? "/秒" : "/s");
     }
@@ -1882,6 +1949,11 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         strip.labelColor = kStatArmor;
         strip.altText = std::string(debuff) + exactNumber(stats.armorReduction);
         lines.push_back(strip);
+    }
+    if (config.id == "magic_bur") {
+        special("削甲占目标接触伤害：", "Armor shred from target contact damage: ",
+                100.0 * magicBurArmorShredShare(rarity), "%");
+        special("单次削甲上限：", "Armor shred cap per hit: ", magicBurArmorShredCap(rarity));
     }
 
     // Bone. Its armour is the whole of what the petal is for and it climbs the
@@ -2060,7 +2132,7 @@ struct InventoryPanel::LayoutCache {
     std::string search;
     double width = -1;
     bool stacked = false;
-    bool sortByCount = false;
+    InventorySort sort = InventorySort::Default;
     InventoryCounts frozenCounts;
     Language lang = Language::Zh;
     const std::vector<bool>* drops = nullptr;
@@ -2075,8 +2147,8 @@ struct InventoryPanel::LayoutCache {
             std::equal(stacks.begin(), stacks.end(), profile.inventory.begin(),
                        profile.inventory.end(), sameStack)) return grid;
 
-        if (sortByCount && frozenCounts.empty()) frozenCounts = snapshotInventoryCounts(profile);
-        grid = buildGrid(profile, nextWidth, nextStacked, sortByCount ? &frozenCounts : nullptr,
+        if (sort == InventorySort::Quantity && frozenCounts.empty()) frozenCounts = snapshotInventoryCounts(profile);
+        grid = buildGrid(profile, nextWidth, nextStacked, sort, frozenCounts,
                          trimmed(lowerCase(nextSearch)), nextDrops);
         stacks = profile.inventory;
         inventoryTotals.fill(0);
@@ -2488,15 +2560,20 @@ bool InventoryPanel::render(MenuContext& ctx) {
     const Rect sortButton{gridLeft, panel.y + inventoryHeaderHeight - 25.0, 152.0, 24.0};
     const bool sortHovered = sortButton.contains(mouse);
     if (sortHovered && ctx.pressed()) {
-        layout_->sortByCount = !layout_->sortByCount;
+        switch (layout_->sort) {
+            case InventorySort::Default: layout_->sort = InventorySort::Quantity; break;
+            case InventorySort::Quantity: layout_->sort = InventorySort::Reload; break;
+            case InventorySort::Reload: layout_->sort = InventorySort::Default; break;
+        }
         layout_->frozenCounts.clear();
         layout_->width = -1;
         scroll_.offset = 0.0;
         tooltipDelay.reset();
         touchInspect.reset();
     }
-    const char* order = layout_->sortByCount ? trEnZh("Sort: Quantity", "排序：数量")
-                                            : trEnZh("Sort: Default", "排序：默认");
+    const char* order = trEnZh("Sort: Default", "排序：默认");
+    if (layout_->sort == InventorySort::Quantity) order = trEnZh("Sort: Quantity", "排序：数量");
+    if (layout_->sort == InventorySort::Reload) order = trEnZh("Sort: Reload time", "排序：装填时间");
     drawSlotButton(canvas, sortButton, order, kInventorySkin.fill,
                    sortHovered, sortHovered && ctx.pressed());
 
@@ -2753,9 +2830,8 @@ bool InventoryPanel::render(MenuContext& ctx) {
         auto lines =
             petalTooltipLines(cell.petalIndex, cell.rarity, profile.skills, reloadScale);
         if (!ctx.net.isSkinAdmin()) {
-            const std::string quantity = trEnZh("In inventory: ", "背包持有：") +
-                                         std::to_string(cell.count);
-            lines.insert(lines.begin() + 2, TooltipLine{quantity, 14.0});
+            const auto quantities = inventoryQuantityLines(profile, cell, stacked_);
+            lines.insert(lines.begin() + 2, quantities.begin(), quantities.end());
         }
         if (cell.petalIndex == content().petalIndex("timed_mjolnir")) {
             showTimedHammerExpiry(lines, profile, -1);

@@ -774,6 +774,7 @@ struct PlayerModifiers {
     double missileSpeedScale = 1.0;
     int homingMissileMaxTier = -1;
     std::array<std::uint8_t, kRarityCount> eggMutationSources{};
+    int avocadoTier = -1;
     std::array<bool, kRarityCount> opalTiers{};
     std::array<double, kRarityCount> stemCellHealChance{};
     double chloroplastShieldScale = 1.0;

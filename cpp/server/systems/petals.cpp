@@ -1,5 +1,6 @@
 #include "shared/game/computer_set.h"
 #include "server/systems/petals.h"
+#include "shared/game/wave_rules.h"
 #include "server/training_safety.h"
 #include "shared/game/difficulty.h"
 
@@ -64,16 +65,6 @@ constexpr double kPollenHitIntervalMillis = 750.0;
 /// tick, and the ring step across a gap that wide flings the ring past it; the
 /// glide carries it over without the overshoot.
 constexpr double kRingAnchorSwitchGlideMillis = 300.0;
-
-/// Live summons one player may hold, counting every slot's squad together --
-/// and every segment of a summoned centipede, which is a body in the world
-/// like any other.
-///
-/// Eggs of one type stack (maintainPets), so this is what bounds a row of
-/// them: the reference records a full row of eggs hatching multi-entity pets
-/// putting hundreds of mobs in the world per player and stalling the tick loop
-/// until the proxy answered 502.
-constexpr int kMaxPetEntitiesPerPlayer = 30;
 
 /// The flower petal cracks on the mob it touches: nineteen breaks in twenty
 /// open onto a squad of glitch flowers, and the twentieth takes the flower
@@ -320,7 +311,7 @@ double magicGoldenLeafManaScale(World& world, const ContentRegistry& registry, E
     for (int slot = 0; slot < std::min(loadout->activeSlots, kLoadoutActiveSlots); ++slot) {
         const auto equipped = equippedPetal(registry, *loadout, slot);
         if (!equipped.empty() && registry.petal(equipped.configIndex).id == "magic_void_zodiac")
-            zodiac += .04 + .025 * ladderIndex(equipped.rarity);
+            zodiac += magicZodiacManaSurcharge(equipped.rarity);
     }
     return zodiac * (1.0 - barReloadCut(registry, [&](int slot) {
         return equippedPetal(registry, *loadout, slot);
@@ -931,6 +922,15 @@ void advanceHoneyBait(HoneyBait& bait, Transform& at, double radius, const Terra
     bait.travel -= step;
 }
 } // namespace
+
+double PetalSystem::secondaryActionReadyAt(const World& world, Entity player,
+                                          const PetalConfig& config, const PetalInstance& petal) {
+    const double interval = petal.nextActionIntervalMillis;
+    const double rate = secondaryActionRate(world, player, config);
+    const double speedup = rate > 1.0 && interval > net::kTickMillis
+        ? interval - secondaryActionWait(interval, rate) : 0.0;
+    return petal.nextActionMillis - speedup;
+}
 
 void PetalSystem::advanceMarbleReloadsInSlowTick(World& world, const ContentRegistry& registry,
                                               double previousMillis, double excessMillis) {
@@ -2590,8 +2590,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                     aggregate.modifiers.honeySizeScale = std::min(aggregate.modifiers.honeySizeScale, 1.0 - .04 * (1 + magicTier));
                 if (worn.id == "magic_vampire_fang") {
                     aggregate.modifiers.bodyHitHeal += .5 * petalHealScale(equipped.rarity);
-                    aggregate.modifiers.bodyHitMana += 2.25 * petalManaScale(equipped.rarity) *
-                        importedManaRecoveryApexScale(worn.id, equipped.rarity);
+                    aggregate.modifiers.bodyHitMana += magicVampireFangBodyHitMana(equipped.rarity);
                 }
                 if(worn.id=="void_copper_rod")aggregate.modifiers.lightningReduction=
                     std::max(aggregate.modifiers.lightningReduction, voidCopperLightningReduction(equipped.rarity));
@@ -2611,6 +2610,9 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                     aggregate.modifiers.speedScale += voidElementalSpeedBonus(equipped.rarity);
                     aggregate.elementalShieldPerSecond += 2.5 * petalHealScale(equipped.rarity);
                 }
+                if (worn.id == "avocado" && !slot.broken)
+                    aggregate.modifiers.avocadoTier =
+                        std::max(aggregate.modifiers.avocadoTier, petalTier(equipped.rarity));
                 if (worn.id == "cucumber" && !slot.broken) {
                     const int tier = ladderIndex(petalGameplayRarity(equipped.rarity));
                     const double radiusScale = equipped.rarity == Rarity::Ascendant ? 0.76 : 0.97 - 0.021 * tier;
@@ -4894,11 +4896,7 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
         if (config.defendOnly && !defending) continue;
         if (config.id == "magic_iodine" && !attackHeld && !defending) continue;
         if (!hasNonProjectileAction(config, stats)) continue;
-        const double actionRate = secondaryActionRate(world, player, config);
-        const double interval = instance->nextActionIntervalMillis;
-        const double speedup = actionRate > 1.0 ? interval - secondaryActionWait(interval, actionRate)
-                                                : 0.0;
-        if (nowMillis < instance->nextActionMillis - speedup) continue;
+        if (nowMillis < secondaryActionReadyAt(world, player, config, *instance)) continue;
 
         // Keep the unmodified deadline, so resetting a talent also restores the
         // unmodified timing for a charge that has not been spent yet.
@@ -5159,8 +5157,17 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
                 summonTimedPets(world, registry, player, slot, config, stats, rarity,
                                 world.get<PetalSlotState>(player), nowMillis);
             } else {
-                maintainPets(world, registry, player, slot, config, rarity,
-                             world.get<PetalSlotState>(player));
+                const bool ready = maintainPets(world, registry, player, slot, config, rarity,
+                                               world.get<PetalSlotState>(player));
+                if (!ready && petalIsEgg(config)) {
+                    // The incubation completed. Retry placement or capacity
+                    // without paying the full incubation a second time.
+                    constexpr double kHatchRetryMillis = 250.0;
+                    if (auto* shell = world.tryGet<PetalInstance>(petal)) {
+                        shell->nextActionMillis = nowMillis + kHatchRetryMillis;
+                        shell->nextActionIntervalMillis = 0.0;
+                    }
+                }
             }
         }
         if (behaviour.intervalMillis > 0.0) {
@@ -6526,7 +6533,7 @@ void PetalSystem::reloadEggForPet(World& world, const ContentRegistry& registry,
     slot.reloadReadyAtMillis = nowMillis + reload;
 }
 
-void PetalSystem::maintainPets(World& world, const ContentRegistry& registry, Entity player,
+bool PetalSystem::maintainPets(World& world, const ContentRegistry& registry, Entity player,
                                std::uint8_t slot, const PetalConfig& config, Rarity rarity,
                                PetalSlotState& state) {
     PetalSlotState::Slot& slotState = state.slots[static_cast<std::size_t>(slot)];
@@ -6544,22 +6551,22 @@ void PetalSystem::maintainPets(World& world, const ContentRegistry& registry, En
     const int wanted = configuredSummonCount(config, rarity, tree ? &tree->skills : nullptr, slot);
     const Rarity petRarity = config.petSummonTiers || apexEggHatchesHyper(config, rarity)
         ? configuredSummonRarity(config, rarity) : rarity;
-    if (wanted <= 0) return;
+    if (wanted <= 0) return true;
 
     // Counted per SLOT: eggs of one type stack, so a second stick hatches a
     // pair of its own beside the first one's. The reference counts per mob
     // type across the owner, which made every egg past the first dead weight;
     // the entity cap (kMaxPetEntitiesPerPlayer) is what bounds a full row.
     const int current = countPetsOfType(world, state, slot, config.petMobIndex);
-    if (current >= wanted) return;
+    if (current >= wanted) return true;
     // A squad the cap cut short stays as it is: rebuilding it would recall
     // and re-hatch the same few every tick, since the cap is what is missing,
     // not the pets.
     const int room = kMaxPetEntitiesPerPlayer - (countOwnedPets(world, state) - current);
-    if (room <= current) return;
+    if (room <= current) return false;
 
     const Transform* ownerTransform = world.tryGet<Transform>(player);
-    if (!ownerTransform) return;
+    if (!ownerTransform) return false;
     const Vec2 ownerPosition = ownerTransform->position;
 
     // Replace only missing hatchlings. Recalling surviving siblings whenever
@@ -6602,6 +6609,7 @@ void PetalSystem::maintainPets(World& world, const ContentRegistry& registry, En
         canAffordMana(world, player, squads, twinCost) && rng_.chance(.10) &&
         hatch(std::min(ordinary, room - current - ordinary)) > 0)
         spendPetalMana(world, player, squads, twinCost);
+    return ordinary > 0;
 }
 
 int PetalSystem::countPetsOfType(World& world, const PetalSlotState& state, std::uint8_t slot,
@@ -6892,7 +6900,12 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
     const std::size_t tier = static_cast<std::size_t>(ladderIndex(clampRarity(rarityIndex(statsRarity))));
     const double crownSizeScale = crownSummon && slotState.rarity == Rarity::Ascendant ? 1.10 : 1.0;
     const auto* ownerModifiers = world.tryGet<PlayerModifiers>(player);
-    const double radiusScale = ownerModifiers ? ownerModifiers->summonRadiusScale : 1.0;
+    const auto sourceIndex = slotState.configIndex;
+    const bool eggSpawn = sourceIndex < registry.petalCount() && petalIsEgg(registry.petal(sourceIndex)) &&
+                          !crownSummon && expiresAtMillis == 0.0;
+    const double avocadoScale = ownerModifiers && eggSpawn
+        ? avocadoEggRadiusScale(ownerModifiers->avocadoTier, petalTier(slotState.rarity)) : 1.0;
+    const double radiusScale = ownerModifiers ? ownerModifiers->summonRadiusScale * avocadoScale : 1.0;
     constexpr double summonedBodyScale = 0.85;
     const double petSizeScale = summonedBodyScale * kPetSizeScale[tier] / kMobSizeScale[tier] *
                                 mobSizeRamp(statsRarity, kPetSizeScaleAtUnique) * crownSizeScale * radiusScale;

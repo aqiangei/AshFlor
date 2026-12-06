@@ -2180,6 +2180,7 @@ void CombatSystem::awardBounty(World& world, Entity victim) {
         ? 1.0 : mobKillXpMultiplier(rarity));
     const double maxHealth = health ? health->max : 0.0;
     for (const Entity recipient : recipients) {
+        if (world.has<WavePlayer>(recipient)) continue;
         double xp = baseXp;
         if (rarity == Rarity::Apex) {
             const auto* account = world.tryGet<PlayerAccount>(recipient);
@@ -4987,7 +4988,11 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
                     }
                     if (kind == "magic_bur") {
                         const double attack = bodyDamageOf(world, registry, victim);
-                        if (std::isfinite(attack)) applyArmorShred(world, victim, std::min(12.0 * petalStrengthScale(inst.rarity), attack * (.02 + .035 * ladderIndex(inst.rarity))), nowMillis);
+                        if (std::isfinite(attack)) {
+                            const double shred = std::min(magicBurArmorShredCap(inst.rarity),
+                                attack * magicBurArmorShredShare(inst.rarity));
+                            applyArmorShred(world, victim, shred, nowMillis);
+                        }
                     }
                 }
                 const double poisonWindow = guarding ?

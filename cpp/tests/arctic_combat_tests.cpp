@@ -1723,6 +1723,38 @@ TEST(arctic_permanent_hyper_egg_incubation_respects_reload_talent) {
     }
 }
 
+TEST(ready_igloo_egg_hatches_when_other_summons_free_a_slot) {
+    ArcticBlast rig("arctic_igloo_egg", Rarity::Ascendant);
+    const auto egg = rig.registry.petalIndex("arctic_igloo_egg");
+    const auto mob = rig.registry.petal(egg).petMobIndex;
+    const auto shells = rig.liveIn(0);
+    CHECK_EQ(shells.size(), 1u);
+    if (shells.size() != 1) return;
+    const Entity shell = shells.front();
+    const double ready = rig.world.get<PetalInstance>(shell).nextActionMillis;
+    CHECK(ready > 5050.0);
+
+    // Stand in for the slot lists of the already-hatched broods.
+    std::vector<Entity> otherSummons;
+    for (int i = 0; i < 30; ++i) {
+        const Entity summon = rig.world.create();
+        rig.world.add<Pet>(summon, Pet{rig.player, 1});
+        otherSummons.push_back(summon);
+    }
+    rig.world.get<PetalSlotState>(rig.player).slots[1].pets = otherSummons;
+    rig.tickPetals(ready - 50.0);
+    rig.tickPetals(ready);
+    CHECK(rig.world.get<PetalSlotState>(rig.player).slots[0].pets.empty());
+
+    rig.world.destroy(otherSummons.front());
+    for (double now = ready + 50.0; now <= ready + 500.0; now += 50.0)
+        rig.tickPetals(now);
+    const auto& brood = rig.world.get<PetalSlotState>(rig.player).slots[0].pets;
+    CHECK_EQ(brood.size(), 1u);
+    if (brood.size() == 1) CHECK_EQ(rig.world.get<MobType>(brood.front()).configIndex, mob);
+    for (std::size_t i = 1; i < otherSummons.size(); ++i) CHECK(rig.world.isAlive(otherSummons[i]));
+}
+
 TEST(zorr_soap_expands_liquid_fields_without_scaling_damage) {
     ArcticBlast rig("basic");
     const auto& acid = rig.registry.petal(rig.registry.petalIndex("acid")).spill;
@@ -3660,6 +3692,28 @@ TEST(reference_marble_launches_bounces_and_uses_real_armour_for_penetration) {
  Entity target=r.mob(r.world.get<Transform>(shot).position);r.world.add<ContactDamage>(target,ContactDamage{10,0});r.combatTick(4350);
  CHECK(!r.world.has<Dead>(shot));CHECK_NEAR(r.world.get<Health>(shot).current,35,1e-6);CHECK_NEAR(r.world.get<Health>(target).current,900,1e-6);
 }
+TEST(eternal_marble_and_apex_arctic_fission_copies_use_the_same_fire_input) {
+    for (const bool split : {false, true}) {
+        ArcticBlast rig(split ? "arctic_fission" : "basic", Rarity::Ascendant);
+        rig.equip(1, "marble", Rarity::Unique);
+        rig.tickPetals(4050.0);
+        rig.tickPetals(10000.0);
+        const auto marbles = rig.liveIn(1);
+        CHECK_EQ(marbles.size(), split ? 6u : 1u);
+        if (marbles.empty()) continue;
+        const auto countShots = [&] {
+            return Query<Projectile>{rig.world}.without<Dead>().collect().size();
+        };
+        auto& input = rig.world.get<PlayerInput>(rig.player);
+        input.current.flags = net::InputDefend;
+        rig.tickPetals(10400.0);
+        CHECK_EQ(countShots(), 0u);
+        rig.world.get<PlayerInput>(rig.player).current.flags = net::InputDefend | net::InputAttack;
+        rig.tickPetals(10450.0);
+        CHECK_EQ(countShots(), marbles.size());
+    }
+}
+
 TEST(marble_hits_along_its_last_clipped_step_and_then_expires) {
     std::string error;
     if (!loadContent(testsupport::dataDir(), error)) { CHECK(false); return; }
@@ -4496,7 +4550,7 @@ TEST(reference_all_imported_petal_descriptions_reach_the_actual_bilingual_lookup
       std::fprintf(stderr, "Missing bilingual description for %s\n", v.id.c_str());
   CHECK(!english.empty());CHECK(!chinese.empty());CHECK(chinese!=english);
  }
- CHECK_EQ(checked,220);ui::setLanguage(previous);
+ CHECK_EQ(checked,221);ui::setLanguage(previous);
 }
 
 TEST(reference_original_headwear_produces_visible_pixels_on_default_and_builtin_skins) {
@@ -4581,7 +4635,7 @@ TEST(reference_all_imported_petals_survive_equip_action_combat_and_realm_lifecyc
    r.world.get<Loadout>(r.player).slots[0]={};r.tickPetals(1001200);
   }
  }
- CHECK_EQ(configurations,220);CHECK(runs>=800);std::printf("  %d imported items exercised in %d tiered lifecycle runs\n",configurations,runs);
+ CHECK_EQ(configurations,221);CHECK(runs>=800);std::printf("  %d imported items exercised in %d tiered lifecycle runs\n",configurations,runs);
 }
 TEST(reference_quantum_equipment_changes_actual_sibling_orbit) {
  ArcticBlast circle("basic"),shape("basic");circle.equip(1,"basic");shape.equip(1,"void_quantum");
@@ -5059,7 +5113,7 @@ TEST(reference_long_all_imported_petals_run_with_combat_and_repeated_input) {
         std::printf("ENDURANCE %s complete_s=%d live_slot_samples=%d target_damage_samples=%d\n",
                     config.id.c_str(), completed, liveSeconds, attackSeconds);
     }
-    CHECK_EQ(checked, 220);
+    CHECK_EQ(checked, 221);
 }
 
 

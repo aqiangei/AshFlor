@@ -1466,6 +1466,7 @@ private:
         Vec2 grid;
         /// Where it was drawn this frame, in the view.
         Vec2 at;
+        double maxScale = 1.0;
         /// Eased 0..1: grown under the cursor, the tooltip, the "HOLD to
         /// upgrade" hint.
         double hover = 0;
@@ -1825,16 +1826,16 @@ public:
         touchLayout_ = touch;
         touchHitBounds_ = hitBounds;
         if (!touch) {
-            mobilePresetSticky_ = false;
+            mobilePresetBank_ = -1;
             mobilePresetConfirm_ = -1;
         }
     }
-    bool mobilePresetsOpen() const { return mobilePresetSticky_; }
+    int mobilePresetBank() const { return mobilePresetBank_; }
     void setInGame(bool inGame) {
         if (inGame == inGame_) return;
         inGame_ = inGame;
         loadoutSlide_ = 0.0;
-        mobilePresetSticky_ = false;
+        mobilePresetBank_ = -1;
         mobilePresetConfirm_ = -1;
         // Its button is gone in game, so a changelog still open from the title
         // screen would be a card with nothing on screen that opened it.
@@ -2020,7 +2021,7 @@ private:
     /// while one is still sliding out.
     void renderOpenPanel(Canvas&, Window&, NetClient&, const SpriteCache&, const WorldRenderer&,
                          double timeSeconds, double dt);
-    void drawIconStrip(Canvas&, Window&, double timeSeconds);
+    void drawIconStrip(Canvas&, Window&, double timeSeconds, int remainingTalentPoints);
     const SvgDocument* icon(int index);
     /// The bar's box and slot scale for the screen it is being drawn on. The
     /// title screen gives it a fixed 900x210 region below centre; in game it
@@ -2204,10 +2205,9 @@ private:
     /// skips -- chat open, a text field focused -- shows the loadout rather
     /// than a stale preview.
     int presetBankShown_ = -1;
-    /// Mobile R long-press keeps the L bank up after the finger lifts, so a
-    /// single thumb can tap/hold a preset tile. Cleared by a short R tap, a
-    /// completed load/save, or leaving the game bar.
-    bool mobilePresetSticky_ = false;
+    /// -1 is closed, 0 is K, and 1 is L. A short R tap or a completed
+    /// mobile load/save closes the bank.
+    int mobilePresetBank_ = -1;
     int mobilePresetConfirm_ = -1;
     bool mobilePresetConfirmSave_ = false;
     Rect mobilePresetConfirmRect_{};

@@ -2398,27 +2398,27 @@
   },
   {
    "id": 94,
-   "image": "tiles/factory_floor_c_0.svg",
+   "image": "tiles/factory_floor_soft_0.svg",
    "imageheight": 256,
    "imagewidth": 256,
    "type": "tile"
   },
   {
    "id": 95,
-   "image": "tiles/factory_floor_c_1.svg",
+   "image": "tiles/factory_floor_soft_1.svg",
    "imageheight": 256,
    "imagewidth": 256,
    "type": "tile"
   },
   {
    "id": 96,
-   "image": "tiles/factory_floor_c_2.svg",
+   "image": "tiles/factory_floor_soft_2.svg",
    "imageheight": 256,
    "imagewidth": 256
   },
   {
    "id": 97,
-   "image": "tiles/factory_floor_c_3.svg",
+   "image": "tiles/factory_floor_soft_3.svg",
    "imageheight": 256,
    "imagewidth": 256,
    "type": "tile"

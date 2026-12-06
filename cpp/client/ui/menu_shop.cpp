@@ -233,7 +233,7 @@ constexpr std::size_t kFallingStars = 20;
 /// Kept beside the panel and keyed on the instance rather than being a
 /// file-level singleton -- two shops would otherwise share one code field.
 struct ShopState {
-    enum class Modal : std::uint8_t { None, Confirm, Alert, Success };
+    enum class Modal : std::uint8_t { None, Confirm, Unlock, Alert, Success };
 
     std::string code;
     /// Caret, selection, focus and the blink's phase. The phase is anchored to
@@ -254,6 +254,7 @@ struct ShopState {
     /// carries the offer's own discounted price rather than the ladder's --
     /// and what that card costs, which the box prints on its buy button.
     int pendingSlot = -1;
+    int pendingUnlock = 0;
     double pendingPrice = 0;
     std::string quantity = "1";
     TextFieldState quantityField;
@@ -1098,9 +1099,12 @@ bool ShopPanel::render(MenuContext& ctx) {
         if (alpha > 0) fillWindowRect(canvas, panel, kInk, alpha);
 
         const bool confirming = state.shown == ShopState::Modal::Confirm;
+        const bool unlocking = state.shown == ShopState::Modal::Unlock;
         std::string title = state.shown == ShopState::Modal::Success
             ? trEnZh("Success", "成功") : trEnZh("Error", "错误");
-        if (confirming) {
+        if (unlocking) {
+            title = trEnZh("Unlock shop offers?", "解锁商店商品？");
+        } else if (confirming) {
             title = trEnZh("Confirm", "确认");
             if (state.pendingPetal < content().petalCount()) {
                 const auto& petal = content().petal(state.pendingPetal);
@@ -1108,7 +1112,9 @@ bool ShopPanel::render(MenuContext& ctx) {
             }
         }
         const std::vector<std::string> lines =
-            confirming ? std::vector<std::string>{
+            unlocking ? std::vector<std::string>{
+                            trEnZh("Locked offers will resume refreshing.", "对应档位的锁定商品将恢复刷新。")}
+                       : confirming ? std::vector<std::string>{
                              trEnZh("Are you sure you want to buy this?", "确定要购买吗？"),
                              trEnZh("Petal purchases are not refundable", "花瓣购买后不可退款"),
                              validQuantity && !canPurchase ? trEnZh("Not enough stars", "星星不足") :
@@ -1116,11 +1122,11 @@ bool ShopPanel::render(MenuContext& ctx) {
                                  std::to_string(state.pendingLimit)}
                        : state.lines;
         const char* cancelLabel =
-            confirming ? trEnZh("Cancel", "取消") : trEnZh("OK", "确定");
+            confirming || unlocking ? trEnZh("Cancel", "取消") : trEnZh("OK", "确定");
         const double cancelWidth =
             measure(cancelLabel, kDialogCancelSize) + textPad(kDialogCancelSize) + kDialogCancelExtra;
         const double buttonsWidth =
-            confirming ? kDialogBuyWidth + kDialogButtonGap + cancelWidth : cancelWidth;
+            confirming || unlocking ? kDialogBuyWidth + kDialogButtonGap + cancelWidth : cancelWidth;
 
         // As wide as its widest line or its buttons, 20 in either side; as
         // tall as its column with 20 between the pieces.
@@ -1139,7 +1145,7 @@ bool ShopPanel::render(MenuContext& ctx) {
         double y = box.y + kDialogPad;
         const double buttonsY = box.bottom() - kDialogPad - kDialogButtonHeight;
         double bx = centre.x - buttonsWidth * 0.5;
-        if (confirming) {
+        if (confirming || unlocking) {
             confirmRect = {bx, buttonsY, kDialogBuyWidth, kDialogButtonHeight};
             bx += kDialogBuyWidth + kDialogButtonGap;
         }
@@ -1204,6 +1210,15 @@ bool ShopPanel::render(MenuContext& ctx) {
                          confirmRect.y + confirmRect.h * .5, shopText(16));
             }
 
+            if (unlocking) {
+                const bool hovered = answering && confirmRect.contains(mouse);
+                if (hovered) cursor = CursorShape::Hand;
+                drawFlorrButton(canvas, confirmRect, kPriceFace, kButtonBorder, kButtonRadius,
+                                hovered, answering && pressing(confirmRect));
+                text(canvas, trEnZh("Unlock", "确认解锁"), confirmRect.x + confirmRect.w * .5,
+                     confirmRect.y + confirmRect.h * .5, shopText(16));
+            }
+
             const bool cancelHover = answering && cancelRect.contains(mouse);
             if (cancelHover) cursor = CursorShape::Hand;
             drawFlorrButton(canvas, cancelRect, kDialogGrey, kButtonBorder, kButtonRadius,
@@ -1247,8 +1262,14 @@ bool ShopPanel::render(MenuContext& ctx) {
         state.quantityField.blur();
     };
     const auto resolveModal = [&](bool confirmed) {
-        if (confirmed && state.modal == ShopState::Modal::Confirm &&
-            state.pendingPetal != kNoPetal) {
+        if (confirmed && state.modal == ShopState::Modal::Unlock) {
+            const int mask = state.pendingUnlock;
+            // If the displayed lock updated while the dialog was open, a
+            // toggle could lock again. Only send while these tiers are locked.
+            if (mask > 0 && (ctx.net.shopLockMask & mask) == mask)
+                ctx.net.toggleShopLock(mask);
+        } else if (confirmed && state.modal == ShopState::Modal::Confirm &&
+                   state.pendingPetal != kNoPetal) {
             if (!canPurchase) return;
             ctx.net.requestBuyPetal(state.pendingPetal, state.pendingRarity, state.pendingSlot,
                                     static_cast<std::uint32_t>(quantity));
@@ -1357,7 +1378,17 @@ bool ShopPanel::render(MenuContext& ctx) {
         return true;
     }
 
-    for (int i = 0; i < 3; ++i) if (clicked(lockButtons[i])) {ctx.net.toggleShopLock(i+1);return true;}
+    for (int i = 0; i < 3; ++i) {
+        if (!clicked(lockButtons[i])) continue;
+        const int mask = i + 1;
+        if ((ctx.net.shopLockMask & mask) == mask) {
+            state.pendingUnlock = mask;
+            state.modal = ShopState::Modal::Unlock;
+        } else {
+            ctx.net.toggleShopLock(mask);
+        }
+        return true;
+    }
     if (bonusCanClaim && clicked(bonusButton)) {
         ctx.net.requestDailyDropBonus(true);
         return true;

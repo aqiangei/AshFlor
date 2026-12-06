@@ -6,13 +6,11 @@ const { renderLiveFrontend, readRetiringAssetAliases } = require('./live-fronten
 const thirdConfig = `server {
  listen 80 default_server;
  root /opt/florrclone-third/current;
- location = /server-guide-live.js { alias /var/lib/ashflor-server-guide/live.js; }
- location = /api/server-status { proxy_pass http://127.0.0.1:18793; }
+ location = /api/server-status { proxy_pass http://127.0.0.1:38788; }
  location = /api/council { proxy_pass http://127.0.0.1:19571; }
  location = /index.html {
    if (-f /var/lib/florr-third/maintenance/enabled) { return 503; }
    sub_filter_once off;
-   sub_filter '</body>' '<script src="/server-guide-live.js"></script></body>';
  }
  location / {
    if (-f /var/lib/florr-third/maintenance/enabled) { return 503; }

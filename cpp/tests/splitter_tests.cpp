@@ -1435,16 +1435,22 @@ TEST(wave_splitter_switches_and_leaves_as_one_participant) {
     const double initialStars = world.get<PlayerProgress>(spare).stars;
     const auto connection = world.get<PlayerAccount>(original).connection;
     h.clock += 30000.0;
+    CHECK(h.stepUntil({&alice}, [&] { return alice.view().self().wave.round > 0; }));
+    const auto initialRound = alice.view().self().wave.round;
     CHECK(h.stepUntil({&alice}, [&] {
-        if (world.get<PlayerProgress>(spare).stars > initialStars) return true;
+        if (alice.view().self().wave.round > initialRound) return true;
         for (const Entity enemy : Query<WaveEnemy>{world}.collect()) {
             if (!isStanding(world, enemy)) continue;
             world.get<Bounty>(enemy).credit(original, world.get<Health>(enemy).max, connection);
             world.add<Dead>(enemy);
         }
         return false;
-    }, 850));
-    CHECK_NEAR(world.get<PlayerProgress>(spare).stars, initialStars + 7500.0, 1e-9);
+    }, 1600));
+    CHECK_NEAR(world.get<PlayerProgress>(spare).stars, initialStars, 1e-9);
+    const auto* account = h.server.database().findUser("alice");
+    CHECK(account != nullptr);
+    if (account)
+        CHECK_EQ(h.server.database().waveBestCleared(account->id), initialRound);
     alice.sendChat("/wave leave");
     CHECK(h.stepUntil({&alice}, [&] { return alice.view().realm() == origin; }));
     CHECK(!world.has<WavePlayer>(spare));

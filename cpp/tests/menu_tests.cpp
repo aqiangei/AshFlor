@@ -98,15 +98,15 @@ bool ensureShippedContent() {
 TEST(talent_points_are_the_level_minus_what_the_tree_holds) {
     SkillSet skills;
     CHECK_EQ(skills.spent(), 0);
-    CHECK_EQ(availableTalentPoints(10, skills), 10);
+    CHECK_EQ(availableTalentPoints(10, skills), 20);
 
     // Buying rare means having bought common and uncommon too, so the cost is
     // the sum of the ladder, not the price of the top tier.
     skills.set(SkillId::Damage, rarityIndex(Rarity::Rare));
     CHECK_EQ(skills.spent(), 1 + 2 + 3);
-    CHECK_EQ(availableTalentPoints(10, skills), 4);
+    CHECK_EQ(availableTalentPoints(10, skills), 14);
 
-    // A tree worth more than the level can never mint negative points.
+    // A tree worth more than the level budget can never mint negative points.
     CHECK_EQ(availableTalentPoints(2, skills), 0);
 }
 

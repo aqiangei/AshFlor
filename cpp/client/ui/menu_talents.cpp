@@ -99,6 +99,9 @@ constexpr double kCostAt = 26.0;
 constexpr double kCostRadius = 14.0;
 constexpr double kCostSize = 20.0;
 constexpr double kCostTurn = kPi / 16.0;
+constexpr double kNodeMaxScale = 1.65;
+constexpr double kNodeGap = 4.0;
+const double kNodeExtent = std::hypot(kCostAt, kCostAt) + kCostRadius;
 
 /// Connectors: 8 wide, round, in the theme's shade, kept 10 clear of both
 /// ends. Solid into a tier the account owns; otherwise 10-long dashes, one
@@ -253,6 +256,25 @@ Vec2 mapWheel(Vec2 wheel, Rect inner) {
     return {ox + wheel.x * scale, oy + wheel.y * scale};
 }
 
+template <typename Nodes, typename Visible>
+void fitVisibleNodes(Nodes& nodes, Visible visible) {
+    for (auto& node : nodes) node.maxScale = kNodeMaxScale;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        auto& node = nodes[i];
+        if (!visible(node)) continue;
+        for (std::size_t j = i + 1; j < nodes.size(); ++j) {
+            auto& other = nodes[j];
+            if (!visible(other)) continue;
+            // Leave clearance for the two cost badges and keep hit targets
+            // distinct even when the projection draws their rings close.
+            const double limit = std::max(0.0, distance(node.at, other.at) - kNodeGap) /
+                                 (2.0 * kNodeExtent);
+            node.maxScale = std::min(node.maxScale, limit);
+            other.maxScale = std::min(other.maxScale, limit);
+        }
+    }
+}
+
 double ease(double dtMs, double rate) { return 1.0 - std::exp(-rate * dtMs); }
 
 /// A colour's channels scaled by `k` and pulled toward `toward` by the rest.
@@ -348,6 +370,16 @@ std::string percent(double fraction) {
     char buffer[32];
     std::snprintf(buffer, sizeof buffer, "%.0f%%", fraction * 100.0);
     return buffer;
+}
+
+std::array<std::string, 3> talentBonusLines(const SkillSet& skills) {
+    return {
+        std::string(trEnZh("Petal HP", "花瓣生命")) + " +" + percent(skills.petalHealthScale() - 1.0),
+        std::string(trEnZh("Petal damage", "花瓣伤害")) + " +" +
+            percent(skills.effectScale(SkillId::Damage) - 1.0),
+        std::string(trEnZh("Pet damage", "召唤物伤害")) + " +" +
+            percent(skills.effectScale(SkillId::PetDamage) - 1.0),
+    };
 }
 
 /// "from X% to Y%" over one of the tree's tables: what the tier below gave,
@@ -882,12 +914,25 @@ bool TalentsPanel::render(MenuContext& ctx) {
     const Rect prestigeHit{prestigeRect.x - kButtonBorder * 0.5,
                            prestigeRect.y - kButtonBorder * 0.5,
                            prestigeRect.w + kButtonBorder, prestigeRect.h + kButtonBorder};
-    // The footer keeps navigation separate from buying or refunding a node.
-    const double middle = (prestigeRect.right() + resetRect.x) * 0.5;
+    constexpr double bonusFont = 13.0;
+    constexpr double bonusLine = 17.0;
+    constexpr double bonusPad = 6.0;
+    const auto bonusLines = talentBonusLines(skills);
+    double bonusWidth = 0.0;
+    for (const auto& line : bonusLines) bonusWidth = std::max(bonusWidth, measure(line, bonusFont));
+    bonusWidth += outlinePad(bonusFont) + bonusPad * 2.0;
+    const double bonusHeight = bonusLine * bonusLines.size() + bonusPad * 2.0;
+    const Rect bonusRect{resetRect.x - 8.0 - bonusWidth, resetRect.bottom() - bonusHeight,
+                         bonusWidth, bonusHeight};
+    const bool overBonus = bonusRect.contains(mouse);
+    // Leave room for both the navigation and the bonus summary in each language.
+    const double middle = std::min((prestigeRect.right() + resetRect.x) * 0.5,
+                                   bonusRect.x - 98.0);
     const Rect previousPage{middle - 90, resetRect.y, 32, kResetHeight};
     const Rect findTalent{middle - 52, resetRect.y, 104, kResetHeight};
     const Rect nextPage{middle + 58, resetRect.y, 32, kResetHeight};
-    const Rect searchBox{middle - 150, resetRect.y - 39, 205, 30};
+    const double searchX = std::min(middle - 150.0, bonusRect.x - 308.0);
+    const Rect searchBox{searchX, resetRect.y - 39, 205, 30};
     const Rect nextMatch{searchBox.right() + 7, searchBox.y, 88, searchBox.h};
     const bool overNavigation = previousPage.contains(mouse) || findTalent.contains(mouse) ||
         nextPage.contains(mouse) || (navigationOpen_ && (searchBox.contains(mouse) || nextMatch.contains(mouse)));
@@ -922,6 +967,7 @@ bool TalentsPanel::render(MenuContext& ctx) {
         return std::abs(node.grid.y - scroll_) < kPhaseVisible;
     };
     for (Node& node : nodes_) node.at = mapWheel(projectWheel(node.grid, scroll_), inner);
+    fitVisibleNodes(nodes_, visible);
 
     // -- what each node is ----------------------------------------------------
     const auto owned = [&](const Node& node) {
@@ -935,16 +981,16 @@ bool TalentsPanel::render(MenuContext& ctx) {
                profile.level >= skillTierRequiredPlayerLevel(node.skill, node.tier);
     };
 
-    // Exactly one node answers the cursor: the last drawn, which is the one
-    // on top, and never through the chrome drawn over the tree.
+    // The node's hit radius follows its visible size and stops at the
+    // chrome drawn over the tree.
     int hovered = -1;
     if (live && !dragging_ && inner.contains(mouse) && !closeHit.contains(mouse) &&
-        !resetHit.contains(mouse) && !overPrestige && !overNavigation) {
+        !resetHit.contains(mouse) && !overPrestige && !overNavigation && !overBonus) {
         for (int i = static_cast<int>(nodes_.size()) - 1; i >= 0; --i) {
             const Node& node = nodes_[static_cast<std::size_t>(i)];
             if (!visible(node)) continue;
             const double reach = i == hoveredNode_ ? kHitRadiusHovered : kHitRadius;
-            if (distance(mouse, node.at) <= reach) {
+            if (distance(mouse, node.at) <= reach * std::min(1.0, node.maxScale)) {
                 hovered = i;
                 break;
             }
@@ -975,7 +1021,7 @@ bool TalentsPanel::render(MenuContext& ctx) {
             pressedNode_ = hovered;
             holdMs_ = 0;
             holdBought_ = false;
-        } else if (inner.contains(mouse)) {
+        } else if (inner.contains(mouse) && !overBonus) {
             dragging_ = true;
             dragLastX_ = mouse.x;
         }
@@ -1141,7 +1187,8 @@ bool TalentsPanel::render(MenuContext& ctx) {
             rim = slotCardShade(fill);
         }
         const double pulse = node.pulse > 1e-4 ? 1.0 + 0.5 * std::sin(kPi * node.pulse) : 1.0;
-        const double scale = (1.0 + 0.1 * node.hover) * (1.0 + 0.1 * node.wobble) * pulse;
+        const double scale = std::min(node.maxScale,
+            (1.0 + 0.1 * node.hover) * (1.0 + 0.1 * node.wobble) * pulse);
 
         canvas.save();
         canvas.translate(static_cast<float>(node.at.x), static_cast<float>(node.at.y));
@@ -1191,6 +1238,12 @@ bool TalentsPanel::render(MenuContext& ctx) {
     navigationButton(previousPage, "<", scrollTarget_ > 0);
     navigationButton(nextPage, ">", scrollTarget_ < kCameraMax);
     navigationButton(findTalent, trEnZh("Find talent", "查找天赋"), true);
+    drawFlorrPanel(canvas, bonusRect, kTalentsSkin.fill, kTalentsSkin.border);
+    for (std::size_t index = 0; index < bonusLines.size(); ++index) {
+        text(canvas, bonusLines[index], bonusRect.x + bonusPad,
+             bonusRect.y + bonusPad + bonusLine * (static_cast<double>(index) + 0.5),
+             florrLabel(bonusFont, kPaper, Align::Left));
+    }
     if (navigationOpen_) {
         const bool enter = live && navigationField_.focused && ctx.window.keyPressed(Key::Enter);
         const char* hint = trEnZh("Talent name", "输入天赋名称");

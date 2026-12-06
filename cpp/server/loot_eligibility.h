@@ -37,6 +37,7 @@
 #include "shared/core/types.h"
 #include "shared/core/world.h"
 #include "shared/game/components.h"
+#include "shared/game/drop_rates.h"
 #include "shared/net/protocol.h"
 
 namespace flix {
@@ -109,16 +110,6 @@ inline int lootSlotsForRarity(Rarity rarity) {
     if (rarity == Rarity::Super) return 20;
     if (rarity == Rarity::Unique || rarity == Rarity::Apex || rarity == Rarity::Ascendant) return 35;
     return 4;
-}
-
-/// The least damage a contender must have dealt to a mob of `mobMaxHealth` to
-/// be paid for it: 0.5% of the mob's health, measured against the ledger, which
-/// holds the damage SWUNG rather than what fitted in the health left.
-///
-/// Divided rather than multiplied by 0.005, so a round health lands on an exact
-/// floor and a contender who did exactly 0.5% is not refused by a rounding ulp.
-inline double lootDamageFloor(double mobMaxHealth) {
-    return mobMaxHealth > 0.0 ? mobMaxHealth / 200.0 : 0.0;
 }
 
 /// Hyper participation keeps its existing positive-damage loot rule. XP and

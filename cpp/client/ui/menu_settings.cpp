@@ -201,6 +201,7 @@ enum Toggle : int {
     kShowNotificationBadge,
     kShowDamageNumbers,
     kHideGamblerPetals,
+    kHideMobHealthBars,
     kHideOtherPets,
     kHideOutsideSquad,
     kHideOwnPets,
@@ -330,6 +331,7 @@ bool* toggleValue(PanelState& st, ClientSettings& settings, int id) {
         case kShowLinkedLoadoutArt: return &settings.showLinkedLoadoutArt;
         case kShowNotificationBadge: return &settings.showNotificationBadge;
         case kShowDamageNumbers: return &settings.render.damageNumbers;
+        case kHideMobHealthBars: return &settings.render.hideMobHealthBars;
         case kHideGamblerPetals: return &settings.render.hideGamblerPetals;
         case kHideOtherPets: return &settings.render.hideOtherPets;
         case kMobDeathAnimation: return &settings.render.mobDeathAnimation;
@@ -502,7 +504,8 @@ struct Painter {
                 setTouchControlsChoice(ctx.settings, !enabled);
             } else {
                 *value = !enabled;
-                if (toggleId == kShowExactValues || toggleId == kShowLinkedLoadoutArt)
+                if (toggleId == kShowExactValues || toggleId == kShowLinkedLoadoutArt ||
+                    toggleId == kHideMobHealthBars)
                     ctx.settings.settingsDirty = true;
             }
         }
@@ -864,6 +867,7 @@ bool SettingsPanel::render(MenuContext& ctx) {
             p.checkbox(kClassicLoadoutBar, tr(Msg::ClassicLoadoutBar));
             p.checkbox(kShowHitboxes, tr(Msg::ShowHitboxes));
             p.checkbox(kHideOtherPetals, tr(Msg::HideOtherPetals));
+            p.checkbox(kHideMobHealthBars, trEnZh("Hide mob health bars", "隐藏怪物血条"));
             p.checkbox(kHideGamblerPetals, trEnZh("Hide Gambler's Orbiting Petals", "隐藏赌徒环绕花瓣"));
             p.checkbox(kShowLinkedLoadoutArt, trEnZh("Show linked petal icons for Mimic and Fission",
                                                     "拟态和裂变显示关联花瓣图标"));

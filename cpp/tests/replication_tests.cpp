@@ -1967,6 +1967,7 @@ TEST(snapshot_reports_the_equipped_eggs_hatching_timer) {
     instance.slot = 2;
     instance.configIndex = eggIndex;
     instance.nextActionMillis = 3200.0;
+    instance.nextActionIntervalMillis = 2400.0;
     f.world.add<PetalInstance>(egg, instance);
     loadout.spawned.push_back(egg);
     f.world.add<Loadout>(f.viewer, loadout);
@@ -1976,10 +1977,18 @@ TEST(snapshot_reports_the_equipped_eggs_hatching_timer) {
     f.tick(client, 1, 2000);
     CHECK_NEAR(client.self().slotReloadRemainingMillis[2], 1200.0, 1.0);
 
+    auto& skills = f.world.add<PlayerSkillTree>(f.viewer).skills;
+    skills.set(SkillId::Reload, 5);
+    skills.set(SkillId::SecondaryReload, 1);
+    const double rate = skills.effectScale(SkillId::SecondaryReload);
+    CHECK(rate > 1.0);
+    f.tick(client, 2, 2000);
+    CHECK_NEAR(client.self().slotReloadRemainingMillis[2], 2400.0 / rate - 1200.0, 1.0);
+
     const Entity spider = f.world.create();
     f.world.add<MobType>(spider, MobType{content().petal(eggIndex).petMobIndex, Rarity::Common});
     f.world.get<PetalSlotState>(f.viewer).slots[2].pets.push_back(spider);
-    f.tick(client, 2, 2100);
+    f.tick(client, 3, 2100);
     CHECK_EQ(client.self().slotReloadRemainingMillis[2], 0.0);
 }
 

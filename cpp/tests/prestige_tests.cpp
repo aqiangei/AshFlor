@@ -2,6 +2,7 @@
 // join that reaches them. See shared/game/prestige.h.
 
 #include "test.h"
+#include "shared/game/wave_rules.h"
 
 #include "server_harness.h"
 #include "client/render/sprites.h"
@@ -1979,10 +1980,13 @@ TEST(wave_loot_pays_from_normal_tables_and_throttles_boss_tiers_independently) {
     world.add<PlayerTag>(player);
     world.add<Health>(player, Health{100.0, 100.0});
     world.add<Transform>(player, Transform{{2000.0, 2000.0}, 0.0});
-    const auto roll = [&](Rarity rarity, double now, std::optional<bool> waveCanDrop, int lootSlots = 0) {
+    loot.isWaveRealm = [](Realm realm) { return realm == Realm::Arena; };
+    const auto roll = [&](Rarity rarity, double now, std::optional<bool> waveCanDrop,
+                          int lootSlots = 0, Realm realm = Realm::Overworld) {
         const Entity corpse = world.create();
         world.add<MobTag>(corpse);
         world.add<Transform>(corpse, Transform{{4000.0, 4000.0}, 0.0});
+        world.get<Transform>(corpse).realm = realm;
         world.add<MobType>(corpse, MobType{registry.mobIndex("beetle"), rarity, 1.0});
         world.add<Health>(corpse, Health{0.0, 1000.0});
         world.add<Bounty>(corpse).credit(player, 1000.0);
@@ -2024,6 +2028,7 @@ TEST(wave_loot_pays_from_normal_tables_and_throttles_boss_tiers_independently) {
     CHECK(roll(Rarity::Unique, 1400.0, true) > 0);
     CHECK_EQ(roll(Rarity::Apex, 1500.0, true), std::size_t(0));
     CHECK_EQ(roll(Rarity::Unique, 1600.0, true), std::size_t(0));
+    CHECK_EQ(roll(Rarity::Apex, 1699.0, std::nullopt, 0, Realm::Arena), std::size_t(0));
     CHECK(roll(Rarity::Apex, 1700.0, std::nullopt) > 0);
     CHECK(roll(Rarity::Unique, 361400.0, true) > 0);
     CHECK_EQ(roll(Rarity::Apex, 361500.0, true), std::size_t(0));
@@ -3774,44 +3779,30 @@ TEST(wave_chat_creates_a_private_code_and_round_trips_to_the_origin) {
     guest.requestWaveRoomStatus();
     CHECK(h.stepUntil({&host, &guest}, [&] { return guest.waveRoomStatus.occupied == 1; }));
     CHECK(h.stepUntil({&guest}, [&] { return guest.waveResultNotice().sequence > 0; }));
-    CHECK(guest.waveResultNotice().lines[1].find("本局 +0 星星") != std::string::npos);
+    CHECK(guest.waveResultNotice().lines[1] == "通关 0 波");
 
-    const auto awardedStars = [&] { return world.get<PlayerProgress>(hostBody).stars; };
-    const double initialStars = awardedStars();
-    double total = initialStars;
-    constexpr int wavesPerRun = 5;
-    for (int run = 0; run < 4; ++run) {
-        if (run > 0) {
-            host.sendChat("/wave start");
-            CHECK(h.stepUntil({&host, &guest}, [&] { return world.has<WavePlayer>(hostBody); }));
-        }
-        world.get<Health>(hostBody).invulnerableUntilMillis = std::numeric_limits<double>::infinity();
-        h.clock += 30000.0;
-        bool sawEternal = false;
-        for (int wave = 1; wave <= wavesPerRun; ++wave) {
-            total += 7500.0;
-            CHECK(h.stepUntil({&host, &guest}, [&] {
-                if (awardedStars() >= total) return true;
-                for (const Entity enemy : Query<WaveEnemy>{world}.collect()) {
-                    if (!isStanding(world, enemy)) continue;
-                    if (world.get<MobType>(enemy).rarity == Rarity::Unique) sawEternal = true;
-                    world.get<Bounty>(enemy).credit(hostBody, world.get<Health>(enemy).max);
-                    world.add<Dead>(enemy);
-                }
-                return false;
-            }, 850));
-            CHECK_NEAR(awardedStars(), total, 1e-9);
-        }
-        CHECK(sawEternal);
-        const auto noticeBefore = host.waveResultNotice().sequence;
-        host.sendChat("/wave leave");
+    const double initialStars = world.get<PlayerProgress>(hostBody).stars;
+    world.get<Health>(hostBody).invulnerableUntilMillis = std::numeric_limits<double>::infinity();
+    h.clock += 30000.0;
+    for (unsigned wave = 1; wave <= 5; ++wave) {
         CHECK(h.stepUntil({&host, &guest}, [&] {
-            return host.waveResultNotice().sequence > noticeBefore && host.view().realm() == origin;
-        }));
-        CHECK(host.waveResultNotice().lines[1] == "通关 5 波 · 本局 +37500 星星");
+            if (host.view().self().wave.round > wave) return true;
+            for (const Entity enemy : Query<WaveEnemy>{world}.collect()) {
+                if (!isStanding(world, enemy)) continue;
+                CHECK(world.get<MobType>(enemy).rarity == Rarity::Super);
+                world.get<Bounty>(enemy).credit(hostBody, world.get<Health>(enemy).max);
+                world.add<Dead>(enemy);
+            }
+            return false;
+        }, 850));
     }
-    CHECK(h.stepUntil({&host, &guest}, [&] { return host.profile().stars >= total; }));
-    CHECK_NEAR(host.profile().stars, initialStars + 150000.0, 1e-9);
+    CHECK_NEAR(world.get<PlayerProgress>(hostBody).stars, initialStars, 1e-9);
+    const auto noticeBefore = host.waveResultNotice().sequence;
+    host.sendChat("/wave leave");
+    CHECK(h.stepUntil({&host, &guest}, [&] {
+        return host.waveResultNotice().sequence > noticeBefore && host.view().realm() == origin;
+    }));
+    CHECK(host.waveResultNotice().lines[1] == "通关 5 波");
 }
 
 TEST(wave_kills_feed_totem_without_paying_world_kill_rewards) {
@@ -3846,15 +3837,19 @@ TEST(wave_kills_feed_totem_without_paying_world_kill_rewards) {
     const auto enemies = Query<WaveEnemy>{world}.collect();
     if (enemies.size() < 2) return;
     const Vec2 defender = world.get<Transform>(player).position;
-    const Vec2 firstSpawn = world.get<Transform>(enemies[1]).position;
-    const double initialGap = distance(defender, firstSpawn);
+    const std::array<double, 2> initialGaps{
+        distance(defender, world.get<Transform>(enemies[0]).position),
+        distance(defender, world.get<Transform>(enemies[1]).position)};
     world.get<Health>(player).invulnerableUntilMillis = std::numeric_limits<double>::infinity();
     CHECK(h.stepUntil({&host}, [&] {
-        const auto* ai = world.tryGet<MobAi>(enemies[1]);
-        const auto* at = world.tryGet<Transform>(enemies[1]);
-        return ai && at && ai->target == player &&
-               distance(at->position, defender) <= initialGap - 80.0;
-    }, 40));
+        for (std::size_t i = 0; i < initialGaps.size(); ++i) {
+            const auto* ai = world.tryGet<MobAi>(enemies[i]);
+            const auto* at = world.tryGet<Transform>(enemies[i]);
+            if (ai && at && ai->target == player &&
+                distance(at->position, defender) <= initialGaps[i] - 80.0) return true;
+        }
+        return false;
+    }, 100));
     world.get<MobType>(enemies[1]).rarity = Rarity::Mythic;
     auto& db = GameServerPeer::authorityDb(h.server);
     const auto account = db.findUser("totemhost")->id;
@@ -4089,7 +4084,6 @@ TEST(wave_large_party_scales_boss_health_and_awards_all_qualified_members) {
     dungeon.moveToRealm = [&](Entity e, Realm realm, Vec2 position) {
         world.get<Transform>(e) = Transform{position, 0.0, realm};
     };
-    dungeon.waveBestCleared = [](Entity) { return 15u; };
     CombatSystem combat;
     CommandBuffer commands{world};
     Rng rng{42u};
@@ -4126,32 +4120,33 @@ TEST(wave_large_party_scales_boss_health_and_awards_all_qualified_members) {
     const auto memberRealm = world.get<Transform>(large.front()).realm;
     std::set<Entity> paid;
     dungeon.waveAward = [&](Entity player, std::uint64_t round, bool bonus) -> DungeonSystem::WaveAward {
-        CHECK_EQ(round, 5u);
+        CHECK_EQ(round, 50u);
         CHECK(!bonus);
         CHECK(paid.insert(player).second);
         return {7500};
     };
     tick(31000.0);
-    CHECK_EQ(dungeon.waveHudFor(world, standard.front(), 31000.0).round, 5u);
-    CHECK_EQ(dungeon.waveHudFor(world, large.front(), 31000.0).round, 5u);
+    CHECK_EQ(dungeon.waveHudFor(world, standard.front(), 31000.0).round, 50u);
+    CHECK_EQ(dungeon.waveHudFor(world, large.front(), 31000.0).round, 50u);
     const auto enemies = Query<WaveEnemy>{world}.collect();
-    CHECK_EQ(enemies.size(), 2u);
-    if (enemies.size() != 2) return;
-    const auto boss = world.get<Transform>(enemies.front()).realm == memberRealm ? enemies.front() : enemies.back();
-    const auto control = boss == enemies.front() ? enemies.back() : enemies.front();
-    CHECK_EQ(world.get<WaveEnemy>(boss).lootSlots, kWaveStandardPlayers);
-    CHECK_EQ(world.get<WaveEnemy>(control).lootSlots, 0);
-    const double bossHealth = world.get<Health>(boss).max;
-    const double controlHealth = world.get<Health>(control).max;
-    CHECK(controlHealth > 0);
-    CHECK_NEAR(bossHealth / controlHealth, 2.5, 1e-9);
-    CHECK_NEAR(world.get<ContactDamage>(boss).amount, world.get<ContactDamage>(control).amount, 1e-9);
-    const auto beetle = shippedContent().mobIndex("beetle");
-    CHECK_NEAR(world.get<ContactDamage>(boss).amount,
-               shippedContent().mobStats(beetle, Rarity::Unique).damage, 1e-9);
-    for (const auto member : large) world.get<Bounty>(boss).credit(member, bossHealth / large.size());
-    world.add<Dead>(boss);
-    tick(31600.0);
+    CHECK_EQ(enemies.size(), 4u);
+    for (const auto e : enemies) {
+        const bool boosted = world.get<Transform>(e).realm == memberRealm;
+        const double scale = boosted ? static_cast<double>(large.size()) / kWaveStandardPlayers : 1.0;
+        const auto& type = world.get<MobType>(e);
+        CHECK_EQ(world.get<WaveEnemy>(e).lootSlots, kWaveStandardPlayers);
+        CHECK_NEAR(world.get<Health>(e).max,
+                   shippedContent().mobStats(type.configIndex, type.rarity).health * scale, 1e-4);
+    }
+    for (double now = 31000.0; now < 76000 && paid.empty(); now += 600.0) {
+        tick(now);
+        for (const auto e : Query<WaveEnemy>{world}.collect()) {
+            if (world.get<Transform>(e).realm != memberRealm || !isStanding(world, e)) continue;
+            const double share = world.get<Health>(e).max / large.size();
+            for (const auto member : large) world.get<Bounty>(e).credit(member, share);
+            world.add<Dead>(e);
+        }
+    }
     CHECK(paid == std::set<Entity>(large.begin(), large.end()));
 }
 
@@ -4169,8 +4164,6 @@ TEST(wave_batches_finish_within_twenty_seconds_in_four_full_rooms) {
     dungeon.moveToRealm = [&](Entity e, Realm realm, Vec2 position) {
         world.get<Transform>(e) = Transform{position, 0.0, realm};
     };
-    std::map<Entity, std::uint32_t> best;
-    dungeon.waveBestCleared = [&](Entity e) { return best.at(e); };
     CombatSystem combat;
     CommandBuffer commands{world};
     Rng rng{42u};
@@ -4187,7 +4180,7 @@ TEST(wave_batches_finish_within_twenty_seconds_in_four_full_rooms) {
         Realm realm = Realm::Overworld;
         double lastBatch = -1.0;
     };
-    Trial trials[]{{1, 60000, 28}, {149, 149250, 44}, {167, 150000, 66}, {150, 150000, 1}};
+    Trial trials[]{{1, 60000, 28}, {149, 149250, 44}, {167, 150000, 44}, {201, 150000, 44}};
     for (auto& trial : trials) {
         std::string code;
         for (int i = 0; i < kWaveMaxPlayers; ++i) {
@@ -4197,8 +4190,7 @@ TEST(wave_batches_finish_within_twenty_seconds_in_four_full_rooms) {
             world.add<Health>(player, Health{100.0, 100.0});
             world.add<Faction>(player, Faction{Team::Players, true});
             world.add<Transform>(player, Transform{terrain.spawnPoint(Realm::Overworld), 0.0});
-            world.add<PlayerProgress>(player).level = 400;
-            best.emplace(player, trial.wave == 1 ? 0u : trial.wave + 10);
+            world.add<PlayerProgress>(player).level = trial.wave * 2;
             if (i == 0) {
                 const auto reply = dungeon.waveCommand(world, terrain, player, "resume", rng, 1000.0);
                 const auto pos = reply.find_first_of("0123456789");
@@ -4236,28 +4228,11 @@ TEST(wave_batches_finish_within_twenty_seconds_in_four_full_rooms) {
     }
     for (const auto& trial : trials) CHECK(trial.lastBatch >= 0.0);
 
-    // The 150th wave keeps its boss. Defeat it to enter the first mixed pack.
-    const auto killBoss = [&] {
-        auto enemies = Query<WaveEnemy, Transform>{world}.collect();
-        for (const Entity enemy : enemies) {
-            if (world.get<Transform>(enemy).realm == trials[3].realm) world.add<Dead>(enemy);
-        }
-    };
-    killBoss();
-    constexpr double nextWave = start + 21000.0;
-    for (double elapsed = 0.0; elapsed <= 20000.0; elapsed += 2000.0) tick(nextWave + elapsed);
-    CHECK_EQ(dungeon.waveHudFor(world, trials[3].host, nextWave + 20000.0).round, 151u);
-    int ultra = 0, super = 0;
-    Query<WaveEnemy, Transform, MobType>{world}.each([&](Entity, WaveEnemy& wave, Transform& at, MobType& mob) {
-        if (at.realm != trials[3].realm || wave.round != 151) return;
-        ultra += mob.rarity == Rarity::Ultra;
-        super += mob.rarity == Rarity::Super;
+    int hyper = 0;
+    Query<WaveEnemy, Transform, MobType>{world}.each([&](Entity, WaveEnemy&, Transform& at, MobType& mob) {
+        if (at.realm == trials[3].realm && mob.rarity == Rarity::Apex) ++hyper;
     });
-    std::printf("[wave] round 151: %d Ultra, %d Super at 20000 ms\n", ultra, super);
-    CHECK_EQ(ultra, 22);
-    CHECK_EQ(super, 22);
-    tick(start + 149000.0);
-    CHECK_EQ(dungeon.waveHudFor(world, trials[2].host, start + 149000.0).remainingMillis, 1000u);
+    CHECK_EQ(hyper, static_cast<int>(trials[3].enemies));
 }
 
 TEST(wave_resume_chat_loads_the_account_checkpoint_and_runs_the_selected_wave) {
@@ -4279,20 +4254,22 @@ TEST(wave_resume_chat_loads_the_account_checkpoint_and_runs_the_selected_wave) {
     }
     World& world = h.server.world();
     const auto player = bodyNamed(world, "resumehost");
+    world.get<Health>(player).invulnerableUntilMillis = 1e12;
     const auto stars = world.get<PlayerProgress>(player).stars;
     host.sendChat("/wave resume");
     CHECK(h.stepUntil({&host}, [&] { return world.has<WavePlayer>(player); }));
     h.clock += 30000.0;
-    CHECK(h.stepUntil({&host}, [&] { return host.view().self().wave.round == 25; }, 80));
-    const auto enemies = Query<WaveEnemy>{world}.collect();
-    CHECK_EQ(enemies.size(), 1u);
+    CHECK(h.stepUntil({&host}, [&] { return host.view().self().wave.round == 50; }, 80));
+    CHECK(h.stepUntil({&host}, [&] {
+        if (host.view().self().wave.round > 50) return true;
+        for (const auto enemy : Query<WaveEnemy>{world}.collect()) {
+            if (!isStanding(world, enemy)) continue;
+            world.get<Bounty>(enemy).credit(player, world.get<Health>(enemy).max);
+            world.add<Dead>(enemy);
+        }
+        return false;
+    }, 1600));
     CHECK_NEAR(world.get<PlayerProgress>(player).stars, stars, 1e-9);
-    if (enemies.size() != 1) return;
-    CHECK_EQ(world.get<WaveEnemy>(enemies.front()).round, 25u);
-    world.get<Bounty>(enemies.front()).credit(player, world.get<Health>(enemies.front()).max);
-    world.add<Dead>(enemies.front());
-    CHECK(h.stepUntil({&host}, [&] { return host.view().self().wave.round == 26; }, 80));
-    CHECK_NEAR(world.get<PlayerProgress>(player).stars, stars + 9000.0, 1e-9);
 }
 
 TEST(wave_resume_uses_the_party_checkpoint_without_awarding_skipped_waves) {
@@ -4328,7 +4305,6 @@ TEST(wave_resume_uses_the_party_checkpoint_without_awarding_skipped_waves) {
     };
     const Entity host = addPlayer(240), guest = addPlayer(70), veteran = addPlayer(40),
         newcomer = addPlayer(240), regular = addPlayer(240), late = addPlayer(240);
-    dungeon.waveBestCleared = [&](Entity p) { return p == guest ? 34u : p == newcomer ? 0u : 41u; };
     const auto open = [&](Entity e, const char* action) {
         const auto reply = dungeon.waveCommand(world, terrain, e, action, rng, 1000.0);
         const auto code = reply.find_first_of("0123456789");
@@ -4350,15 +4326,15 @@ TEST(wave_resume_uses_the_party_checkpoint_without_awarding_skipped_waves) {
         return {9000};
     };
     tick(31000.0);
-    CHECK_EQ(dungeon.waveHudFor(world, host, 31000.0).round, 24u);  // Weakest member limits 27 to 24.
+    CHECK_EQ(dungeon.waveHudFor(world, host, 31000.0).round, 77u);
     CHECK_EQ(dungeon.waveHudFor(world, veteran, 31000.0).round, 20u);
-    CHECK_EQ(dungeon.waveHudFor(world, newcomer, 31000.0).round, 1u);
-    CHECK_EQ(dungeon.waveHudFor(world, regular, 31000.0).round, 1u);
+    CHECK_EQ(dungeon.waveHudFor(world, newcomer, 31000.0).round, 120u);
+    CHECK_EQ(dungeon.waveHudFor(world, regular, 31000.0).round, 120u);
     CHECK(rewards.empty());
     dungeon.waveCommand(world, terrain, late, "join " + party, rng, 31001.0);
     CHECK(!dungeon.inWave(world, late));
     dungeon.waveCommand(world, terrain, late, "join " + normal, rng, 31001.0);
-    CHECK(dungeon.inWave(world, late));
+    CHECK(!dungeon.inWave(world, late));
     const auto realm = world.get<Transform>(host).realm;
     for (double now = 31000.0; now < 76000.0 && rewards.empty(); now += 600.0) {
         tick(now);
@@ -4369,8 +4345,8 @@ TEST(wave_resume_uses_the_party_checkpoint_without_awarding_skipped_waves) {
         }
     }
     CHECK_EQ(rewards.size(), 1u);
-    if (!rewards.empty()) CHECK_EQ(rewards.front(), 24u);
-    CHECK_EQ(dungeon.waveHudFor(world, host, 0.0).round, 25u);
+    if (!rewards.empty()) CHECK_EQ(rewards.front(), 77u);
+    CHECK_EQ(dungeon.waveHudFor(world, host, 0.0).round, 78u);
 }
 
 TEST(wave_is_endless_bounded_spaced_and_rewards_participation) {
@@ -4428,7 +4404,7 @@ TEST(wave_is_endless_bounded_spaced_and_rewards_participation) {
     int guestAwards = 0;
     std::map<Entity, std::string> summaries;
     dungeon.waveAward = [&](Entity player, std::uint64_t round, bool bonus) -> DungeonSystem::WaveAward {
-        CHECK_EQ(bonus, round == 7 || round == 13 || round == 17);
+        CHECK(!bonus);
         if (player == members[3]) {
             CHECK_EQ(round, std::uint64_t(1));
             ++guestAwards;
@@ -4462,36 +4438,18 @@ TEST(wave_is_endless_bounded_spaced_and_rewards_participation) {
 
     double now = 31100.0;
     int total = 0;
-    std::set<std::uint16_t> gardenMobs, desertMobs, oceanMobs;
-    const auto species = [&](std::uint16_t id, std::initializer_list<const char*> names) {
-        return std::any_of(names.begin(), names.end(), [&](const char* name) {
-            return id == content.mobIndex(name);
-        });
-    };
+    std::set<std::uint16_t> gardenMobs;
     for (int wave = 1; wave <= 21; ++wave) {
-        const bool boss = wave % 5 == 0;
-        const bool swarm = wave == 7 || wave == 13 || wave == 17;
-        const int ordinary = 28 + 2 * std::min(wave - 1, 8);
-        const int expected = boss ? 1 : swarm ? ordinary + ordinary / 2 : ordinary;
-        const auto theme = wave % 10 == 0 ? net::WaveTheme::HyperBoss :
-                           boss ? net::WaveTheme::EternalBoss :
-                           wave == 7 ? net::WaveTheme::Bubble :
-                           wave == 13 ? net::WaveTheme::Sandstorm :
-                           wave == 17 ? net::WaveTheme::Golden : net::WaveTheme::Normal;
+        const int expected = waveEnemyCount(wave, 4);
         int seen = 0;
         const double start = now;
         for (; now - start <= 42000.0; now += 2800.0) {
             tick(now);
             const auto hud = dungeon.waveHudFor(world, members[0], now);
             CHECK_EQ(hud.round, static_cast<unsigned>(wave));
-            CHECK_EQ(static_cast<int>(hud.theme), static_cast<int>(theme));
+            CHECK(hud.theme == net::WaveTheme::Normal);
             const auto mobs = Query<WaveEnemy>{world}.collect();
-            if (seen == 0) CHECK_EQ(mobs.size(), static_cast<std::size_t>(boss || swarm ? 1 : 2));
-            CHECK(mobs.size() <= (swarm ? 26u : 10u));
-            if (swarm && now - start >= 16800.0 && expected - seen >= 26)
-                CHECK_EQ(mobs.size(), std::size_t(26));
-            if (wave == 1 && now - start >= 16000.0 && expected - seen >= 10)
-                CHECK_EQ(mobs.size(), std::size_t(10));
+            CHECK(mobs.size() <= 8u);
             if (wave == 2) CHECK(isStanding(world, members[1]));
             for (const Entity mob : mobs) {
                 const auto& at = world.get<Transform>(mob);
@@ -4505,7 +4463,7 @@ TEST(wave_is_endless_bounded_spaced_and_rewards_participation) {
                 CHECK(world.get<MobAi>(mob).aggroRange >= terrain.realmExtent(realm).length());
                 const auto nearParty = std::any_of(members.begin(), members.begin() + 4, [&](Entity player) {
                     return isStanding(world, player) &&
-                        distance(at.position, world.get<Transform>(player).position) <= 961.0;
+                        distance(at.position, world.get<Transform>(player).position) <= 1841.0;
                 });
                 CHECK(nearParty);
                 CHECK(!terrain.resolveWall(at.position, body.radius, realm).collided);
@@ -4516,25 +4474,8 @@ TEST(wave_is_endless_bounded_spaced_and_rewards_participation) {
                     CHECK(distance(at.position, world.get<Transform>(other).position) >=
                           body.radius + world.get<Body>(other).radius);
                 }
-                if (boss) {
-                    CHECK_EQ(type.configIndex, content.mobIndex("beetle"));
-                    CHECK(type.rarity == (wave % 10 == 0 ? Rarity::Apex : Rarity::Unique));
-                    CHECK(body.radius > 92.0);
-                } else if (wave == 7 || wave == 13 || wave == 17) {
-                    CHECK_EQ(type.configIndex, content.mobIndex(
-                        wave == 7 ? "bubble" : wave == 13 ? "sandstorm" : "golden_leafbug"));
-                } else if (wave == 1) {
-                    CHECK(species(type.configIndex, {"bee", "baby_ant", "ladybug"}));
-                    gardenMobs.insert(type.configIndex);
-                } else if (wave == 4) {
-                    CHECK(species(type.configIndex, {"sandstorm", "cactus", "beetle", "scorpion", "shiny_ladybug", "desert_ladybug",
-                        "soldier_fire_ant", "digger"}));
-                    desertMobs.insert(type.configIndex);
-                } else if (wave == 8) {
-                    CHECK(species(type.configIndex, {"bubble", "sponge", "shell", "crab",
-                        "starfish", "jellyfish"}));
-                    oceanMobs.insert(type.configIndex);
-                }
+                CHECK(type.rarity == Rarity::Super);
+                gardenMobs.insert(type.configIndex);
                 // Hold the final batch to near its deadline; 21 clears exceed ten minutes.
                 if (seen + static_cast<int>(mobs.size()) == expected && now - start < 42000.0) continue;
                 world.get<Bounty>(mob).credit(members[0], hp.max);
@@ -4567,37 +4508,12 @@ TEST(wave_is_endless_bounded_spaced_and_rewards_participation) {
     CHECK(spawner.bossSpawns.empty());
     CHECK(summaries.empty());
     CHECK(gardenMobs.size() >= 3);
-    CHECK(desertMobs.size() >= 3);
-    CHECK(oceanMobs.size() >= 3);
     std::printf("[wave] %d enemies in 21 waves, paid all 21 clears\n", total);
 
     dungeon.waveCommand(world, terrain, members[0], "leave", rng, now);
-    CHECK(summaries[members[0]].find("通关 21 波 · 本局 +167250 星星") != std::string::npos);
-    CHECK(summaries[members[0]].find("已领满每日 200,000 星星") == std::string::npos);
-    CHECK(summaries[members[0]].find("+1 限时锤") != std::string::npos);
-    const auto survivors = Query<WaveEnemy>{world}.collect();
-    CHECK(!survivors.empty());
-    // Leave a full pack alive at the deadline so cleanup holds the next wave.
-    tick(now + 16000.0);
-    const auto beforeCleanup = Query<WaveEnemy>{world}.collect();
-    CHECK(beforeCleanup.size() > 4);
-    tick(now + 60000.0);
-    const auto cleanupHud = dungeon.waveHudFor(world, members[1], now + 60000.0);
-    CHECK_EQ(cleanupHud.round, 22u);
-    CHECK_EQ(cleanupHud.remainingMillis, 0u);
-    CHECK_EQ(Query<WaveEnemy>{world}.count(), beforeCleanup.size());
-    for (const auto enemy : beforeCleanup) CHECK(world.get<WaveEnemy>(enemy).rushing);
-    tick(now + 75000.0);
-    CHECK_EQ(dungeon.waveHudFor(world, members[1], now + 75000.0).round, 23u);
-    bool overlapped = false;
-    for (const auto enemy : Query<WaveEnemy>{world}.collect()) {
-        if (world.get<WaveEnemy>(enemy).round == 23) overlapped = true;
-    }
-    CHECK(overlapped);
-    for (const auto enemy : survivors) CHECK(isStanding(world, enemy));
-    tick(now + 181000.0);
-    CHECK(summaries[members[1]].find("连续 3 分钟未推进") != std::string::npos);
-    CHECK(summaries[members[1]].find("至少一只怪造成 1% 伤害") != std::string::npos);
+    CHECK(summaries[members[0]].find("通关 21 波") != std::string::npos);
+    tick(now + 100000.0);
+    CHECK(summaries[members[1]].find("限时") != std::string::npos);
     for (const Entity e : members) {
         CHECK(world.get<Transform>(e).realm == Realm::Overworld);
         CHECK(!world.has<WavePlayer>(e));

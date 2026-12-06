@@ -43,6 +43,22 @@ TEST(retired_ph_preference_does_not_interrupt_loading_other_settings) {
     std::remove(path.c_str());
 }
 
+TEST(hide_mob_health_bars_defaults_to_visible_and_survives_the_settings_file) {
+    const auto path = tempPath("mob_bars.txt");
+    std::ofstream(path) << "healthBars 1\n";
+    ClientSettings settings;
+    CHECK(settings.load(path));
+    CHECK(!settings.render.hideMobHealthBars);
+    settings.render.hideMobHealthBars = true;
+    CHECK(settings.save(path));
+
+    ClientSettings restored;
+    CHECK(restored.load(path));
+    CHECK(restored.render.hideMobHealthBars);
+    CHECK(restored.render.healthBars);
+    std::remove(path.c_str());
+}
+
 TEST(every_control_starts_on_the_default_its_row_advertises) {
     const ClientSettings settings;
     for (int i = 0; i < kControlCount; ++i) {

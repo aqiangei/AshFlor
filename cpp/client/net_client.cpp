@@ -2489,8 +2489,7 @@ void NetClient::pushChat(net::ChatChannel channel, std::string author, std::stri
                          std::uint32_t speakerNetId) {
     // System / squad notices arrive in English; localize at display time so
     // one broadcast still serves every client language.
-    if (text == "[Auto] I will speak respectfully." || channel == net::ChatChannel::System || channel == net::ChatChannel::Squad ||
-        author.empty() || author == "System") {
+    if (text == "[Auto] I will speak respectfully." || channel == net::ChatChannel::System || author.empty()) {
         text = ui::localizeChatText(std::move(text));
     }
     ChatLine line;
@@ -2617,8 +2616,8 @@ void NetClient::handleChatHistory(ByteReader& reader) {
         line.channel = static_cast<net::ChatChannel>(reader.u8());
         line.author = reader.str();
         line.text = reader.str();
-        if (line.text == "[Auto] I will speak respectfully." || line.channel == net::ChatChannel::System || line.channel == net::ChatChannel::Squad ||
-            line.author.empty() || line.author == "System")
+        if (line.text == "[Auto] I will speak respectfully." || line.channel == net::ChatChannel::System ||
+            line.author.empty())
             line.text = ui::localizeChatText(std::move(line.text));
         // Stamped with when it was SAID. No bubble and no speaker: whoever
         // said it may have left, and a net id from then may be somebody else

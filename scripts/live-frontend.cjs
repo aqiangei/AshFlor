@@ -106,11 +106,11 @@ function renderDirectThird(conf, release, assetHashes) {
 function renderLiveFrontend(before, {role, old, release, assetHashes, mirrorWasmSha256, verifiedRetiringAliases = {}}) {
   assert(Object.hasOwn(markers, role), 'Unknown role');
   const marker = markers[role];
-  assert(before.includes('/api/server-status') && before.includes('/server-guide-live.js'),
-    'Missing independent server guide routes');
+  assert(before.includes('/api/server-status'), 'Missing server status route');
   if (role === 'third' && before.includes(' root /opt/florrclone-third/current;')) {
     return renderDirectThird(before.replace(/\r\n/g, '\n'), release, assetHashes);
   }
+  assert(before.includes('/server-guide-live.js'), 'Missing independent server guide script');
   assert(releasePath.test(old) && releasePath.test(release) && release !== old, 'Unexpected release directories');
   const existing = readRouting(before);
   const oldBase = '/client-assets/' + path.posix.basename(old) + '/';

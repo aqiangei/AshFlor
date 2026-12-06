@@ -682,8 +682,9 @@ void App::drawDisconnectBanner(Canvas& canvas) {
     // Only promises the redial when there is one: a socket that was hung up
     // on deliberately is not coming back by itself.
     text(canvas,
-         net_.reconnecting() ? "Disconnected from server. Reconnecting..."
-                             : "Disconnected from server.",
+         net_.reconnecting()
+             ? trEnZh("Disconnected from server. Reconnecting...", "已与服务器断开，正在重新连接…")
+             : trEnZh("Disconnected from server.", "已与服务器断开连接。"),
          canvas.width() * 0.5, 19.0, style);
 }
 

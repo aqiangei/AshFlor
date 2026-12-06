@@ -851,7 +851,9 @@ void Replicator::build(World& world, Entity viewer, ClientView& view,
                     const auto* mob = world.tryGet<MobType>(pet);
                     return mob && mob->configIndex == config.petMobIndex && !world.has<Dead>(pet);
                 }))) continue;
-            const double remaining = egg->nextActionMillis - frame.nowMillis;
+            const double remaining =
+                PetalSystem::secondaryActionReadyAt(world, viewer, config, *egg) - frame.nowMillis;
+            if (remaining <= 0.0) continue;
             double& next = hatchRemaining[egg->slot];
             next = next > 0.0 ? std::min(next, remaining) : remaining;
         }

@@ -718,6 +718,7 @@ public:
     /// authentication; calling it twice on the same UTC day is a no-op that
     /// still reports the current state, which is what a reconnect needs.
     DailyStreakResult processDailyStreak(const std::string& userId);
+    void recordWaveClear(const std::string& userId, std::uint64_t round);
     int awardWaveStars(const std::string& userId, bool* reachedDailyCap = nullptr,
                        std::uint64_t round = 1);
     std::uint32_t waveBestCleared(const std::string& userId) const;

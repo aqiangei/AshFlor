@@ -111,6 +111,16 @@ std::string formatNumber(double value, bool raw) {
     return raw ? ui::formatWhole(value) : ui::formatCompact(value);
 }
 
+std::string formatPersonalBossDamage(double damage, double maxHealth) {
+    const std::string amount = formatCompact(damage);
+    if (!std::isfinite(maxHealth) || maxHealth <= 0.0) return amount;
+    const double percent = damage / maxHealth * 100.0;
+    if (!std::isfinite(percent)) return amount;
+    if (percent > 0.0 && percent < 0.01) return amount + " (<0.01%)";
+    // Truncate so damage just below the personal roll threshold reads below it.
+    return amount + " (" + fixedDecimals(std::floor(percent * 100.0) / 100.0, 2) + "%)";
+}
+
 /// The XP bar: an oversized black pill with the fill sitting flush inside it.
 ///
 /// Deliberately not a generic inset bar (the old ui::bar, since removed as
@@ -546,14 +556,13 @@ void App::drawSquadHud(Canvas& canvas, double time, double hudBottom) {
                  centreY + 40.0 * kScale, tag);
         }
 
-        // The pointer first, so the avatar's rim covers the tail of an arrow
-        // that happens to swing in over it.
+        drawHudFlower(canvas, member.netId, kFlowerCentreX, centreY, flowerRadius, time);
+
+        // Large skins can cover the whole pointer, so keep it above the avatar.
         const Vec2 away = body.position - eye;
         if (away.x * away.x + away.y * away.y > 1.0) {
             squadArrow(canvas, kFlowerCentreX, centreY, std::atan2(away.y, away.x), kScale);
         }
-
-        drawHudFlower(canvas, member.netId, kFlowerCentreX, centreY, flowerRadius, time);
 
         centreY += kRowPitch;
     }
@@ -639,6 +648,7 @@ double App::drawWaveBar(Canvas& canvas) {
 }
 
 double App::drawBossBars(Canvas& canvas, bool altHeld, double hudBottom) {
+    if (menus_.settings().render.hideMobHealthBars) return 0.0;
     const auto* map = worldMaps_.forRealm(net_.view().realm());
     if (map && map->prestigeLevel() == 3) return 0.0;
     // Hyper and Apex only. Eternal and Super farming mobs keep the ordinary
@@ -755,10 +765,9 @@ double App::drawBossBars(Canvas& canvas, bool altHeld, double hudBottom) {
         tier.size = kTierSize;
         tier.align = Align::Centre;
         tier.baseline = Baseline::Alphabetic;
-        tier.fill = altHeld ? kPaper : rarityColor(boss.rarity);
+        tier.fill = rarityColor(boss.rarity);
         text(canvas,
-             altHeld ? formatNumber(std::round(health), true) + "/" +
-                           formatNumber(maxHealth, true)
+             altHeld ? formatCompact(std::round(health)) + "/" + formatCompact(maxHealth)
                      : std::string(rarityTr(boss.rarity)),
              centreX, barY + kBarHeight + kTierDrop, tier);
 
@@ -787,6 +796,11 @@ double App::drawBossBars(Canvas& canvas, bool altHeld, double hudBottom) {
         TextStyle label;
         label.size = rankSize;
         label.align = Align::Centre;
+        const auto drawFigure = [&](const std::string& figure, double atX, double atY, double width) {
+            TextStyle fitted = label;
+            fitted.size *= std::min(1.0, width / std::max(1.0, measure(figure, label.size)));
+            text(canvas, figure, atX, atY, fitted);
+        };
         text(canvas, trEnZh("Current damage", "当前伤害"), centreX, y + .8 * rankSize, label);
         const double cellWidth = rankWidth / ranks.size();
         for (std::size_t rank = 0; rank < ranks.size(); ++rank) {
@@ -798,16 +812,18 @@ double App::drawBossBars(Canvas& canvas, bool altHeld, double hudBottom) {
             label.fill = own ? 0xa9e4bbU : rank == 0 ? 0xffda72U : kPaper;
             text(canvas, ellipsize(std::to_string(rank + 1) + ". " + who,
                                   label.size, cellWidth - 10.0), middle, y + 2.0 * rankSize, label);
-            text(canvas, formatNumber(row.damage, false), middle, y + 3.2 * rankSize, label);
+            const std::string damage = own ? formatPersonalBossDamage(row.damage, maxHealth)
+                                           : formatCompact(row.damage);
+            drawFigure(damage, middle, y + 3.2 * rankSize, cellWidth - 10.0);
         }
         if (showOwnLine) {
             label.fill = ranking->ownRank == 0 ? kPaper : 0xa9e4bbU;
             const std::string own = ranking->ownRank == 0
-                ? trEnZh("You · 0 damage · Unranked", "我 · 0 伤害 · 未上榜")
+                ? std::string(trEnZh("You · Unranked · ", "我 · 未上榜 · ")) +
+                    formatPersonalBossDamage(0.0, maxHealth)
                 : std::string(trEnZh("You · #", "我 · 第 ")) + std::to_string(ranking->ownRank) +
-                    trEnZh(" · ", " 名 · ") + formatNumber(ranking->ownDamage, altHeld);
-            text(canvas, ellipsize(own, label.size, rankWidth - 10.0),
-                 centreX, y + 4.4 * rankSize, label);
+                    trEnZh(" · ", " 名 · ") + formatPersonalBossDamage(ranking->ownDamage, maxHealth);
+            drawFigure(own, centreX, y + 4.4 * rankSize, rankWidth - 10.0);
         }
         if (floor) {
             label.fill = kPaper;

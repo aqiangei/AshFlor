@@ -112,6 +112,51 @@ TEST(dark_mark_hyper_transports_without_imprisonment) {
     CHECK(hel != before.realm);
 }
 
+TEST(mark_transport_tells_only_the_victim_the_casters_public_name) {
+    using namespace testsupport;
+    Harness h("mark-notice-name", [](const std::string& path) {
+        seedUser(path, "markerlogin", "password7");
+        seedUser(path, "markedlogin", "password7");
+    }, dataDir(), 0);
+    NetClient caster, victim;
+    if (!h.ready || !loginAs(h, caster, "markerlogin", "password7") ||
+        !loginAs(h, victim, "markedlogin", "password7")) {
+        CHECK(false);
+        return;
+    }
+    caster.joinGame(1280, 720, "garden:spawn", "Amber Star", false);
+    victim.joinGame(1280, 720, "garden:spawn", "Fern Sky", false);
+    if (!h.stepUntil({&caster, &victim}, [&] {
+        return caster.status() == NetClient::Status::Playing &&
+               victim.status() == NetClient::Status::Playing;
+    })) {
+        CHECK(false);
+        return;
+    }
+    auto& world = h.server.world();
+    const auto owner = bodyNamed(world, "Amber Star");
+    const auto target = bodyNamed(world, "Fern Sky");
+    CHECK(owner != NULL_ENTITY && target != NULL_ENTITY);
+    if (owner == NULL_ENTITY || target == NULL_ENTITY) return;
+    for (const auto entity : {owner, target}) world.get<PlayerProgress>(entity).level = 20;
+    const auto previousVictimChat = victim.chat().size();
+    const auto previousCasterChat = caster.chat().size();
+    world.get<Health>(target).current = 0;
+    world.ensure<Dead>(target);
+    Peer::reportDeaths(h.server);
+    CHECK(Peer::applyMark(h.server, target, owner, Rarity::Unique));
+    const auto received = [](const NetClient& client, std::size_t after) {
+        return std::any_of(client.chat().begin() + after, client.chat().end(), [](const auto& line) {
+            return line.text.find("Amber Star") != std::string::npos &&
+                   line.text.find("/mark-return") != std::string::npos;
+        });
+    };
+    CHECK(h.stepUntil({&caster, &victim}, [&] { return received(victim, previousVictimChat); }, 20));
+    CHECK(!received(caster, previousCasterChat));
+    for (auto i = previousVictimChat; i < victim.chat().size(); ++i)
+        CHECK(victim.chat()[i].text.find("markerlogin") == std::string::npos);
+}
+
 TEST(apex_marks_hold_all_destinations_for_two_wall_clock_minutes) {
     struct Variant {
         const char* petal;

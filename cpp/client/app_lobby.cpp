@@ -1045,8 +1045,12 @@ void App::drawLobby(Canvas& canvas, double time) {
            freeMouse && pressedControl_ == "start", readyStyle);
     if (layout.presets.w > 0.0) {
         ButtonStyle presetStyle = readyStyle;
-        presetStyle.fill = menus_.mobilePresetsOpen() ? 0xA9692Cu : 0xCB8A3Eu;
-        button(canvas, layout.presets, trEnZh("Presets", "配装"),
+        const int bank = menus_.mobilePresetBank();
+        presetStyle.fill = bank >= 0 ? 0xA9692Cu : 0xCB8A3Eu;
+        const char* label = bank == 0 ? trEnZh("Presets K", "配装 K")
+                            : bank == 1 ? trEnZh("Presets L", "配装 L")
+                                        : trEnZh("Presets", "配装");
+        button(canvas, layout.presets, label,
                freeMouse && layout.presets.contains(mouse),
                mobile_.presetPressed(), presetStyle);
     }
