@@ -41,8 +41,8 @@
             -webkit-user-select: none;
             -webkit-touch-callout: none;
         }
-        #ashflor-shop-link,#ashflor-petal-redeem-link {position:fixed;z-index:5;border:0;padding:0;color:transparent;background:transparent;font-size:0;cursor:pointer;touch-action:manipulation;}
-        #ashflor-shop-link:focus-visible,#ashflor-petal-redeem-link:focus-visible {outline:3px solid #fff;outline-offset:1px;}
+        #ashflor-petal-redeem-link {position:fixed;z-index:5;border:0;padding:0;color:transparent;background:transparent;font-size:0;cursor:pointer;touch-action:manipulation;}
+        #ashflor-petal-redeem-link:focus-visible {outline:3px solid #fff;outline-offset:1px;}
         #game-agreement {width:min(620px,calc(100% - 24px));max-height:calc(100dvh - 24px);
             margin:auto;padding:0;overflow:hidden;color:#ecfff0;background:#183b2a;
             border:3px solid #78ba83;border-radius:14px;}
@@ -56,15 +56,8 @@
         #game-agreement article h3 {font-size:1rem;margin-top:8px;}
         #game-agreement article p {margin:3px 0 9px;}
         #game-agreement footer {background:#23553a;}
-        #game-agreement label {display:flex;align-items:center;gap:9px;min-height:44px;}
-        #game-agreement label[hidden] {display:none;}
-        #game-agreement input {width:20px;height:20px;flex:none;}
         #game-agreement button {width:100%;min-height:42px;padding:6px;border:2px solid #397647;
             border-radius:7px;font:inherit;color:#09200e;background:#90db77;cursor:pointer;}
-        #game-agreement footer .agreement-actions {display:flex;gap:8px;}
-        #game-agreement footer .agreement-actions button {flex:1;}
-        #game-agreement button[type=button] {background:#2c6242;color:#ecfff0;border-color:#437c51;}
-        #game-agreement button:disabled {opacity:.5;cursor:default;}
         #lobby-links {position:fixed;z-index:6;display:flex;gap:6px;}
         #lobby-links[hidden] {display:none;}
         #lobby-links > * {display:flex;align-items:center;justify-content:center;
@@ -257,22 +250,6 @@
         @media(prefers-reduced-motion:reduce){#landscape-btn{animation:none;}}
     </style>
 
-<style>
-  #ashflor-server-renewal.shop-tooltip-visible {
-    visibility: hidden;
-  }
-  #ashflor-server-renewal {
-    position: fixed;
-    z-index: 5;
-    width: max-content;
-    pointer-events: none;
-    white-space: nowrap;
-    color: #f4ffdc;
-    font: 700 13px/1.2 system-ui, sans-serif;
-    text-shadow: 0 1px 2px #16341c;
-    transform-origin: right center;
-  }
-</style>
 </head>
 <body>
     <nav id="lobby-links" hidden aria-label="游戏入口与议会">
@@ -458,7 +435,7 @@
 // MOBILE_FULLSCREEN_END
     </script>
     <dialog id="game-agreement" aria-labelledby="game-agreement-title">
-      <form>
+      <form method="dialog">
         <header>
           <h2 id="game-agreement-title">AshFlor 服务条款</h2>
           <small>版本 1.0</small>
@@ -467,7 +444,7 @@
           <h3>账号与虚拟道具</h3>
           <p>账号、花瓣、星星及卡密用于 AshFlor 游戏。永久超凡道具没有预设到期时间，其使用依赖游戏服务持续提供。请妥善保管账号、密码及兑换码。</p>
           <h3>购买、兑换与售后</h3>
-          <p>请在下单前核对商品、数量及随机奖池说明。请通过链动小铺商品说明中的花瓣兑换网页登记领取。每张花瓣码可在一、二、三服任选其一兑换一次。兑换前请确认账号和区服。遇到未发码、有效码无法兑换或奖励未到账，请通过订单售后提交订单号和问题截图，遮住完整卡密。核实后按实际情况补发、修复或依法处理退款。</p>
+          <p>请在下单前核对商品、数量及随机奖池说明。请通过花瓣兑换网页登记领取。每张花瓣码可在一、二、三服任选其一兑换一次。兑换前请确认账号和区服。遇到未发码、有效码无法兑换或奖励未到账，请通过订单售后提交订单号和问题截图，遮住完整卡密。核实后按实际情况补发、修复或依法处理退款。</p>
           <h3>维护与停止运营</h3>
           <p>计划维护、迁服或停止运营时，我们会通过游戏公告说明影响范围和付费订单的处理方式。突发故障发生后，我们会在具备通知条件时尽快说明恢复进展。</p>
           <h3>不可抗力及责任</h3>
@@ -476,73 +453,18 @@
           <p>条款有重大变更时，游戏会展示新版条款并重新征求同意。</p>
         </article>
         <footer>
-          <label id="agree-game-label"><input type="checkbox" id="agree-game-terms" autocomplete="off">我已阅读并同意《AshFlor 服务条款》</label>
-          <div class="agreement-actions">
-            <button id="close-game-agreement" type="button">取消</button>
-            <button id="enter-after-agreement" type="submit" disabled>同意并打开链动小铺</button>
-          </div>
+          <button type="submit">关闭</button>
         </footer>
       </form>
     </dialog>
     <canvas id="canvas" oncontextmenu="return false;"></canvas>
-    <button id="ashflor-shop-link" type="button" hidden data-store-url="https://wzyp.cn/shop/FZ7ZPILX">前往链动小铺获取花瓣</button>
-<span id="ashflor-server-renewal" hidden>游戏服务器已续租半年3113元</span>
-<script>
-(() => {
-  const notice = document.getElementById('ashflor-server-renewal');
-  const storeLink = document.getElementById('ashflor-shop-link');
-  const alignRenewal = () => {
-    const button = storeLink.getBoundingClientRect();
-    notice.hidden = storeLink.hidden || button.height === 0;
-    if (notice.hidden) return;
-
-    const gap = Math.max(5, Math.min(10, button.height * 0.23));
-    const available = button.left - gap - 6;
-    notice.style.fontSize = Math.max(10, Math.min(14, button.height * 0.43)) + 'px';
-    notice.style.left = (button.left - gap) + 'px';
-    notice.style.top = (button.top + button.height / 2) + 'px';
-    const scale = Math.max(0, Math.min(1, available / notice.offsetWidth));
-    notice.style.transform = 'translate(-100%, -50%) scaleX(' + scale + ')';
-  };
-  new MutationObserver(alignRenewal).observe(storeLink, {
-    attributes: true, attributeFilter: ['style', 'hidden']
-  });
-  window.addEventListener('resize', alignRenewal);
-  document.fonts.ready.then(alignRenewal);
-})();
-</script>
     <a id="ashflor-petal-redeem-link" hidden href="https://154.8.157.208/redeem/" target="_blank" rel="noopener noreferrer">花瓣兑换网站</a>
     <script>
 (() => {
   const dialog = document.getElementById('game-agreement');
-  const store = document.getElementById('ashflor-shop-link');
-  const checkbox = document.getElementById('agree-game-terms');
-  const submit = document.getElementById('enter-after-agreement');
-  const label = document.getElementById('agree-game-label');
-  const cancel = document.getElementById('close-game-agreement');
-  let openStore = false;
-  const open = forStore => {
-    if (dialog.open) return;
-    openStore = forStore;
-    checkbox.checked = false;
-    label.hidden = submit.hidden = !forStore;
-    submit.disabled = true;
-    cancel.textContent = forStore ? '取消' : '关闭';
-    dialog.showModal();
-  };
-  checkbox.addEventListener('change', () => { submit.disabled = !checkbox.checked; });
-  cancel.addEventListener('click', () => dialog.close());
-  dialog.querySelector('form').addEventListener('submit', event => {
-    event.preventDefault();
-    if (!openStore || !checkbox.checked) return;
-    try { localStorage.setItem('ashflor/store-agreement', '1.0'); } catch (_) {}
-    window.open(store.dataset.storeUrl, '_blank', 'noopener,noreferrer');
-    dialog.close();
-  });
-  store.addEventListener('click', () => open(true));
   document.getElementById('read-game-agreement').addEventListener('click', () => {
     document.getElementById('serverNotice').close();
-    open(false);
+    dialog.showModal();
   });
 })();
     </script>

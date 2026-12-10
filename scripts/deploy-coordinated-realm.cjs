@@ -598,8 +598,8 @@ async function main(){
       const meta=tag?.match(/\bcontent\s*=\s*["']?([A-Za-z0-9_-]+)/i);
       assert(meta && /data:image\/svg\+xml;base64,/.test(html),'Loaded homepage is missing asset routing or background');
       const guideRoute = third && directFrontend ? '/api/server-status' : '/server-guide-live.js';
-      assert(html.includes('id=ashflor-shop-link') && html.includes('同意并打开链动小铺') &&
-        html.includes(guideRoute), 'Loaded homepage is missing the store agreement or server guide');
+      assert(html.includes('id=game-agreement') && html.includes(guideRoute),
+        'Loaded homepage is missing the game agreement or server guide');
       const routing=JSON.parse(Buffer.from(meta[1],'base64url').toString());
       for(const file of clientAssets.assetNames)
         assert.equal(routing.assets[file],clientAssets.cacheAssetPath(file,assetHashes),'Loaded homepage references a different '+file);

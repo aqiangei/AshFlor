@@ -610,9 +610,7 @@ void App::frame(double dt) {
     struct HideInactiveShopLink {
         ~HideInactiveShopLink() {
             EM_ASM({
-                const anchor = document.getElementById('ashflor-shop-link');
                 const redeem = document.getElementById('ashflor-petal-redeem-link');
-                if (anchor && !anchor.hidden && !(Module.ashflorShopVisible & 1)) anchor.hidden = true;
                 if (redeem && !redeem.hidden && !(Module.ashflorShopVisible & 2)) redeem.hidden = true;
             });
         }
