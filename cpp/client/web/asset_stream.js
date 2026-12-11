@@ -164,3 +164,28 @@ async function parallelMirrorAsset(fetchAsset, {mirror, origin, path, progress, 
     for (const controller of controllers) controller.abort();
   }
 }
+// IndexedDB also works on the HTTP game entrances. Keep one complete package
+// per origin, so a release change cannot leave obsolete packages piling up.
+async function packedWasmCache(path, bytes) {
+  if (!/^\/client-assets\/sha256-[a-f0-9]{64}\/bundle\.wasm\.bin$/.test(path)) return null;
+  let db;
+  try {
+    db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('ashflor-client-assets', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('packages');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = request.onblocked = reject;
+    });
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction('packages', bytes ? 'readwrite' : 'readonly');
+      const store = tx.objectStore('packages');
+      const request = bytes ? store.put({path, bytes}, 'wasm') : store.get('wasm');
+      tx.oncomplete = () => resolve(!bytes && request.result?.path === path ? request.result.bytes : null);
+      tx.onabort = tx.onerror = reject;
+    });
+  } catch {
+    return null;
+  } finally {
+    db?.close();
+  }
+}

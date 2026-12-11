@@ -423,9 +423,10 @@ private:
     bool riftOpen_ = false;
     void drawEntity(Canvas&, const RemoteEntity&, const Camera&, Vec2 at, double timeSeconds,
                     double distantMobMarkerLimit = 0.0, bool simplifyRingArt = false,
-                    bool detailedDrop = true) const;
+                    bool detailedDrop = true, bool compactCombatArt = false) const;
     void drawFlower(Canvas&, const RemoteEntity&, const Camera&, Vec2 at, double timeSeconds) const;
     void drawDefaultFlower(Canvas&, const RemoteEntity&, double timeSeconds) const;
+    void drawWornGoggles(Canvas&, std::uint16_t equipFlags) const;
     bool drawMagicEyes(Canvas&, std::uint16_t equipFlags, double spacing, double y,
                        double diameter) const;
     void drawPumpkin(Canvas&, const RemoteEntity&) const;

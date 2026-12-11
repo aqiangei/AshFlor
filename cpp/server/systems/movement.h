@@ -373,7 +373,8 @@ private:
     /// solid to flowers, and they do not give way: the flower is moved, the
     /// NPC stays on its mark.
     void pushOutOfNpcs(const World& world, const Terrain& terrain, Transform& transform,
-                       double radius, bool underground = false, BurrowState* burrow = nullptr) const;
+                       double radius, bool underground = false, BurrowState* burrow = nullptr,
+                       bool cutter = false) const;
     /// Rebuilds npcDiscs_. NPCs do not move between the two movement phases
     /// of one tick, but either phase may be the first to run in a test.
     void collectNpcDiscs();

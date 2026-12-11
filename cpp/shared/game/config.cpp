@@ -1,6 +1,7 @@
 #include "shared/game/config.h"
 #include "shared/game/hyper_petal_techniques.h"
 #include "shared/game/dark_mark.h"
+#include "shared/game/npc.h"
 
 #include <algorithm>
 #include <cmath>
@@ -16,6 +17,14 @@
 #include "shared/net/protocol.h"
 
 namespace flix {
+
+bool traderAcceptsApexDrawIngredient(const ContentRegistry& registry, std::uint16_t petalIndex) {
+    if (!petalCraftsToApex(registry, petalIndex)) return false;
+    const auto& petal = registry.petal(petalIndex);
+    return !petal.isAdminPetal &&
+        (petal.tradable || petal.id == kTraderCoinPetal || petal.id == "basic");
+}
+
 namespace {
 
 // ---------------------------------------------------------------------------
@@ -2134,6 +2143,7 @@ PetalStats buildPetalStats(const PetalConfig& c, Rarity r) {
             stats.reloadMillis *= profile->amount / permanent->amount;
         } else if (c.id == "clover") {
             stats.reloadMillis = profile->amount;
+            stats.modifiers.luck += 0.10;
         }
         // Only what helps the holder is raised. A negative figure is a
         // downside -- Glitch's damage, a stat a petal takes away -- and keeps

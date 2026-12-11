@@ -121,6 +121,28 @@ TEST(swap_remove_repairs_the_relocated_entity) {
     }
 }
 
+TEST(empty_storage_reclamation_preserves_queries_and_reuse) {
+    World world;
+    std::vector<Entity> entities;
+    Query<TLabel> query{world};
+    for (int cycle = 0; cycle < 3; ++cycle) {
+        for (int i = 0; i < 1024; ++i) {
+            const auto entity = world.create();
+            world.add<TLabel>(entity, TLabel{std::string(96, 'x')});
+            entities.push_back(entity);
+        }
+        const auto count = world.archetypeCount();
+        CHECK_EQ(world.releaseEmptyStorage(), std::size_t(0));
+        CHECK_EQ(query.collect().size(), std::size_t(1024));
+        for (const auto entity : entities) world.destroy(entity);
+        entities.clear();
+        CHECK(world.releaseEmptyStorage() >= 1024 * sizeof(TLabel));
+        CHECK_EQ(world.archetypeCount(), count);
+        CHECK(query.collect().empty());
+        CHECK_EQ(world.releaseEmptyStorage(), std::size_t(0));
+    }
+}
+
 TEST(query_matches_supersets_and_honours_exclusions) {
     World w;
     const Entity mover = w.create();

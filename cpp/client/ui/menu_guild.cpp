@@ -29,6 +29,7 @@
 #include "client/ui/menu_theme.h"
 #include "client/ui/menu_widgets.h"
 #include "client/ui/menus.h"
+#include "client/ui/friend_list_state.h"
 
 #include <chrono>
 #include "client/ui/text.h"
@@ -207,6 +208,11 @@ struct Form {
     }
 };
 
+FriendListState& friendsState() {
+    static FriendListState state;
+    return state;
+}
+
 Form& form() {
     static Form state;
     return state;
@@ -381,6 +387,7 @@ void GuildPanel::reset() {
     // A half-typed edit or a pending confirmation belongs to the opening that
     // raised it, so a reopened card starts from View.
     form() = {};
+    friendsState() = {};
 }
 
 bool GuildPanel::renderDirectory(MenuContext& ctx) {
@@ -434,7 +441,64 @@ bool GuildPanel::renderDirectory(MenuContext& ctx) {
     return true;
 }
 
+namespace {
+bool renderFriends(MenuContext& ctx) {
+    auto& state = friendsState();
+    state.update(ctx.net);
+    auto& canvas = ctx.canvas;
+    const auto panel = ctx.bounds;
+    const auto mouse = ctx.mouse();
+    panelCard(canvas, panel, kGuildSkin);
+    text(canvas, trEnZh("Friends", "好友"), panel.x + panel.w * 0.5,
+         panel.y + kTitleBaseline, cardText(kGuildTitleSize, Align::Centre, Baseline::Alphabetic));
+    const auto button = [&](Rect rect, const char* label) {
+        cardButton(canvas, rect, label, kGuildThumb, kGuildDeep, rect.contains(mouse));
+        return rect.contains(mouse) && ctx.released();
+    };
+    const auto close = closeButtonRect(panel);
+    panelClose(canvas, close, close.contains(mouse));
+    if (close.contains(mouse) && ctx.released()) { state.open = false; return false; }
+    const Rect back{panel.x + 16, panel.bottom() - 40, 80, 24};
+    if (button(back, trEnZh("Back", "返回"))) { state.open = false; return true; }
+    if (ctx.window.keyPressed(Key::Escape)) { state.open = false; return true; }
+    if ((state.ready || state.timedOut(ctx.timeSeconds)) &&
+        button({panel.right() - 96, panel.y + 58, 80, 24}, trEnZh("Refresh", "刷新")))
+        state.request(ctx.net, state.page, ctx.timeSeconds);
+    if (!state.ready) {
+        text(canvas, state.timedOut(ctx.timeSeconds)
+             ? trEnZh("Could not load friends. Tap Refresh to retry.", "好友列表未载入，请点刷新重试。")
+             : trEnZh("Loading friends...", "正在加载好友……"), panel.x + 18, panel.y + 106, cardText(14));
+    } else if (state.rows.empty()) {
+        text(canvas, state.empty ? trEnZh("No friends yet", "暂无好友")
+             : trEnZh("Receiving friends...", "正在接收好友列表……"), panel.x + 18, panel.y + 106, cardText(16));
+    } else {
+        const double pitch = std::min(46.0, (back.y - panel.y - 105) / 8);
+        for (std::size_t i = 0; i < state.rows.size(); ++i) {
+            const auto& row = state.rows[i];
+            const double y = panel.y + 110 + pitch * i;
+            text(canvas, guildLabel(row.author, 15, panel.w * 0.48), panel.x + 18, y, cardText(15));
+            std::string status = row.text;
+            if (language() == Language::En) {
+                if (status.rfind("在线", 0) == 0) status.replace(0, std::string("在线").size(), "Online");
+                else if (status.rfind("离线", 0) == 0) status.replace(0, std::string("离线").size(), "Offline");
+            }
+            text(canvas, guildLabel(status, 13, panel.w * 0.4), panel.x + panel.w * 0.53, y, cardText(13));
+        }
+    }
+    if (state.ready) {
+        if (state.page > 1 && button({panel.right() - 235, back.y, 72, 24}, trEnZh("Prev", "上一页")))
+            state.request(ctx.net, state.page - 1, ctx.timeSeconds);
+        if (state.ready && state.page < state.pages && button({panel.right() - 88, back.y, 72, 24}, trEnZh("Next", "下一页")))
+            state.request(ctx.net, state.page + 1, ctx.timeSeconds);
+        text(canvas, std::to_string(state.page) + "/" + std::to_string(state.pages),
+             panel.right() - 125, back.y + 12, cardText(13, Align::Centre));
+    }
+    return true;
+}
+} // namespace
+
 bool GuildPanel::render(MenuContext& ctx) {
+    if (friendsState().open) return renderFriends(ctx);
     if (directoryOpen_) return renderDirectory(ctx);
     Canvas& canvas = ctx.canvas;
     const Rect panel = ctx.bounds;
@@ -1029,8 +1093,9 @@ bool GuildPanel::render(MenuContext& ctx) {
                 ctx.net.requestGuildDirectory(0);
                 break;
             case GuildAction::Friends:
-                ctx.net.sendChat("/friend list");
-                return false;
+                f.view();
+                friendsState().request(ctx.net, 1, ctx.timeSeconds);
+                return true;
             case GuildAction::Create:
                 submitCreate();
                 break;

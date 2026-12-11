@@ -2563,6 +2563,25 @@ TEST(a_petal_without_a_knockback_field_uses_the_game_default) {
     CHECK(a.world.get<Knockback>(mob).impulse.x > 0.0);
 }
 
+TEST(feedback9739_void_attractor_contact_pulls_without_damage) {
+    const auto& registry = testsupport::shippedContent();
+    const auto attractor = registry.petalIndex("void_attractor");
+    CHECK(attractor != kInvalidIndex);
+    if (attractor == kInvalidIndex) return;
+    for (const Rarity tier : {Rarity::Common, Rarity::Ultra, Rarity::Ascendant}) {
+        Arena arena;
+        const Entity player = arena.player({1000, 1000});
+        const Entity mob = arena.mob({1040, 1000}, 1000.0);
+        arena.world.get<Body>(mob).mass = 2.0;
+        equipPetal(arena, player, attractor, tier, {1025, 1000});
+        arena.step(0.0, registry);
+        CHECK_NEAR(arena.health(mob), 1000.0, 1e-9);
+        const auto* pull = arena.world.tryGet<Knockback>(mob);
+        CHECK(pull != nullptr);
+        if (pull) CHECK(pull->impulse.x < 0.0);
+    }
+}
+
 TEST(jelly_pushes_a_surviving_mob_even_when_the_contact_centres_match) {
     const Fixture& f = fixture();
     CHECK(f.ok);

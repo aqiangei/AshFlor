@@ -31,7 +31,7 @@
 #include "shared/game/skills.h"
 #include "shared/net/protocol.h"
 
-namespace flix { struct ArcticCombination; struct EquippedPetal; struct Profile; }
+namespace flix { struct ArcticCombination; struct EquippedPetal; struct Profile; class NetClient; }
 
 namespace flix::ui {
 
@@ -144,12 +144,16 @@ inline double ordinaryPetalReloadMillis(double baseMillis, double reloadScale) {
 /// what the equipped wedge actually times.
 std::vector<TooltipLine> equippedPetalTooltipLines(std::uint16_t originalIndex,
         const EquippedPetal& equipped, const SkillSet& skills, double reloadScale, int slot = -1,
-        double triangleBonus = 0.0, double slotCounter = -1, const ArcticCombination* combination = nullptr);
+        double triangleBonus = 0.0, double slotCounter = -1, const ArcticCombination* combination = nullptr,
+        double manaScale = 1.0);
 
 std::vector<TooltipLine> petalTooltipLines(std::uint16_t petalIndex, Rarity rarity,
                                            const SkillSet& skills, double reloadScale, int slot = -1,
                                            double triangleBonus = 0.0, bool showHyperTechnique = true,
                                            std::optional<double> baseReloadMillis = std::nullopt);
+
+/// Add DNA's owner-authoritative Luck and per-source mutation probability.
+void appendDnaLuckTooltip(std::vector<TooltipLine>&, std::uint16_t petalIndex, const NetClient&);
 
 /// The 200 ms the browser waits before a tooltip appears, and the mouse-down
 /// that cancels it. One per hoverable grid; `update` is called every frame

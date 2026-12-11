@@ -473,11 +473,9 @@ TEST(plinko_pipelines_drops_and_reveals_each_payout_at_its_own_landing) {
     frame();
     CHECK_EQ(balance(Rarity::Common), 2u);
     click(0, false);
-    const auto firstDrop = ctx.timeSeconds;
     CHECK_EQ(balance(Rarity::Common), 1u);
     ctx.timeSeconds += .17;
     click(0, false);
-    const auto secondDrop = ctx.timeSeconds;
     click(0, false);
     CHECK_EQ(dropBytes(), 2 * oneDropBytes);
     CHECK_EQ(balance(Rarity::Common), 0u);
@@ -486,40 +484,42 @@ TEST(plinko_pipelines_drops_and_reveals_each_payout_at_its_own_landing) {
     Profile early;
     early.inventory.push_back({chip, Rarity::Common, 200});
     CHECK_EQ(panel.displayedChips(early, Rarity::Common, ctx.timeSeconds), 0u);
+    ctx.timeSeconds += 1.0;  // The pins must not be entered while the result is unknown.
     server.step(10, {&client});
     frame();
+    const auto commonConfirmed = ctx.timeSeconds;
     CHECK_EQ(balance(Rarity::Common), 0u);
     CHECK_EQ(panel.chipsInPlay(ctx.timeSeconds), 2u);
     click(1, true);
     frame();
-    const auto thirdDrop = ctx.timeSeconds;
     CHECK_EQ(dropBytes(), oneDropBytes);
     CHECK_EQ(balance(Rarity::Uncommon), 2u);
     CHECK_EQ(panel.chipsInPlay(ctx.timeSeconds), 3u);
     click(1, true);
     server.step(10, {&client});
     frame();
+    const auto uncommonConfirmed = ctx.timeSeconds;
 
-    at(firstDrop + kHelPlinkoDropSeconds + .02);
-    CHECK_EQ(panel.chipsInPlay(ctx.timeSeconds), 2u);
-    CHECK_EQ(result().first, 1u);
-    CHECK_EQ(balance(Rarity::Common), result().second);
+    at(commonConfirmed + kHelPlinkoDropSeconds - .01);
+    CHECK_EQ(panel.chipsInPlay(ctx.timeSeconds), 3u);
+    CHECK_EQ(result().first, 0u);
+    CHECK_EQ(balance(Rarity::Common), 0u);
     CHECK_EQ(balance(Rarity::Uncommon), 2u);
 
-    at(secondDrop + kHelPlinkoDropSeconds + .02);
+    at(commonConfirmed + kHelPlinkoDropSeconds + .02);
     const auto [commonLandings, commonPayout] = result();
     CHECK_EQ(commonLandings, 2u);
     CHECK_EQ(panel.chipsInPlay(ctx.timeSeconds), 1u);
     CHECK_EQ(balance(Rarity::Common), commonPayout);
     CHECK_EQ(balance(Rarity::Uncommon), 2u);
 
-    at(thirdDrop + kHelPlinkoDropSeconds + .03);
+    at(uncommonConfirmed + kHelPlinkoDropSeconds + .03);
     CHECK_EQ(panel.chipsInPlay(ctx.timeSeconds), 0u);
     CHECK_EQ(result().first, 3u);
     CHECK_EQ(balance(Rarity::Uncommon), 2u + result().second - commonPayout);
     CHECK_EQ(balance(Rarity::Common), client.profile().stackCount(chip, Rarity::Common));
     CHECK_EQ(balance(Rarity::Uncommon), client.profile().stackCount(chip, Rarity::Uncommon));
-    at(thirdDrop + kHelPlinkoDropSeconds + 1.0);
+    at(uncommonConfirmed + kHelPlinkoDropSeconds + 1.0);
     CHECK_EQ(result().first, 3u);
     CHECK_EQ(dropBytes(), 0u);
 }

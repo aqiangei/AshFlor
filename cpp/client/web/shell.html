@@ -250,6 +250,7 @@
         @media(prefers-reduced-motion:reduce){#landscape-btn{animation:none;}}
     </style>
 
+<script id="ashflor-discord-invite">(()=>{const open=window.open;window.open=function(url,target,...rest){if(typeof url==='string'&&/^https:\/\/discord\.gg\/Whdbm9qQZp\/?$/.test(url)){url='https://discord.gg/9kUf2KED2e';target='_blank';}return Reflect.apply(open,this,[url,target,...rest]);};})();</script>
 </head>
 <body>
     <nav id="lobby-links" hidden aria-label="游戏入口与议会">
@@ -692,36 +693,6 @@
           const currentEntry = document.getElementById('transfer-current-entry');
           currentEntry.href = ownEntry.href;
           currentEntry.hidden = false;
-          currentEntry.addEventListener('click', event => {
-            if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-            const readToken = () => {
-              try {return localStorage.getItem('florrCouncilToken') || '';}
-              catch (_) {return '';}
-            };
-            if (!/^[a-f0-9]{64}$/.test(readToken())) return;
-            const portalUrl = new URL(currentEntry.href);
-            const portalWindow = window.open(portalUrl.href,'_blank');
-            if (!portalWindow) return;
-            event.preventDefault();
-            const sendSession = message => {
-              if (message.source !== portalWindow || message.origin !== portalUrl.origin ||
-                  message.data?.type !== 'ashflor-transfer-ready' ||
-                  message.data.realm !== source.dataset.transferRealm ||
-                  typeof message.data.challenge !== 'string' || !/^[a-f0-9]{32}$/.test(message.data.challenge)) return;
-              cleanup();
-              const token = readToken();
-              if (/^[a-f0-9]{64}$/.test(token)) portalWindow.postMessage({
-                type:'ashflor-transfer-session',realm:source.dataset.transferRealm,
-                challenge:message.data.challenge,token,settings:readTransferSettings()
-              },portalUrl.origin);
-            };
-            const cleanup = () => {
-              window.removeEventListener('message',sendSession);
-              clearTimeout(timer);
-            };
-            window.addEventListener('message',sendSession);
-            const timer = setTimeout(cleanup,15000);
-          });
           document.getElementById('transfer-source-help').textContent = '从本服转出时，请先登录本服安全入口。';
         }
         secureTransferEntries.hidden = false;
@@ -1206,9 +1177,20 @@
   };
 
   const load=async(name,contentType,consumeStream)=>{
+    const cachePath=name==='bundle.wasm' ? directAssets?.['bundle.wasm.bin'] : null;
+    const unpack=bytes=>new Response(inflateAsset(new Response(bytes).body),
+      {headers:{'Content-Type':contentType}});
     for(let attempt=0;attempt<2;attempt++){
       const controller=new AbortController();let timer;
       try {
+        if(!attempt&&!recoveryToken&&cachePath){
+          const bytes=await packedWasmCache(cachePath);
+          if(bytes){
+            downloadCompleted(name);
+            const cached=unpack(bytes);
+            return consumeStream ? await consumeStream(cached) : cached;
+          }
+        }
         let packed=true;
         let url=resourceUrl(name+(packed?'.bin':''));
         let useMirror=attempt===0&&!recoveryToken&&packed&&name==='bundle.wasm'&&wasmMirror&&directAssets?.['bundle.wasm.bin'];
@@ -1228,10 +1210,11 @@
             progress:(received,expected)=>{if(!quiet())ui.download(received,expected,false);},
             reconnecting:()=>{if(!quiet())ui.phase('正在续传游戏资源','连接中断，正在从已下载的位置继续。');}
           });
+          void packedWasmCache(cachePath,bytes);
           downloadCompleted(name);
           if(!quiet())ui.phase('正在解压游戏资源','下载完成，正在处理本地资源。');
-          return new Response(inflateAsset(new Response(bytes).body),
-            {headers:{'Content-Type':contentType}});
+          const assembled=unpack(bytes);
+          return consumeStream ? await consumeStream(assembled) : assembled;
         }
         response??=await assetResponse(useMirror?wasmMirror:url,controller.signal,0,attempt>0);
         if(useMirror&&immutableAssetPath(response)!==directAssets['bundle.wasm.bin'])
@@ -1260,12 +1243,20 @@
           }
         });
         if(consumeStream){
-          const body=packed?inflateAsset(stream):stream;
+          let source=stream;
+          if(packed&&cachePath&&immutableAssetPath(response)===cachePath){
+            const [game,cache]=stream.tee();
+            source=game;
+            void new Response(cache).blob().then(bytes=>packedWasmCache(cachePath,bytes)).catch(()=>{});
+          }
+          const body=packed?inflateAsset(source):source;
           return await consumeStream(new Response(body,{headers:{'Content-Type':contentType}}));
         }
         // Buffer the SMALL compressed artifact once. A failed transfer can be
         // retried here, never silently downloading the 29 MB plain wasm twice.
         const bytes=await new Response(stream).arrayBuffer();
+        if(packed&&cachePath&&immutableAssetPath(response)===cachePath)
+          void packedWasmCache(cachePath,new Blob([bytes]));
         clearTimeout(timer);
         if(name==='bundle.wasm'&&!quiet())ui.phase(packed?'正在解压游戏资源':'正在准备游戏资源','下载完成，正在处理本地资源。');
         const original=new Response(bytes).body;

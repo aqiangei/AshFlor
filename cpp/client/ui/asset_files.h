@@ -54,8 +54,8 @@ std::string extensionOf(const std::string& name);
 /// separator, and not one of the two directory names.
 bool validFileName(const std::string& name);
 
-/// Reads all of `path`. A file larger than `limit` bytes is refused rather
-/// than read, with `error` giving its size.
+/// Reads a regular file at `path`, up to `limit` bytes. Refuses device files
+/// and other special entries instead of treating them as assets.
 bool readWhole(const std::string& path, std::string& out, std::size_t limit, std::string& error);
 
 /// Replaces the contents of `path` with `bytes`, creating the file if there

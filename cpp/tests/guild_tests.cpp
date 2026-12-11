@@ -703,3 +703,28 @@ TEST(guild_chat_commands_take_a_display_name_and_a_description) {
     client.sendChat("/guild-description");
     CHECK(h.stepUntil({&client}, [&] { return client.guild().description.empty(); }, 200));
 }
+
+TEST(guild_three_to_five_character_tags_normalize_and_reject_duplicates) {
+    for (const char* input : {" ab3 ", " ab34 ", " ab345 "}) {
+        const std::string expected = normalizeGuildName(input);
+        const std::string fixtureName = "guild-short-" + expected;
+        Harness h(fixtureName.c_str());
+        CHECK(h.ready); if (!h.ready) continue;
+        NetClient leader, rival;
+        CHECK(loginNew(h, leader, "leader", "password7"));
+        CHECK(loginNew(h, rival, "rival", "password7"));
+        const std::vector<NetClient*> clients{&leader, &rival};
+        leader.requestGuildCreate("a-b");
+        h.step(20, clients);
+        CHECK(!leader.guild().joined);
+        leader.requestGuildCreate(input, "Short tag guild");
+        CHECK(h.stepUntil(clients, [&] { return leader.guild().joined; }));
+        CHECK_EQ(leader.guild().tag, expected);
+        CHECK_EQ(leader.guild().name, std::string("Short tag guild"));
+        CHECK_EQ(leader.guild().members.size(), std::size_t{1});
+        rival.requestGuildCreate(expected);
+        h.step(40, clients);
+        CHECK(!rival.guild().joined);
+        CHECK_EQ(leader.guild().tag, expected);
+    }
+}

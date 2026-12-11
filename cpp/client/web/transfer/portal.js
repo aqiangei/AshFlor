@@ -3,28 +3,35 @@
   const realm = /^\/transfer\/([123])\/$/.exec(location.pathname)?.[1];
   if (!realm || !isSecureContext) return;
   const names = ['','一服','二服','三服'];
-  const games = ['','http://202.189.8.109:67/','http://202.189.23.253:67/','http://103.91.210.16:67/'];
+  const games = ['','http://202.189.8.109:67/','http://202.189.23.253:67/','http://103.91.210.16:6868/'];
   const path = '/transfer/' + realm;
   const endpoint = path + '/api/account-transfer';
   const storageKey = 'ashflor.transfer.portal.' + realm;
   const login = document.querySelector('#login');
+  for (const field of [login.elements.username, login.elements.password]) {
+    field.addEventListener('focus', event => {
+      if (event.isTrusted) field.readOnly = false;
+    });
+  }
   const transfer = document.querySelector('#transfer');
   const status = document.querySelector('[role=status]');
   const done = document.querySelector('#done');
   const target = transfer.elements.realm;
   let token = '';
-  let sourceSettings = '';
+  let sourceCredentials;
   let pending;
   document.querySelector('#source').textContent = '原服：' + names[realm];
   const messages = {
     username_taken:'目标服已有该账号，请换一个名称。',
     invalid_username:'目标账号名称不符合要求。',
     invalid_password:'目标账号密码不符合要求。',
-    login_required:'请先登录原服。',
+    login_required:'请重新输入原服账号和密码。',
+    source_credentials_required:'请重新输入正确的原服账号和密码。',
     ineligible_account:'该账号暂不支持自助转服。',
     no_character:'原服没有可迁移的角色。',
     transfer_cooldown:'转服冷却尚未结束，请稍后再试。',
     transfer_capacity:'转服服务当前繁忙，请稍后再试。',
+    transfer_unavailable:'原服已有转服记录，请保留原申请并联系服主核对。',
     transfer_forge_review:'原服仍持有锻造名额，请刷新页面并确认解除规则后转服。',
     password_mismatch:'请填写首次提交时设置的目标账号密码。',
     cancelled:'该笔转服已撤销，可重新登录原服。',
@@ -116,31 +123,7 @@
   }
 
   let version;
-  const opener = window.opener;
-  if (opener) {
-    const sourceOrigin = new URL(games[Number(realm)]).origin;
-    const challenge = Array.from(crypto.getRandomValues(new Uint8Array(16)),
-      byte => byte.toString(16).padStart(2,'0')).join('');
-    const acceptSession = event => {
-      if (event.source !== opener || event.origin !== sourceOrigin ||
-          event.data?.type !== 'ashflor-transfer-session' || event.data.realm !== realm ||
-          event.data.challenge !== challenge || typeof event.data.token !== 'string' ||
-          !/^[a-f0-9]{64}$/.test(event.data.token)) return;
-      window.removeEventListener('message',acceptSession);
-      clearTimeout(handoffTimeout);
-      token = event.data.token;
-      if (typeof event.data.settings === 'string' && event.data.settings.length <= 4096 &&
-          /^[A-Za-z0-9+/=]+$/.test(event.data.settings)) sourceSettings = event.data.settings;
-      window.opener = null;
-      if (version) {
-        status.textContent = '已带入原服登录态。';
-        showTransfer();
-      }
-    };
-    window.addEventListener('message',acceptSession);
-    const handoffTimeout = setTimeout(() => window.removeEventListener('message',acceptSession),15000);
-    opener.postMessage({type:'ashflor-transfer-ready',realm,challenge},sourceOrigin);
-  }
+  window.opener = null;
   try {
     const responses = await Promise.all([fetch('/transfer/release.json',{cache:'no-store'}),fetch(endpoint,{cache:'no-store'})]);
     if (responses.some(r=>!r.ok)) throw Error();
@@ -154,8 +137,7 @@
     if (!target.options.length) throw Error();
     pending = JSON.parse(localStorage.getItem(storageKey)||'null');
     if (pending && (!/^[a-f0-9]{64}$/.test(pending.receipt)||!Object.hasOwn(config.targets,pending.realm))) throw Error();
-    if (token) status.textContent = '已带入原服登录态。';
-    if (pending || token) showTransfer(); else login.hidden = false;
+    if (pending) showTransfer(); else login.hidden = false;
   } catch (_) {
     status.textContent = '转服入口暂未开放，请稍后刷新。';
     return;
@@ -166,7 +148,14 @@
     const button=login.querySelector('button');
     button.disabled=true;
     try {
-      token=await signIn(version,login.elements.username.value.trim(),login.elements.password.value);
+      const sourceUsername=login.elements.username.value.trim();
+      const sourcePassword=login.elements.password.value;
+      if (!sourceUsername || !sourcePassword ||
+          login.elements.username.readOnly || login.elements.password.readOnly) {
+        throw Error(messages.login_required);
+      }
+      token=await signIn(version,sourceUsername,sourcePassword);
+      sourceCredentials={sourceUsername,sourcePassword};
       status.textContent='已登录原服。';
       showTransfer();
     } catch (e) { status.textContent=e.message; }
@@ -197,7 +186,7 @@
       const requestTransfer = async () => (await fetch(endpoint,{
         method:'POST',cache:'no-store',
         headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
-        body:JSON.stringify({...pending,password:transfer.elements.password.value}),
+        body:JSON.stringify({...pending,...sourceCredentials,password:transfer.elements.password.value}),
       })).json();
       let result = await requestTransfer();
       if (result.error === 'transfer_forge_review' && !pending.releaseForgeClaims) {
@@ -207,22 +196,28 @@
           result = await requestTransfer();
         } else result = {error:'cancelled'};
       }
-      if (result.ok) {
+      const archiveReview = result.error === 'transfer_archive_review';
+      if (result.ok || archiveReview) {
         const gameUrl = new URL(games[Number(pending.realm)]);
-        if (sourceSettings) gameUrl.hash = 'flix-settings=' + sourceSettings;
         done.href=gameUrl.href;
-        localStorage.removeItem(storageKey);
+        if (!archiveReview) localStorage.removeItem(storageKey);
         pending=null;
         token='';
+        sourceCredentials=undefined;
         transfer.hidden=true;
         done.hidden=false;
-        status.textContent='转服完成，正在打开目标服。请使用新账号和密码登录。';
-        location.assign(done.href);
+        status.textContent=archiveReview
+          ? '目标服角色已激活，原服归档待复核。请使用新账号和密码登录目标服。'
+          : '转服完成，正在打开目标服。请使用新账号和密码登录。';
+        if (!archiveReview) location.assign(done.href);
       } else {
-        if (['username_taken','invalid_username','invalid_password','cancelled','login_required','ineligible_account','no_character','transfer_cooldown','transfer_capacity','transfer_forge_review'].includes(result.error)) {
+        if (['username_taken','invalid_username','invalid_password','cancelled','login_required','source_credentials_required','ineligible_account','no_character','transfer_cooldown','transfer_capacity','transfer_forge_review'].includes(result.error)) {
           localStorage.removeItem(storageKey);
           pending=null;
-          if (result.error==='login_required') token='';
+          if (['login_required','source_credentials_required'].includes(result.error)) {
+            token='';
+            sourceCredentials=undefined;
+          }
           if (!token) {transfer.hidden=true;login.hidden=false;} else showTransfer();
         }
         status.textContent=messages[result.error]||'该笔申请正在确认，请使用同一密码重试。';

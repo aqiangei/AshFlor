@@ -19,7 +19,7 @@ class FakeSocket extends EventTarget {
 }
 test('announcements are confirmed before waiting; two minutes precede shutdown',async()=>{
  const c=await connect({url:'ws://localhost/ws',username:'Operator',password:'test',protocolVersion:92,contentHash:123},FakeSocket);
- const order=[];await countdown(async text=>{assert(text.includes("预计几十秒后恢复"));assert(text.includes("完成检查后开放"));await c.broadcast(text);order.push(text.match(/(\d+)秒/)[1]);},{sleep:async ms=>order.push(ms),log:()=>{}});c.close();
+ const order=[];await countdown(async text=>{assert(text.includes("存档和联机检查完成后开放"));await c.broadcast(text);order.push(text.match(/(\d+)秒/)[1]);},{sleep:async ms=>order.push(ms),log:()=>{}});c.close();
  assert.deepEqual(order,['120',60000,'60',30000,'30',20000,'10',10000]);
 });
 test('failed broadcast aborts before countdown or shutdown',async()=>{

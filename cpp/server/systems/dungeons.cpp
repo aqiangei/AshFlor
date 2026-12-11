@@ -230,9 +230,7 @@ void DungeonSystem::release(World& world, Instance& instance, CommandBuffer& com
 
 namespace {
 constexpr std::uint32_t kWaveLobbyMillis = 30000;
-constexpr double kWaveStallMillis = 180000.0;
 constexpr double kWaveBatchMillis = 2000.0;
-constexpr double kWaveCleanupMillis = 15000.0;
 constexpr std::uint64_t kWaveLevelGateRound = 400;
 constexpr int kWaveLevelGateMinimum = 250;
 
@@ -240,12 +238,6 @@ bool meetsWaveLevelGate(const World& world, Entity player, std::uint64_t round) 
     if (round < kWaveLevelGateRound) return true;
     const auto* progress = world.tryGet<PlayerProgress>(player);
     return progress && progress->level >= kWaveLevelGateMinimum;
-}
-
-std::uint32_t waveRoundDurationMillis(std::uint64_t round) {
-    if (round == 0) return kWaveLobbyMillis;
-    const auto lateWaves = round > 30 ? std::min<std::uint64_t>(round - 30, 120) : 0;
-    return 60000 + static_cast<std::uint32_t>(lateWaves) * 750;
 }
 
 // Use the creator's authored ambient species, excluding fixed encounters
@@ -330,7 +322,7 @@ void DungeonSystem::switchWaveBody(Entity previous, Entity active) {
 net::WaveHud DungeonSystem::waveHudFor(const World& world, Entity player, double nowMillis) const {
     const auto* room = waveRoomFor(world, player);
     if (!room) return {};
-    const auto duration = waveRoundDurationMillis(room->round);
+    const auto duration = room->round == 0 ? kWaveLobbyMillis : 0u;
     const auto remaining = static_cast<std::uint32_t>(
         std::clamp(room->readyAtMillis - nowMillis, 0.0, static_cast<double>(duration)));
     const auto round = static_cast<std::uint32_t>(std::min<std::uint64_t>(
@@ -418,7 +410,7 @@ std::string DungeonSystem::waveCommand(World& world, const Terrain& terrain, Ent
         return "当前状态暂时无法进入试炼。";
     }
     return "已进入 试炼房 " + room.code +
-        "。按开房地图选怪，起始波按全员等级的一半取平均。击败指定怪物可拾取掉落。";
+        "。按开房地图选怪，起始波按全员等级的一半取平均。每只怪都可掉落，永恒及以上各房间共用额度。清完当前波后进入下一波，无战斗时间限制。";
 }
 
 std::uint64_t DungeonSystem::firstWave(const World& world, const WaveRoom& room) const {
@@ -486,7 +478,6 @@ void DungeonSystem::runWave(WaveRoom& room, World& world, const Terrain& terrain
     const auto finished = std::remove_if(room.rounds.begin(), room.rounds.end(), [&](WaveRound& round) {
         const auto defeated = std::remove_if(round.enemies.begin(), round.enemies.end(), [&](Entity e) {
             if (isStanding(world, e)) return false;
-            room.lastProgressMillis = nowMillis;
             const auto* bounty = world.tryGet<Bounty>(e);
             const auto* health = world.tryGet<Health>(e);
             if (bounty && health) {
@@ -512,8 +503,7 @@ void DungeonSystem::runWave(WaveRoom& room, World& world, const Terrain& terrain
         round.enemies.erase(defeated, round.enemies.end());
         liveEnemies += static_cast<int>(round.enemies.size());
         if (!round.enemies.empty()) return false;
-        // An overdue wave may still be cleared if all its batches were issued.
-        // Unissued batches expire at the deadline rather than building a backlog.
+        // A wave clears only after every planned enemy has spawned and died.
         if (round.queued != round.size) return round.number != room.round;
         ++room.cleared;
         clearedCurrent |= round.number == room.round;
@@ -537,11 +527,6 @@ void DungeonSystem::runWave(WaveRoom& room, World& world, const Terrain& terrain
         closeWave(room, world, commands, "队伍已倒下");
         return;
     }
-    if (room.round != 0 && nowMillis - room.lastProgressMillis >= kWaveStallMillis) {
-        closeWave(room, world, commands, "连续 3 分钟未推进");
-        return;
-    }
-
     const bool atMobCap = spawning.census().mobs >= spawning.mobCap;
     const bool timerExpired = nowMillis >= room.readyAtMillis;
     if (room.round == 0 && timerExpired && atMobCap) {
@@ -551,40 +536,12 @@ void DungeonSystem::runWave(WaveRoom& room, World& world, const Terrain& terrain
             closeWave(room, world, commands, "服务器怪物容量已满，本次试炼未开始，请稍后重新开房。");
         return;
     }
-    const bool timedOut = room.round != 0 && timerExpired;
-    if (!clearedCurrent && timedOut && !room.rounds.empty() &&
-        room.rounds.back().number == room.round && room.rounds.back().queued == 0) {
-        // A round that never got a single enemy must not advance to a higher tier.
-        closeWave(room, world, commands, atMobCap
-            ? "服务器怪物容量已满，当前波未刷出，请稍后重试。"
-            : "当前波没有可用的刷怪位置，请重新开房。");
-        return;
-    }
-
     const int players = static_cast<int>(room.members.size());
     const int budgetPlayers = std::min(players, kWaveStandardPlayers);
     const Vec2 extent = terrain.realmExtent(room.realm);
     const Vec2 centre = extent * 0.5;
-    if (!clearedCurrent && timedOut) {
-        if (room.rounds.empty() || room.rounds.back().queued != room.rounds.back().size) {
-            closeWave(room, world, commands, "当前波未能在限时内完成出怪。");
-            return;
-        }
-        if (room.cleanupUntilMillis == 0.0) {
-            room.cleanupUntilMillis = nowMillis + kWaveCleanupMillis;
-            for (const auto& active : room.rounds) {
-                for (const Entity enemy : active.enemies) {
-                    world.get<WaveEnemy>(enemy).rushing = true;
-                }
-            }
-        }
-        if (nowMillis < room.cleanupUntilMillis) return;
-        closeWave(room, world, commands, "当前波未能在限时内清完。");
-        return;
-    }
-    if (clearedCurrent || nowMillis >= room.readyAtMillis) {
+    if (clearedCurrent || (room.round == 0 && timerExpired)) {
         if (room.round == 0) {
-            room.lastProgressMillis = nowMillis;
             if (const auto* map = worldMaps->forRealm(room.sourceRealm))
                 room.roster = waveRoster(*map, content);
             if (room.roster.empty()) {
@@ -610,9 +567,8 @@ void DungeonSystem::runWave(WaveRoom& room, World& world, const Terrain& terrain
         next.size = waveEnemyCount(nextRound, players);
         next.enemies.reserve(next.size);
         room.rounds.push_back(std::move(next));
-        room.readyAtMillis = nowMillis + waveRoundDurationMillis(room.round);
+        room.roundStartedMillis = nowMillis;
         room.nextBatchMillis = nowMillis;
-        room.cleanupUntilMillis = 0.0;
         if (clearedCurrent && waveRevived) {
             for (const auto& member : room.members) {
                 if (isStanding(world, member.player)) continue;
@@ -629,7 +585,7 @@ void DungeonSystem::runWave(WaveRoom& room, World& world, const Terrain& terrain
         liveEnemies >= liveLimit || spawning.census().mobs >= spawning.mobCap) return;
     room.nextBatchMillis = nowMillis + kWaveBatchMillis;
 
-    const double elapsed = nowMillis - (room.readyAtMillis - waveRoundDurationMillis(round.number));
+    const double elapsed = nowMillis - room.roundStartedMillis;
     const int batchSize = elapsed < 6000.0 ? 2 : elapsed < 16000.0 ? 4 : 8;
     std::array<Vec2, kWaveMaxPlayers> anchors{};
     int standing = 0;
@@ -729,12 +685,13 @@ void DungeonSystem::runWave(WaveRoom& room, World& world, const Terrain& terrain
         if (enemy == NULL_ENTITY) break;
         // Keep the standard hit ledger to check participation in this wave.
         world.get<Bounty>(enemy).xp = 0.0;
-        // The loot system keeps independent server-wide high-tier cooldowns.
+        // Every issued enemy can use its normal drop table.
         const bool canDrop = waveLootSlot(round.number, slot, round.size);
-        world.add<WaveEnemy>(enemy, WaveEnemy{canDrop, round.number, false, kWaveStandardPlayers});
+        world.add<WaveEnemy>(enemy, WaveEnemy{canDrop, round.number, false, kWaveMaxPlayers});
         world.add<KeepAwake>(enemy);
         if (auto* ai = world.tryGet<MobAi>(enemy)) {
-            if (ai->kind != AiKind::Sandstorm) ai->kind = AiKind::Hostile;
+            if (ai->kind != AiKind::Sandstorm && content.mob(type).id != "garbage")
+                ai->kind = AiKind::Hostile;
             ai->aggroRange = extent.length();
             ai->recoverPerSecond = 0.0;
         }

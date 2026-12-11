@@ -71,15 +71,15 @@ std::string sanitizeSkinName(const std::string& raw) {
             continue;
         }
         const bool ascii = (first >= '0' && first <= '9') || (first >= 'A' && first <= 'Z') ||
-                           (first >= 'a' && first <= 'z') || first == '_' || first == '-';
+                           (first >= 'a' && first <= 'z') || first == '_' || first == '-' || first == '!';
         std::size_t bytes = ascii ? 1 : 0;
-        if (!ascii && first >= 0xe3 && first <= 0xe9 && i + 2 < raw.size()) {
+        if (!ascii && first >= 0xe3 && first <= 0xef && i + 2 < raw.size()) {
             const auto second = static_cast<unsigned char>(raw[i + 1]);
             const auto third = static_cast<unsigned char>(raw[i + 2]);
             if ((second & 0xc0) == 0x80 && (third & 0xc0) == 0x80) {
                 const unsigned codePoint = ((first & 0x0f) << 12) | ((second & 0x3f) << 6) | (third & 0x3f);
                 if ((codePoint >= 0x3400 && codePoint <= 0x4dbf) ||
-                    (codePoint >= 0x4e00 && codePoint <= 0x9fff)) bytes = 3;
+                    (codePoint >= 0x4e00 && codePoint <= 0x9fff) || codePoint == 0xff01) bytes = 3;
             }
         }
         if (bytes == 0) {

@@ -296,6 +296,32 @@ TEST(transport_preserves_message_boundaries_under_batching) {
     }
 }
 
+TEST(transport_reuses_a_connection_after_draining_large_bursts) {
+    Listener server;
+    std::uint16_t port = 0;
+    if (!startOnFreePort(server, port)) { CHECK(false); return; }
+    Recorder serverSide, clientSide;
+    Dialer client;
+    std::string error;
+    CHECK(client.connect("127.0.0.1", port, error));
+    CHECK(pump(server, serverSide, client, clientSide,
+               [&] { return client.connected() && serverSide.connects.size() == 1; }));
+    const std::string payload(60000, 'x');
+    for (int round = 0; round < 3; ++round) {
+        server.each([&](Connection& connection) {
+            for (int i = 0; i < 40; ++i) connection.send(textFrame(payload));
+        });
+        const auto expected = static_cast<std::size_t>((round + 1) * 40);
+        CHECK(pump(server, serverSide, client, clientSide,
+                   [&] { return clientSide.messages.size() == expected; }));
+        CHECK_EQ(clientSide.messages.back(), payload);
+        client.send(textFrame("ack"));
+        CHECK(pump(server, serverSide, client, clientSide,
+                   [&] { return serverSide.messages.size() == static_cast<std::size_t>(round + 1); }));
+        CHECK_EQ(serverSide.messages.back(), std::string("ack"));
+    }
+}
+
 TEST(transport_reassembles_a_frame_split_across_reads) {
     Listener server;
     std::uint16_t port = 0;

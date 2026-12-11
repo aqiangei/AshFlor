@@ -10,6 +10,7 @@ namespace {
 bool zh() { return language() == Language::Zh; }
 struct Pair { const char* id; const char* zh; };
 constexpr Pair kPetals[] = {
+    {"avocado", "牛油果"},
     {"waterspout_spray", "水雾弹"},
     {"magic_bomb", "魔法炸弹"},
     {"magic_gas_bomb", "魔法毒气弹"},
@@ -550,7 +551,7 @@ constexpr Pair kPetals[] = {
     {"void_ufo_egg", "飞碟蛋"},
     {"void_unabomber_egg", "炸弹客蛋"},
     {"void_white_hole_egg", "白洞蛋"},
-    {"void_zatan_egg", "扎坦蛋"},
+    {"void_zatan_egg", "撒旦蛋"},
     {"magic_blood_stinger", "魔法血刺"},
     {"magic_bone", "魔法骨头"},
     {"magic_crystal_leaf", "魔法水晶叶"},
@@ -730,9 +731,10 @@ constexpr Pair kMobs[] = {
     {"void_ufo", "飞碟"},
     {"void_unabomber", "炸弹客"},
     {"void_white_hole", "白洞"},
-    {"void_zatan", "扎坦"},
+    {"void_zatan", "撒旦"},
 };
 constexpr Pair kPetalDescs[] = {
+    {"waterspout_spray", "水龙卷喷出的水流。"},
     {"arctic_snowball", "攻击时发射雪球，命中会减速。神话起2枚、超级3枚、永恒及以上5枚。"},
     {"arctic_snowflake", "雪花破碎时向六个方向射出碎晶，命中会减速。"},
     {"arctic_blueberries", "四颗蓝莓可发射冰冻弹，短暂减缓目标。"},
@@ -837,7 +839,6 @@ constexpr Pair kPetalDescs[] = {
     {"bulb", "闪亮的灯泡，吸引生物的攻击。"},
     {"bumble_bee_egg", "孵化一个熊蜂宠物"},
     {"bumble_bee_pollen", "熊蜂留下的花粉。别踩上去"},
-    {"bur", "在一段时间内降低目标单位的护甲值，效果不与自身叠加。"},
     {"bush_egg", "孵化一个灌木宠物"},
     {"c++_egg", "孵化一个C++宠物"},
     {"cactus", "它不是很强，但会增加你的生命值上限。"},
@@ -863,7 +864,6 @@ constexpr Pair kPetalDescs[] = {
     {"desert_centipede_body_egg", "孵化一个沙漠蜈蚣身体宠物"},
     {"desert_centipede_egg", "孵化一个沙漠蜈蚣宠物"},
     {"digger_egg", "孵化一个挖掘者宠物"},
-    {"disc", "减少来自其他生物和花朵的碰撞伤害。"},
     {"dust_egg", "孵化一个尘埃宠物"},
     {"egg", "孵化与你并肩作战的宠物。"},
     {"evil_centipede_body_egg", "孵化一个邪恶蜈蚣身体宠物"},
@@ -1060,7 +1060,6 @@ constexpr Pair kPetalDescs[] = {
     {"void_dvd", "带护甲，接触敌人时使其燃烧 3 秒。普通每秒 3 点，品质每高一档乘 3，超凡为永恒的 1.5 倍。多个花瓣可叠火。"},
     {"void_elemental", "命中施加中毒、燃烧和冰霜。装备时恢复生命、护盾与魔力，提升移速和花瓣伤害。"},
     {"void_fan", "降低受到的持续燃烧伤害，多件风扇只取最高减伤。"},
-    {"void_fire", "接触野怪时使其燃烧 3 秒：普通品质每秒 10 点燃烧伤害，品质每高一档乘 3，超凡为永恒的 1.5 倍。本身没有接触伤害，伤害全部来自燃烧。"},
     {"void_gunpowder", "装备时提高导弹飞行速度，取最高加成。火药命中燃烧的野怪时造成五倍接触伤害。"},
     {"water_stick", "召唤四只水龙卷，超凡及以上召唤六只。它们会向野怪喷水，持续六秒。"},
     {"cucumber", "装备在主栏且未破损时，新召唤物的体型缩小。普通档缩小 3%，Apex 缩小 24%，多枚黄瓜依次缩小剩余半径。"},
@@ -1098,7 +1097,7 @@ constexpr Pair kPetalDescs[] = {
     {"void_ufo_egg", "孵化出飞碟协助战斗。"},
     {"void_unabomber_egg", "孵化出炸弹客协助战斗。"},
     {"void_white_hole_egg", "孵化出白洞协助战斗。"},
-    {"void_zatan_egg", "孵化出扎坦协助战斗。"},
+    {"void_zatan_egg", "孵化出撒旦协助战斗。"},
     {"jurassic_acid_bubble_egg", "孵化出酸液泡协助战斗。"},
     {"jurassic_ankylosaurus_egg", "孵化出甲龙协助战斗。"},
     {"jurassic_bush_egg", "孵化出灌木协助战斗。"},
@@ -1160,6 +1159,7 @@ const char* petalSearchAliases(const std::string& id) {
     static constexpr Pair aliases[] = {
         {"antler", "鹿角"},
         {"void_horn", "虚空号角"},
+        {"void_zatan_egg", "扎坦蛋 zhatandan"},
         {"jurassic_pteranodon_egg", "翼手龙蛋 无齿翼龙蛋"},
         {"egg", "Ant Egg"},
         {"azalea", "杜鹃"},
@@ -1188,6 +1188,7 @@ const char* petalSearchAliases(const std::string& id) {
 const char* petalNameTr(const std::string& id, const char* fallback) {
     if (!zh() && id == "void_ufo_egg") return "UFO Egg";
     if (!zh() && id == "magic_citron") return "Magic Citrine";
+    if (!zh() && id == "arctic_amethyst") return "Arctic Amethyst";
     if (!zh() && id == "arctic_corium") return "Arctic Corium";
     if (!zh() && id == "void_corium") return "Void Corium";
     if (!zh() && id == "arctic_stick") return "Arctic Branch";
@@ -1195,6 +1196,10 @@ const char* petalNameTr(const std::string& id, const char* fallback) {
     if (!zh() && id == "opal") return "Bio Opal";
     if (!zh() && id == "void_opal") return "Void Opal";
     return lookup(kPetals, sizeof(kPetals) / sizeof(kPetals[0]), id, fallback);
+}
+const char* mobNameZh(const std::string& id) {
+    for (const auto& entry : kMobs) if (id == entry.id) return entry.zh;
+    return "";
 }
 const char* mobNameTr(const std::string& id, const char* fallback) {
     if (!zh() && id == "titan") return "Titan";
@@ -1239,11 +1244,11 @@ constexpr Pair kMobDescs[] = {
     {"bio_bacteria", "生化区常见的近战怪物。"},
     {"bio_bacteriophage", "会追踪附近的花朵。"},
     {"bio_barrel", "生化区里的实验容器。"},
-    {"bio_biologist", "干细胞死亡时有 10% 概率出现。达到干细胞掉落要求的玩家保留掉落资格。"},
+    {"bio_biologist", "干细胞死亡时有 10% 概率出现，Apex 干细胞为 2%。达到干细胞掉落要求的玩家保留掉落资格。"},
     {"bio_cancer", "生化区里的癌细胞。"},
     {"bio_parasite", "游荡在生化区的寄生虫。"},
     {"bio_red_blood_cell", "生化区的红细胞。"},
-    {"bio_stem_cell", "死亡时有 10% 概率召出生物学家。"},
+    {"bio_stem_cell", "死亡时有 10% 概率召出生物学家，Apex 品质为 2%。"},
     {"bio_virus", "生化区常见的病毒。"},
     {"bio_white_blood_cell", "生化区的白细胞。"},
     {"ant_egg", "还不是一只蚂蚁，但是可能快了。"},
@@ -1433,6 +1438,12 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
     if (id == "cancer" && !zh())
         return "Marks wild mobs of the same or lower tier. Ghosts and challenge enemies are immune. Marked mobs divide once on death, and copies grant no extra rewards. After ten seconds on the ring, Cancer is absorbed and reduces maximum health until treated with a Pill.";
     static constexpr struct { const char* id; const char* chinese; const char* english; } bilingualDescs[] = {
+        {"bur", "接触时削弱目标护甲。重复命中可以延长效果，削甲量只取最强一次。",
+         "Contact reduces the target's armor. Follow-up hits can extend the effect. Only the strongest reduction applies."},
+        {"void_fire", "接触野怪时点燃目标，伤害全部来自灼烧。",
+         "Ignites wild mobs on contact and deals all of its damage through the burn."},
+        {"disc", "减少受到的碰撞伤害。装备多个圆盘时，只生效其中最高的基础碰撞减伤。",
+         "Reduces incoming collision damage. With multiple Discs equipped, only the highest base collision reduction applies."},
         {"toilet_paper", "伤害随品质提高，数值见本品质伤害栏。装备时生命曾达到 90% 后，若一次伤害实际扣除生命，并在救护结算前留下 10% 或以下生命且未死亡，卫生纸自身伤害变为 10 倍，持续 8 秒。治疗、卸下或之后的救护不会中断爆发。再次达到 90% 生命可重新武装，单件即可生效。",
          "Damage scales with rarity; see this tier's damage stat. After reaching 90% health while equipped, survive a hit that leaves you at 10% health or less to deal 10 times this petal's damage for 8 seconds. Healing, unequipping or a later rescue does not interrupt the burst. Reach 90% health to rearm. One item is sufficient."},
         {"javascript", "程序组件，靠碰撞造成伤害。与 C++ 同属程序类，搭配时只计一类。",
@@ -1621,8 +1632,8 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
          "Consumes the mana available when it forms and converts it into contact damage for that life."},
         {"magic_void_blood_scythe", "造成高额接触伤害，每次生成时佩戴者都会中毒并灼烧。",
          "Deals heavy contact damage. Each time it forms, its owner receives poison and burn."},
-        {"magic_arctic_emerald", "生成时扣蓝。祖母绿完好时，将同阶及以下可吸收掉落折算成经验。需密码确认的品质仍进入背包。",
-         "Costs mana to form. While intact, absorbs eligible lower or equal tier drops for experience. Protected tiers enter your inventory."},
+        {"magic_arctic_emerald", "生成时扣蓝。祖母绿完好时，仅将新拾取的同阶及以下可吸收掉落转为经验，不消耗背包存量。永久超凡与 Apex 仍入背包。手动吸收另按账户密码保护。",
+         "Costs mana to form. While intact, converts newly collected eligible drops of its tier or below into XP; stored inventory is untouched. Permanent Hyper and Apex enter your inventory. Manual absorption follows account password protection."},
         {"magic_arctic_sapphire", "按住攻击，将同阶或更低阶的花瓣放在地上。松开后回到环上。",
          "While attacking, grounds petals of its rarity or below. Release attack to bring them back."},
         {"magic_void_mask", "装备后抵抗中毒，并缩短受到的致盲效果。",
@@ -1756,6 +1767,8 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
     return lookup(kPetalDescs, sizeof(kPetalDescs) / sizeof(kPetalDescs[0]), id, fallback);
 }
 const char* mobDescTr(const std::string& id, const char* fallback) {
+    if (id == "jungle_centipede" || id == "jungle_centipede_body")
+        return trEnZh(fallback, "丛林蜈蚣。");
     if (id == "bubble")
         return trEnZh("When popped, it pushes the flower that popped it away. "
                       "The push carries a stationary flower about 175 world units in open space; "

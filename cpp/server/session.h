@@ -78,6 +78,7 @@ struct Session {
         std::deque<Sample> recent;
         double recentDamage = 0;
         double total = 0;
+        double lastHit = 0;
 
         void expire(double wallMillis) {
             const double cutoff = wallMillis - 1000.0 * net::kPracticeWindowSeconds;
@@ -90,6 +91,7 @@ struct Session {
 
         void record(double wallMillis, double damage) {
             expire(wallMillis);
+            lastHit = damage;
             if (recent.empty() || recent.back().atMillis != wallMillis) {
                 recent.push_back({wallMillis, 0});
             }

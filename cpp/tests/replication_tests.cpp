@@ -2877,6 +2877,8 @@ TEST(petal_catalog_chinese_names_and_pterodactyl_copy_agree) {
         .find("Apex 翼龙蛋") != std::string::npos);
     ui::setLanguage(ui::Language::En);
     CHECK_EQ(std::string(ui::petalNameTr(id, "Pterodactyl Egg")), "Pterodactyl Egg");
+    CHECK_EQ(std::string(ui::petalNameTr("amethyst", "Amethyst")), "Amethyst");
+    CHECK_EQ(std::string(ui::petalNameTr("arctic_amethyst", "Amethyst")), "Arctic Amethyst");
     ui::setLanguage(old);
 }
 
@@ -2948,4 +2950,36 @@ TEST(fluid_motion_bodyless_radius_delta_updates_same_network_entity) {
  const auto id=netIdOf(f.world,e);f.tick(client,1,1000);CHECK_NEAR(client.entities().at(id).radius,24,.05);
  for(int tick=2;tick<=6;++tick){const double radius=24+16*(tick-1);f.world.get<GroundEffect>(e).radius=radius;f.tick(client,tick,1000+tick*50);CHECK_NEAR(client.entities().at(id).radius,radius,.05);}
  CHECK_EQ(client.entities().count(id),1);
+}
+
+
+TEST(feedback_8635_owner_luck_delta_is_atomic_and_retained_when_unchanged) {
+    Fixture f;
+    auto& mods = f.world.add<PlayerModifiers>(f.viewer);
+    mods.luck = 1.25;
+    WorldView client;
+    f.tick(client, 1, 1000);
+    CHECK_NEAR(client.self().luck, 1.25, 1e-12);
+    const auto stable = f.tick(client, 2, 1050);
+    mods.luck = 2.75;
+    const auto changed = f.tick(client, 3, 1100);
+    CHECK_EQ(changed, stable + 8);
+    CHECK_NEAR(client.self().luck, 2.75, 1e-12);
+    CHECK_EQ(f.tick(client, 4, 1150), stable);
+    CHECK_NEAR(client.self().luck, 2.75, 1e-12);
+    mods.luck = 4.5;
+    ByteWriter out;
+    Replicator::Frame frame;
+    frame.tick = 5; frame.nowMillis = 1200; frame.events = &f.events;
+    f.replicator.build(f.world, f.viewer, f.view, frame, out);
+    ByteReader truncated(out.data(), out.size() - 1);
+    CHECK_EQ(truncated.u8(), static_cast<std::uint8_t>(net::ServerMessage::Snapshot));
+    CHECK(!client.applySnapshot(truncated));
+    CHECK_NEAR(client.self().luck, 2.75, 1e-12);
+    ByteReader complete(out.data(), out.size()); complete.u8();
+    CHECK(client.applySnapshot(complete));
+    CHECK_NEAR(client.self().luck, 4.5, 1e-12);
+    mods.luck = std::nan("");
+    f.tick(client, 6, 1250);
+    CHECK_NEAR(client.self().luck, 1.0, 1e-12);
 }

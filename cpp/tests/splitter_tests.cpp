@@ -521,11 +521,7 @@ TEST(voluntary_corruption_merges_and_blocks_splitter_but_passive_corruption_allo
 }
 
 TEST(a_split_flower_can_join_switch_and_merge_without_losing_squad) {
-    const double cell = kTileSize;
-    const auto map = flix::testsupport::fixtureMap(24, 24,
-        flix::testsupport::fixtureDoor("meadow", "Meadow", cell * 2, cell * 2,
-                                      cell * 4, cell * 4, true, 0.0), "");
-    const std::string dir = flix::testsupport::stageDataDir("splitter-squad", {{"meadow", map}});
+    const std::string dir = flix::testsupport::twoMapDataDir("splitter-squad");
     struct Cleanup {
         const std::string& dir;
         ~Cleanup() { flix::testsupport::removeDataDir(dir); }
@@ -596,10 +592,22 @@ TEST(a_split_flower_can_join_switch_and_merge_without_losing_squad) {
         }
         return true;
     }, 650));
+    Session* session = GameServerPeer::sessionOf(h.server, "alice");
+    bool foundWarren = false;
+    const auto& maps = h.server.worldMaps();
+    const Realm warren = maps.realmOfId("warren", foundWarren);
+    CHECK(session && session->split() && foundWarren);
+    if (!session || !session->split() || !foundWarren) return;
+    CHECK(maps.forRealm(warren)->biome() != maps.forRealm(Realm::Overworld)->biome());
+    auto& parked = world.get<Transform>(session->splitOther);
+    parked.realm = warren;
+    parked.position = {4.0 * kTileSize, 4.0 * kTileSize};
     alice.usePetal(0);
     CHECK(h.stepUntil({&alice, &bob}, [&] {
         return alice.view().self().netId != 0 && alice.view().self().netId != oldBody;
     }));
+    CHECK_EQ(session->realm, warren);
+    CHECK(alice.squad().inSquad);
     CHECK_EQ(alice.squad().id, bob.squad().id);
     alice.setLoadoutSlot(0, kNoPetal, Rarity::Common);
     CHECK(h.stepUntil({&alice, &bob}, [&] {
@@ -1647,4 +1655,34 @@ TEST(pyramid_scroll_stays_with_parked_split_body_until_both_halves_leave) {
     GameServerPeer::markTeleport(h.server, original, pyramid, previousLocation);
     CHECK(h.stepUntil({&alice}, [&] { return alice.view().realm() == pyramid; }));
     CHECK(!alice.pyramidMapRevealed);
+}
+
+TEST(splitter_retains_equipped_rarity_and_innate_pool_without_an_orb) {
+    Harness h("splitter-rarity-mana", {}, testsupport::dataDir(), 0);
+    CHECK(h.ready); if (!h.ready) return;
+    NetClient alice;
+    CHECK(loginNew(h, alice, "alice", "hunter2!"));
+    alice.joinGame(1280, 720, {}, "alice");
+    CHECK(h.stepUntil({&alice}, [&] { return alice.status() == NetClient::Status::Playing; }));
+    CHECK(equipSplitter(h, alice, "alice", content().petalIndex(kSplitterPetalId)));
+    const auto rock = content().petalIndex("rock");
+    alice.sendChat("/admin give alice rock unique 1");
+    CHECK(h.stepUntil({&alice}, [&] { return alice.profile().stackCount(rock, Rarity::Unique) > 0; }));
+    alice.setLoadoutSlot(1, rock, Rarity::Unique);
+    auto& world = h.server.world();
+    CHECK(h.stepUntil({&alice}, [&] {
+        const auto halves = bodiesNamed(world, "alice");
+        if (halves.size() != 2) return false;
+        for (const auto half : halves) {
+            const auto* loadout = world.tryGet<Loadout>(half);
+            const auto* mana = world.tryGet<ManaPool>(half);
+            if (!loadout || !mana || loadout->slots[1].configIndex != rock ||
+                loadout->slots[1].rarity != Rarity::Unique) return false;
+        }
+        return true;
+    }));
+    for (const auto half : bodiesNamed(world, "alice")) {
+        CHECK(world.get<Loadout>(half).slots[0].rarity == Rarity::Common);
+        CHECK_NEAR(world.get<ManaPool>(half).max, 20.0, 1e-9);
+    }
 }

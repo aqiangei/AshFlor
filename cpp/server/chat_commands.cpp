@@ -704,6 +704,11 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
             out("You are not in a guild.");
             return true;
         }
+        const Json& membership = database_.storedTable("guilds")[guildName];
+        if (membership["mutedUntilMillis"][session.userId].asDouble() > static_cast<double>(database_.nowMillis())) {
+            out("你已被会长禁言，暂时不能在本公会频道发言。");
+            return true;
+        }
         // Billed as a line said to other players, which is what it is: on the
         // command budget alone a guild could be buried at two lines a second.
         if (!spend(session.chatAllowance)) {
@@ -1096,6 +1101,53 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
     // Routed into the same cores the guild panel's binary messages use, so the
     // two roads cannot disagree about who may do what.
 
+    if (verb == "/guild-mute" || verb == "/guild-unmute") {
+        const std::string tag = guildNameForUser(session.username);
+        const Json& current = database_.storedTable("guilds")[tag];
+        const bool mute = verb == "/guild-mute";
+        const bool leader = !tag.empty() && lowerCase(current["leaderUsername"].asString()) == lowerCase(session.username);
+        const auto deputies = guildDeputies(current);
+        const bool deputy = std::any_of(deputies.begin(), deputies.end(), [&](const auto& name) {
+            return lowerCase(name) == lowerCase(session.username);
+        });
+        if (!leader && (mute || !deputy)) {
+            out("仅会长可以禁言；会长和副会长可以解除本公会禁言。");
+            return true;
+        }
+        std::istringstream args(argument);
+        std::string target, duration, extra;
+        args >> target >> duration >> extra;
+        int minutes = 5;
+        if ((!mute && !duration.empty()) || !extra.empty() ||
+            (!duration.empty() && duration != "1" && duration != "5" && duration != "10" && duration != "30")) {
+            out("用法：/guild-mute <账号> [1|5|10|30分钟]；/guild-unmute <账号>。");
+            return true;
+        }
+        if (!duration.empty()) minutes = std::stoi(duration);
+        const int memberIndex = guildMemberIndex(current, target);
+        if (memberIndex < 0) {
+            out("请选择本公会的成员：/guild-mute <账号> 或 /guild-unmute <账号>。");
+            return true;
+        }
+        const std::string member = current["memberUsernames"][static_cast<std::size_t>(memberIndex)].asString();
+        const Account* account = std::as_const(database_).findUser(member);
+        if (!account || (mute && (account->id == session.userId || account->adminActive()))) {
+            out("不能对自己或正式管理员执行公会禁言。");
+            return true;
+        }
+        // Guild scope only. The persisted key follows the server-held account
+        // identity, never its display name or the text supplied to a command.
+        const double now = static_cast<double>(database_.nowMillis());
+        const double prior = current["mutedUntilMillis"][account->id].asDouble();
+        const double until = mute ? std::min(now + 60.0 * 60000.0,
+            std::max(now, prior) + minutes * 60000.0) : 0.0;
+        database_.rawTable("guilds")[tag]["mutedUntilMillis"][account->id] = Json(until);
+        database_.markDirty();
+        out(mute ? "已限时禁言该成员，仅本公会频道生效；累计最多60分钟。" : "已解除该成员的公会禁言。");
+        if (net::Connection* peer = connectionForUser(member))
+            sendSystem(*peer, mute ? "你已被会长限时禁言，仅影响本公会频道，到时自动解除。" : "公会管理者已解除你的公会禁言。");
+        return true;
+    }
     if (verb == "/guild-create") {
         // The tag first, then everything after it as the display name, so
         // `/guild-create ALPHA Alpha Squad` names the guild in one go
@@ -1259,6 +1311,7 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
             "/guild-accept, /guild-decline, /guild-leave, /guild-kick &lt;username&gt;, "
             "/guild-rename &lt;name&gt;, /guild-description [text], "
             "/guild-deputy &lt;username&gt;, /guild-undeputy &lt;username&gt;, "
+            "/guild-mute &lt;username&gt; [1|5|10|30], /guild-unmute &lt;username&gt;, "
             "/guild-info, /guild-squad, /guild-list");
         return true;
     }
@@ -1542,6 +1595,7 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
         help += "/guild-accept / /guild-decline - Respond to a guild invite<br/>";
         help += "/guild-leave - Leave your guild<br/>";
         help += "/guild-kick &lt;username&gt; - Kick a member (leader only)<br/>";
+        help += "/guild-mute &lt;username&gt; [1|5|10|30] - Guild-chat mute in minutes (leader, stacks to 60)<br/>/guild-unmute &lt;username&gt; - End guild mute (leader or deputy)<br/>";
         help += "/guild-rename &lt;name&gt; - Rename the guild (leader only)<br/>";
         help += "/guild-description [text] - Set or clear the description (leader only)<br/>";
         help += "/guild-info - Show guild info<br/>";

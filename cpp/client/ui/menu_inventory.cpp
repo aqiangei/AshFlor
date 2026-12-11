@@ -490,6 +490,27 @@ std::string colourMarkup(const std::string& text, std::uint32_t rgb) {
 
 namespace ui {
 
+void appendDnaLuckTooltip(std::vector<TooltipLine>& lines, std::uint16_t petalIndex, const NetClient& net) {
+    if (petalIndex >= content().petalCount()) return;
+    const auto& id = content().petal(petalIndex).id;
+    if (id != "dna" && id != "magic_dna") return;
+    if (net.status() != NetClient::Status::Playing || !net.view().self().netId) {
+        lines.emplace_back(trEnZh("Enter a map to see the chance at your current Luck.",
+                                 "进入地图后显示当前幸运对应的突变概率。"), 12.0);
+        return;
+    }
+    const double luck = net.view().self().luck;
+    std::vector<TooltipLine> current;
+    current.emplace_back(std::string(trEnZh("Current total Luck: ", "当前总幸运：")) + tooltipStatNumber(luck), 12.0);
+    current.emplace_back(std::string(trEnZh("Mutation chance per eligible DNA at current Luck: ",
+                                          "单片按当前幸运的突变概率：")) +
+                         tooltipStatNumber(dnaMutationChance(1, luck) * 100.0) + "%", 12.0);
+    current.emplace_back(trEnZh("Add eligible DNA copies for the target egg; the combined chance cannot exceed 100%.",
+                               "对可突变的目标蛋，按符合品质的 DNA 片数合计，最高为 100%。"), 12.0);
+    for (auto& line : current) line.maxWidth = kTooltipWrapWidth;
+    lines.insert(lines.begin() + std::min<std::size_t>(3, lines.size()), current.begin(), current.end());
+}
+
 static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t petalIndex, Rarity rarity,
         const SkillSet& skills, double reloadScale, int slot, double triangleBonus,
         bool showHyperTechnique, std::optional<double> baseReloadMillis, ArcticCombination combination);
@@ -521,7 +542,7 @@ void showTimedHammerExpiry(std::vector<TooltipLine>& lines, const Profile& profi
 /// same reason.
 std::vector<TooltipLine> equippedPetalTooltipLines(std::uint16_t originalIndex,
         const EquippedPetal& equipped, const SkillSet& skills, double reloadScale, int slot,
-        double triangleBonus, double slotCounter, const ArcticCombination* combination) {
+        double triangleBonus, double slotCounter, const ArcticCombination* combination, double manaScale) {
     const auto effectiveStats = equippedPetalStats(content(), equipped);
     const auto& config = content().petal(equipped.configIndex);
     const bool copiedSawblade = originalIndex != equipped.configIndex && config.id == "sawblade";
@@ -529,6 +550,21 @@ std::vector<TooltipLine> equippedPetalTooltipLines(std::uint16_t originalIndex,
     auto lines = petalTooltipLinesForCombination(equipped.configIndex, equipped.rarity, skills, reloadScale,
         slot, triangleBonus, showHyperTechnique, effectiveStats.reloadMillis,
         combination ? *combination : ArcticCombination{});
+    if (std::abs(manaScale - 1.0) > 1e-9 &&
+        (!combination || combination->copies > 0)) {
+        const auto addManaLine = [&](double mana, const char* label) {
+            if (mana <= 0.0) return;
+            TooltipLine line{label + abbreviate(mana * manaScale), 12.0};
+            line.altText = label + tooltipStatNumber(mana * manaScale);
+            line.maxWidth = kTooltipWrapWidth;
+            lines.push_back(std::move(line));
+        };
+        const int copies = combination ? std::max(1, combination->copies) : 1;
+        addManaLine(effectiveStats.requiredMana / copies,
+                    trEnZh("Formation mana with loadout: ", "计入配装的基础生成耗魔："));
+        addManaLine(effectiveStats.petManaCost,
+                    trEnZh("Summon mana with loadout: ", "计入配装的基础召唤耗魔："));
+    }
     if (slotCounter >= 0 && config.id == "magic_bone") {
         TooltipLine bonus{trEnZh("Current bone multiplier (wild mobs / training dummies): ",
                                 "当前骨头倍率（野怪／训练木桩）：") +
@@ -596,7 +632,10 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         const double charge = stats.mana > 0.0                         ? stats.manaChargeMillis
                               : (stats.heal > 0.0 || stats.shield > 0.0) ? stats.healChargeMillis
                                                                          : 0.0;
-        if (charge > 0.0) reload += " + " + reloadSeconds(charge * chargeScale);
+        if (config.id == "magic_marble")
+            reload += " + " + reloadSeconds(kMagicMarblePreparationMillis);
+        else if (charge > 0.0)
+            reload += " + " + reloadSeconds(charge * chargeScale);
         title.badges.push_back({reload, kPaper, TooltipIcon::Reload});
     }
     lines.push_back(title);
@@ -876,6 +915,10 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         TooltipLine line{std::string(chinese ? zhLabel : enLabel) + (format ? std::string(number) : tooltipStatNumber(value)) + suffix, 12.0};
         line.alpha = 0.72;line.labelColor = kStatGeneric;lines.push_back(line);
     };
+    if (config.id == "meteor") {
+        const double baseReload = content().petalStats(petalIndex, rarity).reloadMillis;
+        special("基础装填：", "Base reload: ", baseReload / 1000.0, "s");
+    }
     if (const double upkeep = wornMagicManaPerSecond(config.id, rarity); upkeep > 0.0) {
         special("持续法力消耗：", "Mana upkeep: ", upkeep, "/s", "%.8g");
         lines.push_back({chinese ? "装备时持续生效，破碎期间也会耗蓝。蓝量不足时暂停效果。"
@@ -1058,6 +1101,12 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     if (config.burnPerSecond > 0.0 && config.burnMillis > 0.0) {
         special("基础灼烧伤害/秒：", "Base burn damage per second: ", petalBaseBurnRate(config, rarity));
         special("灼烧持续：", "Burn duration: ", config.burnMillis / 1000.0, "s");
+    }
+    if (config.id == "magic_arctic_blueberries") {
+        special("连锁闪电基础灼烧伤害/秒：", "Chain lightning base burn damage per second: ",
+                magicBlueberryLightningBurnRate(config, rarity));
+        special("连锁闪电灼烧持续：", "Chain lightning burn duration: ",
+                kLightningBurnDurationMillis / 1000.0, "s");
     }
     if (isFireBomb(config)) {
         char burnRate[32];
@@ -1950,6 +1999,11 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         strip.altText = std::string(debuff) + exactNumber(stats.armorReduction);
         lines.push_back(strip);
     }
+    if (config.id == "bur") {
+        const auto* technique = hyperTechniqueInfo(config.id, rarity);
+        const double seconds = kArmorShredMillis * hyperAmount(technique, HyperTechnique::WildShred) / 1000.0;
+        special("对野怪破甲持续：", "Armor shred duration against wild mobs: ", seconds, "s", "%g");
+    }
     if (config.id == "magic_bur") {
         special("削甲占目标接触伤害：", "Armor shred from target contact damage: ",
                 100.0 * magicBurArmorShredShare(rarity), "%");
@@ -2385,6 +2439,7 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
             profile.skills.reloadScale() *
             (1.0 - barReloadCut(content(), [&](int i) { return profile.equipped(content(), i); }, &profile.skills));
         auto lines = petalTooltipLines(hovered->petalIndex, hovered->rarity, profile.skills, reloadScale);
+        appendDnaLuckTooltip(lines, hovered->petalIndex, ctx.net);
         if (lines.size() >= 2) {
             lines.insert(lines.begin() + 2, TooltipLine{
                 std::string(trEnZh("Collected this run: ", "本局收集：")) + withSeparators(hovered->count),
@@ -2829,6 +2884,7 @@ bool InventoryPanel::render(MenuContext& ctx) {
             (1.0 - barReloadCut(content(), [&](int i) { return profile.equipped(content(), i); }, &profile.skills));
         auto lines =
             petalTooltipLines(cell.petalIndex, cell.rarity, profile.skills, reloadScale);
+        appendDnaLuckTooltip(lines, cell.petalIndex, ctx.net);
         if (!ctx.net.isSkinAdmin()) {
             const auto quantities = inventoryQuantityLines(profile, cell, stacked_);
             lines.insert(lines.begin() + 2, quantities.begin(), quantities.end());

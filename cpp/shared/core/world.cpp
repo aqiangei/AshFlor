@@ -208,6 +208,23 @@ Entity Archetype::removeRow(std::size_t row) {
 // World
 // ---------------------------------------------------------------------------
 
+std::size_t World::releaseEmptyStorage() {
+    std::size_t released = 0;
+    for (auto& archetype : archetypes_) {
+        auto& storage = *archetype;
+        if (storage.count_ != 0 || storage.capacity_ < 256) continue;
+        for (auto& column : storage.columns_) {
+            released += storage.capacity_ * column.info->size;
+            std::free(column.data);
+            column.data = nullptr;
+        }
+        released += storage.entities_.capacity() * sizeof(Entity);
+        std::vector<Entity>().swap(storage.entities_);
+        storage.capacity_ = 0;
+    }
+    return released;
+}
+
 namespace {
 
 std::string archetypeKey(const std::vector<ComponentId>& ids) {

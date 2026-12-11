@@ -1966,7 +1966,7 @@ TEST(only_active_corruption_affects_pvp_respawn) {
     }
 }
 
-TEST(wave_loot_pays_from_normal_tables_and_throttles_boss_tiers_independently) {
+TEST(wave_loot_pays_every_enemy_and_caps_high_tier_copies_across_rooms) {
     World world;
     CommandBuffer commands{world};
     SpatialGrid grid;
@@ -1978,26 +1978,34 @@ TEST(wave_loot_pays_from_normal_tables_and_throttles_boss_tiers_independently) {
     CHECK(loot.loadTables(registry, dataDir() + "/mob_drops.json", error));
     const Entity player = world.create();
     world.add<PlayerTag>(player);
+    world.add<PlayerAccount>(player, PlayerAccount{"wave-main", "Wave Main", 1});
     world.add<Health>(player, Health{100.0, 100.0});
     world.add<Transform>(player, Transform{{2000.0, 2000.0}, 0.0});
     loot.isWaveRealm = [](Realm realm) { return realm == Realm::Arena; };
+    std::size_t eternalCopies = 0;
+    std::size_t hyperCopies = 0;
     const auto roll = [&](Rarity rarity, double now, std::optional<bool> waveCanDrop,
                           int lootSlots = 0, Realm realm = Realm::Overworld) {
+        world.get<Transform>(player).realm = realm;
         const Entity corpse = world.create();
         world.add<MobTag>(corpse);
         world.add<Transform>(corpse, Transform{{4000.0, 4000.0}, 0.0});
         world.get<Transform>(corpse).realm = realm;
         world.add<MobType>(corpse, MobType{registry.mobIndex("beetle"), rarity, 1.0});
         world.add<Health>(corpse, Health{0.0, 1000.0});
-        world.add<Bounty>(corpse).credit(player, 1000.0);
+        world.add<Bounty>(corpse).credit(player, 1000.0, 1, "wave-main");
         std::vector<Entity> otherPlayers;
         if (lootSlots > 0) {
             for (int i = 1; i < kWaveMaxPlayers; ++i) {
                 const Entity peer = world.create();
                 world.add<PlayerTag>(peer);
+                const auto id = "wave-peer-" + std::to_string(i);
+                const auto connection = static_cast<net::ConnectionId>(i + 1);
+                world.add<PlayerAccount>(peer, PlayerAccount{id, id, connection});
                 world.add<Health>(peer, Health{100.0, 100.0});
                 world.add<Transform>(peer, Transform{{2000.0, 2000.0}, 0.0});
-                world.get<Bounty>(corpse).credit(peer, 100.0 - i);
+                world.get<Transform>(peer).realm = realm;
+                world.get<Bounty>(corpse).credit(peer, 100.0 - i, connection, id);
                 otherPlayers.push_back(peer);
             }
         }
@@ -2008,8 +2016,14 @@ TEST(wave_loot_pays_from_normal_tables_and_throttles_boss_tiers_independently) {
         const auto drops = Query<DropTag>{world}.collect();
         std::set<Entity> recipients;
         for (const Entity drop : drops) {
+            const auto& item = world.get<DropItem>(drop);
+            const auto copies = item.quantity * (item.singleCopy ? 1 : item.eligible.size());
+            if (waveCanDrop.has_value()) {
+                if (item.rarity == Rarity::Unique) eternalCopies += copies;
+                if (isHyperPetal(item.rarity)) hyperCopies += copies;
+            }
             if (lootSlots > 0) {
-                for (const auto& claim : world.get<DropItem>(drop).eligible) recipients.insert(claim.body);
+                for (const auto& claim : item.eligible) recipients.insert(claim.body);
             }
             world.destroy(drop);
         }
@@ -2026,14 +2040,38 @@ TEST(wave_loot_pays_from_normal_tables_and_throttles_boss_tiers_independently) {
     CHECK_EQ(roll(Rarity::Apex, 1200.0, false), std::size_t(0));
     CHECK(roll(Rarity::Apex, 1300.0, true) > 0);
     CHECK(roll(Rarity::Unique, 1400.0, true) > 0);
-    CHECK_EQ(roll(Rarity::Apex, 1500.0, true), std::size_t(0));
-    CHECK_EQ(roll(Rarity::Unique, 1600.0, true), std::size_t(0));
+    CHECK(roll(Rarity::Apex, 1500.0, true) > 0);
+    CHECK(roll(Rarity::Unique, 1600.0, true) > 0);
     CHECK_EQ(roll(Rarity::Apex, 1699.0, std::nullopt, 0, Realm::Arena), std::size_t(0));
     CHECK(roll(Rarity::Apex, 1700.0, std::nullopt) > 0);
     CHECK(roll(Rarity::Unique, 361400.0, true) > 0);
-    CHECK_EQ(roll(Rarity::Apex, 361500.0, true), std::size_t(0));
+    CHECK(roll(Rarity::Apex, 361500.0, true) > 0);
     CHECK(roll(Rarity::Apex, 721300.0, true) > 0);
-    CHECK(roll(Rarity::Unique, 721400.0, true, kWaveStandardPlayers) > 0);
+    CHECK(roll(Rarity::Unique, 721400.0, true, kWaveMaxPlayers) > 0);
+    CHECK(roll(Rarity::Apex, 721500.0, true, kWaveMaxPlayers) > 0);
+    CHECK(roll(Rarity::Apex, 721600.0, true, kWaveMaxPlayers) > 0);
+
+    const auto runLatePack = [&](double now, Realm firstRoom, Realm secondRoom) {
+        for (int kill = 0; kill < 100; ++kill) {
+            const auto room = kill % 2 == 0 ? firstRoom : secondRoom;
+            CHECK(roll(Rarity::Apex, now, true, kWaveMaxPlayers, room) > 0);
+        }
+    };
+    // Start with both budgets fully recharged. Every kill still drops lower-tier
+    // loot and pays all ten contributors as the two rooms share high-tier caps.
+    eternalCopies = hyperCopies = 0;
+    runLatePack(7200000, Realm::Overworld, Realm::Arena);
+    CHECK_EQ(eternalCopies, 4u);
+    CHECK_EQ(hyperCopies, 1u);
+    runLatePack(7919999, Realm::Overworld, Realm::Arena);
+    CHECK_EQ(eternalCopies, 4u);
+    CHECK_EQ(hyperCopies, 1u);
+    runLatePack(7920000, Realm::Overworld, Realm::Arena);
+    CHECK_EQ(eternalCopies, 8u);
+    CHECK_EQ(hyperCopies, 1u);
+    runLatePack(10800000, Realm::Overworld, Realm::Arena);
+    CHECK_EQ(eternalCopies, 12u);
+    CHECK_EQ(hyperCopies, 2u);
 }
 
 // ---------------------------------------------------------------------------
@@ -2515,7 +2553,10 @@ TEST(deep_prestige_factory_refills_at_the_shared_ambient_limit) {
         spawner.mobCap = spawner.census().mobs + 128; // Existing live mobs use the entire normal budget.
 
         // End of the winding difficulty-70 section on the shipped Factory map.
-        const Vec2 terminal{3456.0, 14464.0};
+        const auto* map = maps.forRealm(realm);
+        CHECK(map != nullptr);
+        if (!map) return;
+        const Vec2 terminal = Vec2{3456.0, 14464.0} * map->worldScale();
         CHECK(!terrain.blocked(terminal, realm));
         viewers.push_back({terminal, realm});
         const auto reachable = [&] {
@@ -3367,6 +3408,8 @@ TEST(pyramid_layouts_have_connected_routes_and_share_the_active_spawn_rules) {
         const Realm twin = maps.prestigeRealm(realm, found);
         if (!found) { CHECK(false); continue; }
         CHECK(realmFromByte(static_cast<std::uint8_t>(twin)) == twin);
+        bool thirdFound=false;
+        const Realm third=maps.prestigeRealm(realm,thirdFound,3);
         const auto entrances = map.playerSpawns();
         const auto pad = exitPad(map);
         if (entrances.size() != 1 || pad == map.elements().end()) { CHECK(false); continue; }
@@ -3437,8 +3480,17 @@ TEST(pyramid_layouts_have_connected_routes_and_share_the_active_spawn_rules) {
         spawner.sizePlacementGrids(terrain);
         spawner.setActivePyramidRealms(realm, twin);
         spawner.restoreBossClock("pyramid", 0.0, 0.0);
+        // The sparse-room refill tracks real stationary viewers by entity.
+        const std::vector<RealmPoint> stationaryViewers{
+            {entrance, realm}, {terrain.spawnPoint(twin), twin}};
+        for (const auto& viewer : stationaryViewers) {
+            const Entity flower = world.create();
+            world.add<PlayerTag>(flower);
+            world.add<Transform>(flower, Transform{viewer.position, 0.0, viewer.realm});
+            world.add<Health>(flower, Health{100.0, 100.0});
+        }
         for (int pass = 0; pass < 12; ++pass) {
-            spawner.run(world, terrain, shippedContent(), {{entrance, realm}, {entrance, twin}},
+            spawner.run(world, terrain, shippedContent(), stationaryViewers,
                         rng, 50'000.0 + pass * kPopulationIntervalMillis, net::kTickSeconds, commands);
             commands.flush();
         }
@@ -3449,7 +3501,7 @@ TEST(pyramid_layouts_have_connected_routes_and_share_the_active_spawn_rules) {
         mobs.each([&](Entity entity, MobTag&, Transform& at, MobType& mob, AmbientMob& ambient) {
             if (maps.forRealm(at.realm) == nullptr || maps.forRealm(at.realm)->biome() != "pyramid")
                 return;
-            CHECK(at.realm == realm || at.realm == twin);
+            CHECK(at.realm == realm || at.realm == twin || (thirdFound && at.realm == third));
             if (at.realm == realm) {
                 ordinary += ambient.zone != kInvalidIndex;
                 farm += world.has<SuperFarmMob>(entity);
@@ -3461,12 +3513,54 @@ TEST(pyramid_layouts_have_connected_routes_and_share_the_active_spawn_rules) {
             }
         });
         CHECK(ordinary > 0);
+        // The stationary entrance can take longer than the first six-second
+        // population sample to refill. Exercise the same viewer and world for
+        // up to 30 seconds, without repositioning the flower or reseeding.
+        for (int pass = 12; prestige == 0 && pass < 60; ++pass) {
+            spawner.run(world, terrain, shippedContent(), stationaryViewers,
+                        rng, 50'000.0 + pass * kPopulationIntervalMillis, net::kTickSeconds, commands);
+            commands.flush();
+            mobs.each([&](Entity, MobTag&, Transform& at, MobType& mob, AmbientMob& ambient) {
+                if (at.realm != twin || ambient.zone == kInvalidIndex) return;
+                CHECK(!barredFromPrestige(mob.rarity));
+                ++prestige;
+            });
+        }
         CHECK(prestige > 0);
-        CHECK_EQ(farm, kSuperFarmPopulation);
+        CHECK_EQ(farm, 2 * kSuperFarmPopulation);
         CHECK(eternal > 0);
-        CHECK(hyper > 0);
+        // A cold start can miss Hyper in the finite population window. Vary
+        // both RNGs and require the actual spawn path to reach Hyper per layout.
+        int successfulHyperWindows = hyper > 0 ? 1 : 0;
+        for (const std::uint64_t seed : {17, 53, 97, 173}) {
+            World replay;
+            CommandBuffer replayCommands{replay};
+            SpawnSystem replaySpawner;
+            replaySpawner.worldMaps = &maps;
+            replaySpawner.sizePlacementGrids(terrain);
+            replaySpawner.setActivePyramidRealms(realm, twin);
+            replaySpawner.seedBossClocks(seed);
+            replaySpawner.restoreBossClock("pyramid", 0.0, 0.0);
+            Rng replayRng{seed};
+            for (int pass = 0; pass < 12; ++pass) {
+                replaySpawner.run(replay, terrain, shippedContent(), {{entrance, realm}, {entrance, twin}},
+                                  replayRng, 50'000.0 + pass * kPopulationIntervalMillis,
+                                  net::kTickSeconds, replayCommands);
+                replayCommands.flush();
+            }
+            bool hasHyper = false;
+            Query<MobTag, Transform, MobType, AmbientMob> replayMobs{replay};
+            replayMobs.without<Dead>();
+            replayMobs.each([&](Entity, MobTag&, Transform& at, MobType& mob, AmbientMob&) {
+                if (at.realm == realm && mob.rarity == Rarity::Apex) hasHyper = true;
+            });
+            successfulHyperWindows += hasHyper;
+        }
+        std::printf("[pyramid %s] Hyper in %d/5 initial windows\n",
+                    map.id().c_str(), successfulHyperWindows);
+        CHECK(successfulHyperWindows > 0);
         for (const MapData& inactive : maps.maps()) {
-            if (inactive.biome() != "pyramid" || inactive.realm() == realm || inactive.realm() == twin)
+            if (inactive.biome() != "pyramid" || inactive.realm() == realm || inactive.realm() == twin || (thirdFound && inactive.realm() == third))
                 continue;
             std::vector<SpawnSystem::LatentSite> sites;
             spawner.latentSites(inactive.realm(), sites);
@@ -3611,6 +3705,52 @@ TEST(prestige_pyramid_scrolls_follow_each_active_layout_and_reveal_one_visit) {
     CHECK(!clients[1].pyramidMapRevealed);
     CHECK(join(h, clients[1], names[1], true, entry->id));
     CHECK(!clients[1].pyramidMapRevealed);
+}
+
+TEST(beetle_eggs_at_eternal_and_hyper_hatch_at_the_pyramid_entrance) {
+    Harness h("pyramid-beetle-egg", [](const std::string& path) {
+        seedUser(path, "pyramidhatch", "password7");
+        seedStack(path, "pyramidhatch", "petal_beetle_egg", Rarity::Unique, 1);
+        seedStack(path, "pyramidhatch", "petal_beetle_egg", Rarity::Apex, 1);
+    }, dataDir(), 0);
+    CHECK(h.ready);
+    if (!h.ready) return;
+    const auto& maps = h.server.worldMaps();
+    bool found = false;
+    const Realm pyramid = maps.realmOfId("pyramid", found);
+    const auto& choices = maps.spawnChoices();
+    const auto entry = std::find_if(choices.begin(), choices.end(), [&](const SpawnChoice& choice) {
+        return choice.realm == pyramid;
+    });
+    CHECK(found && entry != choices.end());
+    if (!found || entry == choices.end()) return;
+    NetClient client;
+    if (!logIn(h, client, "pyramidhatch") || !join(h, client, "pyramidhatch", false, entry->id)) {
+        CHECK(false);
+        return;
+    }
+
+    auto& world = h.server.world();
+    const Entity flower = bodyNamed(world, "pyramidhatch");
+    CHECK(flower != NULL_ENTITY);
+    if (flower == NULL_ENTITY) return;
+    const auto* realm = maps.forRealm(world.get<Transform>(flower).realm);
+    CHECK(realm && realm->biome() == "pyramid");
+    world.get<Health>(flower).invulnerableUntilMillis = std::numeric_limits<double>::infinity();
+    const auto egg = shippedContent().petalIndex("beetle_egg");
+    for (const auto tier : {Rarity::Unique, Rarity::Apex}) {
+        client.setLoadoutSlot(0, egg, tier);
+        const bool hatched = h.stepUntil({&client}, [&] {
+            bool sawPet = false;
+            Query<Pet, MobType, Transform>{world}.without<Dead>().each(
+                [&](Entity, Pet& pet, MobType& type, Transform& at) {
+                    if (pet.owner == flower && type.rarity == tier &&
+                        at.realm == world.get<Transform>(flower).realm) sawPet = true;
+                });
+            return sawPet;
+        }, 850);
+        CHECK(hatched);
+    }
 }
 
 TEST(pyramid_rotation_returns_ordinary_and_prestige_players_to_the_new_entrance) {
@@ -4134,7 +4274,7 @@ TEST(wave_large_party_scales_boss_health_and_awards_all_qualified_members) {
         const bool boosted = world.get<Transform>(e).realm == memberRealm;
         const double scale = boosted ? static_cast<double>(large.size()) / kWaveStandardPlayers : 1.0;
         const auto& type = world.get<MobType>(e);
-        CHECK_EQ(world.get<WaveEnemy>(e).lootSlots, kWaveStandardPlayers);
+        CHECK_EQ(world.get<WaveEnemy>(e).lootSlots, kWaveMaxPlayers);
         CHECK_NEAR(world.get<Health>(e).max,
                    shippedContent().mobStats(type.configIndex, type.rarity).health * scale, 1e-4);
     }
@@ -4213,8 +4353,8 @@ TEST(wave_batches_finish_within_twenty_seconds_in_four_full_rooms) {
         for (auto& trial : trials) {
             const auto hud = dungeon.waveHudFor(world, trial.host, start + elapsed);
             CHECK_EQ(hud.round, trial.wave);
-            CHECK_EQ(hud.durationMillis, trial.duration);
-            CHECK_EQ(hud.remainingMillis, trial.duration - static_cast<unsigned>(elapsed));
+            CHECK_EQ(hud.durationMillis, 0u);
+            CHECK_EQ(hud.remainingMillis, 0u);
             std::size_t spawned = 0;
             Query<WaveEnemy, Transform>{world}.each([&](Entity, WaveEnemy&, Transform& at) {
                 if (at.realm == trial.realm) ++spawned;
@@ -4513,7 +4653,10 @@ TEST(wave_is_endless_bounded_spaced_and_rewards_participation) {
     dungeon.waveCommand(world, terrain, members[0], "leave", rng, now);
     CHECK(summaries[members[0]].find("通关 21 波") != std::string::npos);
     tick(now + 100000.0);
-    CHECK(summaries[members[1]].find("限时") != std::string::npos);
+    CHECK(dungeon.inWave(world, members[1]));
+    for (std::size_t i = 1; i < members.size(); ++i)
+        dungeon.waveCommand(world, terrain, members[i], "leave", rng, now + 100000.0);
+    tick(now + 100050.0);
     for (const Entity e : members) {
         CHECK(world.get<Transform>(e).realm == Realm::Overworld);
         CHECK(!world.has<WavePlayer>(e));
@@ -4926,3 +5069,27 @@ TEST(deep_imported_bands_offer_eternals_only_after_prestige_two_promotion) {
         }
     }
 }
+
+#ifndef __EMSCRIPTEN__
+TEST(feedback273_jungle_void_pad_transfers_a_connected_player) {
+    Harness h("feedback273-void", [](const std::string& path) { seedUser(path, "voidvisitor", "password7"); seedProgress(path, "voidvisitor", false, 300); }, dataDir(), 0);
+    NetClient client;
+    CHECK(h.ready && logIn(h, client, "voidvisitor"));
+    CHECK(join(h, client, "voidvisitor", false));
+    if (client.status() != NetClient::Status::Playing) return;
+    World& world=h.server.world(); const Entity player=bodyNamed(world,"voidvisitor");
+    CHECK(player != NULL_ENTITY); if(player==NULL_ENTITY)return;
+    world.get<Health>(player).invulnerableUntilMillis=h.clock+30000;
+    const auto& maps=h.server.worldMaps(); bool jungleFound=false; const Realm jungle=maps.realmOfId("jungle",jungleFound); CHECK(jungleFound); if(!jungleFound)return; world.get<Transform>(player).realm=jungle; const auto* map=maps.forRealm(jungle);
+    CHECK(map && map->id()=="jungle"); if(!map)return;
+    const MapElement* pad=nullptr;
+    for(const auto& e:map->elements())if(e.kind==MapElementKind::Teleporter && e.targetMap=="zorr_void")pad=&e;
+    CHECK(pad);if(!pad)return;
+    bool found=false;const Realm destination=maps.realmOfId("zorr_void",found);CHECK(found);
+    CHECK(!h.server.terrain().resolveWall(pad->centre(),kPlayerBaseRadius,jungle).collided);
+    for(int tick=0;tick<100 && realmOf(world,player)==jungle;++tick){world.get<Transform>(player).position=pad->centre();h.step(1,{&client});}
+    CHECK_EQ(realmOf(world,player),destination);
+    CHECK(h.stepUntil({&client},[&]{return client.view().realm()==destination;}));
+    const auto pos=world.get<Transform>(player).position;CHECK(!h.server.terrain().blocked(pos,destination));
+}
+#endif

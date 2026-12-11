@@ -131,6 +131,8 @@ enum class ControlAction : std::uint8_t {
     ToggleAltDisplay,
     ThisRun,
     TogglePetalRarityGlow,
+    ToggleInvertAttack,
+    ToggleInvertDefend,
     Count,
 };
 
@@ -175,7 +177,7 @@ inline constexpr std::array<Key, kLoadoutBarPrimary> kLoadoutKeys = {
 inline constexpr int kLoadoutTrashSlot = kLoadoutBarSlots;
 
 /// The link the Discord button opens.
-inline constexpr const char* kDiscordInvite = "https://discord.gg/Whdbm9qQZp";
+inline constexpr const char* kDiscordInvite = "https://discord.gg/9kUf2KED2e";
 
 /// AshFlor QQ group (same as ashflor title-screen badge).
 inline constexpr const char* kAshflorQqGroupId = "227990150";
@@ -1459,6 +1461,7 @@ public:
     static Rect bounds(int viewWidth, int viewHeight);
 
 private:
+    friend struct TalentsPanelPeer;
     struct Node {
         SkillId skill = SkillId::SharpEdges;
         int tier = 0;
@@ -2053,7 +2056,7 @@ private:
     /// A click (not a drag) on a loadout slot: click-to-use petals fire; else
     /// primary ↔ secondary in that column (either row).
     void clickLoadoutSlot(NetClient&, double timeSeconds, int slot);
-    void drawDragged(Canvas&, Window&, const SpriteCache&, const Profile&, double timeSeconds);
+    void drawDragged(Canvas&, Window&, const SpriteCache&, const Profile&, double timeSeconds, const NetClient&);
     void activateStripSlot(int slot);
     /// While this client is steering another player's flower: a "Release
     /// <name>" chip under the strip, clear of the bottom column, and its click.

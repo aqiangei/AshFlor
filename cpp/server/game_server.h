@@ -1968,6 +1968,7 @@ private:
     /// When reapSessionsWithoutSockets next runs; once a second is plenty for
     /// a check that should never find anything.
     double nextSocketAuditMillis_ = 0;
+    double nextStorageReclaimMillis_ = 0;
 
     /// The boss clocks as persistBossClocks last wrote them, on clockMillis_,
     /// so an unchanged clock costs a compare rather than a table write.

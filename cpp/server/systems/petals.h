@@ -470,6 +470,11 @@ private:
                           double nowMillis, double dt);
     void runActions(World& world, const ContentRegistry& registry, Entity player,
                     double nowMillis, double dt);
+    void renewShovelBeforeMovement(World& world, const ContentRegistry& registry,
+                                   Entity player, double nowMillis);
+    void startShovelBurrow(World& world, const ContentRegistry& registry, Entity player,
+                           Entity petal, const PetalInstance& instance, double duration,
+                           const PetalStats& stats, double nowMillis);
 
     void castMagicEye(World& world, const ContentRegistry& registry, Entity player,
                       const Loadout& loadout, double nowMillis);

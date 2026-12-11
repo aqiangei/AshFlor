@@ -363,18 +363,23 @@ void App::drawHud(Canvas& canvas, double time) {
              kHudXpX + kHudXpWidth * 0.5, y + kHudXpHeight * 0.5, manaLabel);
     }
     const LevelProgress progress = levelFromTotalXp(self.totalXp);
-    hudBar(canvas, kHudXpX, kHudXpY + manaOffset, kHudXpWidth, kHudXpHeight,
+    const Rect xpBar{kHudXpX, kHudXpY + manaOffset, kHudXpWidth, kHudXpHeight};
+    const bool showExperience = altHeld ||
+        (screen_ == Screen::Playing && !menus_.anyOpen() && !minimapExpanded_ &&
+         window_.pointerInside() && !window_.pointerIsTouch() &&
+         xpBar.contains({window_.mouseX(), window_.mouseY()}));
+    hudBar(canvas, xpBar.x, xpBar.y, xpBar.w, xpBar.h,
            progress.xpForNext > 0 ? progress.xpIntoLevel / progress.xpForNext * kHudXpWidth : 0.0,
            kXpBar, kHudXpPad);
     TextStyle levelLabel = label;
     levelLabel.size = kHudLevelSize;
     const std::string levelText = std::string(trEnZh("Lvl ", "等级 ")) + std::to_string(progress.level);
     text(canvas,
-         altHeld ? levelText + " - " +
+         showExperience ? levelText + " - " +
                        formatNumber(progress.xpIntoLevel, true) + "/" +
                        formatNumber(progress.xpForNext, true)
                  : levelText,
-         kHudXpX + kHudXpWidth * 0.5, kHudXpY + manaOffset + kHudXpHeight * 0.5, levelLabel);
+         xpBar.x + xpBar.w * 0.5, xpBar.y + xpBar.h * 0.5, levelLabel);
 
     // The flower goes down LAST, so it covers the rounded left cap of the
     // health bar. Drawing it first would leave a black stub poking out of it.
@@ -413,10 +418,37 @@ void App::drawHud(Canvas& canvas, double time) {
     drawOnlineRoster(canvas);
 
     const double waveBarBottom = drawWaveBar(canvas);
-    const double bossBarsBottom = drawBossBars(canvas, altHeld, std::max(hudBottom, waveBarBottom));
+    double topHudBottom = waveBarBottom;
+    const auto* currentMap = worldMaps_.forRealm(view.realm());
+    if (screen_ == Screen::Playing && net_.selfPlaced() && waveBarBottom == 0.0 &&
+        currentMap && currentMap->prestige()) {
+        constexpr const char* tiers[] = {"I", "II", "III"};
+        const int tier = currentMap->prestigeLevel();
+        if (tier >= 1 && tier <= 3) {
+            const std::string caption = std::string(trEnZh("Prestige ", "声望 ")) + tiers[tier - 1];
+            TextStyle style;
+            style.size = 16.0;
+            style.align = Align::Centre;
+            style.baseline = Baseline::Middle;
+            const double x = canvas.width() * 0.5;
+            const double width = measure(caption, style.size) + 16.0;
+            // The portrait toolbar uses the full width above the minimap.
+            const bool portrait = canvas.height() > canvas.width();
+            constexpr double height = 24.0;
+            const double y = !portrait ? 12.0 :
+                view.simulationPace() < net::kTicksPerSecond ? 88.0 : 56.0;
+            canvas.beginPath();
+            canvas.roundRect(x - width * 0.5, y, width, height, 6.0);
+            setFill(canvas, 0x25222Bu, 0.8);
+            canvas.fill();
+            text(canvas, caption, x, y + height * 0.5, style);
+            topHudBottom = y + height;
+        }
+    }
+    const double bossBarsBottom = drawBossBars(canvas, altHeld, std::max(hudBottom, topHudBottom));
     // Under the boss bars, which share the top of the screen with it and are
     // what the player is fighting.
-    drawAdminAnnouncement(canvas, std::max(waveBarBottom, bossBarsBottom));
+    drawAdminAnnouncement(canvas, std::max(topHudBottom, bossBarsBottom));
 
     // Over the HUD and under everything the menu system paints. A panel is the
     // one thing that takes the controls away, and it takes them away entirely
@@ -596,7 +628,7 @@ NearbyNpc App::nearbyNpc(Vec2 self) const {
 
 double App::drawWaveBar(Canvas& canvas) {
     const auto& self = net_.view().self();
-    if (self.wave.durationMillis == 0) return 0.0;
+    if (self.wave.durationMillis == 0 && self.wave.round == 0) return 0.0;
 
     const bool chinese = ui::language() == ui::Language::Zh;
     std::string caption = self.wave.round == 0 ? (chinese ? "试炼准备" : "Wave Ready") :
@@ -625,8 +657,11 @@ double App::drawWaveBar(Canvas& canvas) {
             break;
     }
     // The server keeps the current round at zero while its survivors rush.
-    const bool cleanup = self.wave.round != 0 && self.wave.remainingMillis == 0;
-    if (cleanup) {
+    const bool unlimited = self.wave.round != 0 && self.wave.durationMillis == 0;
+    const bool cleanup = !unlimited && self.wave.round != 0 && self.wave.remainingMillis == 0;
+    if (unlimited) {
+        caption += chinese ? " · 无时间限制" : " · No time limit";
+    } else if (cleanup) {
         caption += chinese ? " · 清剿残敌" : " · Clear remaining mobs";
         colour = 0xC44949;
     } else {
@@ -636,7 +671,7 @@ double App::drawWaveBar(Canvas& canvas) {
     const double centre = window_.width() * 0.5;
     const double width = std::max(1.0, std::min(340.0, window_.width() - 24.0));
     constexpr double y = 18.0, height = 28.0;
-    const double ratio = cleanup ? 1.0 :
+    const double ratio = (unlimited || cleanup) ? 1.0 :
         std::clamp(self.waveRemainingMillis / self.wave.durationMillis, 0.0, 1.0);
     hudBar(canvas, centre - width * 0.5, y, width, height, width * ratio, colour, 3.0);
     TextStyle style;
@@ -760,15 +795,19 @@ double App::drawBossBars(Canvas& canvas, bool altHeld, double hudBottom) {
 
         // The tier under it, in the tier's own colour -- the same label and
         // the same colour the plate under the body carries. ALT swaps it for
-        // the figures, which is where the health numbers live now.
+        // the figures; both modes retain a readable health percentage.
         TextStyle tier;
         tier.size = kTierSize;
         tier.align = Align::Centre;
         tier.baseline = Baseline::Alphabetic;
         tier.fill = rarityColor(boss.rarity);
+        const double fraction = std::isfinite(boss.healthFraction)
+            ? clamp(boss.healthFraction, 0.0, 1.0) : 0.0;
+        const std::string percentage = fixedDecimals(fraction * 100.0, 1) + "%";
         text(canvas,
-             altHeld ? formatCompact(std::round(health)) + "/" + formatCompact(maxHealth)
-                     : std::string(rarityTr(boss.rarity)),
+             altHeld ? formatCompact(std::round(health)) + "/" + formatCompact(maxHealth) +
+                           " (" + percentage + ")"
+                     : std::string(rarityTr(boss.rarity)) + " " + percentage,
              centreX, barY + kBarHeight + kTierDrop, tier);
 
         bottom = barY + kBarHeight + kTierDrop - descent(kTierSize);

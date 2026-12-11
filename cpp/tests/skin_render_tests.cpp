@@ -15,6 +15,7 @@
 #include "render_rig.h"
 #include "server_harness.h"
 #include "shared/game/skin_format.h"
+#include "shared/game/player_flags.h"
 
 #include <cstdint>
 #include <string>
@@ -63,17 +64,18 @@ RemoteEntity flowerWearing(const std::string& skinId) {
 }
 
 /// True when the middle of the frame is the skin's magenta.
-bool skinPaintedTheBody(const std::vector<CustomSkin>* catalog, const std::string& wornId) {
+bool skinPaintedTheBody(const std::vector<CustomSkin>* catalog, const std::string& wornId, std::uint8_t face = FaceNone, std::size_t* greenPixels = nullptr) {
     Canvas canvas = Canvas::createVirtual(kFrameSize, kFrameSize);
     WorldView view;
     view.setRealm(Realm::Overworld);
-    view.seedForTest(flowerWearing(wornId));
+    auto flower=flowerWearing(wornId);flower.faceFlags=face;view.seedForTest(flower);
 
     WorldRenderer renderer;
     if (catalog != nullptr) renderer.setSkinCatalog(catalog);
     renderer.draw(canvas, view, testsupport::frameCamera(kFrameSize, kFlowerAt), kFlowerAt, 0.0);
 
     const std::vector<std::uint8_t> pixels = canvas.getImageData(0, 0, kFrameSize, kFrameSize);
+    if(greenPixels){*greenPixels=0;for(std::size_t i=0;i+3<pixels.size();i+=4)if(std::abs(int(pixels[i])-0x83)<4&&std::abs(int(pixels[i+1])-0xb0)<4&&std::abs(int(pixels[i+2])-0x5d)<4)++*greenPixels;}
     const std::size_t centre =
         (static_cast<std::size_t>(kFrameSize / 2) * kFrameSize + kFrameSize / 2) * 4;
     if (centre + 2 >= pixels.size()) return false;
@@ -294,4 +296,11 @@ TEST(changing_skin_updates_both_live_split_bodies) {
     CHECK(bothWear(PlayerRenderPumpkin, ""));
     player.requestSkin(PlayerRenderNone);
     CHECK(bothWear(PlayerRenderNone, ""));
+}
+
+TEST(feedback267_undead_green_overrides_custom_skin_then_skin_returns) {
+ const std::vector<CustomSkin> catalog{magentaDiscSkin("feedback267")};std::size_t green=0;
+ CHECK(skinPaintedTheBody(&catalog,"feedback267",FaceNone,&green));CHECK_EQ(green,0u);
+ CHECK(!skinPaintedTheBody(&catalog,"feedback267",FaceUndead,&green));CHECK(green>200u);
+ CHECK(skinPaintedTheBody(&catalog,"feedback267",FaceNone,&green));CHECK_EQ(green,0u);
 }

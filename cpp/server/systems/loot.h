@@ -10,6 +10,7 @@
 // Eligibility exists so that killing a mob is worth doing. Only the ranked
 // contributors see a normal mob drop, and each of them may collect it once.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -289,6 +290,7 @@ public:
     static bool mayPickUp(const DropItem& drop, Entity player, net::ConnectionId owner);
 
 private:
+    friend struct MixedDropGradingTestPeer;
     void bind(World& world);
     void attractRingDrops(World& world, const SpatialGrid& grid, double dt);
     void collectPickups(World& world, const SpatialGrid& grid, CommandBuffer& commands,
@@ -307,14 +309,14 @@ private:
     /// expiry. The push is not a nicety -- nothing resolves the spawn scatter.
     void maintainDrops(double dt, CommandBuffer& commands);
     void awardDeaths(World& world, const ContentRegistry& content, Rng& rng, double nowMillis);
-    // Per server and tier, independent of whether the Wave room is reopened.
-    double nextWaveEternalLootMillis_ = 0.0;
-    double nextWaveHyperLootMillis_ = 0.0;
+    // One timer per issued copy, shared by all Wave rooms on this server.
+    std::array<double, 4> waveEternalCopiesReady_{};
+    double waveHyperCopyReady_ = 0.0;
     /// One full pass of a mob's table into `selected_`. The caller picks
     /// which table: the authored rows for a common mob, the merged one for
     /// every mob above it, since those drop one of everything they have.
     void rollTable(const std::vector<DropTables::Entry>& table, Rarity mobRarity, Rng& rng);
-    /// Which row of `selected_` is the kill's graded drop, drawn weighted by
+    /// Which legacy row of `selected_` is the graded drop, drawn weighted by
     /// `probability` exactly as the single pre-guaranteed-drops item was.
     /// Only meaningful above uncommon, where one item per kill is graded and
     /// the rest are chaff; below that every row is graded.

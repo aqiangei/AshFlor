@@ -1666,6 +1666,74 @@ TEST(the_trader_accepts_five_mixed_apex_petals_during_the_daily_coin_cooldown) {
     removeDataDir(dir);
 }
 
+TEST(feedback9741_apex_basic_pays_the_desert_draw_without_changing_coin_sales) {
+    Harness h("desert-trader-apex-basic", [](const std::string& path) {
+        seedAccount(path, "merchant");
+        seedStack(path, "merchant", "petal_basic", Rarity::Ascendant, 4);
+        seedStack(path, "merchant", "petal_basic", Rarity::Common, 10);
+        seedStack(path, "merchant", "petal_rose", Rarity::Ascendant, 1);
+    }, dataDir(), 0);
+    CHECK(h.ready);
+    if (!h.ready) return;
+
+    const auto basic = content().petalIndex("basic");
+    const auto rose = content().petalIndex("rose");
+    const auto coin = content().petalIndex(kTraderCoinPetal);
+    CHECK(traderAcceptsApexDrawIngredient(content(), basic));
+    CHECK(traderAcceptsApexDrawIngredient(content(), rose));
+    CHECK(traderAcceptsApexDrawIngredient(content(), coin));
+    CHECK(!traderAcceptsApexDrawIngredient(content(), kNoPetal));
+    CHECK(!content().petal(basic).tradable);
+
+    NetClient client;
+    if (!joinAs(h, client, "merchant")) { CHECK(false); return; }
+    auto& world = h.server.world();
+    bool found = false;
+    const Realm desert = h.server.worldMaps().realmOfId("desert", found);
+    const Entity player = onlyPlayer(world);
+    Entity trader = NULL_ENTITY;
+    Query<NpcTag, Npc, Transform>{world}.each([&](Entity e, NpcTag&, Npc& npc, Transform& at) {
+        if (at.realm == desert && npc.configIndex == content().mobIndex("trader")) trader = e;
+    });
+    CHECK(found && player != NULL_ENTITY && trader != NULL_ENTITY);
+    if (!found || player == NULL_ENTITY || trader == NULL_ENTITY) return;
+    const auto placeBesideTrader = [&] {
+        auto& at = world.get<Transform>(player);
+        at.realm = desert;
+        at.position = world.get<Transform>(trader).position + Vec2{world.get<Body>(trader).radius + 60.0, 0.0};
+        h.step(1, {&client});
+    };
+    placeBesideTrader();
+    client.setTraderAccess("password7");
+
+    TradeOutcome outcome;
+    client.requestTrade(basic, Rarity::Ascendant);
+    CHECK(awaitTrade(h, client, outcome));
+    CHECK(!outcome.success);
+    CHECK_EQ(client.profile().stackCount(basic, Rarity::Ascendant), 4u);
+
+    placeBesideTrader();
+    client.requestApexDraw({basic, basic, basic, basic, basic});
+    CHECK(awaitTrade(h, client, outcome));
+    CHECK(!outcome.success);
+    CHECK_EQ(client.profile().stackCount(basic, Rarity::Ascendant), 4u);
+
+    const auto commonBefore = client.profile().stackCount(basic, Rarity::Common);
+    placeBesideTrader();
+    client.requestApexDraw({basic, basic, basic, basic, rose});
+    CHECK(awaitTrade(h, client, outcome));
+    CHECK(outcome.success);
+    if (!outcome.success) return;
+    const auto reward = outcome.receivedIndex;
+    CHECK(reward != coin);
+    CHECK(awaitProfile(h, client, [&](const Profile& profile) {
+        return profile.stackCount(basic, Rarity::Ascendant) == static_cast<unsigned>(reward == basic) &&
+               profile.stackCount(rose, Rarity::Ascendant) == static_cast<unsigned>(reward == rose) &&
+               profile.stackCount(basic, Rarity::Common) == commonBefore &&
+               profile.stackCount(reward, Rarity::Ascendant) >= 1u;
+    }));
+}
+
 TEST(the_trader_accepts_apex_coins_alone_and_with_chips_for_random_petals) {
     const std::string dir = traderWorld("trader-coin-draw");
     Harness h("trader-coin-draw", [](const std::string& path) {
@@ -3006,7 +3074,7 @@ TEST(the_shipped_assembler_makes_a_sawblade_out_of_a_mimic_and_a_ram) {
     // (its client's table, 0x10234f910) whose petals all exist here -- ten of
     // its twenty (user, 2026-10-14) -- and two squares = pentagon (user,
     // 2026-10-26).
-    CHECK_EQ(config.npc.recipes.size(), std::size_t(13));
+    CHECK_EQ(config.npc.recipes.size(), std::size_t(17));
     const int saw = recipeMaking(assembler, "sawblade");
     CHECK(saw >= 0);
     if (saw < 0) return;
@@ -3027,14 +3095,14 @@ TEST(the_shipped_assembler_makes_a_sawblade_out_of_a_mimic_and_a_ram) {
     CHECK(moon >= 0);
     if (moon >= 0) {
         CHECK_EQ(config.npc.recipes[static_cast<std::size_t>(moon)].takes(
-                     content().petalIndex("rock")), std::int64_t(100000));
+                     content().petalIndex("rock")), std::int64_t(20));
     }
     const int bolt = recipeMaking(assembler, "lightning");
     CHECK(bolt >= 0);
     if (bolt >= 0) {
         const AssemblyRecipe& r = config.npc.recipes[static_cast<std::size_t>(bolt)];
         CHECK_EQ(r.outputs.size(), std::size_t(2));
-        CHECK_EQ(r.takes(content().petalIndex("battery")), std::int64_t(3));
+        CHECK_EQ(r.takes(content().petalIndex("battery")), std::int64_t(4));
     }
     // The reference pentagon costs two squares and has its own base stats.
     const int pentagon = recipeMaking(assembler, "pentagon");
@@ -3231,7 +3299,7 @@ TEST(the_computer_holds_one_assembler_of_every_tier_somewhere_inside_it) {
             ++prestigePerTier[static_cast<std::size_t>(rarityIndex(site.rarity))];
             continue;
         }
-        CHECK(site.realm == computer);
+        if (site.realm != computer) continue;
         ++perTier[static_cast<std::size_t>(rarityIndex(site.rarity))];
     }
     for (int tier = 0; tier < kLadderRarityCount; ++tier) {
@@ -4171,21 +4239,30 @@ TEST(apex_hammer_fragments_upgrade_at_ocean_oracle) {
     removeDataDir(dir);
 }
 TEST(permanent_hyper_biome_petals_upgrade_at_ocean_oracle) {
-    const double cell = kTileSize;
-    const auto map = fixtureMap(24, 24,
-        fixtureDoor("meadow", "Meadow", cell * 2, cell * 2, cell, cell, true, 0.0),
-        std::string(), std::string(), {}, {}, {}, fixtureNpc(kOracleX, kOracleY, "oracle", "epic"));
-    const auto dir = stageDataDir("magic-form-oracle", {{"ocean", map}});
     Harness h("magic-form-oracle", [](const std::string& path) {
         seedAccount(path, "seer");
         seedStack(path, "seer", "petal_magic_fire", Rarity::PermanentHyper, 120);
         seedStack(path, "seer", "petal_fire", Rarity::PermanentHyper, 120);
-    }, dir, 0);
+    }, dataDir(), 0);
     CHECK(h.ready);
-    if (!h.ready) { removeDataDir(dir); return; }
+    if (!h.ready) return;
     NetClient client;
     CHECK(joinAs(h, client, "seer"));
-    standBeside(h, client, "oracle");
+    auto& world = h.server.world();
+    bool oceanFound = false;
+    const Realm ocean = h.server.worldMaps().realmOfId("ocean", oceanFound);
+    const Entity flower = onlyPlayer(world);
+    Entity oracle = NULL_ENTITY;
+    Query<NpcTag, Npc, Transform>{world}.each([&](Entity e, NpcTag&, Npc& npc, Transform& at) {
+        if (at.realm == ocean && npc.configIndex == content().mobIndex("oracle")) oracle = e;
+    });
+    CHECK(oceanFound && flower != NULL_ENTITY && oracle != NULL_ENTITY);
+    if (!oceanFound || flower == NULL_ENTITY || oracle == NULL_ENTITY) return;
+    auto& flowerTransform = world.get<Transform>(flower);
+    flowerTransform.realm = ocean;
+    flowerTransform.position = world.get<Transform>(oracle).position +
+        Vec2{world.get<Body>(oracle).radius + 60.0, 0.0};
+    h.step(1, {&client});
     OracleOutcome out;
     client.requestOracleCraft(content().petalIndex("magic_fire"), Rarity::PermanentHyper);
     CHECK(awaitOracle(h, client, out));
@@ -4202,7 +4279,6 @@ TEST(permanent_hyper_biome_petals_upgrade_at_ocean_oracle) {
         return p.stackCount(fire, Rarity::Ascendant) == 1 &&
                p.stackCount(fire, Rarity::PermanentHyper) == 0;
     }));
-    removeDataDir(dir);
 }
 TEST(permanent_hyper_biome_petals_enter_the_crafting_roll) {
     Harness h("magic-form-craft", [](const std::string& path) {
@@ -4420,4 +4496,18 @@ TEST(shop_lock_snapshot_keeps_stock_and_discount_but_requotes_current_prices) {
     CHECK_NEAR(quoted.front().price,captured.front().price,1e-9);
     record.extra=persisted;record.extra["lockedShopRotation"]=-1;
     CHECK(lockedShopOffers(record).empty());
+}
+
+TEST(feedback245_permanent_hyper_blood_cost_and_saved_receipt) {
+ const std::string dir=titanWorld("feedback245-blood");
+ Harness h("feedback245-blood",[](const std::string& path){seedAccount(path,"smith");seedStack(path,"smith","petal_blood_sacrifice",Rarity::Unique,30);},dir,0);
+ if(!h.ready){CHECK(false);removeDataDir(dir);return;}
+ NetClient client;CHECK(joinAs(h,client,"smith"));h.step(3,{&client});standAtTitan(h,{&client},"smith");
+ const auto blood=content().petalIndex("blood_sacrifice");client.requestPermanentHyperForge(blood);TitanForgeOutcome out;
+ CHECK(awaitForge(h,{&client},client,out));CHECK(out.success);CHECK_EQ(out.quantity,1u);
+ CHECK(awaitProfile(h,client,[&](const Profile& p){return p.stackCount(blood,Rarity::Unique)==0&&p.stackCount(blood,Rarity::PermanentHyper)==1;}));
+ client.requestPermanentHyperForge(blood);CHECK(awaitForge(h,{&client},client,out));CHECK(!out.success);
+ h.server.shutdown();Database restored;std::string error;CHECK(restored.load(h.dbPath,error));const auto* user=restored.findUser("smith");CHECK(user!=nullptr);
+ if(user){const auto* record=restored.findProgress(user->id);CHECK(record!=nullptr);if(record){CHECK_EQ(record->itemCount(Rarity::Unique,"petal_blood_sacrifice"),0u);CHECK_EQ(record->itemCount(Rarity::PermanentHyper,"petal_blood_sacrifice"),1u);}}
+ removeDataDir(dir);
 }

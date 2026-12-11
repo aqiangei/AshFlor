@@ -18,7 +18,9 @@ const char* petalNameZh(const std::string& id);
 const char* petalSearchAliases(const std::string& id);
 const char* petalNameTr(const std::string& id, const char* fallback);
 const char* petalDescTr(const std::string& id, const char* fallback);
+const char* mobNameZh(const std::string& id);
 const char* mobNameTr(const std::string& id, const char* fallback);
+const char* mobNameZh(const std::string& id);
 const char* mobDescTr(const std::string& id, const char* fallback);
 /// Spawn-picker / biome tab label for a machine id (`garden`, `ant_hell`, …).
 const char* biomeTr(const std::string& id, const char* fallback);

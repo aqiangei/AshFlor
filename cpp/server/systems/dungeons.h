@@ -157,9 +157,8 @@ private:
         std::uint64_t round = 0;
         std::uint64_t cleared = 0;
         double readyAtMillis = 0.0;
+        double roundStartedMillis = 0.0;
         double nextBatchMillis = 0.0;
-        double cleanupUntilMillis = 0.0;
-        double lastProgressMillis = 0.0;
     };
     std::array<WaveRoom, kWaveRoomCount> waveRooms_{};
     const WaveRoom* waveRoomFor(const World& world, Entity player) const;

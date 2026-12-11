@@ -168,6 +168,7 @@ bool NetClient::connect(const std::string& host, std::uint16_t port) {
     // this attempt is the one that failed.
     host_ = host;
     port_ = port;
+    connectionStartedMillis_ = renderClockMillis();
     std::string error;
     if (!dialer_.connect(host, port, error)) {
         status_ = Status::Failed;
@@ -181,6 +182,7 @@ bool NetClient::connect(const std::string& host, std::uint16_t port) {
 }
 
 void NetClient::disconnect() {
+    returnFence_ = 0;
     traderAccess_ = TraderAccess::Locked;
     ++traderAccessRequest_;
     riftOpen_ = false;
@@ -198,6 +200,9 @@ void NetClient::disconnect() {
     // after one. connect() re-arms by dialling.
     retryAtMillis_ = 0;
     retryDelayMillis_ = 0;
+    connectionStartedMillis_ = -1.0;
+    unansweredPingSinceMillis_ = -1.0;
+    joinPending_ = false;
 }
 
 void NetClient::redial() {
@@ -238,10 +243,27 @@ void NetClient::poll(int timeoutMillis) {
     dialer_.poll(*this, timeoutMillis);
     dialer_.flush();
     if (dialer_.state() == net::Dialer::State::Failed && status_ != Status::Failed) {
-        status_ = Status::Failed;
-        if (lastError_.empty()) lastError_ = dialer_.error();
-        armReconnect();
+        handleConnectionLoss(dialer_.error());
+        return;
     }
+    checkConnectionHealth(renderClockMillis());
+}
+
+void NetClient::checkConnectionHealth(double now) {
+    const bool starting = status_ == Status::Connecting || status_ == Status::Handshaking;
+    const bool connected = status_ == Status::Ready || status_ == Status::LoggedIn || status_ == Status::Playing;
+    const bool handshakeExpired = starting && connectionStartedMillis_ >= 0.0 &&
+        now - connectionStartedMillis_ > kConnectionSilenceMillis;
+    const bool heartbeatExpired = connected && unansweredPingSinceMillis_ >= 0.0 &&
+        now - unansweredPingSinceMillis_ > kConnectionSilenceMillis;
+    if (handshakeExpired || heartbeatExpired) {
+        dialer_.disconnect();
+        handleConnectionLoss("Connection timed out; reconnecting.");
+        return;
+    }
+    // App normally pings every second. Keep standalone clients alive too,
+    // and never move the deadline forward just because another Ping was sent.
+    if (connected && now - pingSentMillis_ >= kHeartbeatIntervalMillis) sendPing();
 }
 
 void NetClient::beginMessage(ByteWriter& w, net::ClientMessage id) {
@@ -265,6 +287,7 @@ void NetClient::send(ByteWriter& w) {
 
 void NetClient::onConnect(net::Connection&) {
     ++connectionGeneration_;
+    connectionStartedMillis_ = renderClockMillis();
     status_ = Status::Handshaking;
     // The handshake goes out unprompted: the server answers with Welcome, and
     // until then nothing else this client sends will be accepted.
@@ -332,6 +355,7 @@ void NetClient::logout() {
 }
 
 void NetClient::forgetAccount() {
+    returnFence_ = 0;
     // Everything the account owned goes with the account. Whatever logs in
     // next must not inherit the last one's inventory, chat, guild or skins --
     // the panels read these fields directly, and a stale one would be drawn
@@ -423,6 +447,7 @@ void NetClient::forgetAccount() {
 
 void NetClient::joinGame(int viewportWidth, int viewportHeight, const std::string& spawnChoice,
                          const std::string& playerName, bool prestige) {
+    if (returnPending()) return;
     ByteWriter w;
     beginMessage(w, net::ClientMessage::JoinGame);
     w.u16(static_cast<std::uint16_t>(viewportWidth));
@@ -438,6 +463,17 @@ void NetClient::leaveGame() {
     ByteWriter w;
     beginMessage(w, net::ClientMessage::LeaveGame);
     send(w);
+    if (status_ == Status::Playing && (view_.realm() == Realm::Arena || inRiftMap())) {
+        // LeaveGame restores the account and sends its full Profile. A Ping
+        // after it is echoed on this ordered connection, so its Pong proves
+        // that the restored Profile has been decoded. Keep the lobby waiting
+        // rather than displaying the arena's five-slot temporary profile.
+        returnFence_ = (std::uint64_t{1} << 63) | ++returnFenceSequence_;
+        ByteWriter fence;
+        beginMessage(fence, net::ClientMessage::Ping);
+        fence.u64(returnFence_);
+        send(fence);
+    }
     forgetWorld();
 }
 
@@ -1377,6 +1413,7 @@ void NetClient::sendPing() {
     ByteWriter w;
     beginMessage(w, net::ClientMessage::Ping);
     pingSentMillis_ = renderClockMillis();
+    if (unansweredPingSinceMillis_ < 0.0) unansweredPingSinceMillis_ = pingSentMillis_;
     w.u64(static_cast<std::uint64_t>(pingSentMillis_));
     send(w);
     // Out now, so the time it carries is the time it left.
@@ -1615,6 +1652,12 @@ void NetClient::onMessage(net::Connection& connection, ByteReader& reader) {
 }
 
 void NetClient::onDisconnect(net::Connection&, const std::string& reason) {
+    handleConnectionLoss(reason);
+}
+
+void NetClient::handleConnectionLoss(const std::string& reason) {
+    joinPending_ = false;
+    unansweredPingSinceMillis_ = -1.0;
     status_ = Status::Failed;
     lastError_ = reason;
     clearViewOnSnapshot_ = false;
@@ -2218,6 +2261,7 @@ void NetClient::handleOnlineRoster(ByteReader& reader) {
         if (!reader.ok()) return;
         if (placed != 0) {
             row.placed = true;
+            row.bodyNetId = reader.u32();
             row.realm = reader.u8();
             row.x = reader.f32();
             row.y = reader.f32();
@@ -2721,6 +2765,18 @@ void NetClient::handlePong(ByteReader& reader, double arrivedMillis) {
     const std::uint64_t sentAt = reader.u64();
     reader.u64();   // server time
     if (!reader.ok()) return;
+
+    // Return fences are acknowledgements, never latency samples.
+    if (sentAt & (std::uint64_t{1} << 63)) {
+        if (sentAt == returnFence_) returnFence_ = 0;
+        return;
+    }
+
+    if (unansweredPingSinceMillis_ >= 0.0 &&
+        sentAt >= static_cast<std::uint64_t>(unansweredPingSinceMillis_) &&
+        sentAt <= static_cast<std::uint64_t>(pingSentMillis_)) {
+        unansweredPingSinceMillis_ = -1.0;
+    }
 
     // The answer to the last ping is timed from when that one left exactly;
     // any older one, from the whole millisecond it carried.

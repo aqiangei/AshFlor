@@ -947,6 +947,7 @@ void GalleryPanel::renderPetalPreview(MenuContext& ctx, const std::vector<std::u
     const Rect view{rarityRow.x, detailTop, width, std::max(0.0, panel.bottom() - kPad - detailTop)};
     if (view.w <= kListScrollbarGutter || view.h <= 0.0) return;
     auto lines = petalTooltipLines(petal, chosen, {}, 1.0);
+    appendDnaLuckTooltip(lines, petal, ctx.net);
     TooltipLine scope{trEnZh("Base stats · no gear or talents", "基础属性（无装备和天赋加成）"), 12.0};
     scope.maxWidth = 245.0;
     lines.insert(lines.begin() + std::min<std::size_t>(2, lines.size()), std::move(scope));
@@ -1024,7 +1025,7 @@ bool GalleryPanel::render(MenuContext& ctx) {
                    kGallerySkin.accent, previewButton.contains(mouse));
     const auto* placeholder = garbageCatalog_ || previewMode_
         ? trEnZh("Search petals", "查找花瓣")
-        : trEnZh("Search mobs or drops", "查找生物或掉落物");
+        : trEnZh("Mob/drop name + mob rarity", "生物/掉落名 + 怪物品质");
     if (editSlotSearch(ctx, searchRect, dropSearch_, dropSearchField_, placeholder)) {
         exactDropPetal_.reset();
         scroll_.offset = 0.0;
@@ -1032,7 +1033,12 @@ bool GalleryPanel::render(MenuContext& ctx) {
         previewScroll_ = {};
         previewMatchesScroll_ = {};
     }
-    const std::string query = trimmed(lowerCase(dropSearch_));
+    // In the bestiary, a rarity token selects the MONSTER column. Keep the
+    // separate petal-preview and garbage-catalog searches unchanged.
+    const auto tierQuery = !previewMode_ && !garbageCatalog_
+        ? parseCraftSearch(dropSearch_) : CraftSearchQuery{trimmed(lowerCase(dropSearch_)), std::nullopt};
+    const auto mobRarity = tierQuery.rarity;
+    const std::string query = tierQuery.name;
     const bool searching = !query.empty();
     const int equippedOrbTier = galleryOrbTier(profile);
     const auto matchesPetal = [&](std::uint16_t i) {
@@ -1135,12 +1141,15 @@ bool GalleryPanel::render(MenuContext& ctx) {
     cells.reserve(content().mobCount() * kTierColumns);
     double y = kContentTop;
     const auto showMob = [&](std::uint16_t mobIndex) {
+        if (mobRarity && rarityIndex(*mobRarity) >= kLadderRarityCount &&
+            *mobRarity != Rarity::Ascendant) return false;
         const auto& mob = content().mob(mobIndex);
         if (hideNpcs_ && mob.npc.present) return false;
         if (!searching || mobTiers[mobIndex] != 0) return true;
         if (exactDropPetal_) return false;
         return lowerCase(mob.id).find(query) != std::string::npos ||
                lowerCase(mob.name).find(query) != std::string::npos ||
+               lowerCase(mobNameZh(mob.id)).find(query) != std::string::npos ||
                lowerCase(mobNameTr(mob.id, mob.name.c_str())).find(query) != std::string::npos;
     };
     const auto leech = content().mobIndex("leech");
@@ -1152,6 +1161,7 @@ bool GalleryPanel::render(MenuContext& ctx) {
         y += kRowLabelHeight;
         for (int tier = 0; tier < kTierColumns; ++tier) {
             const Rarity rarity = tier == kLadderRarityCount ? Rarity::Ascendant : clampRarity(tier);
+            if (mobRarity && rarity != *mobRarity) continue;
             Cell cell;
             cell.rect = {startX + tier * cellStep, y, cellSize, cellSize};
             cell.mobIndex = mobIndex;
@@ -1455,7 +1465,7 @@ bool GalleryPanel::render(MenuContext& ctx) {
                         "经验和掉落按整条水蛭结算一次。"), 0.0);
         } else {
             stat(std::string(trEnZh("Base kill XP: ", "击杀基础经验：")) +
-                     abbreviateNumber(stats.xp * mobKillXpMultiplier(cell.rarity)), 0.0);
+                     withSeparators(stats.xp * mobKillXpMultiplier(cell.rarity)), 0.0);
         }
 
         const auto showBossDamageFloor = [&] {

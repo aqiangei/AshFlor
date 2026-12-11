@@ -616,7 +616,8 @@ void MovementSystem::movePlayers(World& world, const Terrain& terrain,
         if (!stationaryMobGrid_.empty() && (!visuals || !(visuals->equipFlags & EquipCutter))) {
             pushOutOfStationaryMobs(world, terrain, transform, body.radius, underground ? e : NULL_ENTITY);
         }
-        if (!npcDiscs_.empty() || burrow) pushOutOfNpcs(world, terrain, transform, body.radius, underground, burrow);
+        if (!npcDiscs_.empty() || burrow) pushOutOfNpcs(world, terrain, transform, body.radius,
+            underground, burrow, visuals && (visuals->equipFlags & EquipCutter));
         // Discard velocity into a wall while retaining the achieved slide.
         // Otherwise turning away first has to cancel a full inward velocity.
         motion.velocity = velocityAfterStep(velocity, movement, dt, 1.0);
@@ -753,7 +754,8 @@ void MovementSystem::collideLooseBodies(World& world, const Terrain& terrain) {
 }
 
 void MovementSystem::pushOutOfNpcs(const World& world, const Terrain& terrain,
-                                  Transform& transform, double radius, bool underground, BurrowState* burrow) const {
+                                  Transform& transform, double radius, bool underground, BurrowState* burrow,
+                                  bool cutter) const {
     const Entity previous = burrow ? burrow->overlappingTrainingDummy : NULL_ENTITY;
     if (burrow) burrow->overlappingTrainingDummy = NULL_ENTITY;
     bool moved = false;
@@ -763,6 +765,12 @@ void MovementSystem::pushOutOfNpcs(const World& world, const Terrain& terrain,
         const double reach = npc.radius + radius;
         const double gapSq = offset.lengthSq();
         if (gapSq >= reach * reach) continue;
+        if (cutter) {
+            if (const auto* fixture = world.tryGet<Npc>(npc.entity)) {
+                const auto& id = content().mob(fixture->configIndex).id;
+                if (id == "target_dummy" || id == "test_dummy") continue;
+            }
+        }
         if (burrow && (underground || npc.entity == previous)) {
             if (const auto* fixture = world.tryGet<Npc>(npc.entity)) {
                 const auto& id = content().mob(fixture->configIndex).id;
@@ -1344,7 +1352,7 @@ void MovementSystem::buildSeparationSet(World& world, const Terrain& terrain) {
             entry.gardnChain = config.gardnChain;
             if (config.id == "garbage" && worldMaps) {
                 const auto* map = worldMaps->forRealm(transform.realm);
-                entry.garbageBag = map && map->templateId() == "sewers";
+                entry.garbageBag = world.has<WaveEnemy>(e) || (map && map->templateId() == "sewers");
             }
         }
         if(entry.squareHalf>0) entry.fullRadius = entry.radius = entry.squareHalf * 1.4142135623730951;

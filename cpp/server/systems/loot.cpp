@@ -833,6 +833,28 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
     };
     std::vector<Entity> reducedClaimants;
     std::vector<Entity> filteredClaimants;
+    bool waveKill = false;
+    Rng waveRewardRng = rng;
+    std::vector<Entity> waveClaimants;
+    const auto reserveWaveCopies = [&](Rarity rarity, std::size_t requested) {
+        constexpr double eternalWindowMillis = 12.0 * 60.0 * 1000.0;
+        constexpr double hyperWindowMillis = 60.0 * 60.0 * 1000.0;
+        const int tier = petalTier(rarity);
+        if (!waveKill || requested == 0 || tier < rarityIndex(Rarity::Unique)) return requested;
+        if (tier >= rarityIndex(Rarity::Apex)) {
+            if (nowMillis < waveHyperCopyReady_) return std::size_t{0};
+            waveHyperCopyReady_ = nowMillis + hyperWindowMillis;
+            return std::size_t{1};
+        }
+        std::size_t granted = 0;
+        for (double& ready : waveEternalCopiesReady_) {
+            if (granted == requested) break;
+            if (nowMillis < ready) continue;
+            ready = nowMillis + eternalWindowMillis;
+            ++granted;
+        }
+        return granted;
+    };
     const auto stackDrop = [&](std::uint16_t petal, Rarity rarity, Vec2 at, Realm realm,
                                const std::vector<Entity>& claimants) {
         rarity=payoutDropRarity(rarity,hyperKill?Rarity::Apex:Rarity::Common);
@@ -849,8 +871,18 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
                 filteredClaimants.push_back(claimant);
             }
         }
-        const auto& eligible = reducedClaimants.empty() ? claimants : filteredClaimants;
-        if (eligible.empty()) return;
+        const auto& candidates = reducedClaimants.empty() ? claimants : filteredClaimants;
+        const auto granted = reserveWaveCopies(rarity, candidates.size());
+        if (granted == 0) return;
+        if (granted < candidates.size()) {
+            waveClaimants = candidates;
+            for (std::size_t i = 0; i < granted; ++i) {
+                const auto chosen = i + waveRewardRng.below(waveClaimants.size() - i);
+                std::swap(waveClaimants[i], waveClaimants[chosen]);
+            }
+            waveClaimants.resize(granted);
+        }
+        const auto& eligible = granted < candidates.size() ? waveClaimants : candidates;
         if (rarityIndex(rarity) >= rarityIndex(Rarity::Ultra)) anyUltraOrHigher = true;
         if (bossFloor != Rarity::Common && rarityIndex(rarity) >= rarityIndex(bossFloor))
             for (const Entity player : eligible) markBossFloorPaid(player);
@@ -916,14 +948,13 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
             continue;
         }
         const auto* wave = world.tryGet<WaveEnemy>(corpse);
+        waveKill = wave != nullptr;
         if (!wave && isWaveRealm && isWaveRealm(transform->realm)) {
             world.add<LootAwarded>(corpse);
             continue;
         }
         const auto waveNumber = wave ? wave->round : 0;
-        const bool waveBoss = wave && (type->rarity == Rarity::Unique || type->rarity == Rarity::Apex);
-        double& waveReady = type->rarity == Rarity::Apex ? nextWaveHyperLootMillis_ : nextWaveEternalLootMillis_;
-        if (wave && (!wave->canDrop || (waveBoss && nowMillis < waveReady))) {
+        if (wave && !wave->canDrop) {
             world.add<LootAwarded>(corpse);
             continue;
         }
@@ -940,7 +971,7 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
         const std::uint16_t mobIndex = type->configIndex;
         const Rarity mobRarity = apexKill ? Rarity::Apex : type->rarity;
         const int standardSlots = lootSlotsForRarity(mobRarity);
-        const int lootSlots = wave && wave->lootSlots > 0 ? std::min(standardSlots, wave->lootSlots)
+        const int lootSlots = wave && wave->lootSlots > 0 ? wave->lootSlots
                                                          : standardSlots;
         const Vec2 at = transform->position;
         const Realm realm = transform->realm;
@@ -1039,7 +1070,6 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
         const bool hasClaimant = std::any_of(eligible_.begin(), eligible_.end(),
             [&](Entity player) { return world.has<PlayerTag>(player); });
         if (!hasClaimant) continue;
-        if (waveBoss) waveReady = nowMillis + (hyperKill ? 720000.0 : 360000.0);
 
         // A worn magic orb rewrites what this mob leaves behind: everything
         // with a magic form drops as that form instead, and nothing gets past
@@ -1056,8 +1086,7 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
         // from everybody else. kRarityCount is "no orb worn", which is almost
         // every flower in the game, and then nothing splits.
         const auto baseEligible=eligible_;
-        // A small extra roll for the support petal uses the same qualified
-        // recipients and the same high-tier cooldown as this corpse's loot.
+        // The support petal uses the same recipients and high-tier copy budget.
         if (waveNumber >= 101) {
             const auto avocado = content.petalIndex("avocado");
             if (avocado != kInvalidIndex && rng.chance(0.02))
@@ -1119,6 +1148,7 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
                 const int orbTier = wornOrbTier(world, content, claimant, magicOrb);
                 if (magic < content.petalCount() && orbTier != kRarityCount &&
                     orbTier >= rarityIndex(content.petal(magic).minRarity)) petal = magic;
+                if (reserveWaveCopies(rewardRarity, 1) == 0) continue;
                 const Entity drop = spawnDrop(world, petal, rewardRarity, at, realm, {claimant});
                 if (drop != NULL_ENTITY) {
                     auto& item = world.get<DropItem>(drop);
@@ -1487,19 +1517,24 @@ void LootSystem::rollTable(const std::vector<DropTables::Entry>& table, Rarity m
 }
 
 std::size_t LootSystem::pickFeatured(Rng& rng) const {
-    // The pre-guaranteed-drops weighted draw, unchanged down to the fallback:
-    // a table whose probabilities are all zero picks its last row rather than
-    // nothing, so a mob with such a table still leaves one graded item.
-    if (selected_.empty()) return 0;
+    // Explicit CDF rows already choose their own rarity and never consume
+    // the one legacy graded slot. Keep selected_ indices so the caller can
+    // still process every authored row in its original order.
     double total = 0.0;
-    for (const DropTables::Entry* entry : selected_) total += entry->probability;
-    if (total <= 0.0) return selected_.size() - 1;
+    std::size_t fallback = selected_.size();
+    for (std::size_t i = 0; i < selected_.size(); ++i) {
+        if (!selected_[i]->rates.empty()) continue;
+        fallback = i;
+        total += selected_[i]->probability;
+    }
+    if (total <= 0.0) return fallback;
     double roll = rng.unit() * total;
     for (std::size_t i = 0; i < selected_.size(); ++i) {
+        if (!selected_[i]->rates.empty()) continue;
         roll -= selected_[i]->probability;
         if (roll <= 0.0) return i;
     }
-    return selected_.size() - 1;
+    return fallback;
 }
 
 } // namespace flix

@@ -22,7 +22,7 @@ struct BossFloorAudit {
     std::vector<int> floorCopiesByKill;
 };
 Counts kills(const char* id,Rarity rarity,int count,bool orb=false,int bonus=1,int* maxEternal=nullptr,bool splitAccount=false,double damage=100.0,
-             BossFloorAudit* audit=nullptr, bool finisher=false,Rarity orbTier=Rarity::Mythic){
+             BossFloorAudit* audit=nullptr, bool finisher=false,Rarity orbTier=Rarity::Mythic,std::vector<int>* eternalPerKill=nullptr){
     const auto& c=registry();World w;CommandBuffer commands{w};EventQueue events;SpatialGrid grid;Rng rng{81927};LootSystem loot;loot.bonusMultiplier=[bonus](Entity){return bonus;};
     if (audit) loot.allowsBossParticipationFloor = [audit](Realm) { return audit->enabled; };
     int priorMeaningful = 0;
@@ -51,7 +51,7 @@ Counts kills(const char* id,Rarity rarity,int count,bool orb=false,int bonus=1,i
             priorMeaningful = meaningful;
             priorPrivateFloor = privateFloor;
         }
-        if(maxEternal){int now=0;Query<DropTag,DropItem> q{w};q.each([&](Entity,DropTag&,DropItem& d){if(d.rarity==Rarity::Unique&&LootSystem::mayPickUp(d,p,77))now+=static_cast<int>(d.quantity);});*maxEternal=std::max(*maxEternal,now-previousEternal);previousEternal=now;}
+        if(maxEternal||eternalPerKill){int now=0;Query<DropTag,DropItem> q{w};q.each([&](Entity,DropTag&,DropItem& d){if(d.rarity==Rarity::Unique&&LootSystem::mayPickUp(d,p,77))now+=static_cast<int>(d.quantity);});if(maxEternal)*maxEternal=std::max(*maxEternal,now-previousEternal);if(eternalPerKill)eternalPerKill->push_back(now-previousEternal);previousEternal=now;}
     }
     Counts out;Query<DropTag,DropItem> drops{w};drops.each([&](Entity,DropTag&,DropItem& d){out[{c.petal(d.configIndex).id,rarityIndex(d.rarity)}]+=static_cast<int>(d.quantity);});return out;
 }
@@ -474,7 +474,14 @@ TEST(computer_hyper_actual_kills_share_one_eternal_budget_and_standard_super_tai
     for(const char* id:{"javascript","c++","dust","glitch","glitch_flower","cube","sun","server","mecha_flower","mecha_wasp","mecha_spider","mecha_crab","barrel"})
     for(int bonus=1;bonus<=3;++bonus){
         int maximum=0;const auto result=kills(id,Rarity::Apex,300,false,bonus,&maximum);int eternal=0,super=0;
-        for(const auto&[key,n]:result){if(key.second==8)eternal+=n;if(key.second==7)super+=n;CHECK(key.second<=8);}
+        for(const auto&[key,n]:result){
+            if(key.second==rarityIndex(Rarity::Unique))eternal+=n;
+            if(key.second==rarityIndex(Rarity::Super))super+=n;
+            // Ordinary rows stop at Eternal; the independent personal Hyper
+            // reward is a PermanentHyper and is not an inflated table roll.
+            CHECK(key.second<=rarityIndex(Rarity::Unique) ||
+                  key.second==rarityIndex(Rarity::PermanentHyper));
+        }
         const double trialScale = static_cast<double>(bonusLootTrialsForRarity(Rarity::Apex,bonus)) /
             baseLootTrialsForRarity(Rarity::Apex);
         CHECK_NEAR(eternal/300.0,expectedHyperEternals(id)*1.3*trialScale,.18);
@@ -527,11 +534,11 @@ TEST(hyper_hammer_buff_preserves_reload_and_temporary_eternal_hammer) {
     const auto e = c.petalStats(hammer, Rarity::Unique);
     const auto temporary = c.petalStats(timed, Rarity::Unique);
     CHECK_NEAR(h.lightningDamagePerHit, 60 * petalStrengthScale(Rarity::Apex), 1e-8);
-    CHECK_NEAR(h.health, e.health * 2.25, 1e-8);
-    CHECK_NEAR(h.reloadMillis, 6000, 1e-8);
+    CHECK_NEAR(h.health, e.health * 3.0, 1e-8);
+    CHECK_NEAR(h.reloadMillis, 4000, 1e-8);
     CHECK_EQ(h.lightningBounces, 0);
     CHECK_NEAR(temporary.lightningDamagePerHit, 12 * petalStrengthScale(Rarity::Unique), 1e-8);
-    CHECK_NEAR(temporary.reloadMillis, 8000, 1e-8);
+    CHECK_NEAR(temporary.reloadMillis, 5000, 1e-8);
 }
 
 TEST(carrot_projectile_speed_keeps_range_and_reload) {
@@ -745,4 +752,13 @@ TEST(base_loot_uses_thirty_trials_and_preserves_personal_apex_rewards) {
         if (key.second == rarityIndex(Rarity::Ascendant)) paid += number;
     }
     CHECK_NEAR(static_cast<double>(paid) / count, 0.02, 0.01);
+}
+
+TEST(feedback258_actual_hyper_eternal_per_kill_sample) {
+ for(const char* id:{"ladybug","bee","pharaoh_beetle"}){
+  std::vector<int> perKill;const auto result=kills(id,Rarity::Apex,500,false,1,nullptr,false,100,nullptr,false,Rarity::Mythic,&perKill);
+  int totalE=0,successful=0;for(int n:perKill){totalE+=n;successful+=n>0;}
+  std::printf("feedback258 mob=%s kills=%zu eternalCopies=%d killsWithEternal=%d baseExpected=%g topContributorExpected=%g\n",id,perKill.size(),totalE,successful,expectedHyperEternals(id),expectedHyperEternals(id)*1.3);
+  CHECK_EQ(perKill.size(),500u);CHECK(totalE>0);CHECK(successful>0);CHECK_NEAR(totalE/500.0,expectedHyperEternals(id)*1.3,0.12);
+ }
 }

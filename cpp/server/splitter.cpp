@@ -417,7 +417,8 @@ void GameServer::switchSplitHalf(Session& session, double nowMillis) {
     // The roster carries wire ids and the two halves have just swapped places
     // in it, so the party HUD would otherwise point at the body the player is
     // now standing in and call it their squadmate.
-    enforceSquadBiome(squadIdOf(session));
+    // Switching control does not move either flower through a biome door.
+    // The owning session stays in its squad while its two bodies are split.
     refreshSplitSquadRows(session);
 }
 

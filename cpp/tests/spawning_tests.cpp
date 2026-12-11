@@ -687,7 +687,7 @@ TEST(a_stand_in_takes_the_place_of_band_rolls_at_the_chance_its_tier_states) {
         std::uint16_t type;
         Rarity rarity;
     };
-    const auto stock = [&](const Rect& band, const std::string& mobs) {
+    const auto stock = [&](const Rect& band, const std::string& mobs, bool includeManaged = false) {
         WorldMaps maps;
         makeBandedWorld(maps, {band}, mobs);
         Sim sim;
@@ -703,7 +703,11 @@ TEST(a_stand_in_takes_the_place_of_band_rolls_at_the_chance_its_tier_states) {
             out.push_back({site.mobIndex, site.rarity});
         }
         Query<MobTag, MobType> live{sim.world};
-        live.each([&](Entity, MobTag&, MobType& type) {
+        live.each([&](Entity entity, MobTag&, MobType& type) {
+            // This sample measures the band's replacement roll. The map-wide
+            // managed Super pool has its own tier and is tested separately.
+            if (const auto* ambient = sim.world.tryGet<AmbientMob>(entity);
+                !includeManaged && ambient && ambient->managedPopulation) return;
             out.push_back({type.configIndex, type.rarity});
         });
         return out;
@@ -725,9 +729,9 @@ TEST(a_stand_in_takes_the_place_of_band_rolls_at_the_chance_its_tier_states) {
     CHECK(squares > 50);
     CHECK(squares < 130);
 
-    // Every super is a square, at super or the boss tier a ready clock made of it.
+    // Include the managed Super pool here: every Super roll must be replaced.
     const Rect small{kCentre.x - 1000.0, kCentre.y - 1000.0, 2000.0, 2000.0};
-    const std::vector<Stocked> supers = stock(small, "pillar 100%");
+    const std::vector<Stocked> supers = stock(small, "pillar 100%", true);
     CHECK(!supers.empty());
     for (const Stocked& mob : supers) {
         CHECK(mob.type == square);
@@ -2358,6 +2362,118 @@ TEST(hel_has_open_band_ground_to_lay_a_sacrifice_on) {
     }
 }
 
+TEST(each_realm_caps_wild_apex_biologists_during_a_burst_of_spawn_requests) {
+    Sim sim;
+    WorldMaps maps;
+    std::string error;
+    CHECK(maps.load(testsupport::dataDir(), &sim.terrain, error));
+    if (!error.empty()) return;
+    sim.spawner.worldMaps = &maps;
+    bool found = false;
+    const Realm hel = maps.realmOfId("hel", found);
+    CHECK(found);
+    if (!found) return;
+    const Vec2 at = maps.forRealm(hel)->defaultSpawn(sim.rng, sim.terrain);
+    const auto biologist = shipped().mobIndex("bio_biologist");
+    std::vector<Entity> apex;
+    for (int i = 0; i < 50; ++i) {
+        const Entity mob = sim.spawner.spawnMob(sim.world, sim.terrain, shipped(), biologist,
+                                                Rarity::Ascendant, at, hel, 0.0, sim.rng);
+        if (mob != NULL_ENTITY) apex.push_back(mob);
+    }
+    CHECK_EQ(apex.size(), std::size_t{2});
+    if (apex.empty()) return;
+    CHECK(sim.spawner.spawnMob(sim.world, sim.terrain, shipped(), biologist,
+                               Rarity::Apex, at, hel, 0.0, sim.rng) != NULL_ENTITY);
+    sim.world.add<Dead>(apex.front());
+    CHECK(sim.spawner.spawnMob(sim.world, sim.terrain, shipped(), biologist,
+                               Rarity::Ascendant, at, hel, 0.0, sim.rng) != NULL_ENTITY);
+    int mapsChecked = 0;
+    for (const auto& map : maps.maps()) {
+        if (map.realm() == hel || map.prestige()) continue;
+        const Vec2 spawn = map.defaultSpawn(sim.rng, sim.terrain);
+        for (int i = 0; i < 2; ++i)
+            CHECK(sim.spawner.spawnMob(sim.world, sim.terrain, shipped(), biologist,
+                                       Rarity::Ascendant, spawn, map.realm(), 0.0,
+                                       sim.rng) != NULL_ENTITY);
+        CHECK_EQ(sim.spawner.spawnMob(sim.world, sim.terrain, shipped(), biologist,
+                                     Rarity::Ascendant, spawn, map.realm(), 0.0,
+                                     sim.rng), NULL_ENTITY);
+        ++mapsChecked;
+    }
+    std::printf("Independent wild Apex caps checked on %d non-prestige maps\n", 1 + mapsChecked);
+    CHECK(mapsChecked > 1);
+}
+
+TEST(apex_stem_cells_release_fewer_biologists_than_hyper_stem_cells) {
+    const auto stemCell = shipped().mobIndex("bio_stem_cell");
+    const auto biologist = shipped().mobIndex("bio_biologist");
+    const auto countBrood = [&](Rarity rarity, bool summoned) {
+        Sim sim;
+        const Entity stem = sim.world.create();
+        sim.world.add<MobType>(stem, MobType{stemCell, rarity});
+        sim.world.add<Transform>(stem, Transform{kCentre, 0.0, Realm::Overworld});
+        if (summoned) sim.world.add<Pet>(stem);
+        int births = 0;
+        for (int i = 0; i < 5000; ++i) {
+            sim.spawner.answerDeaths(sim.world, sim.terrain, shipped(), {stem}, sim.rng,
+                                     sim.now, net::kTickSeconds, sim.commands);
+            std::vector<Entity> children;
+            Query<MobTag, MobType>{sim.world}.each([&](Entity child, MobTag&, MobType& type) {
+                if (type.configIndex != biologist) return;
+                CHECK_EQ(type.rarity, rarity);
+                children.push_back(child);
+            });
+            births += static_cast<int>(children.size());
+            for (const Entity child : children) sim.world.destroy(child);
+        }
+        return births;
+    };
+    const int apex = countBrood(Rarity::Ascendant, false);
+    const int hyper = countBrood(Rarity::Apex, false);
+    std::printf("Biologist births per 5000 stems: Apex %d, Hyper %d\n", apex, hyper);
+    CHECK(apex >= 70 && apex <= 135);
+    CHECK(hyper >= 430 && hyper <= 570);
+    CHECK_EQ(countBrood(Rarity::Ascendant, true), 0);
+    CHECK_EQ(countBrood(Rarity::Apex, true), 0);
+}
+
+TEST(a_batch_of_hatched_apex_stem_cell_deaths_does_not_spawn_wild_biologists) {
+    Sim sim;
+    WorldMaps maps;
+    std::string error;
+    CHECK(maps.load(testsupport::dataDir(), &sim.terrain, error));
+    if (!error.empty()) return;
+    sim.spawner.worldMaps = &maps;
+    const auto stemCell = shipped().mobIndex("bio_stem_cell");
+    const auto biologist = shipped().mobIndex("bio_biologist");
+    int mapsChecked = 0;
+    for (const auto& map : maps.maps()) {
+        const Vec2 at = map.defaultSpawn(sim.rng, sim.terrain);
+        std::vector<Entity> deadPets;
+        for (int i = 0; i < 500; ++i) {
+            const Entity pet = sim.world.create();
+            sim.world.add<MobType>(pet, MobType{stemCell, Rarity::Ascendant});
+            sim.world.add<Transform>(pet, Transform{at, 0.0, map.realm()});
+            sim.world.add<Pet>(pet);
+            sim.world.add<Dead>(pet);
+            deadPets.push_back(pet);
+        }
+        sim.spawner.answerDeaths(sim.world, sim.terrain, shipped(), deadPets, sim.rng,
+                                 sim.now, net::kTickSeconds, sim.commands);
+        for (const Entity pet : deadPets) sim.world.destroy(pet);
+        ++mapsChecked;
+    }
+    int count = 0;
+    Query<MobTag, MobType>{sim.world}.without<Pet>().each([&](Entity, MobTag&, MobType& type) {
+        if (type.configIndex == biologist) ++count;
+    });
+    std::printf("Wild Biologists after 500 pet deaths per map across %d maps: %d\n",
+                mapsChecked, count);
+    CHECK(mapsChecked > 1);
+    CHECK_EQ(count, 0);
+}
+
 TEST(a_band_stocks_its_own_outline_and_never_the_open_ground_beside_it) {
     // This replaces "ambient mobs spawn inside the buffered viewport". The
     // viewport decides WHETHER a band fills, not WHERE its mobs land: the band
@@ -3422,6 +3538,25 @@ TEST(a_periodic_nest_holds_its_escort_cap_and_expires_them) {
     CHECK_EQ(pets.count(), std::size_t(0));
     Query<AmbientMob, Lifetime> timed{sim.world};
     CHECK(timed.count() > 0);
+}
+
+TEST(pharaoh_beetle_spawns_periodic_escorts_outside_its_body) {
+    const auto pharaoh = shipped().mobIndex("pharaoh_beetle");
+    const auto mummy = shipped().mobIndex("mummy_beetle");
+    for (const auto rarity : {Rarity::Super, Rarity::Unique, Rarity::Apex}) {
+        Sim sim;
+        const Entity parent = sim.spawner.spawnMob(sim.world, sim.terrain, shipped(), pharaoh,
+                                                   rarity, kCentre, Realm::Overworld, 0.0, sim.rng);
+        sim.tick({kCentre});
+        const auto& children = sim.world.get<Spawner>(parent).children;
+        CHECK_EQ(children.size(), std::size_t{1});
+        if (children.size() != 1) continue;
+        const Entity escort = children.front();
+        CHECK_EQ(sim.world.get<MobType>(escort).configIndex, mummy);
+        const double clearance = sim.world.get<Body>(parent).radius + sim.world.get<Body>(escort).radius;
+        CHECK(distanceSq(sim.world.get<Transform>(parent).position,
+                         sim.world.get<Transform>(escort).position) >= clearance * clearance);
+    }
 }
 
 TEST(a_dead_nest_stops_producing) {
@@ -5725,14 +5860,23 @@ TEST(an_announced_boss_carries_the_map_it_spawned_on) {
     sim.spawner.worldMaps = &worldMaps;
     installOpenGrid(sim.terrain, other, 60);
     const std::vector<RealmPoint> players{{{9000, 9000}, other}};
+    unsigned announcements=0;
     for (int i = 0; i < 400; ++i) {
         sim.spawner.run(sim.world, sim.terrain, shipped(), players, sim.rng, sim.now,
                         net::kTickSeconds, sim.commands);
         sim.commands.flush();
+        for(const auto& boss:sim.spawner.bossSpawns){++announcements;CHECK(boss.realm==other);}
         sim.now += net::kTickMillis;
     }
+    // The clock is intentionally random on startup. Exercise the common
+    // spawn path deterministically instead of expecting a boss before it is due.
+    for(auto& clock:sim.spawner.bossClocks()){clock.uniqueReadyMillis=0;clock.apexReadyMillis=0;}
+    const auto boss=sim.spawner.spawnMob(sim.world,sim.terrain,shipped(),shipped().mobIndex("hornet"),Rarity::Apex,{9000,9000},other,sim.now,sim.rng);
+    CHECK(boss!=NULL_ENTITY);
+    for(const auto& queued:sim.spawner.bossSpawns){++announcements;CHECK(queued.realm==other);}
     CHECK(mobsInRealm(sim.world, other) > 0);
-    CHECK(!sim.spawner.bossSpawns.empty());
+    std::printf("  observed %u transient boss announcements\n",announcements);
+    CHECK(announcements>0);
     for (const SpawnSystem::BossSpawn& boss : sim.spawner.bossSpawns) {
         CHECK(boss.realm == other);
     }
@@ -6202,6 +6346,98 @@ TEST(drop_multiplier_trials_roll_probability_independently_instead_of_cloning_a_
     CHECK(mixed>190);CHECK(total>200*kLootFeelCopies*0.45&&total<200*kLootFeelCopies*0.55);
     std::printf("  independent trials: mixed kills=%d/200 stinger drops=%d/%d\n",mixed,total,200*kLootFeelCopies);
 }
+TEST(feedback293_void_ghost_air_uses_the_base_trials_for_each_tier) {
+    Terrain terrain;
+    WorldMaps maps;
+    std::string error;
+    if (!maps.load(testsupport::dataDir(), &terrain, error)) {
+        CHECK(false);
+        return;
+    }
+    bool found = false;
+    const Realm voidRealm = maps.realmOfId("zorr_void", found);
+    CHECK(found);
+    if (!found) return;
+    const auto& registry = shipped();
+    const auto ghost = registry.mobIndex("void_ghost");
+    const auto air = registry.petalIndex("air");
+    CHECK(ghost != kInvalidIndex && air != kInvalidIndex);
+    if (ghost == kInvalidIndex || air == kInvalidIndex) return;
+
+    for (const Rarity rarity : {Rarity::Common, Rarity::Rare, Rarity::Super}) {
+        World world;
+        CommandBuffer commands{world};
+        SpatialGrid grid;
+        EventQueue events;
+        ShippedLoot loot;
+        Rng rng{293};
+        const Entity player = makePlayer(world, kCentre + Vec2{5000, 0});
+        world.get<Transform>(player).realm = voidRealm;
+        const Entity corpse = makeCorpse(world, ghost, rarity, kCentre, player, {player});
+        world.get<Transform>(corpse).realm = voidRealm;
+        loot.run(world, grid, registry, rng, 0, 0, commands, events);
+        commands.flush();
+        std::uint32_t copies = 0;
+        for (const Entity drop : liveDrops(world)) {
+            const auto& item = world.get<DropItem>(drop);
+            if (item.configIndex != air) continue;
+            CHECK(world.get<Transform>(drop).realm == voidRealm);
+            copies += item.quantity;
+        }
+        std::printf("[void ghost %s] %u Air (expected %d base trials)\n",
+                    rarityName(rarity), copies, baseLootTrialsForRarity(rarity));
+        CHECK_EQ(copies, static_cast<std::uint32_t>(baseLootTrialsForRarity(rarity)));
+    }
+}
+
+TEST(mummy_beetle_places_ankhs_on_the_ground_for_its_eligible_killer) {
+    const auto& registry = shipped();
+    const auto ankh = registry.petalIndex("ankh");
+    const auto beetle = registry.mobIndex("mummy_beetle");
+    CHECK(ankh != kInvalidIndex && beetle != kInvalidIndex);
+    if (ankh == kInvalidIndex || beetle == kInvalidIndex) return;
+
+    for (const Rarity tier : {Rarity::Common, Rarity::Rare, Rarity::Super}) {
+        World world;
+        CommandBuffer commands{world};
+        SpatialGrid grid;
+        EventQueue events;
+        ShippedLoot loot;
+        Rng rng{347};
+        const Entity killer = makePlayer(world, kCentre + Vec2{5000, 0});
+        const Entity observer = makePlayer(world, kCentre);
+        makeCorpse(world, beetle, tier, kCentre, killer, {killer});
+        rebuildGrid(world, grid);
+        loot.run(world, grid, registry, rng, 0, 0, commands, events);
+        commands.flush();
+
+        std::uint32_t copies = 0;
+        for (const Entity drop : liveDrops(world)) {
+            const auto& item = world.get<DropItem>(drop);
+            if (item.configIndex == ankh) copies += item.quantity;
+        }
+        CHECK_EQ(copies, static_cast<std::uint32_t>(baseLootTrialsForRarity(tier)));
+        CHECK(loot.pickups().empty());
+
+        world.get<Transform>(observer).position = kCentre + Vec2{5000, 0};
+        world.get<Transform>(killer).position = kCentre;
+        rebuildGrid(world, grid);
+        loot.run(world, grid, registry, rng, 1, 0, commands, events);
+        commands.flush();
+        std::uint32_t picked = 0;
+        for (const auto& item : loot.pickups()) {
+            if (item.player == killer && item.petalIndex == ankh) picked += item.quantity;
+        }
+        CHECK(picked > 0);
+        std::uint32_t stillOnGround = 0;
+        for (const Entity drop : liveDrops(world)) {
+            const auto& item = world.get<DropItem>(drop);
+            if (item.configIndex == ankh) stillOnGround += item.quantity;
+        }
+        CHECK_EQ(picked + stillOnGround, copies);
+    }
+}
+
 TEST(stacked_drops_preserve_independent_rolls_and_each_players_full_share) {
     World world;CommandBuffer commands{world};SpatialGrid grid;EventQueue events;LootSystem loot;Rng rng{44};
     const std::string path=testsupport::tempDir("stacked-loot")+"/drops.json";
@@ -6696,13 +6932,14 @@ TEST(natural_rooms_share_existing_ambient_reserve_at_capacity) {
     }
 }
 
-TEST(stationary_prestige_sewer_room_refills_when_ambient_budget_is_full) {
+static void checkStationaryRefillAtCapacity(const char* mapId, Vec2 position,
+                                           bool lowerTiersOnly = false) {
     Terrain terrain;
     WorldMaps full;
     std::string error;
     CHECK(full.load(testsupport::dataDir(), &terrain, error));
     bool found = false;
-    const Realm realm = full.realmOfId("prestige_2_sewers", found);
+    const Realm realm = full.realmOfId(mapId, found);
     CHECK(found);
     if (!found) return;
 
@@ -6731,7 +6968,7 @@ TEST(stationary_prestige_sewer_room_refills_when_ambient_budget_is_full) {
         world.add<KeepAwake>(mob);
     }
 
-    const Vec2 at = terrain.resolveCircle({29206, 3689}, kPlayerBaseRadius, realm);
+    const Vec2 at = terrain.resolveCircle(position, kPlayerBaseRadius, realm);
     const Vec2 viewport{1920, 1080};
     const auto addViewer = [&](Vec2 position) {
         const Entity viewer = world.create();
@@ -6755,7 +6992,8 @@ TEST(stationary_prestige_sewer_room_refills_when_ambient_budget_is_full) {
     const Vec2 centre = boundedViewportCentre(at, viewport, terrain.cameraExtent(realm));
     Rng rng{407};
     std::vector<Entity> cleared;
-    for (int tick = 1; tick <= 480; ++tick) {
+    int visibleRefills = 0;
+    for (int tick = 1; tick <= 1200; ++tick) {
         const double now = tick * net::kTickMillis;
         spawner.run(world, terrain, content, viewers, rng, now, net::kTickSeconds, commands);
         commands.flush();
@@ -6765,16 +7003,103 @@ TEST(stationary_prestige_sewer_room_refills_when_ambient_budget_is_full) {
         if (tick < 120 || tick % 10 != 0) continue;
         Query<AmbientMob, MobType, Transform, Body>{world}.each(
             [&](Entity mob, AmbientMob&, MobType& type, Transform& where, Body& body) {
-                if (where.realm != realm || type.rarity >= Rarity::Unique) return;
+                if (where.realm != realm || (lowerTiersOnly && type.rarity >= Rarity::Unique)) return;
                 const double dx = std::max(0.0, std::abs(where.position.x - centre.x) - viewport.x * 0.5);
                 const double dy = std::max(0.0, std::abs(where.position.y - centre.y) - viewport.y * 0.5);
                 if (dx * dx + dy * dy <= body.radius * body.radius &&
                     !terrain.segmentBlocked(at, where.position, realm)) cleared.push_back(mob);
             });
+        if (!cleared.empty()) ++visibleRefills;
         for (Entity mob : cleared) world.add<Dead>(mob);
     }
-    CHECK(spawner.census().sparsePlacedTotal > 0);
+    CHECK(visibleRefills >= 2);
     CHECK(distanceSq(world.get<Transform>(stationaryViewer).position, at) == 0.0);
+}
+
+TEST(stationary_prestige_sewer_room_refills_when_ambient_budget_is_full) {
+    checkStationaryRefillAtCapacity("prestige_2_sewers", {29206, 3689}, true);
+}
+
+TEST(stationary_prestige_jungle_refills_after_clear_at_capacity) {
+    checkStationaryRefillAtCapacity("prestige_3_jungle", {41140, 2890});
+}
+
+TEST(stationary_prestige_ant_hell_refills_after_clear_at_capacity) {
+    checkStationaryRefillAtCapacity("prestige_3_ant_hell", {21698, 37964});
+}
+
+
+TEST(ordinary_sewers_upper_east_refills_with_one_or_five_stationary_viewers) {
+    WorldMaps full;
+    Terrain terrain;
+    std::string error;
+    CHECK(full.load(testsupport::dataDir(), &terrain, error));
+    bool found = false;
+    const Realm realm = full.realmOfId("sewers", found);
+    CHECK(found);
+    if (!found) return;
+    const auto slot = static_cast<std::size_t>(worldMapSlot(realm));
+    const auto* map = full.forRealm(realm);
+    const double scale = map->worldScale();
+    std::vector<MapData> selected(slot + 1);
+    for (std::size_t i = 0; i < slot; ++i) selected[i].setId("unused_" + std::to_string(i));
+    selected[slot] = *map;
+    WorldMaps maps;
+    maps.adoptMaps(std::move(selected));
+
+    const std::array<Vec2, 5> requested{{{21100, 4300}, {21100, 2500}, {21900, 5800},
+                                        {18100, 3500}, {18200, 5700}}};
+    for (const int viewerCount : {1, 5}) {
+        World world;
+        CommandBuffer commands{world};
+        SpawnSystem spawner;
+        spawner.worldMaps = &maps;
+        spawner.sizePlacementGrids(terrain);
+        Rng rng{452};
+        std::vector<RealmPoint> viewers;
+        for (int i = 0; i < viewerCount; ++i) {
+            const Vec2 desired = requested[i] * scale;
+            const Vec2 at = terrain.resolveCircle(desired, kPlayerBaseRadius, realm);
+            CHECK(distance(at, desired) < 400.0);
+            CHECK(!terrain.blocked(at, realm));
+            const Entity viewer = world.create();
+            world.add<PlayerTag>(viewer);
+            world.add<Transform>(viewer, Transform{at, 0, realm});
+            world.add<Body>(viewer, Body{kPlayerBaseRadius, 1.0});
+            world.add<Health>(viewer, Health{100, 100});
+            world.add<PlayerLocation>(viewer, PlayerLocation{{1920, 1080}});
+            viewers.push_back({at, realm});
+        }
+        const Vec2 observed = viewers.front().position;
+        const auto visible = [&] {
+            std::vector<Entity> bodies;
+            Query<AmbientMob, Transform, MobType>{world}.without<Dead>().each(
+                [&](Entity e, AmbientMob&, Transform& at, MobType& type) {
+                    if (at.realm == realm && type.rarity < Rarity::Unique &&
+                        std::abs(at.position.x - observed.x) <= 960.0 &&
+                        std::abs(at.position.y - observed.y) <= 540.0 &&
+                        !terrain.segmentBlocked(observed, at.position, realm)) bodies.push_back(e);
+                });
+            return bodies;
+        };
+        const auto tick = [&](int i) {
+            spawner.run(world, terrain, shipped(), viewers, rng,
+                        i * net::kTickMillis, net::kTickSeconds, commands);
+            commands.flush();
+        };
+        for (int i = 1; i <= 600; ++i) tick(i);
+        const auto before = visible();
+        CHECK(!before.empty());
+        for (const Entity mob : before) world.destroy(mob);
+        int firstRefill = 0;
+        for (int i = 601; i <= 1200; ++i) {
+            tick(i);
+            if (firstRefill == 0 && !visible().empty()) firstRefill = i - 600;
+        }
+        std::printf("Sewers northeast, %d viewers: cleared %zu, first refill %.0f ms, after 20s %zu\n",
+                    viewerCount, before.size(), firstRefill * net::kTickMillis, visible().size());
+        CHECK(firstRefill > 0);
+    }
 }
 
 TEST(managed_super_deaths_do_not_also_refill_ordinary_population) {

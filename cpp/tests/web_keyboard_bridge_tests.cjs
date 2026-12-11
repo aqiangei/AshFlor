@@ -13,6 +13,8 @@ function fixture(){
   const nodes=new Map(),pageEvents={};
   const document={activeElement:null,getElementById:id=>nodes.get(id)||null};
   document.createElement=()=>({style:{},value:'',listeners:{},focusCalls:0,
+    selectionStart:0,selectionEnd:0,
+    setSelectionRange(start,end){this.selectionStart=start;this.selectionEnd=end;},
     setAttribute(){},addEventListener(type,fn){this.listeners[type]=fn;},
     focus(){++this.focusCalls;document.activeElement=this;},
     blur(){if(document.activeElement===this)document.activeElement=null;}});

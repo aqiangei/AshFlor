@@ -572,8 +572,9 @@ struct CreditLine {
     const char* chinese = nullptr;
 };
 
-constexpr std::array<CreditLine, 16> kCredits = {{
-    {"Flowrix.pro", 18.0, kPaper, true, 10.0, 30.0},
+constexpr std::array<CreditLine, 17> kCredits = {{
+    {"AshFlor", 18.0, kPaper, true, 10.0, 30.0},
+    {"Based on Flowrix.pro", 12.0, kPaper, true, 8.0, 24.0, "基于 Flowrix.pro"},
     {"Developers", 14.0, kGoldHeading, false, 10.0, 24.0, "开发者"},
     {"• sussybite8888", 12.0, kPaper, false, 8.0, 20.0},
     {"• Cookery", 12.0, kPaper, false, 8.0, 20.0},

@@ -82,8 +82,7 @@ constexpr double kFlowerX = 440.0;
 constexpr double kFlowerY = 777.0;
 constexpr double kFlowerRadius = 50.0;
 constexpr double kHubRadius = 20.0;
-/// Drag across the wheel: same coefficient as florrclone Mv(..., n=0).
-constexpr double kDragCamera = 0.0028;
+constexpr double kDragCamera = 0.0032;
 constexpr double kMouseWheelCameraStep = 0.90;
 constexpr double kTouchWheelCameraStep = 0.55;
 
@@ -553,6 +552,8 @@ std::vector<TipRow> description(SkillId skill, int tier) {
         case SkillId::Luck:
             std::snprintf(buffer,sizeof buffer,cn?"幸运：%.2f → %.2f（不增加吸收经验）":"Luck: %.2f → %.2f (does not increase absorb XP)",tier>0?kLuckTalent[tier-1]:0,kLuckTalent[tier]);
             row({{buffer}});
+            row({{cn ? "提高附近部分自然刷怪刷出较高品质的机会。"
+                     : "Can improve the rarity of nearby naturally spawned mobs."}});
             row({{cn ? "骰子暴击概率随幸运提升：基础 5%，满级 7%。" : "Dice critical chance grows with Luck: 5% base, 7% at maximum."}});
             row({{cn ? "幸运不提高普通蛋白石和虚空蛋白石赋予的暴击率。"
                      : "Luck does not raise the critical chance granted by Opal or Void Opal."}});
@@ -880,6 +881,26 @@ void TalentsPanel::layout() {
 
 bool TalentsPanel::render(MenuContext& ctx) {
     Canvas& canvas = ctx.canvas;
+    // These runs have a temporary, empty talent tree. Account level still
+    // exists for XP, but does not make ordinary talent points spendable.
+    if (ctx.net.status() == NetClient::Status::Playing &&
+        (ctx.net.view().realm() == Realm::Arena || ctx.net.inRiftMap())) {
+        pressedNode_ = -1;
+        closeHeld_ = resetHeld_ = prestigeHeld_ = dragging_ = false;
+        confirmingReset_ = false;
+        navigationField_.blur();
+        const Rect panel = ctx.bounds;
+        drawFlorrPanel(canvas, panel, kTalentsSkin.fill, kTalentsSkin.border);
+        text(canvas, menuTitle(MenuId::Talents), panel.x + panel.w * .5, panel.y + 32,
+             florrLabel(kTitleSize, kPaper, Align::Centre));
+        text(canvas, trEnZh("This mode does not use ordinary talents.", "本模式不使用常规天赋。"),
+             panel.x + panel.w * .5, panel.y + 108, florrLabel(17, kPaper, Align::Centre));
+        text(canvas, trEnZh("Your talents return when you leave the match.", "退出对战后恢复原有天赋。"),
+             panel.x + panel.w * .5, panel.y + 140, florrLabel(14, kPaper, Align::Centre));
+        const Rect close{panel.right() - 40, panel.y + 12, 25, 25};
+        drawFlorrClose(canvas, close, close.contains(ctx.mouse()), false);
+        return !(ctx.window.keyPressed(Key::Escape) || (ctx.released() && close.contains(ctx.mouse())));
+    }
     const Profile& profile = ctx.net.profile();
     const SkillSet& skills = profile.skills;
     const int points = profile.talentPoints();
@@ -963,11 +984,37 @@ bool TalentsPanel::render(MenuContext& ctx) {
     scrollTarget_ = std::clamp(scrollTarget_, 0.0, kCameraMax);
     scroll_ += (scrollTarget_ - scroll_) * ease(dtMs, touch ? kScrollRate * 3.0 : kScrollRate);
 
-    const auto visible = [&](const Node& node) {
-        return std::abs(node.grid.y - scroll_) < kPhaseVisible;
+    const std::string filterQuery = navigationOpen_ ? lowerCase(trimmed(navigationQuery_)) : "";
+    const bool filtering = !filterQuery.empty();
+    const auto matchesQuery = [&](const Node& node) {
+        const auto skill = static_cast<std::size_t>(node.skill);
+        return lowerCase(skillTr(node.skill, node.tier)).find(filterQuery) != std::string::npos ||
+               lowerCase(kSkillLabels[skill]).find(filterQuery) != std::string::npos ||
+               std::string_view(kSkillLabelsZh[skill]).find(filterQuery) != std::string_view::npos;
     };
-    for (Node& node : nodes_) node.at = mapWheel(projectWheel(node.grid, scroll_), inner);
+    std::vector<SkillId> resultSkills;
+    int resultRows = 1, resultCount = 0;
+    if (filtering) for (const auto& node : nodes_) if (matchesQuery(node)) {
+        if (std::find(resultSkills.begin(), resultSkills.end(), node.skill) == resultSkills.end())
+            resultSkills.push_back(node.skill);
+        resultRows = std::max(resultRows, node.tier + 1);
+        ++resultCount;
+    }
+    const auto visible = [&](const Node& node) {
+        return filtering ? matchesQuery(node) : std::abs(node.grid.y - scroll_) < kPhaseVisible;
+    };
+    const Rect resultArea{inner.x + 20.0, inner.y + 70.0,
+                          std::max(1.0, inner.w - 40.0), std::max(1.0, inner.h - 145.0)};
+    for (Node& node : nodes_) {
+        node.at = mapWheel(projectWheel(node.grid, scroll_), inner);
+        if (filtering && matchesQuery(node)) {
+            const auto column = std::find(resultSkills.begin(), resultSkills.end(), node.skill) - resultSkills.begin();
+            node.at = {resultArea.x + (column + .5) * resultArea.w / resultSkills.size(),
+                       resultArea.y + (node.tier + .5) * resultArea.h / resultRows};
+        }
+    }
     fitVisibleNodes(nodes_, visible);
+    if (filtering) for (auto& node : nodes_) if (!matchesQuery(node)) node.maxScale = 0.0;
 
     // -- what each node is ----------------------------------------------------
     const auto owned = [&](const Node& node) {
@@ -1004,7 +1051,7 @@ bool TalentsPanel::render(MenuContext& ctx) {
         if (overClose) {
             closeHeld_ = true;
         } else if (overNavigation) {
-            if (previousPage.contains(mouse) || nextPage.contains(mouse)) {
+            if (!filtering && (previousPage.contains(mouse) || nextPage.contains(mouse))) {
                 const double step = previousPage.contains(mouse) ? -kPhaseVisible : kPhaseVisible;
                 scroll_ = scrollTarget_ = std::clamp(scrollTarget_ + step, 0.0, kCameraMax);
                 locatedNode_ = -1;
@@ -1156,10 +1203,11 @@ bool TalentsPanel::render(MenuContext& ctx) {
             }
             continue;
         }
-        drawLink(canvas, node.at, flower, dashed);
+        if (!filtering) drawLink(canvas, node.at, flower, dashed);
     }
 
     // The flower on its hub, bulging after a purchase.
+    if (!filtering) {
     setFill(canvas, kTalentsSkin.border);
     canvas.fillCircle(static_cast<float>(flower.x), static_cast<float>(flower.y),
                       static_cast<float>(kHubRadius));
@@ -1167,6 +1215,7 @@ bool TalentsPanel::render(MenuContext& ctx) {
     const double look = std::atan2(mouse.y - flower.y, mouse.x - flower.x);
     drawAvatar(canvas, flower, kFlowerRadius + bulge,
                {std::cos(look) * kFlowerEyeTravelX, std::sin(look) * kFlowerEyeTravelY});
+    }
     grains_.drawGrains(canvas, dtMs);
 
     // The nodes (only the phase window florrclone shows).
@@ -1235,8 +1284,8 @@ bool TalentsPanel::render(MenuContext& ctx) {
         drawSlotButton(canvas, rect, label, enabled ? kTalentsSkin.border : kResetIdleFace,
                        over, over && down);
     };
-    navigationButton(previousPage, "<", scrollTarget_ > 0);
-    navigationButton(nextPage, ">", scrollTarget_ < kCameraMax);
+    navigationButton(previousPage, "<", !filtering && scrollTarget_ > 0);
+    navigationButton(nextPage, ">", !filtering && scrollTarget_ < kCameraMax);
     navigationButton(findTalent, trEnZh("Find talent", "查找天赋"), true);
     drawFlorrPanel(canvas, bonusRect, kTalentsSkin.fill, kTalentsSkin.border);
     for (std::size_t index = 0; index < bonusLines.size(); ++index) {
@@ -1248,7 +1297,7 @@ bool TalentsPanel::render(MenuContext& ctx) {
         const bool enter = live && navigationField_.focused && ctx.window.keyPressed(Key::Enter);
         const char* hint = trEnZh("Talent name", "输入天赋名称");
         if (live) {
-            if (editSlotSearch(ctx, searchBox, navigationQuery_, navigationField_, hint)) locatedNode_ = -1;
+            if (editSlotSearch(ctx, searchBox, navigationQuery_, navigationField_, hint)) { locatedNode_ = -1; pressedNode_ = -1; holdMs_ = 0; }
         } else {
             inputField(canvas, searchBox, navigationQuery_, hint, false, ctx.timeSeconds);
         }
@@ -1268,8 +1317,10 @@ bool TalentsPanel::render(MenuContext& ctx) {
                 }
             }
         }
-        navigationButton(nextMatch, match >= 0 ? trEnZh("Go to", "定位") :
-                         query.empty() ? trEnZh("Go to", "定位") : trEnZh("No match", "无匹配"), match >= 0);
+        const std::string matchLabel = match >= 0
+            ? (filtering ? std::to_string(resultCount) + trEnZh(" matches", "项结果") : trEnZh("Go to", "定位"))
+            : (query.empty() ? trEnZh("Go to", "定位") : trEnZh("No match", "无匹配"));
+        navigationButton(nextMatch, matchLabel.c_str(), match >= 0);
         if (jump && match >= 0) {
             locatedNode_ = match;
             scroll_ = scrollTarget_ = std::clamp(nodes_[static_cast<std::size_t>(match)].grid.y, 0.0, kCameraMax);

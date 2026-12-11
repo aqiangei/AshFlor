@@ -309,6 +309,7 @@ bool WorldView::applySnapshot(ByteReader& reader, double receivedMillis, bool ke
     const std::uint8_t selfMask = reader.u8();
     double health = self_.health, maxHealth = self_.maxHealth;
     double mana = self_.mana, maxMana = self_.maxMana;
+    double luck = self_.luck;
     std::uint32_t splitNetId = self_.splitNetId;
     double splitMana = self_.splitMana, splitMaxMana = self_.splitMaxMana;
     double secondChanceMillis = self_.secondChanceMillis;
@@ -346,6 +347,8 @@ bool WorldView::applySnapshot(ByteReader& reader, double receivedMillis, bool ke
         wave.durationMillis = reader.u32();
         wave.theme = static_cast<net::WaveTheme>(reader.u8());
     }
+
+    if (selfMask & net::SelfLuck) luck = reader.f64();
 
     // The viewer's own reloading and damaged slots, in wire order with the rest
     // of the self block. A slot that has reloaded or is back at full health is
@@ -533,8 +536,10 @@ bool WorldView::applySnapshot(ByteReader& reader, double receivedMillis, bool ke
         if (e.kind == net::EventKind::PracticeMeter) {
             const double dps = reader.f64();
             const double total = reader.f64();
-            if (std::isfinite(dps) && dps >= 0 && std::isfinite(total) && total >= 0) {
-                practiceMeters.push_back({e.netId, dps, total});
+            const double lastHit = reader.f64();
+            if (std::isfinite(dps) && dps >= 0 && std::isfinite(total) && total >= 0 &&
+                std::isfinite(lastHit) && lastHit >= 0) {
+                practiceMeters.push_back({e.netId, dps, total, lastHit});
             }
             continue;
         }
@@ -592,6 +597,7 @@ bool WorldView::applySnapshot(ByteReader& reader, double receivedMillis, bool ke
     self_.position = selfPosition;
     self_.health = health;
     self_.maxHealth = maxHealth;
+    self_.luck = std::isfinite(luck) ? luck : 1.0;
     self_.mana = mana;
     self_.maxMana = maxMana;
     self_.splitNetId = splitNetId;

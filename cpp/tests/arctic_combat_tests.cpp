@@ -226,6 +226,19 @@ TEST(clover_publishes_the_strongest_equipped_luck_bonus_to_the_world) {
     CHECK_NEAR(luck(), 1.0, 1e-8);
 }
 
+TEST(apex_clover_luck_takes_priority_over_permanent_hyper) {
+    ArcticBlast rig("clover", Rarity::PermanentHyper);
+    const auto luck = [&] { return rig.world.get<PlayerModifiers>(rig.player).luck; };
+    CHECK_NEAR(luck(), 2.15, 1e-8);
+    rig.equip(1, "clover", Rarity::Ascendant);
+    rig.tickPetals(4050);
+    rig.tickPetals(10000);
+    CHECK_NEAR(luck(), 2.25, 1e-8);
+    rig.world.get<Loadout>(rig.player).slots[1] = {};
+    rig.tickPetals(10050);
+    CHECK_NEAR(luck(), 2.15, 1e-8);
+}
+
 TEST(bean_contact_bonus_depends_on_nearby_living_allies_in_its_map) {
     enum Mode { Alone, NearbyAlly, DistantAlly, OtherRealm, Enemy, DownedAlly };
     for (auto mode : {Alone, NearbyAlly, DistantAlly, OtherRealm, Enemy, DownedAlly}) {
@@ -1629,7 +1642,7 @@ TEST(arctic_eggs_match_original_species_count_tier_and_hatch_delay) {
         std::array<int, kLadderRarityCount> hatchMillis;
     };
     constexpr Egg eggs[] = {
-        {"arctic_centipede_egg", "arctic_centipede", 1, {0, 1, 2, 2, 3, 4, 5, 6, 7, 9}, {5000, 10000, 15000, 2000, 3000, 4000, 5000, 6000, 15000, 25000}},
+        {"arctic_centipede_egg", "arctic_centipede", 1, {0, 1, 2, 2, 3, 4, 5, 6, 7, 9}, {5000, 10000, 15000, 2000, 3000, 4000, 5000, 6000, 15000, 18000}},
         {"arctic_spider_cave_egg", "arctic_spider", 10, {0, 1, 2, 3, 4, 4, 5, 6, 7, 9}, {17500, 20000, 23000, 26000, 30000, 5000, 7000, 11000, 16000, 75000}},
         {"arctic_spider_egg", "arctic_spider", 1, {0, 1, 2, 3, 4, 4, 5, 6, 7, 9}, {8000, 10000, 12000, 14000, 17500, 3000, 5000, 7500, 12500, 40000}},
         {"arctic_frost_digger_egg", "arctic_frost_digger", 1, {0, 1, 2, 3, 4, 4, 5, 6, 7, 9}, {6000, 7000, 8000, 9000, 10000, 3000, 6000, 9000, 12000, 46250}},
@@ -3751,6 +3764,30 @@ TEST(reference_magic_marble_breaks_into_three_glass_shots_once) {
  Entity marble=shots.front();r.world.add<Dead>(marble);r.combatTick(4350);
  auto fragments=[&](){int count=0;Query<Projectile>{r.world}.without<Dead>().each([&](Entity,Projectile& p){if(p.petalConfigIndex==r.registry.petalIndex("glass")){++count;CHECK_NEAR(p.damage,60,1e-6);}});return count;};
  CHECK_EQ(fragments(),3);r.combatTick(4400);CHECK_EQ(fragments(),3);
+}
+
+TEST(apex_magic_marble_formation_spends_its_base_mana_once) {
+    ArcticBlast rig("mana_orb", Rarity::Ascendant);
+    auto& mana = rig.world.get<ManaPool>(rig.player);
+    CHECK(mana.max > 0.0);
+    rig.equip(1, "magic_marble", Rarity::Ascendant);
+    rig.tickPetals(4050);
+    const auto marble = rig.registry.petalIndex("magic_marble");
+    const double expected = rig.registry.petalStats(marble, Rarity::Ascendant).requiredMana;
+    CHECK(expected > 0.0);
+    CHECK(mana.max > expected);
+    for (double time = 4100; time <= 12000; time += 50) {
+        mana.current = mana.max;
+        const double before = mana.current;
+        rig.tickPetals(time);
+        const auto spawned = rig.liveIn(1);
+        if (spawned.empty()) continue;
+        CHECK_EQ(spawned.size(), 1u);
+        CHECK_NEAR(rig.world.get<PetalInstance>(spawned.front()).formationMana, expected, 1e-9);
+        CHECK_NEAR(before - mana.current, expected, 1e-9);
+        return;
+    }
+    CHECK(false);
 }
 
 TEST(magic_marble_survives_light_hits_and_shatters_when_durability_runs_out) {
@@ -5902,4 +5939,25 @@ TEST(apex_magic_dahlia_regenerates_enough_to_cast_permanent_hyper_magic_stick) {
         }
     }
     CHECK(summoned > 0);
+}
+
+TEST(feedback5090_snowball_defend_launch_preserves_budget_and_other_shooters) {
+ for(auto tier:{Rarity::Common,Rarity::Super,Rarity::Unique,Rarity::Apex,Rarity::PermanentHyper,Rarity::Ascendant}) {
+  ArcticBlast r("arctic_snowball",tier);
+  const auto stats=r.registry.petalStats(r.registry.petalIndex("arctic_snowball"),tier);
+  r.world.get<PlayerInput>(r.player).current.flags=net::InputDefend;
+  r.tickPetals(4500);
+  const auto shots=Query<Projectile>{r.world}.without<Dead>().collect();
+  CHECK_EQ(shots.size(),static_cast<std::size_t>(stats.count));
+  double damage=0,health=0;
+  for(Entity e:shots){damage+=r.world.get<Projectile>(e).damage;health+=r.world.get<Health>(e).max;}
+  CHECK_NEAR(damage,stats.damage*stats.count,1e-5);
+  CHECK_NEAR(health,stats.health*stats.count,1e-5);
+ }
+ ArcticBlast idle("arctic_snowball",Rarity::Super);idle.tickPetals(4500);
+ CHECK(Query<Projectile>{idle.world}.without<Dead>().collect().empty());
+ ArcticBlast missile("missile",Rarity::Super);missile.world.get<PlayerInput>(missile.player).current.flags=net::InputDefend;missile.tickPetals(4500);
+ CHECK(Query<Projectile>{missile.world}.without<Dead>().collect().empty());
+ ArcticBlast peas("peas",Rarity::Super);peas.world.get<PlayerInput>(peas.player).current.flags=net::InputDefend;peas.tickPetals(4500);
+ CHECK(!Query<Projectile>{peas.world}.without<Dead>().collect().empty());
 }

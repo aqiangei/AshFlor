@@ -3,6 +3,63 @@
 using namespace flix;
 using namespace flix::testsupport;
 
+TEST(account_transfer_requires_source_password_before_freezing_and_recovers_by_receipt) {
+    Harness h("transfer-source-password");
+    auto& db = GameServerPeer::authorityDb(h.server);
+    db.setPasswordCost(4);
+    const auto created = db.createUser("TransferSource", "example-password");
+    CHECK(created.account != nullptr);
+    if (!created.account) return;
+    const auto id = created.account->id;
+    db.progress(id).stars = 123;
+    const auto token = db.createSession(id, "TransferSource");
+    Json request = Json::object();
+    request["action"] = "account-transfer-prepare";
+    request["receipt"] = std::string(64, 'a');
+    request["username"] = "TransferTarget";
+    request["realm"] = "2";
+    const auto prepare = [&](const std::string& session) {
+        return GameServerPeer::transfer(h.server, session, request);
+    };
+    CHECK_EQ(prepare(token)["error"].asString(), "source_credentials_required");
+    request["sourceUsername"] = "TransferSource";
+    request["sourcePassword"] = "wrong-password";
+    CHECK_EQ(prepare(token)["error"].asString(), "source_credentials_required");
+    CHECK(db.storedTable("accountTransferUsers")[id].isNull());
+    request["sourcePassword"] = "example-password";
+    CHECK_EQ(prepare(token)["state"].asString(), "frozen");
+    request.erase("sourceUsername");
+    request.erase("sourcePassword");
+    CHECK_EQ(prepare("")["state"].asString(), "frozen");
+}
+
+TEST(account_transfer_active_receipts_do_not_exhaust_import_bytes) {
+    Harness h("transfer-import-bytes");
+    CHECK(h.ready);
+    if (!h.ready) return;
+    auto& db = GameServerPeer::authorityDb(h.server);
+    db.setPasswordCost(4);
+    auto& incoming = db.rawTable("accountTransferIncoming");
+    incoming["old-active"]["state"] = "active";
+    incoming["old-active"]["bytes"] = 32 * 1024 * 1024;
+    incoming["pending"]["state"] = "staged";
+    incoming["pending"]["bytes"] = 32 * 1024 * 1024;
+
+    Json request = Json::object();
+    request["action"] = "account-transfer-stage";
+    request["operation"] = std::string(64, 'b');
+    request["username"] = "TransferTarget";
+    request["password"] = "example-password";
+    request["expiresAt"] = static_cast<long long>(db.nowMillis() + 90000);
+    request["progress"] = Json::object();
+    request["codes"] = Json::object();
+    CHECK_EQ(GameServerPeer::transfer(h.server, "", request)["error"].asString(), "transfer_capacity");
+    db.rawTable("accountTransferIncoming")["pending"]["state"] = "active";
+    CHECK(GameServerPeer::transfer(h.server, "", request)["ok"].asBool());
+    CHECK_EQ(db.storedTable("accountTransferIncoming")["old-active"]["state"].asString(), "active");
+    CHECK_EQ(db.storedTable("accountTransferIncoming")[std::string(64, 'b')]["state"].asString(), "staged");
+}
+
 TEST(shard_game_stop_waits_for_async_release_after_final_save) {
     bool released=false;int releaseCalls=0;
     Harness h("shard-stop-release",{},dataDir(),0,[&](ServerConfig& cfg){

@@ -334,6 +334,29 @@ TEST(high_rarity_wild_mob_bars_have_no_extra_text_over_the_fill) {
     }
 }
 
+TEST(a_high_rarity_plate_eases_in_at_the_viewport_even_after_snapshot_fade) {
+    WorldView view;
+    view.setRealm(Realm::Overworld);
+    const auto mob = mobOfType("ant_egg", Rarity::Unique);
+    view.seedForTest(mob);
+    WorldRenderer renderer;
+    renderer.setContent(&shipped());
+    renderer.options.names = false;
+    const auto bars = [&](double cameraOffset) {
+        Canvas canvas = Canvas::createVirtual(kFrameSize, kFrameSize);
+        Camera camera = frameCamera();
+        camera.snapTo(kMobAt + Vec2{cameraOffset, 0.0});
+        renderer.draw(canvas, view, camera, kMobAt, 15.0);
+        return canvas.getImageData(0, 0, kFrameSize, kFrameSize);
+    };
+    const auto before = bars(-263.0);
+    const auto entering = bars(-231.0);
+    const auto inside = bars(-190.0);
+    CHECK(before != entering);
+    CHECK(rowsOf(entering, ui::kHealth).empty());
+    CHECK(!rowsOf(inside, ui::kHealth).empty());
+}
+
 TEST(a_pets_summon_label_never_runs_into_its_tier) {
     // The shortest bars there are -- florr's 80 units at common, 90 at
     // uncommon -- under the two longest tier names a low egg hatches.

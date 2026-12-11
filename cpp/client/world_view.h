@@ -292,6 +292,7 @@ struct SelfState {
     /// decide whether there is a mana bar to draw at all.
     double mana = 0;
     double maxMana = 0;
+    double luck = 1.0; // Authoritative current total, including active equipment.
     std::uint32_t splitNetId = 0;
     double splitMana = 0;
     double splitMaxMana = 0;

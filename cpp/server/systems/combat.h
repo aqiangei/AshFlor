@@ -103,14 +103,6 @@ inline constexpr double kPostHitInvulnerabilityMillis = 50.0;
 inline constexpr double kShieldDecaySeconds = 15.0;
 inline constexpr double kShieldDropBelow = 0.5;
 
-/// How long a bur's armour strip lasts after the last hit that refreshed it.
-///
-/// Long enough to survive a reload -- a bur's own cooldown is 2000 ms, and a
-/// debuff that lapsed inside that would be a petal that never has its effect
-/// up when the rest of the ring lands -- and short enough that a boss somebody
-/// grazed and walked away from is whole again by the time it is found.
-inline constexpr double kArmorShredMillis = 5000.0;
-
 /// Slack added to every broadphase query, in world units.
 ///
 /// The exact circle test decides what was hit. This slack also covers bodies

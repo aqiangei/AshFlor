@@ -762,6 +762,13 @@ Json GameServer::accountTransfer(const std::string& token, const Json& request) 
             const auto id = session->userId;
             const auto* account = std::as_const(database_).findUserById(id);
             if (!account || account->admin || account->guest) return transferError("ineligible_account");
+            const auto sourceUsername = request["sourceUsername"].asString();
+            const auto sourcePassword = request["sourcePassword"].asString();
+            if (sourceUsername.empty() || sourceUsername.size() > 64 ||
+                sourcePassword.empty() || sourcePassword.size() > 72 ||
+                lowerCase(sourceUsername) != lowerCase(account->username) ||
+                !database_.passwordMatches(sourceUsername, sourcePassword))
+                return transferError("source_credentials_required");
             if (transferBlocksLogin(id)) return transferError("transfer_unavailable");
             const auto forgeClaims = transferForgeClaims(database_, id);
             if (forgeClaims.size() != 0 && !request["releaseForgeClaims"].asBool())
@@ -874,8 +881,11 @@ Json GameServer::accountTransfer(const std::string& token, const Json& request) 
         const auto payloadBytes = request["progress"].dump().size() + request["codes"].size() * 96;
         constexpr std::size_t maxImportedBytes = 32 * 1024 * 1024;
         std::size_t usedBytes = 0;
-        for (const auto& [key, row] : database_.storedTable("accountTransferIncoming").members())
+        // Active receipts are retained for deduplication, but no longer reserve import space.
+        for (const auto& [key, row] : database_.storedTable("accountTransferIncoming").members()) {
+            if (row["state"].asString() != "staged") continue;
             usedBytes += static_cast<std::size_t>(std::max<std::int64_t>(0, row["bytes"].asInt64()));
+        }
         if (payloadBytes > maxImportedBytes || usedBytes > maxImportedBytes - payloadBytes)
             return transferError("transfer_capacity");
         if (std::as_const(database_).findUser(username)) return reject("username_taken");
@@ -2261,6 +2271,11 @@ void GameServer::tick(double nowMillis) {
 void GameServer::tick(double wallMillis, double nowMillis) {
     if (persistenceFrozen_ || (pendingLocalHyper_ && pendingLocalHyper_->publishing)) return;
     ++tick_;
+    if (nowMillis >= nextStorageReclaimMillis_) {
+        nextStorageReclaimMillis_ = nowMillis + 60000.0;
+        const auto released = world_.releaseEmptyStorage();
+        if (released) std::printf("[memory] reclaimed empty entity storage bytes=%zu\n", released);
+    }
     // Movement advances wild projectiles by one fixed step. During sustained
     // overload, advancing the launch timer by the entire wall-time gap would
     // put extra volleys into the same distance of flight.
@@ -3169,7 +3184,8 @@ void GameServer::replicate(double nowMillis, double wallMillis) {
                 auto& damage = meter->second;
                 damage.expire(wallMillis);
                 job.frame.practiceMeters.push_back(
-                    {id->value, std::max(0.0, damage.recentDamage) / net::kPracticeWindowSeconds, damage.total});
+                    {id->value, std::max(0.0, damage.recentDamage) / net::kPracticeWindowSeconds,
+                     damage.total, damage.lastHit});
                 ++meter;
             }
         }
@@ -6229,8 +6245,9 @@ void GameServer::handleTrade(Session& session, net::Connection& connection, Byte
     std::map<std::uint16_t, int> materials;
     for (unsigned i = 0; i < (draw ? kTraderApexDrawCost : 1u); ++i) {
         const auto index = draw ? reader.u16() : petalIndex;
-        if (index >= content().petalCount() || (index == coin ? !draw : !content().petal(index).tradable) ||
-            (draw && (content().petal(index).isAdminPetal || !petalCraftsToApex(content(), index)))) {
+        const bool accepted = draw ? traderAcceptsApexDrawIngredient(content(), index) :
+            index < content().petalCount() && index != coin && content().petal(index).tradable;
+        if (!accepted) {
             refuse("The trader will not take that.");
             return;
         }
@@ -6405,9 +6422,8 @@ void GameServer::handleAssemble(Session& session, net::Connection& connection,
         reply(0, "The assembler does not make that.");
         return;
     }
-    // Universal is forged at the titan and nowhere else: an assembler an
-    // operator stood at universal makes nothing.
-    if (rarityIndex(rarity) >= rarityIndex(Rarity::Apex)) {
+    const bool factoryApex = rarity == Rarity::Ascendant && !hourly && npc.rarity == rarity;
+    if (rarityIndex(rarity) >= rarityIndex(Rarity::Apex) && !factoryApex) {
         reply(0, "The assembler cannot work at that rarity.");
         return;
     }
@@ -6423,7 +6439,8 @@ void GameServer::handleAssemble(Session& session, net::Connection& connection,
         return assemblerInputCount(recipe, content(), rarity, petal, recipe.takes(petal));
     };
     const Rarity outputRarity = recipe.outputRarity.value_or(rarity);
-    if (rarityIndex(outputRarity) >= rarityIndex(Rarity::Apex)) {
+    if (rarityIndex(outputRarity) >= rarityIndex(Rarity::Apex) &&
+        !(factoryApex && outputRarity == rarity)) {
         reply(0, "Hyper items cannot be created by an assembler.");
         return;
     }
@@ -8718,6 +8735,7 @@ void GameServer::serviceOnlineRoster(double nowMillis) {
         std::string location;
         std::string sortKey;
         bool placed = false;
+        std::uint32_t bodyNetId = 0;
         std::uint8_t realm = 0;
         float x = 0.f;
         float y = 0.f;
@@ -8745,6 +8763,7 @@ void GameServer::serviceOnlineRoster(double nowMillis) {
         if (row.location != "Rift" && session.playing() && world_.isAlive(session.entity)) {
             if (const Transform* t = world_.tryGet<Transform>(session.entity)) {
                 row.placed = true;
+                row.bodyNetId = world_.get<NetId>(session.entity).value;
                 row.realm = static_cast<std::uint8_t>(t->realm);
                 row.x = static_cast<float>(t->position.x);
                 row.y = static_cast<float>(t->position.y);
@@ -8845,6 +8864,8 @@ void GameServer::serviceOnlineRoster(double nowMillis) {
         // Coarse so a player pacing in place does not force a resend every
         // interval; ~32u steps still look right on a whole-map corner.
         if (row.placed) {
+            fingerprint.append(std::to_string(row.bodyNetId));
+            fingerprint.push_back(':');
             fingerprint.append(std::to_string(row.realm));
             fingerprint.push_back(':');
             fingerprint.append(std::to_string(static_cast<int>(row.x) >> 5));
@@ -8868,6 +8889,7 @@ void GameServer::serviceOnlineRoster(double nowMillis) {
             w.str(row.location);
             w.u8(row.placed ? 1 : 0);
             if (row.placed) {
+                w.u32(row.bodyNetId);
                 w.u8(row.realm);
                 w.f32(row.x);
                 w.f32(row.y);

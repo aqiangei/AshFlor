@@ -307,15 +307,9 @@ double magicGoldenLeafManaScale(World& world, const ContentRegistry& registry, E
     const auto* loadout = world.tryGet<Loadout>(player);
     if (!loadout) return 1.0;
     const auto* tree = world.tryGet<PlayerSkillTree>(player);
-    double zodiac = 1.0;
-    for (int slot = 0; slot < std::min(loadout->activeSlots, kLoadoutActiveSlots); ++slot) {
-        const auto equipped = equippedPetal(registry, *loadout, slot);
-        if (!equipped.empty() && registry.petal(equipped.configIndex).id == "magic_void_zodiac")
-            zodiac += magicZodiacManaSurcharge(equipped.rarity);
-    }
-    return zodiac * (1.0 - barReloadCut(registry, [&](int slot) {
+    return barManaCostScale(registry, [&](int slot) {
         return equippedPetal(registry, *loadout, slot);
-    }, tree ? &tree->skills : nullptr, true));
+    }, loadout->activeSlots, tree ? &tree->skills : nullptr);
 }
 
 double hyperBreakReloadScale(const World& world, Entity owner, const HyperTechniqueInfo* technique) {
@@ -1263,7 +1257,45 @@ void PetalSystem::foldModifiers(World& world, const ContentRegistry& registry, d
             spendPetalMana(world, player, squads, aggregate.nitroManaPerSecond * dt)) {
             modifiers->petalDriftVelocity += aggregate.nitroBoost;
         }
+        renewShovelBeforeMovement(world, registry, player, nowMillis);
     }
+}
+
+void PetalSystem::renewShovelBeforeMovement(World& world, const ContentRegistry& registry,
+                                           Entity player, double nowMillis) {
+    const auto* burrow = world.tryGet<BurrowState>(player);
+    if (!burrow || !burrow->active || nowMillis < burrow->untilMillis) return;
+    const auto* input = world.tryGet<PlayerInput>(player);
+    const auto* loadout = world.tryGet<Loadout>(player);
+    if (!input || !input->current.defending() || !loadout) return;
+
+    // Movement comes before petal actions. Renew an already-formed shovel
+    // here so a continuously burrowed player never collides as a surface body.
+    for (const Entity petal : loadout->spawned) {
+        const auto* instance = world.tryGet<PetalInstance>(petal);
+        if (!instance || instance->slot >= std::min(loadout->activeSlots, kLoadoutActiveSlots) ||
+            nowMillis < instance->nextActionMillis || !world.has<Transform>(petal) ||
+            !isStanding(world, petal)) continue;
+        const auto item = equippedPetal(registry, *loadout, instance->slot);
+        if (item.configIndex != instance->configIndex || item.rarity != instance->rarity) continue;
+        const auto& config = registry.petal(instance->configIndex);
+        if (config.burrowDurationMillis <= 0) continue;
+        startShovelBurrow(world, registry, player, petal, *instance, config.burrowDurationMillis,
+                          instanceStats(world, registry, *instance), nowMillis);
+        return;
+    }
+}
+
+void PetalSystem::startShovelBurrow(World& world, const ContentRegistry& registry, Entity player,
+                                  Entity petal, const PetalInstance& instance, double duration,
+                                  const PetalStats& stats, double nowMillis) {
+    const auto slot = instance.slot;
+    const auto sub = instance.subIndex;
+    auto& burrow = world.ensure<BurrowState>(player);
+    burrow.active = true;
+    burrow.untilMillis = nowMillis + duration;
+    burrow.predatorIndices.fill(kInvalidIndex);
+    spendPetal(world, registry, player, petal, slot, sub, stats, nowMillis);
 }
 
 void PetalSystem::bindTo(World& world) {
@@ -2721,8 +2753,10 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                     hyperCorruption |= ladderRarity(equipped.rarity) == Rarity::Apex;
                     apexCorruption |= equipped.rarity == Rarity::Ascendant;
                 }
-                if (worn.id == "paranormal_goggles")
+                if (worn.id == "paranormal_goggles") {
+                    equipFlags |= EquipParanormalGoggles;
                     ghostSightTier = std::max(ghostSightTier, petalTier(equipped.rarity));
+                }
             }
             // TypeScript derives modifiers from equipped loadout entries, not
             // from their onCooldown flag. A broken body leaves a ring gap but
@@ -4806,18 +4840,17 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
         if (!hyperShot && !hasTimedAction(config, stats)) continue;
         if (config.burrowDurationMillis > 0) {
             if (defending && nowMillis >= instance->nextActionMillis) {
-                const auto* existing=world.tryGet<BurrowState>(player);
-                if(!existing||!existing->active){
-                    const auto slot=instance->slot,sub=instance->subIndex;
-                    auto& burrow=world.ensure<BurrowState>(player);burrow.active=true;burrow.untilMillis=nowMillis+config.burrowDurationMillis;
-                    burrow.predatorIndices.fill(kInvalidIndex);
-                    spendPetal(world,registry,player,petal,slot,sub,stats,nowMillis);
-                }
+                const auto* existing = world.tryGet<BurrowState>(player);
+                if (!existing || !existing->active)
+                    startShovelBurrow(world, registry, player, petal, *instance,
+                                      config.burrowDurationMillis, stats, nowMillis);
             }
             continue;
         }
 
-        const bool shooting = attackHeld || (config.defendOnly && defending);
+        // Snowballs can launch while defending without changing their orbit category.
+        const bool shooting = attackHeld ||
+            ((config.defendOnly || config.id == "arctic_snowball") && defending);
         const bool peas = config.id == "peas";
         const bool electron = config.id == "electron_missile";
         bool projectilePrepared = true;
@@ -5957,7 +5990,10 @@ void PetalSystem::reportLightning(World& world, Entity player, Vec2 at, double r
     collectMobsNear(world, realm, at, radius, mobScratch_);
     lightningTargets_.clear();
     lightningTargets_.reserve(mobScratch_.size());
+    const auto* visuals = world.tryGet<PlayerVisuals>(player);
     for (const Entity mob : mobScratch_) {
+        if (const auto* ghost = ghostBodyOrRing(world, mob);
+            ghost && (!visuals || !visuals->canSeeGhost(ghost->rarity))) continue;
         const Transform* transform = world.tryGet<Transform>(mob);
         if (transform == nullptr) continue;
         lightningTargets_.push_back(transform->position);
@@ -6589,7 +6625,7 @@ bool PetalSystem::maintainPets(World& world, const ContentRegistry& registry, En
     }
     const bool canTwin = egg && modifiers && modifiers->twinHatchTier >= eggTier;
     const double mutationChance = egg && modifiers && mutation != hatchTier
-        ? kDnaChancePerSource * modifiers->eggMutationSources[eggTier] * std::max(1.0, modifiers->luck)
+        ? dnaMutationChance(modifiers->eggMutationSources[eggTier], modifiers->luck)
         : 0.0;
     const auto hatch = [&](int count) {
         if (mutationChance == 0.0)
@@ -7327,7 +7363,8 @@ void PetalSystem::landShots(World& world, const ContentRegistry& registry,
                 const bool berry = config.id == "magic_arctic_blueberries";
                 strikeLightning(world, landing.owner, landing.at, 3.0 * scale, landing.rarity,
                     nowMillis, config.id == "magic_cherry" ? 5 : 3, .6, false, landing.victim, false,
-                    berry ? 2.0 * scale : 0.0, false, config.id == "magic_grapes" ? 3.0 * scale : 0.0);
+                    berry ? magicBlueberryLightningBurnRate(config, landing.rarity) * landing.effectStrength : 0.0,
+                    false, config.id == "magic_grapes" ? 3.0 * scale : 0.0);
             }
             continue;
         }

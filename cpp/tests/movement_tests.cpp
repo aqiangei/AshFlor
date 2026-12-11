@@ -432,6 +432,30 @@ TEST(a_burrowed_flower_ignores_surface_loose_petals_until_it_surfaces) {
     CHECK(distance(fx.positionOf(loose), looseStart) > 0.0);
 }
 
+TEST(a_burrowed_flower_ignores_the_surface_garbage_and_ant_hole_hitboxes) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    for (const char* id : {"garbage", "ant_hole", "fire_ant_hole"}) {
+        const auto index = content().mobIndex(id);
+        CHECK(index != kInvalidIndex);
+        if (index == kInvalidIndex) continue;
+        const auto stats = content().mobStats(index, Rarity::Common);
+        const Vec2 centre{5000.0, 5000.0};
+        Fixture fx;
+        const Entity mob = fx.spawnMob(centre, stats.radius, stats.mass);
+        fx.world.add<MobType>(mob, MobType{index, Rarity::Common, 1.0});
+        fx.world.add<MobAi>(mob).kind = AiKind::Stationary;
+        const Vec2 start = centre - Vec2{stats.radius * 0.5, 0.0};
+        const Entity player = fx.spawnPlayer(start);
+        fx.world.add<BurrowState>(player, BurrowState{1000.0, true});
+        fx.step(1);
+        CHECK_NEAR(distance(fx.positionOf(player), start), 0.0, 1e-9);
+        fx.world.get<BurrowState>(player).untilMillis = 0.0;
+        fx.step(1);
+        CHECK(distance(fx.positionOf(player), start) > 1.0);
+    }
+}
+
 TEST(tangible_stationary_hole_blocks_players_even_without_mob_separation) {
     std::string error;
     CHECK(loadContent(testsupport::dataDir(), error));
@@ -1110,6 +1134,29 @@ TEST(burrowed_players_cross_training_dummies_and_still_stop_at_other_npcs) {
     CHECK(walkAcross("oracle", true) < 0.0);
 }
 
+TEST(cutter_walks_through_training_dummies_but_not_service_npcs) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    for (const char* id : {"target_dummy", "test_dummy", "oracle"}) {
+        for (const bool cutter : {false, true}) {
+            Fixture fx;
+            NpcSystem npcs;
+            const Vec2 centre{6000, 6000};
+            const auto npc = npcs.spawnNpc(fx.world, fx.terrain, content(),
+                content().mobIndex(id), Rarity::Common, centre, Realm::Overworld, 0.0);
+            CHECK(npc != NULL_ENTITY);
+            if (npc == NULL_ENTITY) continue;
+            const double reach = fx.world.get<Body>(npc).radius + kPlayerBaseRadius;
+            const auto player = fx.spawnPlayer(centre - Vec2{reach + 15.0, 0});
+            if (cutter) fx.world.add<PlayerVisuals>(player).equipFlags = EquipCutter;
+            fx.drive(player, 0, 1);
+            fx.step(45);
+            const bool shouldPass = cutter && std::string_view(id) != "oracle";
+            CHECK((fx.positionOf(player).x > centre.x) == shouldPass);
+        }
+    }
+}
+
 TEST(surfacing_inside_a_training_dummy_preserves_position_until_exit) {
     std::string error;
     CHECK(loadContent(testsupport::dataDir(), error));
@@ -1680,6 +1727,40 @@ TEST(a_bouncing_shot_comes_back_off_a_wall_instead_of_crossing_it) {
     CHECK(fx.velocityOf(shot).x < 0.0);
     CHECK_NEAR(fx.velocityOf(shot).length(), 600.0, 1e-6);
     CHECK_NEAR(fx.positionOf(shot).y, 5000.0, 1e-6);
+}
+
+// #21: both a protruding tile corner and a concave corridor corner must
+// reflect a carrot away; a single straight-wall assertion misses either case.
+TEST(a_bouncing_shot_leaves_convex_and_concave_wall_corners) {
+    for (const bool concave : {false, true}) {
+        Fixture fx;
+        const double corner = 10.0 * kTileSize;
+        if (concave) {
+            fx.wallColumn(10);
+            for (int tx = 0; tx < fx.terrain.tileCols(); ++tx)
+                fx.terrain.setTile(tx, 10, Tile::Solid);
+        } else {
+            fx.terrain.setTile(10, 10, Tile::Solid);
+        }
+        const Entity shot = fx.spawnProjectile({corner - 100, corner - 100},
+                                               {600, 600}, 4000);
+        fx.world.get<Projectile>(shot).bouncesOffWalls = true;
+        fx.step(18);
+        CHECK(!fx.world.has<Dead>(shot));
+        const Vec2 velocity = fx.velocityOf(shot);
+        const Vec2 reflected = fx.positionOf(shot);
+        const Vec2 towardCorner = Vec2{corner, corner} - reflected;
+        CHECK(velocity.x * towardCorner.x + velocity.y * towardCorner.y < 0);
+        if (concave) {
+            CHECK(velocity.x < 0);
+            CHECK(velocity.y < 0);
+        }
+        CHECK_NEAR(velocity.length(), std::sqrt(720000.0), 1e-6);
+        fx.step(9);
+        CHECK((fx.positionOf(shot) - reflected).length() > 100);
+        CHECK((fx.positionOf(shot) - Vec2{corner, corner}).length() > towardCorner.length());
+        CHECK(!fx.terrain.resolveWall(fx.positionOf(shot), 0, Realm::Overworld).collided);
+    }
 }
 
 // ---------------------------------------------------------------------------

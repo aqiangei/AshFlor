@@ -175,6 +175,10 @@ TEST(a_backlogged_viewer_resumes_with_the_latest_delta_after_its_queue_drains) {
         return -1.0f;
     };
     CHECK_NEAR(rosterHealth(healthy), 0.5, 1e-4);
+    const auto rosterBody = std::find_if(healthy.onlineRoster().begin(), healthy.onlineRoster().end(),
+        [](const auto& row) { return row.name == "slowviewer"; });
+    CHECK(rosterBody != healthy.onlineRoster().end());
+    if (rosterBody != healthy.onlineRoster().end()) CHECK_EQ(rosterBody->bodyNetId, ownNetId);
     CHECK(rosterHealth(slow) != 0.5f);
     // No roster rebuild is due here. Only the stalled viewer needs the
     // latest cached roster, even if no other player's state changes again.
@@ -198,6 +202,8 @@ TEST(a_backlogged_viewer_resumes_with_the_latest_delta_after_its_queue_drains) {
     CHECK_NEAR(slow.view().practiceMeter(dummyId).total, firstHit + nextHit, 1e-6);
     CHECK_NEAR(slow.view().practiceMeter(dummyId).dps, (firstHit + nextHit) / 10.0, 1e-6);
     CHECK_NEAR(healthy.view().practiceMeter(dummyId).total, observerHit, 1e-6);
+    CHECK_NEAR(slow.view().practiceMeter(dummyId).lastHit, nextHit, 1e-6);
+    CHECK_NEAR(healthy.view().practiceMeter(dummyId).lastHit, observerHit, 1e-6);
 
     const Entity spawnedDummy = world.create();
     constexpr std::uint32_t spawnedDummyId = 900003;
@@ -212,6 +218,8 @@ TEST(a_backlogged_viewer_resumes_with_the_latest_delta_after_its_queue_drains) {
     drain();
     CHECK_NEAR(slow.view().practiceMeter(spawnedDummyId).total, 25, 1e-6);
     CHECK_NEAR(healthy.view().practiceMeter(spawnedDummyId).total, 0, 1e-6);
+    CHECK_NEAR(slow.view().practiceMeter(spawnedDummyId).lastHit, 25, 1e-6);
+    CHECK_NEAR(healthy.view().practiceMeter(spawnedDummyId).lastHit, 0, 1e-6);
     world.destroy(spawnedDummy);
     CHECK(std::none_of(slow.view().events().begin(), slow.view().events().end(), [&](const ViewEvent& event) {
         return event.kind == net::EventKind::Damage && event.netId == dummyId;
@@ -228,6 +236,30 @@ TEST(a_backlogged_viewer_resumes_with_the_latest_delta_after_its_queue_drains) {
     drain();
     CHECK_NEAR(slow.view().practiceMeter(dummyId).dps, 0, 1e-6);
     CHECK_NEAR(slow.view().practiceMeter(dummyId).total, firstHit + nextHit, 1e-6);
+    CHECK_NEAR(slow.view().practiceMeter(dummyId).lastHit, nextHit, 1e-6);
+}
+
+TEST(minimap_roster_merges_visible_bodies_by_id_even_when_labels_differ) {
+    WorldView view;
+    view.setSelfNetIdForTest(17);
+    RemoteEntity nearby;
+    nearby.netId = 32;
+    nearby.kind = net::EntityKind::Player;
+    nearby.name = "Shared nickname";
+    view.seedForTest(nearby);
+
+    NetClient::OnlineRosterEntry row;
+    row.placed = true;
+    row.name = "Other roster label";
+    row.bodyNetId = 32;
+    CHECK(row.alreadyVisibleOnMap(view));
+    row.bodyNetId = 17;
+    CHECK(row.alreadyVisibleOnMap(view));
+    row.name = nearby.name;
+    row.bodyNetId = 75;
+    CHECK(!row.alreadyVisibleOnMap(view));
+    row.bodyNetId = 0;
+    CHECK(!row.alreadyVisibleOnMap(view));
 }
 
 TEST(a_wrong_password_is_refused_and_a_right_one_is_not) {
@@ -2038,10 +2070,10 @@ TEST(a_wax_is_put_down_through_the_real_server_loop_and_arrives_loose) {
     CHECK_NEAR(seen->radius, 90.0, 0.01);
 }
 
-TEST(spaceship_shots_bring_at_most_three_glitch_flowers_through_the_real_server_loop) {
+TEST(spaceship_and_peas_fire_together_and_the_flower_can_keep_two_glitch_flowers) {
     // The unit tests drive each half on its own -- combat books the landing,
     // the ring answers it. This fires real shots through the server's tick,
-    // from a spaceship in every slot, so the cap is the flower's and not each
+    // from several spaceship slots alongside Peas, so the cap belongs to the flower, not each
     // slot's.
     Harness h("spaceship", {}, flix::testsupport::dataDir(), 0);
     if (!h.ready) { CHECK(false); return; }
@@ -2064,6 +2096,8 @@ TEST(spaceship_shots_bring_at_most_three_glitch_flowers_through_the_real_server_
         slot.configIndex = content().petalIndex("spaceship");
         slot.rarity = Rarity::Super;
     }
+    const auto peas = content().petalIndex("peas");
+    loadout.slots[0].configIndex = peas;
     net::InputFrame attack;
     attack.sequence = 1;
     attack.flags = net::InputAttack;
@@ -2084,7 +2118,11 @@ TEST(spaceship_shots_bring_at_most_three_glitch_flowers_through_the_real_server_
     }, 400));
     if (targets.size() < 4) return;
     for (const Entity target : targets) world.get<Health>(target) = Health{1e15, 1e15, 0.0, 0.0};
+    bool sawPea = false;
     const auto pin = [&] {
+        Query<Projectile>{world}.each([&](Entity, Projectile& shot) {
+            if (shot.owner == player && shot.petalConfigIndex == peas) sawPea = true;
+        });
         const Vec2 centre = world.get<Transform>(player).position;
         for (std::size_t i = 0; i < targets.size(); ++i) {
             Transform* transform = world.tryGet<Transform>(targets[i]);
@@ -2106,21 +2144,22 @@ TEST(spaceship_shots_bring_at_most_three_glitch_flowers_through_the_real_server_
         most = std::max(most, count);
         return count;
     };
-    CHECK(h.stepUntil({&client}, [&] { pin(); return summoned() == 3; }, 1500));
-    const std::vector<Entity> firstThree = world.get<PetalSlotState>(player).shotSummons;
-    CHECK_EQ(firstThree.size(), std::size_t(3));
-    if (firstThree.size() != 3) return;
+    CHECK(h.stepUntil({&client}, [&] { pin(); return summoned() == 2; }, 1500));
+    const std::vector<Entity> firstSummons = world.get<PetalSlotState>(player).shotSummons;
+    CHECK_EQ(firstSummons.size(), std::size_t(2));
+    if (firstSummons.size() != 2) return;
 
-    // Landings at the cap bring no fourth: they move the oldest out to where
+    // Landings at the cap bring no third: they move the oldest out to where
     // they hit, which sends it, still standing, to the back of the line.
-    const Entity oldest = firstThree.front();
+    const Entity oldest = firstSummons.front();
     CHECK(h.stepUntil({&client}, [&] {
         pin();
         summoned();
         const std::vector<Entity>& now = world.get<PetalSlotState>(player).shotSummons;
         return world.isAlive(oldest) && !now.empty() && now.back() == oldest;
     }, 1500));
-    CHECK_EQ(most, 3);
+    CHECK_EQ(most, 2);
+    CHECK(sawPea);
 }
 
 TEST(inventory_packet_flood_shares_a_budget_across_opcodes_and_recovers) {

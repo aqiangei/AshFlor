@@ -654,17 +654,8 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
     // AOI stream first (fresh); then OnlineRoster fills in far-away humans the
     // viewport never carries. Bots only exist in AOI -- they are not sessions.
     const SquadState& squad = net_.squad();
-    const auto squadByName = [&](const std::string& name) {
-        if (!squad.inSquad || name.empty()) return false;
-        for (const auto& m : squad.members) {
-            if (m.name == name || m.account == name) return true;
-        }
-        return false;
-    };
     const auto* worldMaps = renderer_.worldMaps();
     const auto playerPolicy = minimapPlayerPolicy(worldMaps ? worldMaps->forRealm(realm) : nullptr);
-    std::vector<std::string> painted;
-    painted.reserve(16);
     for (const auto& entry : net_.view().entities()) {
         const RemoteEntity& entity = entry.second;
         if (entity.kind != net::EntityKind::Player || entity.isSelf()) continue;
@@ -672,27 +663,17 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
         const std::string label = playerPolicy.label(entity.name, squadmate);
         dot(entity.position, 4.0, squadmate ? 0xFF69B4u : kInk, squadmate, label,
             playerLabelPriority(net_.guild(), entity.guildName, squadmate));
-        painted.push_back(label);
     }
     const std::string selfName =
         net_.profile().username.empty() ? std::string(tr(Msg::You)) : net_.profile().username;
-    const std::string& selfAccount = net_.profile().username;
     const std::uint8_t myRealm = static_cast<std::uint8_t>(realm);
     for (const auto& row : net_.onlineRoster()) {
         if (!playerPolicy.allowsRosterMarkers()) break;
         Vec2 at;bool projected=false;
         if(!row.mapPosition(myRealm,at,projected))continue;
-        if (row.name == selfName || (!selfAccount.empty() && row.name == selfAccount)) continue;
-        bool already = false;
-        for (const std::string& n : painted) {
-            if (n == row.name) {
-                already = true;
-                break;
-            }
-        }
-        if (already) continue;
+        if (row.alreadyVisibleOnMap(net_.view())) continue;
         const std::string markerLabel=row.name+(projected?(ui::language()==ui::Language::Zh?"（白蚁丘内）":" (inside mound)"):"");
-        const bool squadmate = squadByName(row.name);
+        const bool squadmate = squad.contains(row.bodyNetId);
         dot(at, 4.0, squadmate ? 0xFF69B4u : kInk, squadmate, markerLabel,
             playerLabelPriority(net_.guild(), row.guild, squadmate));
     }
@@ -1047,14 +1028,6 @@ void App::drawMazeMinimap(Canvas& canvas, const Rect& box) {
         if (!label.empty()) labels.push_back({{dx, dy - radius - 2.0}, label, priority});
     };
     const SquadState& squad = net_.squad();
-    const auto squadByName = [&](const std::string& name) {
-        if (!squad.inSquad || name.empty()) return false;
-        for (const auto& m : squad.members) {
-            if (m.name == name || m.account == name) return true;
-        }
-        return false;
-    };
-    std::vector<std::string> painted;
     for (const auto& entry : net_.view().entities()) {
         const RemoteEntity& entity = entry.second;
         if (entity.kind != net::EntityKind::Player || entity.isSelf()) continue;
@@ -1063,25 +1036,15 @@ void App::drawMazeMinimap(Canvas& canvas, const Rect& box) {
             entity.name.empty() ? std::string(tr(Msg::Flower)) : entity.name;
         dot(entity.position, 4.0, squadmate ? 0xFF69B4u : kInk, squadmate, label,
             playerLabelPriority(net_.guild(), entity.guildName, squadmate));
-        painted.push_back(label);
     }
     const std::string selfName =
         net_.profile().username.empty() ? std::string(tr(Msg::You)) : net_.profile().username;
-    const std::string& selfAccount = net_.profile().username;
     constexpr std::uint8_t kMazeRealm = static_cast<std::uint8_t>(Realm::Maze);
     for (const auto& row : net_.onlineRoster()) {
-        if (!row.placed || row.realm != kMazeRealm) continue;
-        if (row.name == selfName || (!selfAccount.empty() && row.name == selfAccount)) continue;
-        bool already = false;
-        for (const std::string& n : painted) {
-            if (n == row.name) {
-                already = true;
-                break;
-            }
-        }
-        if (already) continue;
+        if (!row.sameShard || !row.placed || row.realm != kMazeRealm ||
+            row.alreadyVisibleOnMap(net_.view())) continue;
         const Vec2 at{row.x, row.y};
-        const bool squadmate = squadByName(row.name);
+        const bool squadmate = squad.contains(row.bodyNetId);
         dot(at, 4.0, squadmate ? 0xFF69B4u : kInk, squadmate, row.name,
             playerLabelPriority(net_.guild(), row.guild, squadmate));
     }

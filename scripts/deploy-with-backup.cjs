@@ -200,12 +200,13 @@ async function main(){
     assert(waiting.includes('花朵躲石头'),'Waiting page must work before stopping');
     assert(waiting.includes(escape(notes.title)) && waiting.includes(escape(notes.changes[0])),'Current release notes must be visible before stopping');
     if (bootstrap) await new Promise(resolve=>setTimeout(resolve,60000));
-    bonusStoppedAt=Number(ssh('date +%s%3N').trim());
-    assert(Number.isSafeInteger(bonusStoppedAt)&&bonusStoppedAt>0);
     const retiringPid=ssh('systemctl show '+service+' -p MainPID --value').trim();
     assert.match(retiringPid,/^[1-9][0-9]*$/,'No running game process to save');
     stopped=true;ssh('systemctl stop '+service);
     assert.equal(ssh('systemctl show '+service+' -p ExecMainStatus --value').trim(),'0','Game failed to stop cleanly');
+    // Freeze at confirmed stop, not while connected players can still act.
+    bonusStoppedAt=Number(ssh('date +%s%3N').trim());
+    assert(Number.isSafeInteger(bonusStoppedAt)&&bonusStoppedAt>0);
     let saved;
     if(retiringBackgroundSave) {
       // The process can exit before journald drains its final stdout record.

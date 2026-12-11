@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
-#include <sstream>
+#include <utility>
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -323,19 +323,55 @@ bool readWhole(const std::string& path, std::string& out, std::size_t limit, std
         error = "it is a folder";
         return false;
     }
-    if (static_cast<std::uint64_t>(info.st_size) > limit) {
-        error = "too large to open here (" + formatSize(static_cast<std::uint64_t>(info.st_size)) +
-                ")";
+    if (!S_ISREG(info.st_mode)) {
+        error = "it is not a regular file";
         return false;
     }
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
+    const auto tooLarge = [&](const struct stat& metadata) {
+        return static_cast<std::uint64_t>(metadata.st_size) > limit;
+    };
+    if (tooLarge(info)) {
+        error = "too large to open here (" + formatSize(static_cast<std::uint64_t>(info.st_size)) + ")";
+        return false;
+    }
+
+    // Recheck the opened file in case the directory entry changed. A FIFO
+    // replacing it must not block the client on open.
+    const int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK);
+    if (fd < 0) {
         error = std::strerror(errno);
         return false;
     }
-    std::ostringstream buffer;
-    buffer << in.rdbuf();
-    out = buffer.str();
+    if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || tooLarge(info)) {
+        ::close(fd);
+        error = "the file changed before it could be opened";
+        return false;
+    }
+
+    std::string bytes;
+    char buffer[8192];
+    while (true) {
+        const std::size_t remaining = limit - bytes.size();
+        // Read at most one byte over the limit to detect a growing file.
+        const std::size_t amount = remaining < sizeof(buffer) ? remaining + 1 : sizeof(buffer);
+        const auto read = ::read(fd, buffer, amount);
+        if (read == 0) break;
+        if (read < 0) {
+            if (errno == EINTR) continue;
+            error = std::strerror(errno);
+            ::close(fd);
+            return false;
+        }
+        const auto count = static_cast<std::size_t>(read);
+        if (count > remaining) {
+            error = "too large to open here";
+            ::close(fd);
+            return false;
+        }
+        bytes.append(buffer, count);
+    }
+    ::close(fd);
+    out = std::move(bytes);
     return true;
 }
 

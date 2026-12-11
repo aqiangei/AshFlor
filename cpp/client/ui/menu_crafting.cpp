@@ -783,6 +783,7 @@ bool CraftingPanel::render(MenuContext& ctx) {
         const double reloadScale = profile.skills.reloadScale() *
             (1.0 - barReloadCut(content(), [&](int i) { return profile.equipped(content(), i); }, &profile.skills));
         auto lines = petalTooltipLines(inspected.petalIndex, inspected.rarity, profile.skills, reloadScale);
+        appendDnaLuckTooltip(lines, inspected.petalIndex, ctx.net);
         if (inspected.rarity == Rarity::PermanentHyper && !petalCraftsToApex(content(), inspected.petalIndex)) {
             TooltipLine note{tr(Msg::ApexOwnSource), 12.0, kPaper, 6.0};
             note.alpha = 0.78;

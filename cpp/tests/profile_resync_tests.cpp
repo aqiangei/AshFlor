@@ -571,8 +571,15 @@ TEST(goggles_reveal_ghosts_and_allow_hits_only_while_equipped){
     w.get<Transform>(ghost).position.x += 24;
     h.step(6, {&client});
     CHECK_NEAR(w.get<Transform>(sparkle).position.x, w.get<Transform>(ghost).position.x, 0.01);
+    const auto drawsGoggles = [&] {
+        const auto& entities = client.view().entities();
+        const auto body = entities.find(client.view().self().netId);
+        return body != entities.end() && (body->second.equipFlags & EquipParanormalGoggles);
+    };
+    CHECK(!drawsGoggles());
     client.setLoadoutSlot(0,content().petalIndex("paranormal_goggles"),Rarity::Common);
-    CHECK(h.stepUntil({&client},[&]{return client.view().entities().count(900000)>0;}));CHECK(CombatSystem::canHit(w,ghost,player,0));
+    CHECK(h.stepUntil({&client},[&]{return client.view().entities().count(900000)>0 && drawsGoggles();}));
+    CHECK(CombatSystem::canHit(w,ghost,player,0));
     w.get<MobType>(ghost).rarity = Rarity::Uncommon;
     CHECK(h.stepUntil({&client}, [&] {
         return client.view().entities().count(900000) == 0 &&
@@ -589,6 +596,7 @@ TEST(goggles_reveal_ghosts_and_allow_hits_only_while_equipped){
                client.view().entities().count(900001) == 1;
     }));
     CHECK(!CombatSystem::canHit(w,ghost,player,0));
+    CHECK(!drawsGoggles());
     w.destroy(ghost);
     CHECK(h.stepUntil({&client}, [&] { return client.view().entities().count(900001) == 0; }));
     CHECK(!w.isAlive(sparkle));
