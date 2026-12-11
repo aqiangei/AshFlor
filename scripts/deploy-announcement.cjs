@@ -74,7 +74,7 @@ async function connect(c, WebSocketClass = globalThis.WebSocket) {
 }
 async function countdown(broadcast,{sleep=ms=>new Promise(r=>setTimeout(r,ms)),log=console.log}={}) {
   for(const [seconds,wait] of [[120,60],[60,30],[30,20],[10,10]]) {
-    const message=`【维护通知】${seconds}秒后停服更新，请提前结束战斗；预计几十秒后恢复，完成检查后开放。`;
+    const message=`【维护通知】${seconds}秒后停服更新，请提前结束战斗。存档和联机检查完成后开放。`;
     await broadcast(message);
     log(`已确认全服广播：${seconds}秒后维护`);
     await sleep(wait*1000);

@@ -247,6 +247,40 @@ TEST(golden_leaf_reload_on_the_card_is_the_reload_the_server_pays) {
     }
 }
 
+TEST(eternal_fission_does_not_multiply_golden_leaf_reload_credit) {
+    const auto& registry = shippedContent();
+    const auto leaf = registry.petalIndex("golden_leaf");
+    const auto fission = registry.petalIndex("fission");
+    const auto cooldownWith = [&](bool useLeaf, bool useFission) {
+        Flower f({"rose"}, Rarity::Unique);
+        auto& slots = f.world.get<Loadout>(f.player).slots;
+        if (useLeaf) {
+            slots[2].configIndex = leaf;
+            slots[2].rarity = Rarity::Unique;
+        }
+        if (useFission) {
+            slots[1].configIndex = fission;
+            slots[1].rarity = Rarity::Unique;
+        }
+        f.step(f.ticksFor(8000.0));
+        Entity basic = NULL_ENTITY;
+        Query<PetalInstance, Health> live{f.world};
+        live.each([&](Entity e, const PetalInstance& item, const Health&) {
+            if (item.owner == f.player && item.slot == 0 && !f.world.has<Dead>(e)) basic = e;
+        });
+        CHECK(basic != NULL_ENTITY);
+        if (basic == NULL_ENTITY) return -1.0;
+        f.world.get<Health>(basic).current = 0.0;
+        const double brokenAt = f.now + net::kTickMillis;
+        f.step();
+        return f.world.get<Loadout>(f.player).slots[0].reloadReadyAtMillis - brokenAt;
+    };
+    const double baseline = cooldownWith(false, false);
+    const double alone = cooldownWith(true, false);
+    CHECK(baseline > alone && alone >= 0.0);
+    CHECK_NEAR(cooldownWith(true, true), alone, 1e-9);
+}
+
 // #25: taking the antennae off brings the view back to the flower's own --
 // the Vision talent's, or the default -- and never narrower than that.
 TEST(taking_the_antennae_off_returns_the_view_to_the_flowers_own) {

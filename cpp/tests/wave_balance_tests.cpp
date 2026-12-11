@@ -9,7 +9,7 @@
 
 using namespace flix;
 
-TEST(wave_bands_and_loot_limits_hold_across_every_boundary) {
+TEST(wave_bands_and_all_enemy_drops_hold_across_every_boundary) {
     const struct { unsigned wave; int supers, eternals, hypers; } cases[] = {
         {1, 40, 0, 0}, {100, 40, 0, 0}, {101, 20, 20, 0}, {125, 20, 20, 0},
         {126, 8, 32, 0}, {150, 8, 32, 0}, {151, 0, 35, 5}, {170, 0, 35, 5},
@@ -25,9 +25,9 @@ TEST(wave_bands_and_loot_limits_hold_across_every_boundary) {
         CHECK_EQ(count[rarityIndex(Rarity::Super)], row.supers);
         CHECK_EQ(count[rarityIndex(Rarity::Unique)], row.eternals);
         CHECK_EQ(count[rarityIndex(Rarity::Apex)], row.hypers);
-        CHECK(loot[rarityIndex(Rarity::Super)] <= 2);
-        CHECK_EQ(loot[rarityIndex(Rarity::Unique)], row.eternals > 0 ? 1 : 0);
-        CHECK_EQ(loot[rarityIndex(Rarity::Apex)], row.hypers > 0 ? 1 : 0);
+        CHECK_EQ(loot[rarityIndex(Rarity::Super)], row.supers);
+        CHECK_EQ(loot[rarityIndex(Rarity::Unique)], row.eternals);
+        CHECK_EQ(loot[rarityIndex(Rarity::Apex)], row.hypers);
     }
     CHECK_EQ(waveEnemyCount(1, 1), 16);
     CHECK_EQ(waveEnemyCount(100000, 8), 44);
@@ -35,7 +35,7 @@ TEST(wave_bands_and_loot_limits_hold_across_every_boundary) {
     CHECK_EQ(waveStartingRound(249), 124);
 }
 
-TEST(wave_real_rooms_use_the_host_map_and_average_then_cancel_on_timeout) {
+TEST(wave_real_rooms_use_the_host_map_and_average_without_a_timeout) {
     World world;
     WorldMaps maps;
     Terrain terrain;
@@ -93,9 +93,10 @@ TEST(wave_real_rooms_use_the_host_map_and_average_then_cancel_on_timeout) {
     const Entity late = flower(desert, 500);
     dungeon.waveCommand(world, terrain, late, join, rng, 32000.0);
     CHECK(!dungeon.inWave(world, late));
-    tick(200000);
-    CHECK(!dungeon.inWave(world, host));
-    CHECK(world.get<Transform>(host).realm == desert);
+    tick(2000000);
+    CHECK(dungeon.inWave(world, host));
+    CHECK_EQ(dungeon.waveHudFor(world, host, 2000000).durationMillis, 0u);
+    CHECK_EQ(dungeon.waveHudFor(world, host, 2000000).round, 100u);
 }
 
 TEST(wave_clear_records_progress_without_paying_stars_and_avocado_has_a_small_cap) {

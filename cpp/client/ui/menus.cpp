@@ -202,6 +202,8 @@ const std::array<ControlMeta, kControlCount> kControls = {{
     {"Toggle detail display (backup)", Key::G, MenuId::None},
     {"This Run",               Key::Y,          MenuId::None},
     {"Toggle petal rarity glow", Key::Unknown,   MenuId::None},
+    {"Toggle invert attack",  Key::Unknown,     MenuId::None},
+    {"Toggle invert defend",  Key::Unknown,     MenuId::None},
 }};
 
 /// The two icon groups, which are NOT the same button at two positions.
@@ -1229,6 +1231,16 @@ bool MenuSystem::handleKeys(Window& window, NetClient& net) {
             settings_.settingsDirty = true;
             return true;
         }
+        if (boundPressed(settings_.controlKey(ControlAction::ToggleInvertAttack))) {
+            settings_.invertAttack = !settings_.invertAttack;
+            settings_.settingsDirty = true;
+            return true;
+        }
+        if (boundPressed(settings_.controlKey(ControlAction::ToggleInvertDefend))) {
+            settings_.invertDefend = !settings_.invertDefend;
+            settings_.settingsDirty = true;
+            return true;
+        }
         if (net.status() == NetClient::Status::Playing && !net.dead() &&
             boundPressed(settings_.controlKey(ControlAction::ThisRun))) {
             if (open_ != MenuId::Inventory) toggle(MenuId::Inventory);
@@ -1304,7 +1316,7 @@ Rect SkinsPanel::bounds(int w, int h) {
     return cornerPanel(preferredWidth(), SkinsPanel::preferredHeight(), kMenuCornerY, w, h);
 }
 Rect WavePanel::bounds(int w, int h) {
-    return cornerPanel(390.0, 220.0, kMenuCornerY, w, h);
+    return cornerPanel(390.0, 236.0, kMenuCornerY, w, h);
 }
 Rect LeaderboardPanel::bounds(int w, int h) {
     return cornerPanel(preferredWidth(), 500.0, kMenuCornerY, w, h);
@@ -2429,9 +2441,10 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
         const bool hitsTouchControl = touch && std::any_of(touchHitBounds_.begin(), touchHitBounds_.end(),
             [&](Rect control) { return control.w > 0 && dial.intersects(control); });
         if (dial.right() > window.width() - gap || hitsTouchControl) {
-            // Stay next to the equipment. On narrow screens only the touch
-            // controls actually under the dial can push it up.
-            dial.x = std::max(gap, (window.width() - dialWidth) * 0.5);
+            // Keep the touch dial out of the centre of the play area when
+            // the equipment row fills the width. Still clear the controls
+            // under its new position so their touch targets stay separate.
+            dial.x = touch ? gap : std::max(gap, (window.width() - dialWidth) * 0.5);
             double clearAbove = layout.slots.front().y;
             if (touch) {
                 for (Rect control : touchHitBounds_) {
@@ -2479,8 +2492,11 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
         movementLabel.size = 11.0;
         movementLabel.align = Align::Centre;
         movementLabel.baseline = Baseline::Bottom;
-        outlinedText(canvas, hint, canvas.width() * 0.5,
-                     std::max(14.0, loadoutRects_[0].y - 5.0), movementLabel, 1.0);
+        const double captionsAbove = metrics.capsBelow ? 0.0 :
+            kLoadoutCapAbove + kLoadoutCapReachY;
+        const double hintBottom = loadoutRects_[0].y - captionsAbove - 5.0;
+        if (hintBottom >= 14.0)
+            outlinedText(canvas, hint, canvas.width() * 0.5, hintBottom, movementLabel, 1.0);
     }
 
     mobilePresetConfirmRect_ = {};
@@ -2573,8 +2589,13 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
             ? net.view().self().slotCounter[static_cast<std::size_t>(tipIndex)] : -1;
         const auto* combination = tipIndex < visibleSlots
             ? &combinations[static_cast<std::size_t>(tipIndex)] : nullptr;
+        const double manaScale = barManaCostScale(content(), [&](int i) {
+            return resolveEquippedPetal(content(), i, slotAt, visibleSlots);
+        }, visibleSlots, &profile.skills);
         auto lines = equippedPetalTooltipLines(slot.petalIndex, equipped, profile.skills,
-                                               reloadScale, tipIndex, triangleBonus, slotCounter, combination);
+                                               reloadScale, tipIndex, triangleBonus, slotCounter, combination,
+                                               manaScale);
+        appendDnaLuckTooltip(lines, equipped.configIndex, net);
         if (expectedLoadout_.empty() && slot.petalIndex == content().petalIndex("timed_mjolnir")) {
             showTimedHammerExpiry(lines, profile, tipIndex);
         }
@@ -2869,7 +2890,7 @@ void MenuSystem::updateLoadoutInput(Window& window, NetClient& net, double timeS
 }
 
 void MenuSystem::drawDragged(Canvas& canvas, Window& window, const SpriteCache& sprites,
-                             const Profile& profile, double timeSeconds) {
+                             const Profile& profile, double timeSeconds, const NetClient& net) {
     // A petal dragged off the BAR is not drawn here: its own tile lifts off
     // the bar and rides the cursor, which is gardn's drag and the reason a
     // drop reads as putting something down rather than as a click that
@@ -2930,7 +2951,8 @@ void MenuSystem::drawDragged(Canvas& canvas, Window& window, const SpriteCache& 
     const double reloadScale = profile.skills.reloadScale() *
         (1.0 - barReloadCut(content(), [&](int i) { return profile.equipped(content(), i); },
                             &profile.skills));
-    const auto lines = petalTooltipLines(tile.petalIndex, tile.rarity, profile.skills, reloadScale);
+    auto lines = petalTooltipLines(tile.petalIndex, tile.rarity, profile.skills, reloadScale);
+    appendDnaLuckTooltip(lines, tile.petalIndex, net);
     const Rect anchor{pointer.x - side * 0.5, pointer.y - side * 0.5, side, side};
     const auto size = measureTooltip(lines);
     const auto at = tooltipAnchor(anchor, size, canvas.width(), canvas.height());
@@ -3731,7 +3753,7 @@ void MenuSystem::render(Canvas& canvas, Window& window, NetClient& net, const Sp
     // drop into the card must reach the card before the bar decides it landed
     // on nothing.
     updateLoadoutInput(window, net, timeSeconds);
-    drawDragged(canvas, window, sprites, net.profile(), timeSeconds);
+    drawDragged(canvas, window, sprites, net.profile(), timeSeconds, net);
 }
 
 void MenuSystem::drawInviteToasts(Canvas& canvas, Window& window, NetClient& net) {

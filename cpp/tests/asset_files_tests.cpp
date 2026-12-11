@@ -316,6 +316,30 @@ TEST(asset_undo_refuses_a_text_changed_behind_its_back) {
     CHECK(!history.canUndo());
 }
 
+TEST(feedback7260_asset_browser_rejects_non_file_entries) {
+    const auto dir = flix::testsupport::tempUnique("asset_special_files");
+    CHECK_EQ(::mkdir(dir.c_str(), 0755), 0);
+    const auto pipe = dir + "/named-pipe";
+    const auto link = dir + "/alias";
+    const auto regular = dir + "/normal";
+    CHECK_EQ(::mkfifo(pipe.c_str(), 0600), 0);
+    CHECK_EQ(::symlink(pipe.c_str(), link.c_str()), 0);
+    std::string bytes = "untouched";
+    std::string error;
+    for (const auto& path : {pipe, link, std::string("/dev/null")}) {
+        CHECK(!assets::readWhole(path, bytes, 64, error));
+        CHECK_EQ(error, "it is not a regular file");
+        CHECK_EQ(bytes, "untouched");
+    }
+    CHECK(assets::writeWhole(regular, "hello", error));
+    CHECK(assets::readWhole(regular, bytes, 5, error));
+    CHECK_EQ(bytes, "hello");
+    CHECK(!assets::readWhole(regular, bytes, 4, error));
+    CHECK_EQ(bytes, "hello");
+    for (const auto& path : {pipe, link, regular}) ::unlink(path.c_str());
+    ::rmdir(dir.c_str());
+}
+
 TEST(asset_files_on_disk) {
     const std::string dir = flix::testsupport::tempUnique("asset_files");
     ::mkdir(dir.c_str(), 0755);

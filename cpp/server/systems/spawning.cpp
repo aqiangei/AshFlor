@@ -17,6 +17,8 @@ namespace flix {
 namespace {
 
 constexpr double kSpawnedMobBodyScale = 0.75;
+constexpr int kApexBiologistLimitPerRealm = 2;
+constexpr double kApexBiologistDeathSpawnChance = 0.02;
 
 // Set one deadline on every body. The deadline belongs to the body even if
 // the chain is repaired or cut while the protection is running.
@@ -823,6 +825,16 @@ Entity SpawnSystem::spawnMobAt(World& world, const Terrain& terrain, const Conte
     // In a prestige twin only the natural promotion can create an Eternal.
     // Body segments inherit the tier of the head which already passed this gate.
     const auto* authored = worldMaps ? worldMaps->forRealm(realm) : nullptr;
+    if (rarity == Rarity::Ascendant && config.id == "bio_biologist") {
+        int standing = 0;
+        Query<MobTag, MobType, Transform> biologists{world};
+        biologists.without<Dead, Pet>();
+        biologists.each([&](Entity, MobTag&, MobType& type, Transform& at) {
+            if (at.realm == realm && type.configIndex == mobIndex &&
+                type.rarity == Rarity::Ascendant) ++standing;
+        });
+        if (standing >= kApexBiologistLimitPerRealm) return NULL_ENTITY;
+    }
     const bool naturalPrestigeMob = authored && authored->prestigeLevel() >= 2 && zone < zones_.size() &&
         (rarity == Rarity::Unique || (zones_[zone].prestigeThreeDeep && rarity == Rarity::Apex));
     if ((rarity == Rarity::Ascendant || barredFromPrestige(rarity)) && prestigeRealm(realm) &&
@@ -1200,7 +1212,14 @@ void SpawnSystem::answerDeaths(World& world, const Terrain& terrain, const Conte
                 copy = nextSegment;
             }
         }
-        if (config.deathSpawn.present && rng.chance(config.deathSpawn.chance)) {
+        const bool stemCell = config.id == "bio_stem_cell";
+        const bool apexStemCell = stemCell && rarity == Rarity::Ascendant;
+        const double deathSpawnChance =
+            apexStemCell ? kApexBiologistDeathSpawnChance : config.deathSpawn.chance;
+        // A player's hatched stem cell uses the pet brood system. Its death
+        // must never add a wild biologist to whichever map its owner visits.
+        if (config.deathSpawn.present && !(stemCell && world.has<Pet>(e)) &&
+            rng.chance(deathSpawnChance)) {
             std::uint16_t broodIndex = config.deathSpawn.mobIndex;
             int broodCount = config.deathSpawn.count;
             if (const NestBroodRung* rung =
@@ -2073,8 +2092,7 @@ void SpawnSystem::runNests(World& world, const Terrain& terrain, const ContentRe
             if (parent == nullptr) continue;
             const auto escortTier = clampLadderRarity(std::max(rarityIndex(minionRarity(childRarity)),
                 rarityIndex(content.mob(childIndex).minRarity)));
-            const double childRadius = spawnFootprint(content, childIndex, escortTier).radius *
-                kSpawnedMobBodyScale;
+            const double childRadius = spawnFootprint(content, childIndex, escortTier).radius;
             const double clearance = parent->radius + childRadius + 4.0;
             const double bearing = (childAt - anchor).angle();
             bool placed = false;
@@ -4494,14 +4512,18 @@ void SpawnSystem::refillEmptyNaturalRoom(World& world, const Terrain& terrain,
             !content.mob(rootType->configIndex).neverAmbient)
             targets.insert(entity, at.realm, at.position, body.radius);
     });
-    const auto hasTargets = [&](const Viewer& viewer) {
+    const auto hasTargets = [&](const Viewer& viewer, Entity approaching, bool& arrived) {
         const Rect room = fixedRoom(viewer);
         targets.queryRect(viewer.realm, room, roomCandidates);
-        return std::any_of(roomCandidates.begin(), roomCandidates.end(), [&](Entity entity) {
+        const auto reachesRoom = [&](Entity entity) {
             const auto& at = world.get<Transform>(entity);
             return bodyOverlapsRoom(room, at.position, world.get<Body>(entity).radius) &&
                 !terrain.segmentBlocked(viewer.position, at.position, at.realm);
-        });
+        };
+        arrived = approaching != NULL_ENTITY &&
+            std::find(roomCandidates.begin(), roomCandidates.end(), approaching) != roomCandidates.end() &&
+            reachesRoom(approaching);
+        return arrived || std::any_of(roomCandidates.begin(), roomCandidates.end(), reachesRoom);
     };
     // Nearby players can be separated by a wall. Measure the gap from each
     // player's own room, then keep the existing shared refill cooldown per realm.
@@ -4511,7 +4533,12 @@ void SpawnSystem::refillEmptyNaturalRoom(World& world, const Terrain& terrain,
     std::set<Entity> stillEmpty;
     for (const Viewer* observer : observers) {
         const auto& viewer = *observer;
-        if (hasTargets(viewer)) {
+        const auto previous = lowTierGaps_.find(viewer.identity);
+        const Entity approaching = previous != lowTierGaps_.end() && previous->second.realm == viewer.realm
+            ? previous->second.approaching : NULL_ENTITY;
+        bool arrived = false;
+        if (hasTargets(viewer, approaching, arrived)) {
+            if (arrived) nextSparseRefill_[realmIndex(viewer.realm)] = nowMillis + perRealmMillis;
             lowTierGaps_.erase(viewer.identity);
             continue;
         }
@@ -4544,10 +4571,11 @@ void SpawnSystem::refillEmptyNaturalRoom(World& world, const Terrain& terrain,
     next = nowMillis + retryMillis;
     const Rect room = fixedRoom(*starved);
     const bool rescueEmptyRoom = usingReserve || countHighTiers[realmIndex(realm)];
-
+    auto& gap = lowTierGaps_.at(starved->identity);
     const double approachMargin = kViewportBuffer + latentWakeMargin;
     const Rect nearby{room.x - approachMargin, room.y - approachMargin,
                       room.w + 2 * approachMargin, room.h + 2 * approachMargin};
+
     ++census_.sparseProbeTotal;
 
     const auto spawnReady = [&](SpawnZone& zone, std::size_t zoneIndex, std::size_t i, Vec2 at,
@@ -4583,7 +4611,13 @@ void SpawnSystem::refillEmptyNaturalRoom(World& world, const Terrain& terrain,
         zone.latent.pop_back();
         latentPlacementGrid_.clear();
         indexedLatentZones_.assign(zones_.size(), false);
-        next = nowMillis + perRealmMillis;
+        const auto& placedAt = world.get<Transform>(spawned).position;
+        if (bodyOverlapsRoom(room, placedAt, world.get<Body>(spawned).radius) &&
+            !terrain.segmentBlocked(starved->position, placedAt, realm)) {
+            next = nowMillis + perRealmMillis;
+        } else {
+            gap.approaching = spawned;
+        }
         return true;
     };
 
@@ -4746,10 +4780,13 @@ void SpawnSystem::refillEmptyNaturalRoom(World& world, const Terrain& terrain,
     if (moveReadyStock(room, false)) return;
     if (rescueEmptyRoom && moveReadyStock(room, true, Rarity::Apex)) return;
 
-    // As a last resort, let existing mobile stock approach through clear terrain.
-    if (rescueEmptyRoom &&
-        (wakeExisting(nearby, kMinSpawnDistance) || moveReadyStock(nearby, true) ||
-         wakeExisting(room, 2.0 * kPlayerBaseRadius))) return;
+    if (!rescueEmptyRoom || wakeExisting(room, 2.0 * kPlayerBaseRadius)) return;
+
+    // Keep the approach fallback for rooms without a safe direct placement.
+    // One live approaching mob is enough, but keep retrying direct placement.
+    if (world.isAlive(gap.approaching) && !world.has<Dead>(gap.approaching)) return;
+    if (wakeExisting(nearby, kMinSpawnDistance)) return;
+    moveReadyStock(nearby, true);
 
 }
 

@@ -164,7 +164,7 @@ TEST(wave_meteor_health_is_lower_only_for_ultra_and_super_placed_inside) {
             const double scale = inWave && (tier == Rarity::Ultra || tier == Rarity::Super) ? 0.8 : 1.0;
             CHECK_NEAR(health.max, registry.petalStats(meteor, tier).health * scale, 1e-6);
             CHECK_NEAR(health.current, health.max, 1e-6);
-            CHECK_NEAR(world.get<Body>(rocks.front()).radius, 180.0, 1e-9);
+            CHECK_NEAR(world.get<Body>(rocks.front()).radius, 198.0, 1e-9);
         }
     }
 }
@@ -205,8 +205,8 @@ TEST(todo1106_meteor_plants_in_all_stances_and_hyper_last_two_seconds_longer) {
                 });
             CHECK(orbitOffset.length() > 1.0);
             CHECK_NEAR(wrapAngle(plantedOffset.angle() - orbitOffset.angle()), 0.0, 1e-6);
-            CHECK_NEAR(plantedOffset.length(), std::max(orbitOffset.length() + 32.0, 162.0), 1e-6);
-            CHECK_NEAR(world.get<Body>(rock).radius, 180.0, 1e-9);
+            CHECK_NEAR(plantedOffset.length(), std::max(orbitOffset.length() + 32.0, 178.2), 1e-6);
+            CHECK_NEAR(world.get<Body>(rock).radius, 198.0, 1e-9);
             const double duration = rarity == Rarity::Apex ? 22.0 : 20.0;
             CHECK_NEAR(world.get<Lifetime>(rock).remainingSeconds, duration, 1e-9);
             world.get<PlayerInput>(player).current.flags = 0;
@@ -680,7 +680,7 @@ TEST(mecha_missile_uses_summon_damage_talent_for_its_shot) {
     }
 }
 
-TEST(todo1106_factory_machines_cover_common_through_eternal) {
+TEST(factory_assemblers_have_a_single_apex_site_only_in_the_base_factory) {
     const auto& c=shippedContent();WorldMaps maps;Terrain terrain;std::string error;CHECK(maps.load(dataDir(),&terrain,error));
     NpcSystem npcs;std::vector<std::string> warnings;npcs.loadSites(maps,c,warnings);World w;npcs.placeMissing(w,terrain,c,0);
     for(const auto* id:{"computer","prestige_computer"}){
@@ -689,7 +689,12 @@ TEST(todo1106_factory_machines_cover_common_through_eternal) {
             CHECK(w.isAlive(site.entity));++tiers[rarityIndex(site.rarity)];
             if(w.isAlive(site.entity))CHECK(!terrain.blocked(w.get<Transform>(site.entity).position,realm));
         }
-        for(int tier=0;tier<kRarityCount;++tier)CHECK_EQ(tiers[tier],tier<=rarityIndex(Rarity::Unique)?1:0);
+        const bool baseFactory = std::string_view(id) == "computer";
+        for (int tier = 0; tier < kRarityCount; ++tier) {
+            const bool expected = tier <= rarityIndex(Rarity::Unique) ||
+                (baseFactory && tier == rarityIndex(Rarity::Ascendant));
+            CHECK_EQ(tiers[tier], expected ? 1 : 0);
+        }
     }
 }
 TEST(todo1106_conversion_cycles_cannot_create_material_value) {
@@ -698,13 +703,26 @@ TEST(todo1106_conversion_cycles_cannot_create_material_value) {
         {"moon_rock",20},{"rock",1},{"honey",1},{"wax",3},{"rose",1},{"light",1},
         {"dahlia",2},{"battery",2},{"lightning",4},{"pollen",2},{"triangle",1},
         {"cutter",10},{"mimic",20},{"ram",1},{"sawblade",21},{"square",1},
-        {"pentagon",2},{"cogwheel",1},{"fragment",1}};
+        {"pentagon",2},{"cogwheel",1},{"fragment",1},
+        // Positive witness weights for the additional one-way recipes. These
+        // test weights are a conservation check, independent of shop prices.
+        {"iris",1},{"poo",1},{"gas",5},{"fang",1},{"blood_rose",5},
+        {"web",1},{"cotton",1},{"silk",5},{"marble",6}};
     int checked=0;
+    const auto materialValue = [&](std::uint16_t petal) {
+        const auto& id = c.petal(petal).id;
+        const auto found = value.find(id);
+        if (found == value.end()) {
+            testing::reportFailure(__FILE__, __LINE__, "Missing conversion material value: " + id);
+            return 0.0;
+        }
+        return found->second;
+    };
     for(const char* id:{"assembler","cyber_assembler","super_assembler"})
         for(const auto& recipe:c.mob(c.mobIndex(id)).npc.recipes){
             double input=0,output=0;
-            for(const auto& row:recipe.inputs)input+=value.at(c.petal(row.petal).id)*row.count;
-            for(const auto& row:recipe.outputs)output+=value.at(c.petal(row.petal).id)*row.count;
+            for(const auto& row:recipe.inputs)input+=materialValue(row.petal)*row.count;
+            for(const auto& row:recipe.outputs)output+=materialValue(row.petal)*row.count;
             CHECK(!recipe.outputRarity.has_value());CHECK(output<=input);++checked;
         }
     CHECK(checked>=26);

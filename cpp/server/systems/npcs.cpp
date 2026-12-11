@@ -74,6 +74,11 @@ void NpcSystem::loadSites(const WorldMaps& maps, const ContentRegistry& content,
                         return old.realm==site.realm && old.mobIndex==mobIndex && old.rarity==site.rarity;
                     })) sites_.push_back(site);
                 }
+                if (element.npcEveryRarity && map.id() == "computer") {
+                    site.rarity = Rarity::Ascendant;
+                    site.position = Vec2{element.bounds.x, element.bounds.y + 3 * 420.0};
+                    sites_.push_back(site);
+                }
                 continue;
             }
             if (!element.npcEveryRarity) {

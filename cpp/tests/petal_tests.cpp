@@ -252,7 +252,10 @@ struct Rig {
             // moved, then its ring is stepped. A petal that hands the flower
             // momentum -- the bubble -- is only observable through the
             // movement that spends it.
-            if (stepMovement) movement.runPlayerPhase(world, terrain, now, net::kTickSeconds);
+            if (stepMovement) {
+                system.foldModifiers(world, registry, now, net::kTickSeconds);
+                movement.runPlayerPhase(world, terrain, now, net::kTickSeconds);
+            }
             system.run(world, registry, now, net::kTickSeconds, commands, useHatchTerrain ? &terrain : nullptr,
                        &events);
             commands.flush();
@@ -7137,6 +7140,40 @@ TEST(lightning_chain_skips_intangible_invisible_and_invulnerable_targets) {
     }
 }
 
+TEST(area_lightning_only_draws_a_bolt_to_a_visible_ghost) {
+    for (bool goggles : {false, true}) {
+        Rig rig(testsupport::shippedContent());
+        rig.world.add<PlayerVisuals>(rig.player);
+        if (goggles) rig.equip(1, "paranormal_goggles");
+        const Entity ordinary = touchCapacitor(rig);
+        const Vec2 origin = rig.position(rig.petals(0).front());
+        const Vec2 ghostAt = origin + Vec2{75.0, 0.0};
+        const auto ghost = addMob(rig, ghostAt);
+        rig.world.ensure<MobType>(ghost) = MobType{rig.registry.mobIndex("ghost"), Rarity::Common};
+        rig.world.add<GhostTag>(ghost);
+        const auto sparkle = rig.world.create();
+        rig.world.add<GhostSparkle>(sparkle, GhostSparkle{ghost});
+        rig.world.add<Transform>(sparkle, Transform{ghostAt, 0.0, Realm::Overworld});
+        rig.world.add<Body>(sparkle, Body{12.0, 1.0});
+        rig.tick();
+        CHECK_EQ(countStrikes(rig), 0u);
+        pullAway(rig, ordinary);
+        rig.tick();
+        const auto* strike = firstStrike(rig);
+        CHECK(strike != nullptr);
+        if (!strike) continue;
+        CHECK_EQ(strike->points.size(), goggles ? 2u : 1u);
+        CHECK_EQ(std::any_of(strike->points.begin(), strike->points.end(), [&](Vec2 point) {
+            return distanceSq(point, ghostAt) < 1e-6;
+        }), goggles);
+
+        CombatSystem combat;
+        ricochetCombatTick(rig, combat);
+        CHECK(rig.healthOf(ordinary) < 10000.0);
+        CHECK_EQ(rig.healthOf(ghost) < 10000.0, goggles);
+    }
+}
+
 TEST(lightning_broken_without_a_mob_contact_does_not_discharge) {
     Rig rig;
     rig.equip(0, "lightning");
@@ -7366,6 +7403,44 @@ TEST(shovel_allows_passive_corruption_and_has_no_shared_surface_delay) {
     while (rig.now <= expires) rig.tick();
     CHECK(rig.world.get<BurrowState>(rig.player).active);
     CHECK(rig.world.get<BurrowState>(rig.player).untilMillis > expires);
+}
+
+TEST(one_super_shovel_renews_inside_surface_garbage_without_a_shove) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    if (!error.empty()) return;
+    Rig rig(content());
+    rig.withMovement();
+    rig.equip(0, "shovel", Rarity::Super);
+    const Vec2 centre = rig.position(rig.player) + Vec2{140.0, 0.0};
+    const Entity garbage = addMob(rig, centre, "garbage");
+    rig.world.get<Body>(garbage).radius = 80.0;
+    rig.world.add<MobAi>(garbage).kind = AiKind::Stationary;
+    rig.settleEquips();
+    rig.setFlags(net::InputDefend);
+    const auto burrow = [&] { return rig.world.get<BurrowState>(rig.player); };
+    const bool started = rig.tickUntil([&] {
+        const auto* state = rig.world.tryGet<BurrowState>(rig.player);
+        return state && state->active;
+    }, 180);
+    CHECK(started);
+    if (!started) return;
+    const auto expires = burrow().untilMillis;
+    rig.setMove(0.0);
+    const bool entered = rig.tickUntil([&] { return rig.position(rig.player).x > centre.x - 20.0; }, 65);
+    CHECK(entered);
+    if (!entered) return;
+    rig.setMove(0.0, 0.0);
+    rig.world.get<Motion>(rig.player).velocity = {};
+    const auto inside = rig.position(rig.player);
+    CHECK(rig.tickUntil([&] { return rig.now > expires + net::kTickMillis; }, 150));
+    CHECK(burrow().untilMillis > expires);
+    CHECK_NEAR(distance(rig.position(rig.player), inside), 0.0, 1e-6);
+    const auto renewedUntil = burrow().untilMillis;
+    rig.setFlags(0);
+    CHECK(rig.tickUntil([&] { return rig.now > renewedUntil + net::kTickMillis; }, 150));
+    CHECK(!burrow().active);
+    CHECK(distance(rig.position(rig.player), inside) > 1.0);
 }
 
 TEST(wiki_mechanism_lentil_attracts_close_sawblade_and_its_mimic) {
@@ -8506,7 +8581,7 @@ TEST(meteor_aimed_into_a_wall_lands_on_the_near_side) {
     CHECK(at.x > origin.x);
     CHECK(at.x < edge);
     CHECK(!rig.terrain.segmentBlocked(origin, at, Realm::Overworld));
-    CHECK_NEAR(rig.world.get<Body>(rocks.front()).radius, 180.0, 1e-6);
+    CHECK_NEAR(rig.world.get<Body>(rocks.front()).radius, 198.0, 1e-6);
 }
 
 TEST(honey_moves_on_the_throw_tick_and_travels_390_units_while_running) {
@@ -9052,7 +9127,7 @@ TEST(hyper_dice_buffs_noncritical_hits_on_wild_mobs) {
 TEST(durable_sawblade_and_rock_follow_up_contact_and_spend_durability) {
     const auto& registry = testsupport::shippedContent();
     for (const auto* id : {"sawblade", "rock"}) {
-        for (const auto tier : {Rarity::Super, Rarity::Apex}) {
+        for (const auto tier : {Rarity::Super, Rarity::Unique, Rarity::Apex, Rarity::PermanentHyper}) {
             Rig rig(registry);
             rig.setFlags(net::InputAttack);
             const auto petal = hyperContactPetal(rig, id, tier);
@@ -9061,7 +9136,9 @@ TEST(durable_sawblade_and_rock_follow_up_contact_and_spend_durability) {
             const auto base = registry.petalStats(registry.petalIndex(id), tier).damage;
             CombatSystem combat;
             ricochetCombatTick(rig, combat);
-            const double factor = tier == Rarity::Apex ? 1.5 : 1.0;
+            const bool followup = std::string(id) == "sawblade"
+                ? ladderRarity(tier) >= Rarity::Unique : isHyperPetal(tier);
+            const double factor = followup ? 1.5 : 1.0;
             CHECK_NEAR(1e9 - rig.world.get<Health>(mob).current, base * factor, 1e-6);
             CHECK_NEAR(1e9 - rig.world.get<Health>(petal).current, 100.0 * factor, 1e-6);
         }
@@ -9548,7 +9625,7 @@ TEST(apex_observer_clover_and_splitter_keep_distinct_functional_stats) {
     for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
         const bool apex = tier == Rarity::Ascendant;
         const auto clover = registry.petalStats(registry.petalIndex("clover"), tier);
-        CHECK_NEAR(clover.modifiers.luck, 1.15, 1e-7);
+        CHECK_NEAR(clover.modifiers.luck, apex ? 1.25 : 1.15, 1e-7);
         CHECK_NEAR(clover.reloadMillis, apex ? 2000.0 : 2100.0, 1e-7);
         CHECK_NEAR(1.0 / petalCameraZoom(registry, registry.petalIndex("observer"), tier), apex ? 9.4 : 9.2, 1e-7);
     }
@@ -10299,4 +10376,30 @@ TEST(shipped_evasion_talismans_keep_independent_rolls_at_each_loadout_size) {
         CHECK_NEAR(chance(), 1.0 - std::pow(0.70, slot + 1), 1e-9);
     }
     CHECK(chance() < 1.0);
+}
+
+TEST(feedback270_capacitor_never_charges_from_dead_foreign_or_pet_targets) {
+ CHECK(contentLoaded());
+ for(int mode=0;mode<3;++mode){
+  Rig rig;rig.equip(0,"capacitor");rig.freezeRing();rig.settleEquips();rig.settleRing();
+  const auto petal=rig.petals(0).front();const auto mob=addMob(rig,rig.position(petal)+Vec2{5,0});
+  if(mode==0)rig.world.add<Dead>(mob);
+  else if(mode==1)rig.world.get<Transform>(mob).realm=Realm::Maze;
+  else rig.world.add<Pet>(mob,Pet{rig.player});
+  rig.tick(60);CHECK_EQ(countStrikes(rig),0u);CHECK_NEAR(rig.world.get<PetalInstance>(petal).contactMillis,0.0,1e-9);
+ }
+}
+
+TEST(feedback272_current_first_slot_rarity_unlock_matrix) {
+    CHECK(contentLoaded());
+    if (!contentLoaded()) return;
+    for (const auto rarity : {Rarity::Super, Rarity::Unique, Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant}) {
+        for (int tier : {1, 2, 3}) {
+            Rig rig; buyDuplicator(rig, tier);
+            rig.equip(0, "basic", rarity); rig.equip(1, "basic", rarity); rig.settleEquips();
+            const auto expected = tier >= 3 || (tier >= 2 && rarity == Rarity::Super) ? std::size_t(2) : std::size_t(1);
+            CHECK_EQ(rig.petals(0).size(), expected);
+            CHECK_EQ(rig.petals(1).size(), std::size_t(1));
+        }
+    }
 }

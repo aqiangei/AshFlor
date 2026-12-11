@@ -290,7 +290,7 @@ bool App::start(const AppConfig& config, std::string& errorOut) {
     // touch section of Window's header for why the answer cannot wait.
     window_.setTouchClaimHandler([this](const TouchPoint& point) {
         if (menus_.capturesMouse({point.x,point.y})) return false;
-        const bool lobby = screen_ == Screen::Lobby && !net_.joinPending() && !menus_.anyOpen();
+        const bool lobby = screen_ == Screen::Lobby && !net_.lobbyBusy() && !menus_.anyOpen();
         return (lobby ? mobile_.lobbyPresetMode() :
                         touchControlsVisible() && !mobile_.lobbyPresetMode()) &&
                mobile_.hits(point.x, point.y);
@@ -774,7 +774,7 @@ void App::frame(double dt) {
     // its side changes the viewport between one frame and the next, and the
     // claim handler is asked about a contact using whatever the last frame
     // placed.
-    const Rect lobbyPreset = screen_ == Screen::Lobby && !net_.joinPending() && !menus_.anyOpen()
+    const Rect lobbyPreset = screen_ == Screen::Lobby && !net_.lobbyBusy() && !menus_.anyOpen()
         ? lobbyPresetBounds(window_.width(), window_.height()) : Rect{};
     if (screen_ == Screen::Lobby) {
         mobile_.layoutLobbyPreset(lobbyPreset);
@@ -1114,7 +1114,7 @@ void App::frame(double dt) {
             // is up, and there is nothing logged in yet for a panel to show.
             menus_.renderStripOnly(canvas, window_, timeSeconds_);
         }
-        else if (screen_ == Screen::Lobby && net_.joinPending()) {
+        else if (screen_ == Screen::Lobby && net_.lobbyBusy()) {
             // Ready has gone out. Nothing on the lobby can be used until the
             // server answers (updateLobby), so none of it is shown -- the
             // panels and the strip included; they are back with the world.
@@ -1247,7 +1247,7 @@ void App::frame(double dt) {
             target.searchParams.set('name',Module.feedbackUsername||'');
             if(feedbackLink.href!==target.href) feedbackLink.href=target.href;
         }
-    }), (screen_==Screen::Login||screen_==Screen::Lobby)&&!menus_.anyOpen()&&!net_.joinPending(),
+    }), (screen_==Screen::Login||screen_==Screen::Lobby)&&!menus_.anyOpen()&&!net_.lobbyBusy(),
        window_.width(),menus_.stripRight(),menus_.stripBottom(),screen_==Screen::Lobby&&net_.dailyStreak().known,
        menus_.feedbackButton().right(),streakDetailsOpen_,kAshflorFeedbackBoard,
        screen_==Screen::Lobby?nameBox_.x:0,screen_==Screen::Lobby?nameBox_.y:0,

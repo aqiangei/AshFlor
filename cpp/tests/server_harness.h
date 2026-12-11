@@ -800,6 +800,9 @@ struct GameServerPeer {
     }
 
     static Database& authorityDb(GameServer& s) { return s.database_; }
+    static Json transfer(GameServer& s, const std::string& token, const Json& request) {
+        return s.accountTransfer(token, request);
+    }
     static Json relaySkinReview(GameServer& server, const std::string& key, const Json& request) {
         return server.relaySkinReview(key, request);
     }

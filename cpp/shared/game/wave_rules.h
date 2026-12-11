@@ -22,19 +22,9 @@ constexpr int waveEnemyCount(std::uint64_t wave, int players) {
            4 * (std::clamp(players, 1, 4) - 1);
 }
 
-// At most two Super rolls and one roll of each higher tier per round.
-// Spread selection across the pack so the first few kills cannot exhaust it.
-constexpr bool waveLootSlot(std::uint64_t wave, int slot, int packSize) {
-    const Rarity rarity = waveEnemyRarity(wave, slot);
-    int ordinal = 0;
-    int count = 0;
-    for (int i = 0; i < packSize; ++i) {
-        if (waveEnemyRarity(wave, i) != rarity) continue;
-        if (i < slot) ++ordinal;
-        ++count;
-    }
-    return ordinal == count / 2 ||
-           (rarity == Rarity::Super && count >= 8 && ordinal == count - 1);
+// Every enemy in the round can roll its normal drops.
+constexpr bool waveLootSlot(std::uint64_t, int slot, int packSize) {
+    return slot >= 0 && slot < packSize;
 }
 
 constexpr double avocadoEggRadiusScale(int avocadoTier, int eggTier) {

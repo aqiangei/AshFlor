@@ -11,6 +11,7 @@
 #include <string>
 
 #include "client/ui/content_i18n.h"
+#include "client/ui/i18n.h"
 #include "client/ui/menu_theme.h"
 #include "client/ui/menus.h"
 #include "client/ui/text.h"
@@ -236,16 +237,16 @@ bool LeaderboardPanel::render(MenuContext& ctx) {
 
     pillButton(canvas, refreshRect, tipRefresh(), kLeaderboardSkin.border);
     panelClose(canvas, closeRect, closeRect.contains(mouse));
-    pillButton(canvas, xpTab, "等级榜", !hyper_ && !playtime_ && !damage_ ? 0x85530Cu : kLeaderboardSkin.border);
-    pillButton(canvas, hyperTab, legacyHoldings ? "超凡持有" : "Apex 总数", hyper_ ? 0x85530Cu : kLeaderboardSkin.border);
-    pillButton(canvas, timeTab, "有效游玩时间", playtime_ ? 0x85530Cu : kLeaderboardSkin.border);
-    pillButton(canvas, damageTab, "伤害统计", damage_ ? 0x85530Cu : kLeaderboardSkin.border);
+    pillButton(canvas, xpTab, trEnZh("Levels", "等级榜"), !hyper_ && !playtime_ && !damage_ ? 0x85530Cu : kLeaderboardSkin.border);
+    pillButton(canvas, hyperTab, legacyHoldings ? trEnZh("Apex", "超凡持有") : trEnZh("Total Apex", "Apex 总数"), hyper_ ? 0x85530Cu : kLeaderboardSkin.border);
+    pillButton(canvas, timeTab, trEnZh("Playtime", "有效游玩时间"), playtime_ ? 0x85530Cu : kLeaderboardSkin.border);
+    pillButton(canvas, damageTab, trEnZh("Damage", "伤害统计"), damage_ ? 0x85530Cu : kLeaderboardSkin.border);
     if (!damage_) {
         const auto rank = ctx.net.ownLeaderboardRank(playtime_, hyper_);
-        const std::string status = pending ? "查询中" : rank ? "第 " + std::to_string(rank) + " 名" : "未上榜";
+        const std::string status = pending ? trEnZh("Loading", "查询中") : rank ? trEnZh("Rank ", "第 ") + std::to_string(rank) + trEnZh("", " 名") : trEnZh("Unranked", "未上榜");
         TextStyle info;
         info.size = 15;
-        text(canvas, "我的排行  " + status, panel.x + 15.0, panel.y + 103.0, info);
+        text(canvas, trEnZh("My rank: ", "我的排行  ") + status, panel.x + 15.0, panel.y + 103.0, info);
     }
     if (hyper_) {
         const auto pages = std::max(1u, (ctx.net.hyperHoldingsTotal()+kHyperBoardPageSize-1)/kHyperBoardPageSize);
@@ -256,7 +257,7 @@ bool LeaderboardPanel::render(MenuContext& ctx) {
         pillButton(canvas, nextPage, ">", kLeaderboardSkin.border);
     }
 
-    if (damage_) pillButton(canvas, startTrial, "10 秒测试", kLeaderboardSkin.border);
+    if (damage_) pillButton(canvas, startTrial, trEnZh("10s test", "10 秒测试"), kLeaderboardSkin.border);
 
     canvas.save();
     canvas.beginPath();
@@ -275,9 +276,9 @@ bool LeaderboardPanel::render(MenuContext& ctx) {
         const auto fit = [&](const std::string& value, double maxWidth, double size) {
             return std::min(size, size * maxWidth / std::max(1.0, measure(value, size)));
         };
-        const std::string header = pending ? "正在读取历史成绩…" :
-            practice.ownRank == 0 ? "我的历史 · 到丛林超级木桩开始测试" :
-            "我的历史 · 总排名 #" + std::to_string(practice.ownRank);
+        const std::string header = pending ? trEnZh("Loading history…", "正在读取历史成绩…") :
+            practice.ownRank == 0 ? trEnZh("My history · Test at the jungle Super dummy", "我的历史 · 到丛林超级木桩开始测试") :
+            trEnZh("My history · Overall rank #", "我的历史 · 总排名 #") + std::to_string(practice.ownRank);
         text(canvas, header, left, y + 15.0, label);
         y += kColumnHeader;
         const auto draw = [&](const auto& entries, bool own) {
@@ -291,7 +292,7 @@ bool LeaderboardPanel::render(MenuContext& ctx) {
                                 static_cast<float>(panel.w - 20), static_cast<float>(y - top));
                 label.align = Align::Left;
                 label.fill = own ? kPaper : rankColor(static_cast<int>(i) + 1);
-                const auto name = own ? (row.historical ? "旧版成绩" : (row.published ? "已公开" : "私密配装")) :
+                const auto name = own ? (row.historical ? trEnZh("Legacy result", "旧版成绩") : (row.published ? trEnZh("Published", "已公开") : trEnZh("Private build", "私密配装"))) :
                     std::to_string(i + 1) + ". " + row.name;
                 label.size = fit(name, (right - left) * 0.48, 15.0);
                 text(canvas, name, left, top + 12.0, label);
@@ -306,9 +307,9 @@ bool LeaderboardPanel::render(MenuContext& ctx) {
                 text(canvas, formatCompact(row.damage / net::kPracticeWindowSeconds) + " DPS",
                      scoreRight, top + 18.0, label);
                 if (own) {
-                    if (!row.historical) pillButton(canvas, share, row.published ? "设为私密" : "公开", kLeaderboardSkin.border);
+                    if (!row.historical) pillButton(canvas, share, row.published ? trEnZh("Unpublish", "设为私密") : trEnZh("Publish", "公开"), kLeaderboardSkin.border);
                     const bool confirm = pendingDeleteRecord_ == row.id && ctx.timeSeconds < pendingDeleteUntil_;
-                    pillButton(canvas, remove, confirm ? "确认删除" : "删除",
+                    pillButton(canvas, remove, confirm ? trEnZh("Confirm", "确认删除") : trEnZh("Delete", "删除"),
                                confirm ? 0xB74A40u : kLeaderboardSkin.border);
                     if (!pending && ctx.pressed() && view.contains(mouse) && remove.contains(mouse)) {
                         if (confirm) {
@@ -338,7 +339,7 @@ bool LeaderboardPanel::render(MenuContext& ctx) {
                 const double details = top + kRowHeight + 18.0 * ((row.loadout.size() + 1) / 2);
                 label.size = 12;
                 if (row.breakdown.empty()) {
-                    text(canvas, "旧成绩 · 无逐秒明细", left, details + 10, label);
+                    text(canvas, trEnZh("Legacy result · No per-second data", "旧成绩 · 无逐秒明细"), left, details + 10, label);
                     continue;
                 }
                 std::array<double, net::kPracticeWindowSeconds> seconds{};
@@ -351,7 +352,7 @@ bool LeaderboardPanel::render(MenuContext& ctx) {
                     const auto& source = row.breakdown[j];
                     for (std::size_t k = 0; k < seconds.size(); ++k) seconds[k] += source.seconds[k];
                     const auto index = content().petalIndex(source.petal);
-                    const auto name = source.petal.empty() ? std::string("其他伤害") :
+                    const auto name = source.petal.empty() ? std::string(trEnZh("Other damage", "其他伤害")) :
                         std::string(rarityTr(source.rarity)) + " " +
                         petalNameTr(source.petal, index == kInvalidIndex ? source.petal.c_str() :
                                      content().petal(index).name.c_str());
@@ -383,8 +384,8 @@ bool LeaderboardPanel::render(MenuContext& ctx) {
                 const double chartBottom = chartTop + 64;
                 const double peak = *std::max_element(seconds.begin(), seconds.end());
                 label.align = Align::Left;
-                text(canvas, std::string(single ? "单花瓣 DPS · 点此看全套 · " : "全套 DPS · 点花瓣查看 · ") +
-                     "峰值 " + formatCompact(peak), left, chartTop, label);
+                text(canvas, std::string(single ? trEnZh("Petal DPS · Select for loadout · ", "单花瓣 DPS · 点此看全套 · ") : trEnZh("Loadout DPS · Select a petal · ", "全套 DPS · 点花瓣查看 · ")) +
+                     trEnZh("Peak ", "峰值 ") + formatCompact(peak), left, chartTop, label);
                 canvas.beginPath();
                 for (std::size_t j = 0; j < seconds.size(); ++j) {
                     const double x = left + (right - left) * j / (seconds.size() - 1);
@@ -404,10 +405,10 @@ bool LeaderboardPanel::render(MenuContext& ctx) {
         label.align = Align::Left;
         label.size = 14.0;
         label.fill = kPaper;
-        text(canvas, "公开配装榜 · 超级木桩 10 秒", left, y + 15.0, label);
+        text(canvas, trEnZh("Public builds · Super dummy · 10s", "公开配装榜 · 超级木桩 10 秒"), left, y + 15.0, label);
         y += kColumnHeader;
         if (practice.published.empty() && !pending)
-            text(canvas, "还没有玩家公开配装。", left, y + 15.0, label);
+            text(canvas, trEnZh("No public builds yet.", "还没有玩家公开配装。"), left, y + 15.0, label);
         draw(practice.published, false);
     } else if (rowCount == 0) {
         TextStyle empty;
@@ -415,7 +416,7 @@ bool LeaderboardPanel::render(MenuContext& ctx) {
         empty.align = Align::Centre;
         empty.baseline = Baseline::Top;
         empty.strokeWidth = 0.0;
-        textAtAlpha(canvas, pending ? "加载中…" : (hyper_ ? "暂无 Apex 持有记录" : "暂无账号"),
+        textAtAlpha(canvas, pending ? trEnZh("Loading…", "加载中…") : (hyper_ ? trEnZh("No Apex holdings yet", "暂无 Apex 持有记录") : trEnZh("No accounts yet", "暂无账号")),
                     panel.x + panel.w * 0.5, y + 20.0, empty, 0.7);
     } else {
         const double rankX = panel.x + 15.0;
@@ -427,11 +428,11 @@ bool LeaderboardPanel::render(MenuContext& ctx) {
         header.size = 14.0;
         header.baseline = Baseline::Top;
         header.strokeWidth = 0.0;
-        textAtAlpha(canvas, showLegacyHoldings ? "总H" : "#", rankX, y + 8.0, header, 0.8);
-        textAtAlpha(canvas, "玩家", nameX, y + 8.0, header, 0.8);
-        textAtAlpha(canvas, showLegacyHoldings ? "花瓣" : (hyper_ || playtime_ ? "" : "等级"), levelX, y + 8.0, header, 0.8);
+        textAtAlpha(canvas, showLegacyHoldings ? trEnZh("Total H", "总H") : "#", rankX, y + 8.0, header, 0.8);
+        textAtAlpha(canvas, trEnZh("Player", "玩家"), nameX, y + 8.0, header, 0.8);
+        textAtAlpha(canvas, showLegacyHoldings ? trEnZh("Petal", "花瓣") : (hyper_ || playtime_ ? "" : trEnZh("Level", "等级")), levelX, y + 8.0, header, 0.8);
         header.align = Align::Right;
-        textAtAlpha(canvas, hyper_ ? (showLegacyHoldings ? "数量" : "Apex 总数") : (playtime_ ? "活跃小时" : "XP"), xpX, y + 8.0, header, 0.8);
+        textAtAlpha(canvas, hyper_ ? (showLegacyHoldings ? trEnZh("Count", "数量") : trEnZh("Total Apex", "Apex 总数")) : (playtime_ ? trEnZh("Active hours", "活跃小时") : "XP"), xpX, y + 8.0, header, 0.8);
         y += kColumnHeader;
 
         for (std::size_t i = 0; i < rowCount; ++i) {
@@ -528,7 +529,7 @@ bool WavePanel::render(MenuContext& ctx) {
 
     Canvas& canvas = ctx.canvas;
     panelCard(canvas, panel, kLeaderboardSkin);
-    panelHeading(canvas, panel, "Wave 试炼");
+    panelHeading(canvas, panel, trEnZh("Wave trial", "Wave 试炼"));
     panelClose(canvas, close, close.contains(mouse));
     TextStyle info;
     info.size = 14.0;
@@ -536,19 +537,20 @@ bool WavePanel::render(MenuContext& ctx) {
         fillQuadRound(canvas, {left, y + 49.0, 10.0, 10.0}, 5.0, colour);
         text(canvas, label, left + 16.0, y + 54.0, info);
     };
-    lamp(x, !status.known ? "查询房间中" :
-             "房间已占用 " + std::to_string(status.occupied) + "/" + std::to_string(kWaveRoomCount),
+    lamp(x, !status.known ? trEnZh("Checking rooms", "查询房间中") :
+             trEnZh("Rooms used: ", "房间已占用 ") + std::to_string(status.occupied) + "/" + std::to_string(kWaveRoomCount),
          !status.known ? 0x9BA4AAu : full ? 0xF47776u : 0x8EE26Au);
     lamp(panel.x + panel.w * .46,
-         "奖励由指定怪物直接掉落", 0x8EE26Au);
-    text(canvas, full ? "所有房间已占用，释放后可开房。" :
-         "最多 " + std::to_string(kWaveMaxPlayers) + " 人，开房 30 秒后开打。",
+         trEnZh("All enemies can drop loot", "每只怪物都可掉落"), 0x8EE26Au);
+    text(canvas, full ? trEnZh("Rooms full. Create when one is free.", "所有房间已占用，释放后可开房。") :
+         trEnZh("Up to ", "最多 ") + std::to_string(kWaveMaxPlayers) + trEnZh(" players; starts 30s after creation.", " 人，开房 30 秒后开打。"),
          x, y + 74.0, info);
-    pillButton(canvas, start, "创建房间", full ? 0x767676u : kLeaderboardSkin.border);
-    pillButton(canvas, leave, "离开房间", kLeaderboardSkin.border);
-    inputField(canvas, field, code_, "六位房号", typing, ctx.timeSeconds, &field_);
-    pillButton(canvas, join, "加入", valid ? kLeaderboardSkin.border : 0x767676u);
-    text(canvas, "开房地图决定怪物种类，起始波按队员等级的一半取平均。", x, y + 195.0, info);
+    pillButton(canvas, start, trEnZh("Create", "创建房间"), full ? 0x767676u : kLeaderboardSkin.border);
+    pillButton(canvas, leave, trEnZh("Leave", "离开房间"), kLeaderboardSkin.border);
+    inputField(canvas, field, code_, trEnZh("6-digit code", "六位房号"), typing, ctx.timeSeconds, &field_);
+    pillButton(canvas, join, trEnZh("Join", "加入"), valid ? kLeaderboardSkin.border : 0x767676u);
+    text(canvas, trEnZh("Map sets mobs; start wave = half the average player level.", "开房地图决定怪物种类，起始波按队员等级的一半取平均。"), x, y + 195.0, info);
+    text(canvas, trEnZh("Eternal and higher loot shares a server-wide limit.", "永恒及以上掉落由同服所有试炼房间共用额度。"), x, y + 216.0, info);
     return true;
 }
 

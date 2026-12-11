@@ -278,6 +278,10 @@ void Connection::compactOutbound() {
     while(!outboundBoundaries_.empty()&&outboundBoundaries_.front().end<=outboundSent_)outboundBoundaries_.pop_front();
     if (outboundSent_ == outbound_.size()) {
         outbound_.clear();
+        // Skin catalogs and large profiles are occasional bursts. Keep the
+        // small battle buffer, without retaining every connection's peak.
+        if (outbound_.capacity() > kMaxFrameBytes)
+            std::vector<std::byte>().swap(outbound_);
         outboundSent_ = 0;
     } else if (outboundSent_ > kCompactThreshold) {
         for(auto& boundary:outboundBoundaries_)boundary.end-=outboundSent_;

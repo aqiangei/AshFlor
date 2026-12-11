@@ -1108,6 +1108,7 @@ private:
         Realm realm;
         double since;
         double lastTried;
+        Entity approaching = NULL_ENTITY;
     };
     std::unordered_map<Entity, LowTierGap> lowTierGaps_;
     std::array<double, kMaxRealms> nextSparseRefill_{};

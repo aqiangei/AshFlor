@@ -7,6 +7,41 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../cpp/client/web/asset_stream.js'), 'utf8');
+
+test('complete WASM cache is reused only for the requested version', async () => {
+  let stored;
+  const indexedDB = {
+    open() {
+      const request = {};
+      queueMicrotask(() => {
+        request.result = {
+          close() {},
+          transaction() {
+            const tx = {};
+            tx.objectStore = () => ({
+              put(value) { stored = value; return {}; },
+              get() { return {result: stored}; },
+            });
+            queueMicrotask(() => tx.oncomplete());
+            return tx;
+          },
+        };
+        request.onsuccess();
+      });
+      return request;
+    },
+  };
+  const cache = vm.runInNewContext(source + '\npackedWasmCache', { indexedDB });
+  const first = '/client-assets/sha256-' + 'a'.repeat(64) + '/bundle.wasm.bin';
+  const second = '/client-assets/sha256-' + 'b'.repeat(64) + '/bundle.wasm.bin';
+  const bytes = new Blob(['complete package']);
+  assert.equal(await cache(first), null);
+  await cache(first, bytes);
+  assert.equal(await cache(first), bytes);
+  assert.equal(await cache(second), null);
+  await cache(second, bytes);
+  assert.equal(await cache(first), null);
+});
 const streamAsset = vm.runInNewContext(source + '\nresumableAssetBody', {
   AbortController, ReadableStream, URL, clearTimeout, setTimeout,
 });

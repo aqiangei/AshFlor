@@ -730,6 +730,8 @@ void Replicator::build(World& world, Entity viewer, ClientView& view,
             self.splitMaxMana = static_cast<float>(mana->max);
         }
     }
+    if (const auto* modifiers = world.tryGet<PlayerModifiers>(viewer))
+        self.luck = std::isfinite(modifiers->luck) ? modifiers->luck : 1.0;
     self.level = 1;
     self.wave = frame.wave;
     const auto remainingMillis = [&](double until) {
@@ -766,6 +768,7 @@ void Replicator::build(World& world, Entity viewer, ClientView& view,
         self.secondChanceCooldownMillis != last.secondChanceCooldownMillis ||
         self.bandageMillis != last.bandageMillis) selfMask |= net::SelfCombatTimers;
     if (self.wave != last.wave) selfMask |= net::SelfWave;
+    if (!view.selfSent || self.luck != last.luck) selfMask |= net::SelfLuck;
     out.u8(selfMask);
     if (selfMask & net::SelfHealth) {
         out.f32(self.health);
@@ -796,6 +799,7 @@ void Replicator::build(World& world, Entity viewer, ClientView& view,
         out.u32(self.wave.durationMillis);
         out.u8(static_cast<std::uint8_t>(self.wave.theme));
     }
+    if (selfMask & net::SelfLuck) out.f64(self.luck);
     view.self = self;
     view.selfSent = true;
 
@@ -1305,6 +1309,7 @@ void Replicator::build(World& world, Entity viewer, ClientView& view,
         out.varU32(meter.netId);
         out.f64(meter.dps);
         out.f64(meter.total);
+        out.f64(meter.lastHit);
         ++eventCount;
     }
     // The viewer's position as the header above carried it and the client

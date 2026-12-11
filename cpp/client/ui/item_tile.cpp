@@ -348,7 +348,7 @@ ClusterShape clusterShape(const SpriteCache* sprites, std::uint16_t petalIndex, 
     static constexpr SpritePose spritePoses[] = {
         {"magic_battery", 27}, {"magic_bone", 0}, {"magic_fang", -180},
         {"magic_missile", -54}, {"magic_rocket", -54}, {"magic_rubber", 42},
-        {"magic_starfish", 0}, {"rubber", 27}, {"triangle", -90},
+        {"magic_starfish", 0}, {"rubber", 27}, {"triangle", -65},
     };
     static const auto byArtwork = [] {
         std::vector<const SpritePose*> poses(content().petalCount(), nullptr);
@@ -754,10 +754,13 @@ void drawItemTile(Canvas& canvas, const SpriteCache& sprites, Rect rect, const I
     }
 
     setFill(canvas, border);
+    // Apex's outer curve shares the magic rim's corner centre: the rim is
+    // inset by 2.5 design units, with a radius of 3 at its centreline.
+    const double plateRadius = tile.rarity == Rarity::Ascendant ? kPlateRadius + 2.5 : kPlateRadius;
     canvas.beginPath();
     canvas.roundRect(static_cast<float>(-kPlateSide * 0.5), static_cast<float>(-kPlateSide * 0.5),
                      static_cast<float>(kPlateSide), static_cast<float>(kPlateSide),
-                     static_cast<float>(kPlateRadius));
+                     static_cast<float>(plateRadius));
     canvas.fill();
     if (magic) {
         // Keep the outer edge and the face in the rarity colour. The blue

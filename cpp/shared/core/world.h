@@ -122,6 +122,9 @@ public:
     /// Live entity count.
     std::size_t size() const { return liveCount_; }
 
+    /// Call between simulation ticks. Keeps archetypes and query matches stable.
+    std::size_t releaseEmptyStorage();
+
     /// Bumped on every create and destroy, so a derived view can tell in O(1)
     /// whether it is stale. Deliberately NOT bumped by add/remove: those move
     /// an entity between archetypes but cannot change which entities exist.

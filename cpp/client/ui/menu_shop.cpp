@@ -1229,7 +1229,8 @@ bool ShopPanel::render(MenuContext& ctx) {
     if (showOfferTooltip) {
         const auto index = static_cast<std::size_t>(touchTooltip ? state.touchOfferTooltip.target : hoveredOffer);
         const ShopOffer& offer = state.offers[index];
-        const auto lines = petalTooltipLines(offer.petalIndex, offer.rarity, SkillSet{}, 1.0);
+        auto lines = petalTooltipLines(offer.petalIndex, offer.rarity, SkillSet{}, 1.0);
+        appendDnaLuckTooltip(lines, offer.petalIndex, ctx.net);
         paintOfferTooltip(canvas, offerTiles[index], lines, ctx.altMode);
     }
 

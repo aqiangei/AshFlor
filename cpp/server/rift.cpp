@@ -106,7 +106,7 @@ void GameServer::enterRift(Session& session, Vec2 position) {
     if (activeMarkHold(session) || riftPhase_ != RiftPhase::Open || wallClockMillis_ >= riftDeadline_ ||
         riftEntrants_.size() >= kRiftCapacity || riftEntrants_.count(session.userId) ||
         !session.playing() || !isStanding(world_, session.entity) || session.inRift ||
-        session.arena || session.split() || session.controlling != 0 || session.controlledBy != 0)
+        session.arena || session.controlling != 0 || session.controlledBy != 0)
         return;
     bool found = false;
     const Realm main = worldMaps_.realmOfId("rift_main", found);
@@ -114,6 +114,7 @@ void GameServer::enterRift(Session& session, Vec2 position) {
     const Transform origin = world_.get<Transform>(session.entity);
     const auto viewport = world_.get<PlayerLocation>(session.entity).viewport;
     const NetId netId = world_.get<NetId>(session.entity);
+    // Normal world exit tears down both halves and their pets before the temporary Rift loadout.
     despawnPlayer(session, true);
     session.inRift = true;
     session.riftReturnRealm = origin.realm;

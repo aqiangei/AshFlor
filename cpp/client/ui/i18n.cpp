@@ -237,6 +237,10 @@ const char* controlTitle(ControlAction action) {
     switch (action) {
         case ControlAction::TogglePetalRarityGlow:
             return trEnZh("Toggle petal rarity glow", "切换花瓣稀有度光晕");
+        case ControlAction::ToggleInvertAttack:
+            return trEnZh("Toggle invert attack", "切换反转攻击");
+        case ControlAction::ToggleInvertDefend:
+            return trEnZh("Toggle invert defend", "切换反转防御");
         case ControlAction::ThisRun: return trEnZh("This Run", "本局收集");
         case ControlAction::MoveUp: return tr(Msg::MoveUp);
         case ControlAction::MoveDown: return tr(Msg::MoveDown);

@@ -121,7 +121,6 @@ bool HelPlinkoPanel::render(MenuContext& ctx, bool interactive) {
         sessionToken_ = ctx.net.sessionToken();
         connectionGeneration_ = ctx.net.connectionGeneration();
     }
-    const double firstLeg = dropDuration() / (kHelPlinkoRows + 1);
     const auto chip = content().petalIndex(kPlinkoChipPetal);
     for (const auto& reply : ctx.net.takeHelPlinkoReplies()) {
         const auto found = std::find_if(pending_.begin(), pending_.end(), [&](const Request& request) {
@@ -139,7 +138,7 @@ bool HelPlinkoPanel::render(MenuContext& ctx, bool interactive) {
             if (request.action == HelPlinkoAction::Drop)
                 autoEnabled_[tier] = false;
         } else if (request.action == HelPlinkoAction::Drop) {
-            falling_.push_back({reply.path, request.rarity, std::max(request.sentAt, now - firstLeg)});
+            falling_.push_back({reply.path, request.rarity, now});
         } else if (plinkoBuyCount(request.action) > 0) {
             message_ = std::string(trEnZh("Purchased ×", "筹码已买入 ×")) + std::to_string(plinkoBuyCount(request.action));
         } else if (request.action == HelPlinkoAction::Exchange) {
@@ -365,15 +364,19 @@ bool HelPlinkoPanel::render(MenuContext& ctx, bool interactive) {
                  radius, (offset + drift) / radius * 0.95, impact * 0.09, chipInBoard.rarity);
     };
     for (const auto& ball : falling_) drawFalling(ball);
-    for (const auto& request : pending_) {
-        if (request.action == HelPlinkoAction::Drop)
-            drawFalling({0, request.rarity, std::max(request.sentAt, now - firstLeg)});
-    }
     canvas.restore();
 
+    const auto awaiting = std::count_if(pending_.begin(), pending_.end(), [](const Request& request) {
+        return request.action == HelPlinkoAction::Drop;
+    });
+    const auto falling = chipsInPlay(now) - awaiting;
     std::string status = message_.empty() ? trEnZh("Tap a chip to drop it", "点筹码即可投入") : message_;
-    if (const auto active = chipsInPlay(now); active != 0)
-        status = std::to_string(active) + trEnZh(" in play", " 枚筹码下落中");
+    if (falling != 0)
+        status = std::to_string(falling) + trEnZh(" falling", " 枚下落中");
+    if (awaiting != 0) {
+        const std::string waiting = std::to_string(awaiting) + trEnZh(" awaiting confirmation", " 枚等待确认");
+        status = falling == 0 ? waiting : status + " · " + waiting;
+    }
     caption(status, middle, controlsY - 11.0, 12.0);
 
     const std::array<const char*, kPlinkoTiers.size()> labelsZh{

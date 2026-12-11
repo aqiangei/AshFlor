@@ -454,7 +454,7 @@ TEST(nazar_beetle_carapace_is_aligned_with_the_contact_centre) {
     }
 }
 
-TEST(cutter_remains_visible_with_builtin_and_custom_flower_skins) {
+TEST(worn_cutter_and_goggles_remain_visible_with_builtin_and_custom_flower_skins) {
     CustomSkin skin;
     skin.id = "test-cutter";
     SkinShape body;
@@ -487,7 +487,33 @@ TEST(cutter_remains_visible_with_builtin_and_custom_flower_skins) {
             return canvas.getImageData(0, 0, kRingSize, kRingSize);
         };
         CHECK(differingPixels(frame(EquipNone), frame(EquipCutter)) > 20);
+        CHECK(differingPixels(frame(EquipNone), frame(EquipParanormalGoggles)) > 20);
     }
+}
+
+TEST(simplified_effects_keep_a_visible_ghost_hint_without_pulsing) {
+    const Vec2 at{1000, 1000};
+    const auto frame = [&](bool simplify, double time, bool hint) {
+        WorldRenderer renderer;
+        renderer.setContent(&shipped());
+        renderer.options.simplifyCombatEffects = simplify;
+        WorldView view;
+        if (hint) {
+            RemoteEntity effect;
+            effect.netId = 1;
+            effect.kind = net::EntityKind::Effect;
+            effect.typeIndex = static_cast<std::uint16_t>(GroundEffectKind::GhostSparkle);
+            effect.position = effect.targetPosition = at;
+            view.seedForTest(effect);
+        }
+        Canvas canvas = Canvas::createVirtual(kRingSize, kRingSize);
+        renderer.draw(canvas, view, testsupport::frameCamera(kRingSize, at), at, time);
+        return canvas.getImageData(0, 0, kRingSize, kRingSize);
+    };
+
+    CHECK(differingPixels(frame(false, 0.0, true), frame(false, 0.5, true)) > 0);
+    CHECK_EQ(differingPixels(frame(true, 0.0, true), frame(true, 0.5, true)), 0);
+    CHECK(differingPixels(frame(true, 0.0, true), frame(true, 0.0, false)) > 0);
 }
 
 TEST(mythic_blood_stinger_tile_forms_a_triangle_in_inventory_and_loadout) {

@@ -32,7 +32,7 @@ using ConnectionId = std::uint32_t;
 inline constexpr std::uint8_t kLevelLeaderboardRows = 100;
 inline constexpr std::uint8_t kGuildDirectoryPageSize = 8;
 inline constexpr std::uint8_t kClearLoadoutSlot = 255;
-inline constexpr std::uint16_t kProtocolVersion = 165; // Notifications can carry Apex spawn records.
+inline constexpr std::uint16_t kProtocolVersion = 166; // Practice, owner Luck, and online roster fields.
 inline constexpr std::size_t kBossDamageRows = 3;
 inline constexpr std::size_t kBossDamageTargets = 6;
 inline constexpr std::uint32_t kBossDamageOwnUnavailable = UINT32_MAX;
@@ -779,6 +779,7 @@ enum SelfFields : std::uint8_t {
     SelfSplitMana = 1 << 3,  ///< u32 parked body id, f32 mana, f32 maxMana
     SelfCombatTimers = 1 << 4, ///< f32 each: Second Chance, its cooldown, Bandage
     SelfWave = 1 << 5,         ///< u32 round, remaining and duration (ms), u8 theme
+    SelfLuck = 1 << 6,         ///< f64 current total Luck, owner only
 };
 
 enum class WaveTheme : std::uint8_t { Normal, Bubble, Sandstorm, EternalBoss, HyperBoss, Golden };
@@ -1135,6 +1136,7 @@ struct PracticeMeter {
     std::uint32_t netId = 0;
     double dps = 0;
     double total = 0;
+    double lastHit = 0;
 };
 
 /// How many struck mobs ride a Lightning event.

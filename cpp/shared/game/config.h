@@ -1835,6 +1835,10 @@ inline constexpr double kStemCellHealChanceCap = .25;
 inline constexpr double kFallbackBombBlastDamage = 30.0;
 
 inline constexpr double kDnaChancePerSource = .01;
+inline double dnaMutationChance(int eligibleSources, double totalLuck) {
+    return std::clamp(kDnaChancePerSource * std::max(0, eligibleSources) *
+                      std::max(1.0, totalLuck), 0.0, 1.0);
+}
 inline constexpr double kApexDnaStrengthPerSource = .05;
 inline constexpr int kApexDnaStrengthMaxSources = 4;
 inline constexpr double kAfflictionExtensionCapMillis = 6000.0;
@@ -1855,6 +1859,9 @@ inline double chromosomeShieldMana(Rarity rarity) { return .75 * petalManaScale(
 inline double petalContactSelfDamage(const PetalConfig& config, Rarity rarity) {
     return config.contactSelfDamage * petalStrengthScale(rarity);
 }
+
+/// Base duration of armor shred after a qualifying hit.
+inline constexpr double kArmorShredMillis = 5000.0;
 
 inline double petalBaseBurnRate(const PetalConfig& config, Rarity rarity) {
     return config.burnPerSecond * referenceOffenseScale(config, rarity);
@@ -1920,6 +1927,11 @@ inline double opalGrantedCritChance(Rarity rarity) {
 }
 
 inline constexpr double kLightningPoisonDurationMillis = 1500.0;
+inline constexpr double kLightningBurnDurationMillis = 3000.0;
+
+inline double magicBlueberryLightningBurnRate(const PetalConfig& config, Rarity rarity) {
+    return 2.0 * referenceOffenseScale(config, rarity);
+}
 
 inline constexpr double magicHemoglobinManaRegenScale(Rarity rarity) {
     return 1.05 + .07 * ladderIndex(rarity);
@@ -1964,7 +1976,7 @@ inline bool summonUsesDuplicator(const PetalConfig& config) {
     return config.id == "egg" || config.id == "beetle_egg" || config.id == "void_momy_egg" ||
            config.id == "bio_cancer_egg" ||
            config.id == "void_zatan_egg" || config.id == "jurassic_ankylosaurus_egg" ||
-           config.id == "arctic_ice_dragon_egg";
+           config.id == "arctic_ice_dragon_egg" || config.id == "jurassic_raptor_egg";
 }
 
 inline int summonSquadSize(int count, Rarity rarity) {
@@ -2330,6 +2342,10 @@ inline bool petalCraftsToApex(const ContentRegistry& registry, std::uint16_t pet
     return id != "mjolnir" && id != "timed_mjolnir";
 }
 
+/// The Apex draw accepts owned Apex Basic as input. The coin-exchange
+/// eligibility and the random reward pool use their existing rules.
+bool traderAcceptsApexDrawIngredient(const ContentRegistry& registry, std::uint16_t petalIndex);
+
 /// The camera multiplier one worn petal asks for at `rarity`: below 1 pulls
 /// the camera out, 1 leaves it alone. Ordinary zoom petals keep the browser's
 /// 0.3 floor, so no tier can take the figure through zero and invert the
@@ -2641,6 +2657,18 @@ double barReloadCut(const ContentRegistry& registry, EquippedAt&& equippedAt,
     // Admin petals already reload twice as fast. Their leaves share a
     // ceiling so stacking them cannot erase the remaining cooldown.
     return adminLeaf ? std::min(cut, 0.5) : cut;
+}
+
+template <class EquippedAt>
+double barManaCostScale(const ContentRegistry& registry, EquippedAt&& equippedAt,
+                        int activeSlots, const SkillSet* skills) {
+    double zodiac = 1.0;
+    for (int slot = 0; slot < std::min(activeSlots, kLoadoutActiveSlots); ++slot) {
+        const auto equipped = equippedAt(slot);
+        if (!equipped.empty() && registry.petal(equipped.configIndex).id == "magic_void_zodiac")
+            zodiac += magicZodiacManaSurcharge(equipped.rarity);
+    }
+    return zodiac * (1.0 - barReloadCut(registry, equippedAt, skills, true));
 }
 
 /// The slot holding the best copy of petal `configIndex` on the active row, or

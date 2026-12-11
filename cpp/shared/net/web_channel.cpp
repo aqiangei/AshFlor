@@ -664,7 +664,7 @@ EM_JS(int, flix_ch_listen,
     }
     if (request.headers.origin !== transferConfig.origin) return reply(403,{error:"forbidden"});
     const input = await transferInput(request,4096);
-    const {receipt, realm, username, password} = input;
+    const {receipt, realm, username, password, sourceUsername, sourcePassword} = input;
     const remote = typeof realm === "string" && /^[123]$/.test(realm) && transferConfig.peers[realm];
     if (!remote || typeof receipt !== "string" || !/^[a-f0-9]{64}$/.test(receipt) ||
         typeof username !== "string" || Buffer.byteLength(username)>64 ||
@@ -677,7 +677,7 @@ EM_JS(int, flix_ch_listen,
       const token = String(request.headers.authorization || "").replace(/^Bearer /,"");
       const operation = {operation:operationId,realm,username};
       const prepared = transferLocal(token,"prepare",{
-        ...operation,releaseForgeClaims:input.releaseForgeClaims === true
+        ...operation,sourceUsername,sourcePassword,releaseForgeClaims:input.releaseForgeClaims === true
       });
       if (prepared.error) return reply(200,prepared);
       if (prepared.delivered) {

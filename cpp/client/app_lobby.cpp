@@ -288,6 +288,7 @@ void App::updateLobby() {
     // on the lobby may be pressed through it: a second Ready would be a second
     // join, and a click on the picker would change where one already sent is
     // going.
+    if (net_.returnPending()) return;
     if (net_.joinPending()) {
         if (timeSeconds_ - joinStartedSeconds_ > kJoinTimeoutSeconds) {
             net_.cancelJoin();
@@ -507,7 +508,7 @@ void App::startGame() {
     // One join in flight at a time. Ready cannot be pressed through the
     // loading screen, but Enter in the name field and the scripted join --
     // which asks again every frame until it is in -- both come through here.
-    if (net_.joinPending()) return;
+    if (net_.lobbyBusy()) return;
     // Logged-in players who left the flower name blank (or on "Unnamed") join
     // under their account name so the nameplate matches the minimap.
     if ((playerName_.empty() || playerName_ == "Unnamed") &&

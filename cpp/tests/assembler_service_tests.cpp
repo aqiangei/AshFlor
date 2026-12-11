@@ -10,7 +10,7 @@
 
 using namespace flix;
 
-TEST(assembler_all_player_tiers_have_safe_sites_and_no_hyper) {
+TEST(assembler_factory_has_safe_sites_including_one_apex) {
     const auto& registry = testsupport::shippedContent();
     WorldMaps maps; Terrain terrain; std::string error;
     CHECK(maps.load(testsupport::dataDir(),&terrain,error));
@@ -39,7 +39,8 @@ TEST(assembler_all_player_tiers_have_safe_sites_and_no_hyper) {
             positions.push_back({at.position, radius});
         }
         for (int tier = 0; tier < kRarityCount; ++tier)
-            CHECK_EQ(counts[tier], tier <= rarityIndex(Rarity::Unique) ? 1 : 0);
+            CHECK_EQ(counts[tier], tier <= rarityIndex(Rarity::Unique) ||
+                (std::string_view(map) == "computer" && tier == rarityIndex(Rarity::Ascendant)) ? 1 : 0);
     }
 }
 
@@ -226,6 +227,27 @@ TEST(assembler_batches_charge_exact_recipe_inputs_and_refuse_invalid_requests) {
     const auto& recipes=content().mob(server.world().get<Npc>(npc).configIndex).npc.recipes;
     const auto key=[](std::uint16_t p){return "petal_"+content().petal(p).id;};
     const auto request=[&](int recipe,int quantity,Rarity tier=Rarity::Unique){ByteWriter w;w.u8(static_cast<std::uint8_t>(net::ClientMessage::Assemble));w.u8(static_cast<std::uint8_t>(tier));w.u8(recipe);w.u16(quantity);deliver(w);};
+    Entity apexStation = NULL_ENTITY;
+    stations.each([&](Entity e, NpcTag&, Npc& n) {
+        if (n.service == NpcService::Assembler && n.rarity == Rarity::Ascendant) apexStation = e;
+    });
+    CHECK(apexStation != NULL_ENTITY);
+    if (apexStation != NULL_ENTITY) {
+        auto& station = server.world().get<Npc>(apexStation);
+        station.recipe = 0;
+        const auto& recipe = content().mob(station.configIndex).npc.recipes.front();
+        record.inventory = Json::object();
+        for (const auto& input : recipe.inputs)
+            record.setItemCount(Rarity::Ascendant, key(input.petal), static_cast<int>(input.count));
+        const auto beforeApex = record.inventory.dump();
+        request(0, 1, Rarity::Ascendant);
+        CHECK_EQ(record.inventory.dump(), beforeApex);
+        server.world().get<Transform>(flower) = server.world().get<Transform>(apexStation);
+        request(0, 1, Rarity::Ascendant);
+        for (const auto& output : recipe.outputs)
+            CHECK_EQ(record.itemCount(Rarity::Ascendant, key(output.petal)), output.count);
+    }
+    server.world().get<Transform>(flower)=at;
     for(std::size_t i=0;i<recipes.size();++i){
         const auto& recipe=recipes[i];
         server.world().get<Npc>(npc).recipe=static_cast<std::uint8_t>(i);

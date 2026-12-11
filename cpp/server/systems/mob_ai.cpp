@@ -2342,6 +2342,9 @@ Vec2 MobAiSystem::steerSandstormPet(World& world, const Terrain& terrain, Transf
     // Restore the moving owner's original escort pace. When the owner
     // stops, let the storm close the remaining gap instead of freezing.
     if (ownerSpeed > kSandstormOwnerMovingSpeed) {
+        if (gap > kSandstormPetHomeDistance)
+            return toOwner * (std::max(ownerSpeed, kPlayerMaxSpeed) *
+                kSandstormPetReturnSpeedFactor * slow / gap);
         return ownerMotion->velocity * kSandstormPetSpeedFactor;
     }
     Vec2 desired{};
@@ -2546,7 +2549,10 @@ void MobAiSystem::steerPet(World& world, const Terrain& terrain, const SpatialGr
                 const Vec2 toTarget = target->position - transform.position;
                 if (!terrain.segmentBlocked(transform.position, target->position, transform.realm)) {
                     ai.target = prey.target;
-                    desired = toTarget.normalized() * chaseSpeed;
+                    const double stormChaseSpeed = std::max(chaseSpeed,
+                        std::max(ownerMotion ? ownerMotion->velocity.length() : 0.0, kPlayerMaxSpeed) *
+                        kSandstormPetSpeedFactor * slow);
+                    desired = toTarget.normalized() * stormChaseSpeed;
                 }
             }
         }
@@ -3183,7 +3189,7 @@ void MobAiSystem::steerSilverfish(World& world, const Terrain& terrain,
         const double homeDistanceSq = homeward.lengthSq();
         const double radius = world.get<Body>(fish).radius;
         const auto* map = worldMaps ? worldMaps->forRealm(at->realm) : nullptr;
-        const bool sewers = map && map->templateId() == "sewers";
+        const bool sewers = world.has<WaveEnemy>(fish) || (map && map->templateId() == "sewers");
         const double bagReach = sewers ? 500.0 : kBagReach;
         const bool mustReturn = !sewers && home && bag == NULL_ENTITY && homeDistanceSq > kBagReach * kBagReach &&
             !terrain.segmentBlocked(at->position, home->position, at->realm) &&

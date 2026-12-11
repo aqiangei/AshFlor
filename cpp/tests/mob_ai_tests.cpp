@@ -1252,6 +1252,25 @@ TEST(sewer_wild_mob_pushes_a_garbage_bag_and_is_slowed_on_contact) {
     CHECK(sim.brainOf(mob).garbageContactUntilMillis > sim.now);
 }
 
+TEST(wave_wild_mob_pushes_a_garbage_bag_like_the_sewers) {
+    if (!contentReady()) { CHECK(false); return; }
+    Sim sim;
+    MapData sewer;
+    sewer.setId("garden");
+    WorldMaps maps;
+    maps.adoptSingle(std::move(sewer));
+    sim.spawnPlayer(kOrigin + Vec2{-300, 0});
+    const Entity mob = sim.spawnMob("bee", kOrigin);
+    const Entity bag = sim.spawnMob("garbage", kOrigin + Vec2{10, 0});
+    sim.world.add<WaveEnemy>(bag);
+    const Vec2 before = sim.positionOf(bag);
+    MovementSystem movement;
+    movement.worldMaps = &maps;
+    movement.run(sim.world, sim.terrain, sim.now, sim.dt);
+    CHECK(sim.positionOf(bag).x > before.x);
+    CHECK(sim.brainOf(mob).garbageContactUntilMillis > sim.now);
+}
+
 TEST(silverfish_do_not_all_follow_one_garbage_bag) {
     CHECK(contentReady());
     Sim sim;
@@ -2049,6 +2068,21 @@ TEST(a_sandstorm_pet_catches_up_when_its_owner_stops_inside_the_leash) {
     sim.tick(40);
     CHECK(sim.gap(storm, owner) < kSandstormPetHomeDistance + 1.0);
     CHECK_NEAR(sim.velocityOf(storm).length(), 0.0, 1.0);
+}
+
+TEST(a_sandstorm_pet_quickly_closes_a_sideways_gap_to_its_moving_owner) {
+    CHECK(contentReady());
+    Sim sim;
+    const Entity owner = sim.spawnPlayer(kOrigin);
+    const Entity storm = sim.spawnMob("sandstorm", kOrigin + Vec2{0, 300});
+    sim.world.add<Pet>(storm, Pet{owner, 0});
+    sim.world.get<Motion>(owner).velocity = {kPlayerMaxSpeed, 0};
+    sim.tickIntent();
+    CHECK(sim.velocityOf(storm).y < 0.0);
+    CHECK(sim.velocityOf(storm).length() > kPlayerMaxSpeed);
+    sim.world.get<Motion>(owner).velocity = {2 * kPlayerMaxSpeed, 0};
+    sim.tickIntent();
+    CHECK(sim.velocityOf(storm).length() > 2 * kPlayerMaxSpeed);
 }
 
 TEST(a_sandstorm_pet_finishes_a_chase_beyond_its_escort_circle) {
@@ -4928,6 +4962,33 @@ TEST(hornet_family_shipped_ammunition_resolves_and_all_variants_fire_real_missil
             if(shot!=NULL_ENTITY){CHECK(sim.world.has<ProjectileTag>(shot));CHECK(sim.world.get<Projectile>(shot).damage>0);}
         }
     }
+}
+
+TEST(a_mecha_wasp_missile_damages_a_flower_without_body_contact) {
+    CHECK(contentReady());
+    Sim sim;
+    const auto wasp = sim.spawnMob("mecha_wasp", kOrigin, Rarity::Common);
+    const auto victim = sim.spawnPlayer(kOrigin + Vec2{85, 0});
+    const auto shot = fireAndCatch(sim, 450);
+    CHECK(shot != NULL_ENTITY);
+    if (shot == NULL_ENTITY) return;
+    CHECK_EQ(sim.world.get<Projectile>(shot).petalConfigIndex, content().petalIndex("mecha_missile"));
+
+    const Vec2 at = kOrigin + Vec2{200, 0};
+    sim.world.get<Transform>(victim).position = at;
+    sim.world.get<Transform>(shot).position = at;
+    sim.world.get<Projectile>(shot).lastPosition = at - Vec2{45, 0};
+    const double before = sim.world.get<Health>(victim).current;
+    CHECK(distance(sim.positionOf(wasp), at) >
+          sim.world.get<Body>(wasp).radius + sim.world.get<Body>(victim).radius);
+    sim.grid.clear();
+    sim.grid.insert(victim, sim.world.get<Transform>(victim).realm, at,
+                    sim.world.get<Body>(victim).radius);
+    CombatSystem combat;
+    EventQueue events;
+    combat.beginTick(sim.world, content(), sim.now, sim.dt, events);
+    combat.runWorldPhase(sim.world, sim.grid, content(), sim.now, sim.dt, true);
+    CHECK(sim.world.get<Health>(victim).current < before);
 }
 
 TEST(hel_wasp_fires_a_slow_shotgun_volley){

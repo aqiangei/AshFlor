@@ -3581,7 +3581,7 @@ void CombatSystem::tickGroundEffects(World& world, const SpatialGrid& grid,
                 if (!hit.refused && !hit.dodged && !hit.killed) {
                     if (burn > 0.0 && (isWildMob(world, victim) || isPracticeDummy(world, content, victim))) {
                         ignite(world, poolOwner(world, victim), field.effect, field.owner,
-                               burn, 3000.0, nowMillis);
+                               burn, kLightningBurnDurationMillis, nowMillis);
                     }
                     if (venom > 0.0) {
                         applyPoison(world, victim, field.effect, venom,

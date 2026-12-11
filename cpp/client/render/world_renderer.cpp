@@ -3261,9 +3261,9 @@ const CustomSkin* WorldRenderer::wornSkin(const RemoteEntity& entity) const {
 
 void WorldRenderer::drawFlowerBody(Canvas& canvas, const RemoteEntity& entity,
                                    double timeSeconds) const {
-    // Corruption is a visible combat state. Skins must not hide it; keeping
-    // the chosen skin on the entity restores it as soon as the state clears.
-    if (entity.faceFlags & FaceHasCorruption) {
+    // Combat states stay visible through skins. Keeping the chosen skin on
+    // the entity restores it as soon as corruption or undead state clears.
+    if (entity.faceFlags & (FaceHasCorruption | FaceUndead)) {
         drawDefaultFlower(canvas, entity, timeSeconds);
         return;
     }
@@ -3326,6 +3326,7 @@ void WorldRenderer::drawFlowerBody(Canvas& canvas, const RemoteEntity& entity,
     if (!skin && (entity.equipFlags & EquipCrown)) drawWornCrown(canvas);
     if (entity.equipFlags & EquipPharaohCrown) drawWornPharaohCrown(canvas, entity.equipFlags);
     drawReferenceHeadwear(canvas,entity.equipFlags,timeSeconds);
+    drawWornGoggles(canvas, entity.equipFlags);
 }
 
 void WorldRenderer::drawReferenceHeadwear(Canvas& canvas,std::uint16_t equipFlags,double timeSeconds) const {
@@ -3393,6 +3394,14 @@ void WorldRenderer::drawDefaultFlower(Canvas& canvas, const RemoteEntity& entity
     const bool active = (entity.faceFlags & (FaceAttacking | FaceDefending)) != 0;
     drawFace(canvas, entity.faceFlags, entity.equipFlags, entity.eyeX, entity.eyeY,
              active ? 4.0 : 14.5, timeSeconds);
+    drawWornGoggles(canvas, entity.equipFlags);
+}
+
+void WorldRenderer::drawWornGoggles(Canvas& canvas, std::uint16_t equipFlags) const {
+    if (!(equipFlags & EquipParanormalGoggles) || !content_ || !sprites_) return;
+    const auto goggles = content_->petalIndex("paranormal_goggles");
+    if (goggles == kInvalidIndex || !sprites_->petalDrawable(goggles)) return;
+    sprites_->drawPetal(canvas, goggles, Rarity::Common, 0, -5, 38, 0, 0);
 }
 
 bool WorldRenderer::drawMagicEyes(Canvas& canvas, std::uint16_t equipFlags, double spacing,
@@ -4301,7 +4310,20 @@ void WorldRenderer::drawMobLabel(Canvas& canvas, const Camera& camera, const Mob
     const auto sy = [&](double y) { return screen.y + y * zoom; };
 
     const double base = canvas.globalAlpha();
-    const double opacity = std::min(mob.plateOpacity, 1.0);
+    double opacity = std::min(mob.plateOpacity, 1.0);
+    if (!mob.npc && !mob.pet && mob.rarity >= Rarity::Unique) {
+        // Snapshot visibility extends beyond the screen. Ease the actual
+        // viewport entry as well, even when the snapshot's plate is fully shown.
+        constexpr double kPlateEdgeFadePixels = 32.0;
+        const double side = halfSpan * zoom;
+        const double barY = sy(lineY);
+        const double halfHeight = kMobBarThickness * zoom * 0.5;
+        const double depth = std::min({screen.x + side, camera.viewportWidth() - screen.x + side,
+                                       barY + halfHeight, camera.viewportHeight() - barY + halfHeight});
+        const double edge = clamp(depth / kPlateEdgeFadePixels, 0.0, 1.0);
+        opacity *= edge * edge * (3.0 - 2.0 * edge);
+        if (opacity <= 0.0) return;
+    }
     canvas.save();
 
     if (options.healthBars && (!options.hideMobHealthBars || mob.pet || mob.npc)) {
@@ -4438,6 +4460,10 @@ void WorldRenderer::drawMobLabel(Canvas& canvas, const Camera& camera, const Mob
                                 ui::formatCompact(meter.total);
         label(sum, kMobTierSize, ui::kPaper, halfSpan - boxWidth(sum, kMobTierSize),
               lineY + kMobDpsDrop + kMobTierSize * 1.4);
+        const std::string last = ui::trEnZh("Last hit: ", "最近一击: ") +
+                                 (meter.lastHit > 0 ? ui::formatCompact(meter.lastHit) : "—");
+        label(last, kMobTierSize, ui::kPaper, halfSpan - boxWidth(last, kMobTierSize),
+              lineY + kMobDpsDrop + kMobTierSize * 2.8);
     }
     canvas.restore();
 }
@@ -4646,7 +4672,7 @@ void WorldRenderer::drawTeleporters(Canvas& canvas, const Camera& camera, Realm 
 
 void WorldRenderer::drawEntity(Canvas& canvas, const RemoteEntity& entity, const Camera& camera,
                                Vec2 at, double timeSeconds, double distantMobMarkerLimit,
-                               bool simplifyRingArt, bool detailedDrop) const {
+                               bool simplifyRingArt, bool detailedDrop, bool compactCombatArt) const {
     const double zoom = camera.zoom();
     const Vec2 screen = camera.worldToScreen(at);
     const double radius = entity.radius * zoom;
@@ -4704,20 +4730,6 @@ void WorldRenderer::drawEntity(Canvas& canvas, const RemoteEntity& entity, const
                 canvas.fillRect(static_cast<float>(screen.x - size * 0.5),
                                 static_cast<float>(screen.y - size * 0.5),
                                 static_cast<float>(size), static_cast<float>(size));
-            } else if (options.simplifyCombatEffects && type && !mob.pet && !mob.chasing &&
-                       !options.hitboxes && mob.rarity <= Rarity::Mythic &&
-                       (entity.state & net::StateDead) == 0 && hitTint(mob.netId).a == 0 &&
-                       (type->id == "ladybug" || type->id == "worker_ant" || type->id == "baby_ant" ||
-                        type->id == "worker_fire_ant" || type->id == "baby_fire_ant")) {
-                // Keep the actual collision radius and leave combat-ready or special mobs in full art.
-                canvas.beginPath();
-                canvas.arc(static_cast<float>(screen.x), static_cast<float>(screen.y),
-                           static_cast<float>(radius), 0.0f, static_cast<float>(kTau));
-                ui::setFill(canvas, 0x22272Bu);
-                canvas.fill();
-                ui::setStroke(canvas, rarityColor(mob.rarity));
-                canvas.setLineWidth(1.0f);
-                canvas.stroke();
             } else {
                 drawMobBody(canvas, camera, mob, timeSeconds);
             }
@@ -4785,8 +4797,16 @@ void WorldRenderer::drawEntity(Canvas& canvas, const RemoteEntity& entity, const
             const bool meteor = config && config->id == "meteor" && diameter > 12.0;
             const bool hyperMeteor = meteor && isHyperPetal(entity.rarity);
             const bool gilded = entity.rarity == Rarity::PermanentHyper;
-            if (meteor) drawMeteorGround(canvas, screen, entity.radius * zoom, entity.rarity);
             Color tint = hitTint(entity.netId);
+            if (compactCombatArt && diameter <= 9.0 && tint.a == 0) {
+                const float markerRadius = static_cast<float>(std::max(1.25, diameter * 0.5));
+                const auto color = config ? lerpColor(config->colorRgba >> 8, ui::kPaper, 0.40)
+                                          : rarityColor(entity.rarity);
+                ui::setFill(canvas, gilded ? kDerivativeGoldLight : color);
+                canvas.fillCircle(static_cast<float>(screen.x), static_cast<float>(screen.y), markerRadius);
+                break;
+            }
+            if (meteor) drawMeteorGround(canvas, screen, entity.radius * zoom, entity.rarity);
             if (gilded && !meteor && tint.a == 0) tint = Color{78, 64, 32, 90};
             const ScopedColorTint flash(canvas, tint);
             if(config && config->id=="spikeball") {
@@ -4839,11 +4859,12 @@ void WorldRenderer::drawEntity(Canvas& canvas, const RemoteEntity& entity, const
                 // Drawn in a pass of its own, over the mobs: see
                 // drawSacrificeRituals.
                 case GroundEffectKind::GhostSparkle: {
-                    const double phase = timeSeconds * 7.0 + entity.netId * 0.47;
-                    const float size = static_cast<float>(2.0 + 0.75 * (0.5 + 0.5 * std::sin(phase)));
+                    const double pulse = options.simplifyCombatEffects ? 0.0 :
+                        std::sin(timeSeconds * 7.0 + entity.netId * 0.47);
+                    const float size = static_cast<float>(2.0 + 0.75 * (0.5 + 0.5 * pulse));
                     canvas.save();
                     canvas.translate(static_cast<float>(screen.x), static_cast<float>(screen.y));
-                    canvas.setGlobalAlpha(canvas.globalAlpha() * static_cast<float>(0.40 + 0.10 * std::sin(phase)));
+                    canvas.setGlobalAlpha(canvas.globalAlpha() * static_cast<float>(0.40 + 0.10 * pulse));
                     ui::setFill(canvas, 0xF2FFFFu);
                     canvas.beginPath();
                     canvas.moveTo(0, -size);
@@ -4916,6 +4937,15 @@ void WorldRenderer::drawEntity(Canvas& canvas, const RemoteEntity& entity, const
                     break;
                 }
                 case GroundEffectKind::Web: {
+                    if (compactCombatArt) {
+                        canvas.save();
+                        ui::setStroke(canvas, gilded ? kDerivativeGoldLight : 0xFFFFFFu, 0.12);
+                        canvas.setLineWidth(1.5f);
+                        canvas.strokeCircle(static_cast<float>(screen.x), static_cast<float>(screen.y),
+                                            static_cast<float>(radius));
+                        canvas.restore();
+                        break;
+                    }
                     const auto paintWeb = [gilded](Canvas& target, double r) {
                         constexpr int spokes=10,levels=5;
                         ui::setStroke(target, gilded ? kDerivativeGoldLight : 0xFFFFFFu);
@@ -5578,6 +5608,36 @@ void WorldRenderer::draw(Canvas& canvas, const EntityMap& entities, const Camera
         if (kind == net::EntityKind::Drop && !onScreen(entity.position, entity.radius)) continue;
         drawLayers_[index].push_back(&entity);
     }
+    // Dense scenes keep all ordinary web boundaries and all shot positions.
+    // Use full art for nearby or large shots, and leave electric webs intact.
+    constexpr auto effectLayer = static_cast<std::size_t>(net::EntityKind::Effect);
+    constexpr auto projectileLayer = static_cast<std::size_t>(net::EntityKind::Projectile);
+    const auto isWeb = [](const RemoteEntity& entity) {
+        return entity.kind == net::EntityKind::Effect &&
+               entity.typeIndex == static_cast<std::uint16_t>(GroundEffectKind::Web);
+    };
+    const auto reachesVisibleCount = [&](std::size_t index, int threshold, const auto& matches) {
+        for (const auto* entity : drawLayers_[index]) {
+            if (!matches(*entity)) continue;
+            const auto at = entity->position;
+            const double radius = entity->radius;
+            if (at.x + radius >= visible.left() && at.x - radius <= visible.right() &&
+                at.y + radius >= visible.top() && at.y - radius <= visible.bottom() &&
+                --threshold == 0) return true;
+        }
+        return false;
+    };
+    const bool denseWebs = !options.hitboxes && reachesVisibleCount(effectLayer, 12, isWeb);
+    const bool denseShots = !options.hitboxes &&
+        reachesVisibleCount(projectileLayer, 96, [](const RemoteEntity&) { return true; });
+    const auto compactCombatArt = [&](const RemoteEntity& entity, Vec2 at) {
+        constexpr double nearScreenRadius = 96.0;
+        const double zoom = camera.zoom();
+        return (denseWebs && isWeb(entity)) ||
+            (denseShots && entity.kind == net::EntityKind::Projectile &&
+             entity.typeIndex != meteor &&
+             distanceSq(at, selfDrawn) * zoom * zoom > nearScreenRadius * nearScreenRadius);
+    };
     const double distantMobMarkerLimit =
         camera.zoom() <= kSmallMobMarkerZoom && canvas.pixelWidth() > 0
             ? kSmallMobMarkerMaxPixels * canvas.width() / canvas.pixelWidth() : 0.0;
@@ -5672,9 +5732,11 @@ void WorldRenderer::draw(Canvas& canvas, const EntityMap& entities, const Camera
 #ifdef __EMSCRIPTEN__
         const bool simplifyRingArt = denseGamblerRings && entity.rarity == Rarity::Common && isGamblerRing(entity) &&
             distanceSq(at, selfDrawn) > kGamblerArtNearDistance * kGamblerArtNearDistance;
-        drawEntity(canvas, entity, camera, at, timeSeconds, markerLimit, simplifyRingArt, detailedDrop);
+        drawEntity(canvas, entity, camera, at, timeSeconds, markerLimit, simplifyRingArt, detailedDrop,
+                   compactCombatArt(entity, at));
 #else
-        drawEntity(canvas, entity, camera, at, timeSeconds, markerLimit, false, detailedDrop);
+        drawEntity(canvas, entity, camera, at, timeSeconds, markerLimit, false, detailedDrop,
+                   compactCombatArt(entity, at));
 #endif
         if (options.hitboxes) drawHitbox(canvas, entity, camera, at);
     };
@@ -5708,7 +5770,8 @@ void WorldRenderer::draw(Canvas& canvas, const EntityMap& entities, const Camera
         canvas.translate(static_cast<float>(screen.x), static_cast<float>(screen.y));
         canvas.scale(static_cast<float>(scale), static_cast<float>(scale));
         canvas.translate(static_cast<float>(-screen.x), static_cast<float>(-screen.y));
-        drawEntity(canvas, entity, camera, entity.position, timeSeconds);
+        drawEntity(canvas, entity, camera, entity.position, timeSeconds, 0.0, false, true,
+                   compactCombatArt(entity, entity.position));
         canvas.restore();
     };
 

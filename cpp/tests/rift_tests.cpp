@@ -471,3 +471,89 @@ TEST(rift_portal_arrival_blocks_damage_and_repeat_travel_for_three_seconds) {
     CHECK_NEAR(world.get<RiftPlayer>(flower).portalProtectedUntilMillis,
                lastTravelMillis + 3000.0, 1e-6);
 }
+
+TEST(rift_admits_the_steered_split_body_and_removes_both_original_bodies) {
+    constexpr auto username = "riftsplitter";
+    Harness h(username, [](const std::string& path) {
+        seedUser(path, "riftsplitter", "password7");
+        seedStack(path, "riftsplitter", "petal_splitter", Rarity::Common, 1);
+    }, dataDir(), 0);
+    CHECK(h.ready);
+    if (!h.ready) return;
+    NetClient player;
+    player.setWorldMaps(&h.server.worldMaps());
+    if (!connectClient(h, player)) {
+        CHECK(false);
+        return;
+    }
+    player.requestLogin(username, "password7");
+    if (!h.stepUntil({&player}, [&] { return player.status() == NetClient::Status::LoggedIn; })) {
+        CHECK(false);
+        return;
+    }
+    player.joinGame(1280, 720, "", "Splitter", false);
+    if (!h.stepUntil({&player}, [&] { return player.status() == NetClient::Status::Playing; })) {
+        CHECK(false);
+        return;
+    }
+    auto* session = GameServerPeer::sessionOf(h.server, username);
+    CHECK(session != nullptr);
+    if (!session) return;
+
+    const auto splitter = content().petalIndex(kSplitterPetalId);
+    player.setLoadoutSlot(0, splitter, Rarity::Common);
+    const bool split = h.stepUntil({&player}, [&] { return session->split(); });
+    CHECK(split);
+    if (!split) return;
+
+    const auto& maps = h.server.worldMaps();
+    bool found = false;
+    const Realm main = maps.realmOfId("rift_main", found);
+    CHECK(found);
+    if (!found) return;
+    const MapElement* pad = nullptr;
+    for (const auto& element : maps.forRealm(Realm::Overworld)->elements()) {
+        if (element.padId == "rift") pad = &element;
+    }
+    CHECK(pad != nullptr);
+    if (!pad) return;
+
+    auto& world = h.server.world();
+    const Entity driven = session->entity;
+    const Entity parked = session->splitOther;
+    const Vec2 spawn = world.get<Transform>(driven).position;
+    world.get<Health>(driven).invulnerableUntilMillis = std::numeric_limits<double>::infinity();
+    world.get<Health>(parked).invulnerableUntilMillis = std::numeric_limits<double>::infinity();
+    const auto stepOnPad = [&](Entity body, int ticks) {
+        for (int i = 0; i < ticks && !session->inRift; ++i) {
+            world.get<Transform>(body).position = pad->centre();
+            h.step(1, {&player});
+        }
+    };
+    stepOnPad(driven, 40);
+    CHECK(!player.riftOpen());
+    CHECK(!session->inRift);
+    CHECK(session->split());
+    world.get<Transform>(driven).position = spawn;
+
+    h.clock += 4.0 * 60 * 60 * 1000;
+    const bool open = h.stepUntil({&player}, [&] { return player.riftOpen(); });
+    CHECK(open);
+    if (!open) return;
+    stepOnPad(parked, 60);
+    CHECK(!session->inRift);
+    CHECK(session->split());
+    world.get<Transform>(parked).position = spawn;
+
+    stepOnPad(driven, 100);
+    CHECK(session->inRift);
+    if (!session->inRift) return;
+    CHECK(h.stepUntil({&player}, [&] { return player.inRiftMap(); }));
+    CHECK(world.get<Transform>(session->entity).realm == main);
+    CHECK(!session->split());
+    CHECK(!world.isAlive(driven));
+    CHECK(!world.isAlive(parked));
+    CHECK_EQ(player.profile().loadout[0].petalIndex, content().petalIndex("basic"));
+    CHECK_EQ(GameServerPeer::authorityDb(h.server).progress(session->userId).loadout[0]->petalType,
+             kSplitterPetalId);
+}

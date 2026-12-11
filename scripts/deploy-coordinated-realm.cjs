@@ -74,7 +74,8 @@ function preserveMaintenanceBonus(){
   // process can still serve upgraded sessions until graceful shutdown.
   const boundary=freezeDropBonus?bonusConfirmedStoppedAt:bonusStoppedAt;
   assert(Number.isSafeInteger(boundary)&&boundary>0,'Missing maintenance boundary');
-  const result=JSON.parse(ssh('test -f '+q(marker)+' && '+runtime+' '+q(bonusHelper)+' '+q(databaseFile)+' '+q(stamp)+' '+boundary));
+  const mode=freezeDropBonus?'':' --extend-deadline';
+  const result=JSON.parse(ssh('test -f '+q(marker)+' && '+runtime+' '+q(bonusHelper)+' '+q(databaseFile)+' '+q(stamp)+' '+boundary+mode));
   const receipt={...result,gateClosedAt:bonusGatedAt,stopRequestedAt:bonusStoppedAt,
     stopConfirmedAt:bonusConfirmedStoppedAt};
   if(freezeDropBonus){
@@ -216,7 +217,7 @@ async function main(){
     assert.equal(ssh('sha256sum '+q(remoteArchiveTool)).split(/\s/)[0],
       crypto.createHash('sha256').update(fs.readFileSync(archiveTool)).digest('hex'));
     const uploadedBonusHelper=remote+'/maintenance-drop-bonus.cjs';
-    const helper=path.join(__dirname,freezeDropBonus?'stage-drop-bonus-pause.cjs':'maintenance-drop-bonus.cjs');
+    const helper=path.join(__dirname,'maintenance-drop-bonus.cjs');
     scp(helper,host+':'+uploadedBonusHelper);
     assert.equal(ssh('sha256sum '+q(uploadedBonusHelper)).split(/\s/)[0],crypto.createHash('sha256').update(fs.readFileSync(helper)).digest('hex'));
     bonusHelper=uploadedBonusHelper;

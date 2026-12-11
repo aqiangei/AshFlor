@@ -48,6 +48,7 @@ enum EquipFlag : std::uint16_t {
     EquipMagicEye = 1 << 10,
     EquipCatEars = 1 << 11,
     EquipHalo = 1 << 12,
+    EquipParanormalGoggles = 1 << 14,
 };
 
 enum PlayerRenderFlag : std::uint32_t {

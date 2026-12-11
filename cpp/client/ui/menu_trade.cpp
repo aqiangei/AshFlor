@@ -233,8 +233,7 @@ bool TradePanel::render(MenuContext& ctx) {
             [&](std::uint16_t index, Rarity rarity, std::uint32_t owned) {
                 SlotCell cell;
                 cell.count = owned - (rarity == tier ? std::min(owned, selected(index)) : 0);
-                cell.greyed = rarity != tier || (index != coinIndex && !tradable(index)) ||
-                    content().petal(index).isAdminPetal || !petalCraftsToApex(content(), index) ||
+                cell.greyed = rarity != tier || !traderAcceptsApexDrawIngredient(content(), index) ||
                     cell.count == 0 || ingredients_.size() == kTraderApexDrawCost;
                 if (cell.count > 1) cell.badge = "x" + stackCountText(cell.count);
                 return cell;

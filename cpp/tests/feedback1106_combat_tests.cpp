@@ -51,6 +51,11 @@ TEST(hyper_magic_bubble_follows_movement_with_more_push_than_eternal) {
     const auto eternal = pop(Rarity::Unique);
     CHECK(eternal.x > 0.0);
     CHECK_NEAR(eternal.y, 0.0, 1e-9);
+    for (const auto rarity : {Rarity::Rare, Rarity::Mythic, Rarity::Super}) {
+        const auto beforeHyper = pop(rarity);
+        CHECK_NEAR(beforeHyper.x, eternal.x, 1e-9);
+        CHECK_NEAR(beforeHyper.y, 0.0, 1e-9);
+    }
     for (const auto rarity : {Rarity::Apex, Rarity::PermanentHyper}) {
         const auto hyper = pop(rarity);
         CHECK_NEAR(hyper.x, eternal.x * 1.10, 1e-9);
@@ -176,7 +181,8 @@ TEST(eternal_triangle_counts_each_additional_eternal_and_ignores_super) {
         if (triangle == NULL_ENTITY) continue;
         const auto target = r.mob(r.w.get<Transform>(triangle).position);
         r.hit(10000);
-        CHECK_NEAR(1e12 - r.w.get<Health>(target).current, 32805 + (copies - 1) * 32805, 1e-3);
+        CHECK_NEAR(1e12 - r.w.get<Health>(target).current,
+                   32805 * (1.0 + 0.8 * (copies - 1)), 1e-3);
     }
 }
 

@@ -124,6 +124,7 @@ TEST(prestige_two_is_bought_on_top_of_the_first_tier) {
               [](const std::string& path) {
                   seedUser(path, "veteran", "password7");
                   seedPrestigeTier(path, "veteran", 1, 290);
+                  seedStack(path, "veteran", "petal_rose", Rarity::Unique, 17);
                   seedUser(path, "almost", "password7");
                   seedPrestigeTier(path, "almost", 1, 289);
               },
@@ -141,6 +142,9 @@ TEST(prestige_two_is_bought_on_top_of_the_first_tier) {
     std::printf("  before: level %d, points %d, prestige level %d\n", veteran.profile().level,
                 veteran.profile().talentPoints(), veteran.profile().skills.level(SkillId::Prestige));
     const int pointsBefore = veteran.profile().talentPoints();
+    const auto xpBefore = veteran.profile().totalXp;
+    const auto rose = content().petalIndex("rose");
+    CHECK_EQ(veteran.profile().stackCount(rose, Rarity::Unique), 17u);
     veteran.requestUpgradeSkill(SkillId::Prestige, 1);
     const bool bought = awaitProfile(h, veteran, [](const Profile& p) {
         return p.skills.level(SkillId::Prestige) == 1;
@@ -154,6 +158,9 @@ TEST(prestige_two_is_bought_on_top_of_the_first_tier) {
     const int two = static_cast<int>(h.server.worldMaps().prestigeRealm(Realm::Overworld, found, 2));
     CHECK(found);
     CHECK_EQ(bodyRealm(h.server.world(), "veteran"), two);
+    CHECK_NEAR(veteran.profile().totalXp, xpBefore, 1e-9);
+    CHECK_EQ(veteran.profile().level, 290);
+    CHECK_EQ(veteran.profile().stackCount(rose, Rarity::Unique), 17u);
 }
 
 TEST(wave_return_checks_prestige_entitlement_after_refunding_talents) {

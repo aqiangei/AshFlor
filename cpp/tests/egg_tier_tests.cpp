@@ -72,11 +72,12 @@ TEST(egg_hatchlings_at_the_top_tiers) {
                         rarityName(tier), h.count, h.health, h.damage, h.radius, h.armour, rarityName(h.rarity));
             CHECK(h.count > 0);
         }
-        // Permanent Hyper plays as Hyper; Apex is one step above it, as its petals are.
+        // Permanent Hyper plays as Hyper. Current Apex doubles summon health and
+        // contact damage; the old 1.30/1.25 expectation predates that tuning.
         CHECK_NEAR(at[2].health, at[1].health, at[1].health * 1e-9);
         CHECK_NEAR(at[2].damage, at[1].damage, at[1].damage * 1e-9);
-        CHECK_NEAR(at[3].health, at[2].health * 1.30, at[2].health * 1e-9);
-        CHECK_NEAR(at[3].damage, at[2].damage * 1.25, at[2].damage * 1e-9);
+        CHECK_NEAR(at[3].health, at[2].health * 2.0, at[2].health * 1e-9);
+        CHECK_NEAR(at[3].damage, at[2].damage * 2.0, at[2].damage * 1e-9);
         CHECK_EQ(at[3].count, at[2].count);
     }
 }

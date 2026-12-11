@@ -1,11 +1,92 @@
 #include "test.h"
 #include "test_data.h"
+#include "font.h"
 #include "client/ui/menu_widgets.h"
 #include "client/ui/menus.h"
 #include "client/ui/i18n.h"
 #include "client/ui/content_i18n.h"
 #include "shared/game/config.h"
 using namespace flix;
+
+TEST(meteor_tooltip_shows_base_reload_beside_the_scaled_header) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto index = content().petalIndex("meteor");
+    if (index == kInvalidIndex) return;
+    const auto previousLanguage = ui::language();
+    for (const auto language : {ui::Language::En, ui::Language::Zh}) {
+        ui::setLanguage(language);
+        const auto lines = ui::petalTooltipLines(index, Rarity::Common, {}, 0.5);
+        const auto expected = language == ui::Language::Zh ? "基础装填：6s" : "Base reload: 6s";
+        CHECK(std::any_of(lines.begin(), lines.end(), [expected](const auto& line) {
+            return line.text == expected;
+        }));
+        CHECK(!lines.front().badges.empty());
+    }
+    ui::setLanguage(previousLanguage);
+}
+
+TEST(reported_inventory_petals_use_their_english_descriptions) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto previous = ui::language();
+    ui::setLanguage(ui::Language::En);
+    for (const char* id : {"fragment", "mysterious_relic", "shovel", "bean", "ankh",
+                           "blood_stinger", "broccoli", "card", "cogwheel", "dice",
+                           "domino", "electric_web", "heavy", "magic_blood_stinger",
+                           "mecha_missile", "monstera"}) {
+        const auto index = content().petalIndex(id);
+        CHECK(index != kInvalidIndex);
+        if (index == kInvalidIndex) continue;
+        const auto& petal = content().petal(index);
+        const std::string_view text = ui::petalDescTr(petal.id, petal.description.c_str());
+        CHECK(!text.empty());
+        CHECK(std::all_of(text.begin(), text.end(),
+                          [](unsigned char byte) { return byte < 0x80; }));
+    }
+    ui::setLanguage(previous);
+}
+
+TEST(equipped_card_shows_magic_golden_leaf_mana_cost_after_loadout_changes) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto previous = ui::language();
+    ui::setLanguage(ui::Language::En);
+    const auto marble = content().petalIndex("magic_marble");
+    const auto leaf = content().petalIndex("magic_golden_leaf");
+    const auto stick = content().petalIndex("magic_stick");
+    const EquippedPetal equipped{marble, Rarity::Ascendant, Rarity::Ascendant};
+    const EquippedPetal summon{stick, Rarity::Ascendant, Rarity::Ascendant};
+    const EquippedPetal support{leaf, Rarity::Unique, Rarity::Unique};
+    const SkillSet skills;
+    const auto read = [&](bool addLeaf, bool timedSummon) {
+        const auto source = timedSummon ? summon : equipped;
+        const double scale = barManaCostScale(content(), [&](int slot) {
+            if (slot == 0) return source;
+            if (slot == 1 && addLeaf) return support;
+            return EquippedPetal{};
+        }, 5, &skills);
+        const auto lines = ui::equippedPetalTooltipLines(source.configIndex, source, skills, 1.0,
+                                                        0, 0.0, -1.0, nullptr, scale);
+        const std::string prefix = timedSummon ? "Summon mana with loadout: " :
+                                                  "Formation mana with loadout: ";
+        for (const auto& line : lines) {
+            if (line.altText.compare(0, prefix.size(), prefix) == 0) {
+                std::string number = line.altText.substr(prefix.size());
+                number.erase(std::remove(number.begin(), number.end(), ','), number.end());
+                return std::stod(number);
+            }
+        }
+        return 0.0;
+    };
+    const auto leafStats = equippedPetalStats(content(), support);
+    const double expected = 1.0 - leafStats.reloadCut / kMagicGoldenLeafReloadShare;
+    CHECK_NEAR(read(true, false), equippedPetalStats(content(), equipped).requiredMana * expected, 0.01);
+    CHECK_NEAR(read(true, true), equippedPetalStats(content(), summon).petManaCost * expected, 0.01);
+    CHECK_EQ(read(false, false), 0.0);
+    CHECK_EQ(read(false, true), 0.0);
+    ui::setLanguage(previous);
+}
 
 TEST(fusion_radiation_tooltip_matches_fused_plutonium_and_marks_absorbed_mimics) {
     std::string error;
@@ -305,6 +386,39 @@ TEST(peas_full_volley_is_weaker_and_reloads_slower_than_sawblade) {
 }
 
 #include "client/ui/content_i18n.h"
+TEST(feedback294_chinese_tooltips_translate_authored_petal_descriptions) {
+    std::string error;
+    if (!loadContent(testsupport::dataDir(), error)) { CHECK(false); return; }
+    const auto oldLanguage = ui::language();
+    ui::setLanguage(ui::Language::Zh);
+    std::size_t descriptions = 0;
+    for (std::size_t index = 0; index < content().petalCount(); ++index) {
+        const auto& config = content().petal(static_cast<std::uint16_t>(index));
+        if (config.description.empty()) continue;
+        const std::string translated = ui::petalDescTr(config.id, config.description.c_str());
+        bool containsHan = false;
+        for (std::size_t offset = 0; offset < translated.size();) {
+            const auto cp = Font::nextCodepoint(translated, offset);
+            if (cp >= 0x4e00 && cp <= 0x9fff) {
+                containsHan = true;
+                break;
+            }
+        }
+        if (!containsHan) {
+            std::printf("[tooltip] no Chinese description for %s\n", config.id.c_str());
+        }
+        CHECK(containsHan);
+        ++descriptions;
+    }
+    const auto& spray = content().petal(content().petalIndex("waterspout_spray"));
+    CHECK_EQ(std::string(ui::petalDescTr(spray.id, spray.description.c_str())), "水龙卷喷出的水流。");
+    ui::setLanguage(ui::Language::En);
+    CHECK_EQ(std::string(ui::petalDescTr(spray.id, spray.description.c_str())), spray.description);
+    ui::setLanguage(oldLanguage);
+    std::printf("[tooltip] audited %zu authored descriptions\n", descriptions);
+    CHECK(descriptions > 400);
+}
+
 TEST(chinese_inventory_names_are_available_in_both_ui_languages) {
  auto previous=ui::language();
  for(auto language:{ui::Language::Zh,ui::Language::En}) {
@@ -485,4 +599,70 @@ TEST(petal_effect_panels_cover_the_shipped_catalog) {
     std::printf("catalog petals=%zu tests=%zu\n", content().petalCount(),
                 content().petalCount() * std::size(rarities) * 2);
     ui::setLanguage(saved);
+}
+
+TEST(blueberry_chain_burn_tooltip_includes_rate_and_duration) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto index = content().petalIndex("magic_arctic_blueberries");
+    if (index == kInvalidIndex) return;
+    const auto previousLanguage = ui::language();
+    for (const auto language : {ui::Language::En, ui::Language::Zh}) {
+        ui::setLanguage(language);
+        const auto lines = ui::petalTooltipLines(index, Rarity::Common, {}, 1.0);
+        const bool chinese = language == ui::Language::Zh;
+        const auto hasLine = [&](const char* expected) {
+            return std::any_of(lines.begin(), lines.end(), [&](const auto& line) {
+                return line.text == expected;
+            });
+        };
+        CHECK(hasLine(chinese ? "连锁闪电基础灼烧伤害/秒：2" : "Chain lightning base burn damage per second: 2"));
+        CHECK(hasLine(chinese ? "连锁闪电灼烧持续：3s" : "Chain lightning burn duration: 3s"));
+    }
+    ui::setLanguage(previousLanguage);
+}
+
+TEST(void_fire_tooltip_uses_the_current_burn_curve) {
+    std::string error;
+    if (!loadContent(testsupport::dataDir(), error)) { CHECK(false); return; }
+    const auto id = content().petalIndex("void_fire");
+    const auto& fire = content().petal(id);
+    const auto eternal = petalBaseBurnRate(fire, Rarity::Unique);
+    CHECK_NEAR(petalBaseBurnRate(fire, Rarity::PermanentHyper), eternal * 3.0, 1e-8);
+    CHECK_NEAR(petalBaseBurnRate(fire, Rarity::Ascendant), eternal * 6.0, 1e-8);
+    const auto previous = ui::language();
+    for (const auto language : {ui::Language::En, ui::Language::Zh}) {
+        ui::setLanguage(language);
+        const std::string description = ui::petalDescTr("void_fire", fire.description.c_str());
+        CHECK(description.find("1.5") == std::string::npos);
+        const auto lines = ui::petalTooltipLines(id, Rarity::PermanentHyper, {}, 1.0);
+        const std::string label = language == ui::Language::Zh
+            ? "基础灼烧伤害/秒：" : "Base burn damage per second: ";
+        CHECK(std::any_of(lines.begin(), lines.end(), [&](const auto& line) {
+            return line.text.find(label) == 0;
+        }));
+    }
+    ui::setLanguage(previous);
+}
+
+TEST(bur_tooltip_reports_its_wild_armor_shred_duration) {
+    std::string error;
+    if (!loadContent(testsupport::dataDir(), error)) { CHECK(false); return; }
+    const auto id = content().petalIndex("bur");
+    const auto previous = ui::language();
+    for (const auto language : {ui::Language::En, ui::Language::Zh}) {
+        ui::setLanguage(language);
+        const std::string label = language == ui::Language::Zh
+            ? "对野怪破甲持续：" : "Armor shred duration against wild mobs: ";
+        for (const auto& [tier, seconds] : {
+                 std::pair{Rarity::Unique, "5s"}, std::pair{Rarity::PermanentHyper, "6s"},
+                 std::pair{Rarity::Ascendant, "6.25s"}}) {
+            const auto lines = ui::petalTooltipLines(id, tier, {}, 1.0);
+            const auto expected = label + seconds;
+            CHECK(std::any_of(lines.begin(), lines.end(), [&](const auto& line) {
+                return line.text == expected;
+            }));
+        }
+    }
+    ui::setLanguage(previous);
 }

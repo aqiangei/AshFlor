@@ -702,6 +702,8 @@ public:
     /// true while logged in -- a dropped socket takes the join with it, and a
     /// login that follows starts with none.
     bool joinPending() const { return joinPending_ && status_ == Status::LoggedIn; }
+    bool returnPending() const { return returnFence_ != 0 && status_ == Status::LoggedIn; }
+    bool lobbyBusy() const { return joinPending() || returnPending(); }
     /// Stops waiting for a join answer that is not coming. A JoinAccepted that
     /// arrives afterwards still puts the client in the game: the server has
     /// placed the body by then, and that is the truth either way.
@@ -1124,12 +1126,17 @@ public:
         std::string location;
         /// True when the flower has a body; coords are then valid for minimap.
         bool placed = false;
+        std::uint32_t bodyNetId = 0;
         std::uint8_t realm = 0;
         float x = 0.f;
         float y = 0.f;
         bool insideDungeon = false;
         std::uint8_t exteriorRealm = 0;
         float exteriorX = 0, exteriorY = 0, healthRatio = 0;
+        bool alreadyVisibleOnMap(const WorldView& view) const {
+            return bodyNetId != 0 &&
+                (bodyNetId == view.self().netId || view.entities().count(bodyNetId) != 0);
+        }
         bool mapPosition(std::uint8_t viewingRealm, Vec2& position, bool& projected) const {
             if(!placed||!sameShard)return false;
             if(realm==viewingRealm){position={x,y};projected=false;return true;}
@@ -1248,6 +1255,9 @@ public:
     void onDisconnect(net::Connection&, const std::string& reason) override;
 
 private:
+    friend struct SilentConnectionTestPeer;
+    void handleConnectionLoss(const std::string&);
+    void checkConnectionHealth(double nowMillis);
     void send(ByteWriter&);
     void beginMessage(ByteWriter&, net::ClientMessage);
     /// The client half of a logout: drops every scrap of the account without
@@ -1362,6 +1372,8 @@ private:
     bool clearViewOnSnapshot_ = false;
     bool teleported_ = false;
     Profile profile_;
+    std::uint64_t returnFence_ = 0;
+    std::uint64_t returnFenceSequence_ = 0;
     int pendingPresetRotationStep_ = 0;
     std::string sessionToken_;
     std::vector<ChatLine> chat_;
@@ -1469,6 +1481,10 @@ private:
     /// Chat is capped so a long session cannot grow without bound; the oldest
     /// lines scroll off, which is what the panel shows anyway.
     static constexpr std::size_t kMaxChatLines = 100;
+    static constexpr double kConnectionSilenceMillis = 30000.0;
+    static constexpr double kHeartbeatIntervalMillis = 5000.0;
+    double connectionStartedMillis_ = -1.0;
+    double unansweredPingSinceMillis_ = -1.0;
 };
 
 } // namespace flix

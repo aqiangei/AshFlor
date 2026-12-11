@@ -118,6 +118,9 @@ TEST(a_rebound_control_survives_the_settings_file) {
     written.bindControl(ControlAction::Skills, Key::Y);
     // A row can be left bound to nothing, and must not come back as a default.
     written.bindControl(ControlAction::ToggleMouseControls, Key::Unknown);
+    written.bindControl(ControlAction::ToggleInvertAttack, Key::U);
+    written.bindControl(ControlAction::ToggleInvertDefend, Key::B);
+    written.invertAttack = true;
     written.useMouseControls = false;
     CHECK(written.save(path));
 
@@ -128,6 +131,10 @@ TEST(a_rebound_control_survives_the_settings_file) {
     CHECK(read.controlKey(ControlAction::ZoomIn) == Key::Period);
     CHECK(read.controlKey(ControlAction::Skills) == Key::Y);
     CHECK(read.controlKey(ControlAction::ToggleMouseControls) == Key::Unknown);
+    CHECK(read.controlKey(ControlAction::ToggleInvertAttack) == Key::U);
+    CHECK(read.controlKey(ControlAction::ToggleInvertDefend) == Key::B);
+    CHECK(read.invertAttack);
+    CHECK(!read.invertDefend);
     CHECK(!read.useMouseControls);
     // Untouched rows are still their defaults, not whatever the file's last
     // line happened to leave behind.
