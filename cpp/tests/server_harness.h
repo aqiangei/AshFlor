@@ -785,6 +785,20 @@ inline Entity onlyPlayer(World& world) {
 /// Defined here and nowhere else, so every test file that includes this one
 /// shares the one definition.
 struct GameServerPeer {
+    static void stageBotsInGarden(GameServer& server) {
+        server.botBiomes_ = {{"garden", {Realm::Overworld}}};
+        server.botBiomesReady_ = true;
+    }
+    static void indexBotBosses(GameServer& server, double now) {
+        server.rebuildBotBossIndex(now);
+    }
+    static void recordBossSpawn(GameServer& server, Entity boss, double now) {
+        server.noteBossSighting(boss, now);
+    }
+    static Entity raidBoss(const GameServer& server, std::optional<Realm> realm,
+                           std::optional<Vec2> within = std::nullopt) {
+        return server.bestRaidBoss(realm, within, false);
+    }
     static void announceGhost(GameServer& server, Rarity rarity) {
         const auto ghost = content().mobIndex("ghost");
         server.announceMob(ghost, rarity, Realm::Overworld, false);
@@ -822,6 +836,10 @@ struct GameServerPeer {
     static net::Connection* connectionOf(GameServer& server, const Session& session) {
         return server.listener_.find(session.connection);
     }
+    static std::size_t indexedSnapshotBodies(const GameServer& server) {
+        return server.snapshotGrid_.size();
+    }
+    static std::uint32_t snapshotTick(const GameServer& server) { return server.tick_; }
     static void stageSnapshots(GameServer& server) {
         ++server.tick_;
         server.replicate(server.clockMillis_, server.wallClockMillis_);

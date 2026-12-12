@@ -495,3 +495,30 @@ TEST(magic_cancer_duplicates_a_whole_eligible_brood_for_one_mana_payment) {
         CHECK(doubled > 0);
     }
 }
+
+TEST(shared_loot_magnet_settles_one_claim_at_global_capacity_without_crossing_walls) {
+    for (bool blocked : {false, true}) {
+        RingWorld r;
+        Terrain terrain;
+        terrain.fill(Tile::Open);
+        if (blocked) terrain.setTile(10, 10, Tile::Solid);
+        r.loot.terrain = &terrain;
+        r.w.get<Transform>(r.player).position = Terrain::tileCenter(8, 10);
+        r.w.get<PlayerModifiers>(r.player).ringMagnetism = 8 * kTileSize;
+        const auto at = Terrain::tileCenter(12, 10);
+        const auto other = r.flower(Terrain::tileCenter(22, 10), 18);
+        const auto shared = r.drop(at);
+        r.w.get<DropItem>(shared).eligible.push_back({other, 18});
+        for (std::size_t i = 1; i < kMaxGroundDrops; ++i)
+            r.drop(Terrain::tileCenter(32, 32), r.player, 17, static_cast<Realm>(i / kMaxGroundDropsPerRealm));
+        r.tickLoot();
+        CHECK_EQ(r.loot.pickups().size(), blocked ? 0u : 1u);
+        CHECK(r.w.isAlive(shared));
+        if (!r.w.isAlive(shared)) continue;
+        const auto& item = r.w.get<DropItem>(shared);
+        CHECK_EQ(claimed(item.pickedUpBy, r.player, 17), !blocked);
+        CHECK(!claimed(item.pickedUpBy, other, 18));
+        r.tickLoot(1050);
+        CHECK(r.loot.pickups().empty());
+    }
+}

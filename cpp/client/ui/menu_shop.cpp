@@ -800,6 +800,21 @@ bool ShopPanel::render(MenuContext& ctx) {
                      kBalanceStar);
         text(canvas, balance, plate.x + kBalanceInset + kBalanceStar + textPad(kBalanceSize) * 0.5,
              plate.y + plate.h * 0.5, shopText(kBalanceSize, Align::Left));
+#ifdef __EMSCRIPTEN__
+        if (live && EM_ASM_INT({ return window.ashflorStoreConfigured ? 1 : 0; })) {
+            Rect ldxpButton{};
+            const char* label = trEnZh("Get Petals on LDXP", "前往链动小铺获取花瓣");
+            const double buttonWidth = measure(label, kFooterSize) + 24.0;
+            ldxpButton = {plate.x - 10.0 - buttonWidth, plate.y, buttonWidth, plate.h};
+            if (live && !modalUp) placeLink("ashflor-shop-link", ldxpButton, 1);
+            const bool hovered = ldxpButton.contains(under);
+            if (hovered) cursor = CursorShape::Hand;
+            drawFlorrButton(canvas, ldxpButton, kWindowRim, kButtonBorder, kButtonRadius,
+                            hovered, !modalUp && pressing(ldxpButton));
+            text(canvas, label, ldxpButton.x + ldxpButton.w * 0.5, plate.y + plate.h * 0.5,
+                 shopText(kFooterSize));
+        }
+#endif
     }
 
     // --- tab contents -------------------------------------------------------
@@ -1226,6 +1241,12 @@ bool ShopPanel::render(MenuContext& ctx) {
     // The tooltip is an overlay: in particular the shop rim must not paint
     // through the text when the card straddles the panel's edge.
     const bool showOfferTooltip = state.shown == ShopState::Modal::None && (touchTooltip || mouseTooltip);
+#ifdef __EMSCRIPTEN__
+    EM_ASM({
+        const notice = document.getElementById('ashflor-server-renewal');
+        if (notice) notice.classList.toggle('shop-tooltip-visible', !!$0);
+    }, showOfferTooltip);
+#endif
     if (showOfferTooltip) {
         const auto index = static_cast<std::size_t>(touchTooltip ? state.touchOfferTooltip.target : hoveredOffer);
         const ShopOffer& offer = state.offers[index];

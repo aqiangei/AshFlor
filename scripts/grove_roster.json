@@ -1,0 +1,404 @@
+{
+  "canopy_1_1": {
+    "zh": "蜜针蜂",
+    "role": "normal",
+    "areas": [
+      1,
+      2
+    ],
+    "drops": {
+      "bud_1_1": 35,
+      "grove_nectar": 9,
+      "grove_seed": 10
+    },
+    "hint": "三叶原野和蜂场常见，绕开飞行方向。"
+  },
+  "canopy_1_2": {
+    "zh": "双芽象甲",
+    "role": "normal",
+    "areas": [
+      1,
+      5
+    ],
+    "drops": {
+      "bud_1_2": 35,
+      "grove_sprout": 16,
+      "grove_ring": 8
+    },
+    "hint": "温和的草食甲虫，受击才反击。"
+  },
+  "canopy_1_3": {
+    "zh": "金粉蝇",
+    "role": "normal",
+    "areas": [
+      1,
+      2
+    ],
+    "drops": {
+      "bud_1_3": 33,
+      "grove_seed": 12,
+      "grove_comb": 6
+    },
+    "hint": "快速接近花朵，适合练习伸展攻击。"
+  },
+  "canopy_1_4": {
+    "zh": "蜜心树王",
+    "role": "boss",
+    "areas": [
+      9
+    ],
+    "drops": {
+      "bud_1_4": 100,
+      "grove_crown": 66,
+      "grove_heartwood": 72,
+      "grove_ring": 38,
+      "grove_geode": 17
+    },
+    "hint": "古树核心牵引周围生物，绕行清除守卫后再接近。"
+  },
+  "grove_dewbug": {
+    "zh": "露珠瓢虫",
+    "role": "normal",
+    "areas": [
+      1
+    ],
+    "drops": {
+      "grove_dew": 32,
+      "grove_sprout": 12,
+      "grove_seed": 9
+    },
+    "hint": "行动缓慢，适合在草地边缘收集回复花瓣。"
+  },
+  "grove_seedling": {
+    "zh": "长脚草籽",
+    "role": "normal",
+    "areas": [
+      1,
+      5
+    ],
+    "drops": {
+      "grove_seed": 33,
+      "grove_sprout": 14,
+      "grove_coin": 4
+    },
+    "hint": "在草原与市集间飘动，偶尔躲开攻击。"
+  },
+  "grove_wax_drone": {
+    "zh": "蜡甲工蜂",
+    "role": "normal",
+    "areas": [
+      2
+    ],
+    "drops": {
+      "grove_wax": 37,
+      "grove_comb": 13,
+      "bud_1_3": 8
+    },
+    "hint": "重蜡甲能抵挡碎片，用腐朽削甲。"
+  },
+  "grove_nectar_moth": {
+    "zh": "吸蜜天蛾",
+    "role": "normal",
+    "areas": [
+      2,
+      5
+    ],
+    "drops": {
+      "grove_nectar": 23,
+      "grove_dew": 21,
+      "grove_coin": 11,
+      "grove_comb": 4
+    },
+    "hint": "飞行路线曲折，守在转角比追逐更有效。"
+  },
+  "grove_queen": {
+    "zh": "蜜蜡蜂后",
+    "role": "elite",
+    "areas": [
+      2
+    ],
+    "drops": {
+      "grove_comb": 74,
+      "grove_nectar": 47,
+      "grove_wax": 34,
+      "bud_1_1": 23,
+      "grove_ring": 10
+    },
+    "hint": "蜂后侧移射刺，绕开直线并贴近反击。"
+  },
+  "grove_skipper": {
+    "zh": "银足水黾",
+    "role": "normal",
+    "areas": [
+      3
+    ],
+    "drops": {
+      "grove_ripple": 30,
+      "grove_reed": 18,
+      "grove_sprout": 8
+    },
+    "hint": "沿水岸横移，适合用棘钩拉回。"
+  },
+  "grove_bell_snail": {
+    "zh": "风铃蜗牛",
+    "role": "normal",
+    "areas": [
+      3
+    ],
+    "drops": {
+      "grove_chime": 28,
+      "grove_dew": 19,
+      "grove_ripple": 14
+    },
+    "hint": "厚壳慢行，持续伤害更有效。"
+  },
+  "grove_reed_crab": {
+    "zh": "青苇蟹",
+    "role": "normal",
+    "areas": [
+      3
+    ],
+    "drops": {
+      "grove_reed": 36,
+      "grove_chime": 13,
+      "grove_wax": 10,
+      "grove_hook": 5
+    },
+    "hint": "绕到侧翼夹击，避免被堵在浅滩。"
+  },
+  "grove_sporecap": {
+    "zh": "爆孢菇",
+    "role": "normal",
+    "areas": [
+      4
+    ],
+    "drops": {
+      "grove_spore": 34,
+      "grove_rot": 16,
+      "grove_seed": 9
+    },
+    "hint": "破裂时爆开，用最外圈花瓣收割。"
+  },
+  "grove_bark_louse": {
+    "zh": "枯木潮虫",
+    "role": "normal",
+    "areas": [
+      4
+    ],
+    "drops": {
+      "grove_lichen": 35,
+      "grove_rot": 12,
+      "bud_1_2": 8
+    },
+    "hint": "甲片吸收小额伤害。"
+  },
+  "grove_mold_beetle": {
+    "zh": "青霉锹甲",
+    "role": "normal",
+    "areas": [
+      4,
+      9
+    ],
+    "drops": {
+      "grove_rot": 30,
+      "grove_spore": 14,
+      "grove_lichen": 10,
+      "grove_heartwood": 3
+    },
+    "hint": "撞击留下霉毒，尽量保持距离。"
+  },
+  "grove_colony": {
+    "zh": "朽木菌母",
+    "role": "elite",
+    "areas": [
+      4
+    ],
+    "drops": {
+      "grove_lichen": 72,
+      "grove_rot": 46,
+      "grove_spore": 41,
+      "grove_ring": 21,
+      "grove_heartwood": 12
+    },
+    "hint": "近身受牵引，击败前先退出爆裂区。"
+  },
+  "grove_thorn_mantis": {
+    "zh": "钩刃螳螂",
+    "role": "normal",
+    "areas": [
+      6,
+      9
+    ],
+    "drops": {
+      "grove_hook": 31,
+      "grove_thorn": 15,
+      "grove_reed": 9
+    },
+    "hint": "会突然闪到近处，留一组击退花瓣。"
+  },
+  "grove_briar_tick": {
+    "zh": "红棘蜱",
+    "role": "normal",
+    "areas": [
+      6
+    ],
+    "drops": {
+      "grove_briar": 32,
+      "grove_thorn": 12,
+      "bud_1_1": 10
+    },
+    "hint": "高速带毒，优先清除靠近的个体。"
+  },
+  "grove_burr_hog": {
+    "zh": "苍耳刺猬",
+    "role": "normal",
+    "areas": [
+      6
+    ],
+    "drops": {
+      "grove_thorn": 37,
+      "grove_briar": 15,
+      "grove_flint": 7
+    },
+    "hint": "带刺背甲在死亡时炸裂。"
+  },
+  "grove_huntsman": {
+    "zh": "棘爪猎蛛",
+    "role": "elite",
+    "areas": [
+      6
+    ],
+    "drops": {
+      "grove_hook": 66,
+      "grove_briar": 46,
+      "grove_thorn": 35,
+      "grove_silk": 21,
+      "grove_veil": 10
+    },
+    "hint": "闪现后附毒，先清空两侧退路。"
+  },
+  "grove_resin_slug": {
+    "zh": "松脂蛞蝓",
+    "role": "normal",
+    "areas": [
+      7
+    ],
+    "drops": {
+      "grove_amber": 26,
+      "grove_wax": 16,
+      "grove_lichen": 8
+    },
+    "hint": "留下减速区，沿外圈移动。"
+  },
+  "grove_ore_ant": {
+    "zh": "赤矿蚁",
+    "role": "normal",
+    "areas": [
+      7
+    ],
+    "drops": {
+      "grove_flint": 32,
+      "grove_amber": 12,
+      "grove_coin": 12,
+      "grove_geode": 5
+    },
+    "hint": "迅速追赶进入矿道的花朵。"
+  },
+  "grove_ore_crystal": {
+    "zh": "琥珀原石",
+    "role": "normal",
+    "areas": [
+      7
+    ],
+    "drops": {
+      "grove_geode": 24,
+      "grove_amber": 20,
+      "grove_flint": 18,
+      "grove_ring": 6
+    },
+    "hint": "厚重的固定矿脉，用穿甲花瓣凿开。"
+  },
+  "grove_chip_mite": {
+    "zh": "碎晶螨",
+    "role": "normal",
+    "areas": [
+      7
+    ],
+    "drops": {
+      "grove_flint": 28,
+      "grove_geode": 14,
+      "grove_coin": 10
+    },
+    "hint": "追击后碎裂，击退可拉开距离。"
+  },
+  "grove_silk_moth": {
+    "zh": "雾绡蛾",
+    "role": "normal",
+    "areas": [
+      8
+    ],
+    "drops": {
+      "grove_silk": 32,
+      "grove_veil": 10,
+      "grove_nectar": 12
+    },
+    "hint": "飘飞时偶尔闪避，适合用多段伤害。"
+  },
+  "grove_veil_spider": {
+    "zh": "紫纱蛛",
+    "role": "normal",
+    "areas": [
+      8
+    ],
+    "drops": {
+      "grove_silk": 26,
+      "grove_veil": 17,
+      "grove_hook": 8
+    },
+    "hint": "用蛛网切断退路，优先击杀。"
+  },
+  "grove_lantern": {
+    "zh": "萤灯虫",
+    "role": "normal",
+    "areas": [
+      8,
+      9
+    ],
+    "drops": {
+      "grove_veil": 22,
+      "grove_chime": 14,
+      "grove_ripple": 16,
+      "grove_heartwood": 5
+    },
+    "hint": "柔光萤虫也出没在古树附近。"
+  },
+  "grove_weaver": {
+    "zh": "织雾蛛后",
+    "role": "elite",
+    "areas": [
+      8
+    ],
+    "drops": {
+      "grove_veil": 64,
+      "grove_silk": 55,
+      "grove_spore": 22,
+      "grove_geode": 18,
+      "grove_crown": 7
+    },
+    "hint": "大网和毒伤叠加，贴着网边绕行。"
+  },
+  "grove_guardian": {
+    "zh": "年轮守卫",
+    "role": "normal",
+    "areas": [
+      9
+    ],
+    "drops": {
+      "grove_ring": 32,
+      "grove_heartwood": 19,
+      "grove_amber": 13,
+      "grove_crown": 4
+    },
+    "hint": "推开靠近者，伸长花瓣敲碎木甲。"
+  }
+}

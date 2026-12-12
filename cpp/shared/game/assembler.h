@@ -6,6 +6,11 @@
 
 namespace flix {
 
+inline constexpr bool assemblerAcceptsTier(Rarity tier, bool hourly) {
+    return rarityIndex(tier) <= rarityIndex(Rarity::Unique) ||
+           (!hourly && (tier == Rarity::PermanentHyper || tier == Rarity::Ascendant));
+}
+
 inline constexpr double kBioAssemblerRotationMillis = 3600000.0;
 inline constexpr double kBioAssemblerCooldownMillis = 600000.0;
 inline constexpr std::uint8_t kAssemblerUnavailableRecipe = 255;

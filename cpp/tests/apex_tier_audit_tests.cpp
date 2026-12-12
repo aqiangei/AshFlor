@@ -67,6 +67,45 @@ void report(const char* kind, const std::map<std::string, std::vector<std::strin
 
 } // namespace
 
+TEST(apex_special_effects_continue_their_curve_without_raising_activation_costs) {
+    const auto ph = Rarity::PermanentHyper;
+    const auto apex = Rarity::Ascendant;
+    CHECK_EQ(petalEffectTier(ph), petalEffectTier(Rarity::Apex));
+    CHECK_EQ(petalEffectTier(Rarity::Universal), ladderIndex(Rarity::Universal));
+    CHECK_EQ(petalEffectTier(Rarity::Admin), ladderIndex(Rarity::Admin));
+    using Effect = double (*)(Rarity);
+    for (Effect benefit : {voidDizzyDamageBonus, woundDirectDamageBonus, amberDamageReduction,
+                           scalesContactDamageReduction, voidAntimatterBlastRadius, voidLandmineBlastRadius,
+                           voidRelativityMaxReloadScale, arcticEarsAttackReach, magicGunpowderBlastScale,
+                           featherMoveSpeedBonus, magicBloomTravelFraction, oxygenBurnExtensionMillis,
+                           cyanidePoisonExtensionMillis, magicHemoglobinManaRegenScale,
+                           magicQuartzSkipChance, magicHemoglobinHealBonus}) {
+        CHECK_NEAR(benefit(ph), benefit(Rarity::Apex), 1e-10);
+        CHECK(benefit(apex) > benefit(ph));
+    }
+    CHECK_NEAR(magicQuartzSkipChance(apex), .225, 1e-10);
+    CHECK_NEAR(featherHealthCostPerSecond(apex), featherHealthCostPerSecond(ph), 1e-10);
+    CHECK_NEAR(cryoBombFreezeMillis(apex, true) - cryoBombFreezeMillis(ph, true), 75., 1e-10);
+    CHECK_NEAR(voidLandmineBlastRadius(apex) - voidLandmineBlastRadius(ph), 24., 1e-10);
+    CHECK_NEAR(arcticEarsAttackReach(apex) - arcticEarsAttackReach(ph), 150., 1e-10);
+    const auto& registry = shippedContent();
+    const auto lure = registry.petalIndex("magic_poo");
+    const auto permanentLure = registry.petalStats(lure, ph);
+    const auto apexLure = registry.petalStats(lure, apex);
+    CHECK_NEAR(permanentLure.summonRangeBonus, 86., 1e-10);
+    CHECK_NEAR(apexLure.summonRangeBonus, 103., 1e-10);
+    CHECK_NEAR(apexLure.passiveManaDrain, permanentLure.passiveManaDrain, 1e-10);
+    for (const char* id : {"web", "magic_web", "electric_web"}) {
+        const auto index = registry.petalIndex(id);
+        const auto eternal = registry.petalStats(index, Rarity::Unique);
+        const auto permanent = registry.petalStats(index, ph);
+        const auto top = registry.petalStats(index, apex);
+        CHECK(permanent.webRadius > eternal.webRadius);
+        CHECK_NEAR(top.webRadius - permanent.webRadius, permanent.webRadius - eternal.webRadius, 1e-8);
+        CHECK_NEAR(top.requiredMana, permanent.requiredMana, 1e-8);
+    }
+}
+
 TEST(apex_tier_audit_of_every_petal_stat) {
     const auto& c = shippedContent();
     std::map<std::string, std::vector<std::string>> flat, worse, hyperDiff;

@@ -27,14 +27,10 @@ constexpr double kStickCentreX = 150.0 * kTouchScale;
 /// behind the stick, and clearing the loadout bar alone still leaves the stick
 /// standing on the transcript. It has to clear the column by its HIT radius
 /// rather than its drawn one, or a press aimed at a line of chat lands in the
-/// stick's slack and steers instead of selecting; 195 - 142.75 - 36 + 0.3 x
-/// 132 is where that lands, and this is the next round number above it.
-///
-/// The reference lifts its own stick past its own chat box by 60 CSS pixels.
-/// That the two agree is a coincidence of two different layouts -- what is
-/// shared is the reason. Attack / Retract / R need no lift at all: they are
-/// far enough right to be clear of the column's width.
-constexpr double kStickLift = 60.0;
+/// stick's slack and steers instead of selecting. Include the approach pad
+/// in the clearance even with the shorter classic loadout.
+constexpr double kApproachPad = 42.0;
+constexpr double kStickLift = 98.0;
 constexpr double kStickRadius = 55.0 * kTouchScale;
 constexpr double kKnobRadius = 26.0 * kTouchScale;
 /// Fingers are imprecise and the stick is the control that must never be
@@ -176,7 +172,7 @@ bool MobileControls::hits(double x, double y) const {
 }
 
 double MobileControls::stickApproachBottom() const {
-    return stickCentre_.y + stickHitRadius() + 18.0 * scale_;
+    return stickCentre_.y + stickHitRadius() + kApproachPad * scale_;
 }
 
 void MobileControls::update(const std::vector<TouchEvent>& events, double timeSeconds) {

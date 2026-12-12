@@ -78,6 +78,46 @@ TEST(a_client_connects_registers_and_joins) {
     }
 }
 
+TEST(shared_snapshot_index_follows_viewers_across_realms) {
+    using testsupport::GameServerPeer;
+    Harness h("snapshot-realms", {}, testsupport::dataDir(), 0);
+    CHECK(h.ready);
+    if (!h.ready) return;
+    NetClient first, second;
+    const auto join = [&](NetClient& client, const char* name) {
+        if (!testsupport::loginNew(h, client, name, "valid-password")) return false;
+        client.joinGame(1280, 720);
+        return h.stepUntil({&first, &second}, [&] { return client.view().self().netId != 0; });
+    };
+    if (!join(first, "realmone") || !join(second, "realmtwo")) { CHECK(false); return; }
+    const auto* a = GameServerPeer::sessionOf(h.server, "realmone");
+    const auto* b = GameServerPeer::sessionOf(h.server, "realmtwo");
+    if (!a || !b) { CHECK(false); return; }
+    World& world = h.server.world();
+    const auto outside = world.create();
+    world.add<NetId>(outside, NetId{9876543});
+    world.add<Replicated>(outside);
+    world.add<Transform>(outside, Transform{{1000, 1000}, 0, Realm::Maze});
+    const auto checkIndex = [&](Realm one, Realm two) {
+        world.get<Transform>(a->entity).realm = one;
+        world.get<Transform>(b->entity).realm = two;
+        std::size_t expected = 0;
+        Query<NetId, Replicated, Transform>{world}.each(
+            [&](Entity, NetId&, Replicated&, Transform& at) {
+                if (at.realm == one || at.realm == two) ++expected;
+            });
+        GameServerPeer::stageSnapshots(h.server);
+        CHECK_EQ(GameServerPeer::indexedSnapshotBodies(h.server), expected);
+        h.server.serviceNetwork(0);
+        first.poll(0);
+        second.poll(0);
+    };
+    checkIndex(Realm::Overworld, Realm::Overworld);
+    checkIndex(Realm::Overworld, Realm::Maze);
+    checkIndex(Realm::Maze, Realm::Maze);
+    checkIndex(Realm::Overworld, Realm::Overworld);
+}
+
 TEST(a_backlogged_viewer_resumes_with_the_latest_delta_after_its_queue_drains) {
     using testsupport::GameServerPeer;
     Harness h("snapshot-backlog", {}, testsupport::dataDir(), 0);
@@ -104,7 +144,8 @@ TEST(a_backlogged_viewer_resumes_with_the_latest_delta_after_its_queue_drains) {
     ByteWriter notice;
     notice.u8(static_cast<std::uint8_t>(net::ServerMessage::Notice));
     notice.u8(static_cast<std::uint8_t>(net::NoticeSeverity::Info));
-    notice.str(std::string(24 * 1024, 'x'));
+    const std::string payload(24 * 1024, 'x');
+    notice.str(payload);
     slowConnection->send(notice);
     const auto queuedNotice = slowConnection->pendingBytes();
     GameServerPeer::stageSnapshots(h.server);
@@ -158,22 +199,38 @@ TEST(a_backlogged_viewer_resumes_with_the_latest_delta_after_its_queue_drains) {
     CHECK_EQ(slowConnection->pendingBytes(), slowQueued);
     CHECK(healthyConnection->pendingBytes() > healthyQueued);
 
-    const auto drain = [&] {
-        for (int i = 0; i < 12; ++i) {
-            h.server.serviceNetwork(1);
-            slow.poll(1);
-            healthy.poll(1);
-        }
-    };
-    drain();
-    CHECK_EQ(slowConnection->pendingBytes(), std::size_t{0});
-    CHECK_NEAR(slow.view().self().health, original, 1e-4);
-
     const auto rosterHealth = [](const NetClient& client) {
         for (const auto& entry : client.onlineRoster())
             if (entry.name == "slowviewer") return entry.healthRatio;
         return -1.0f;
     };
+    // A completed send only means the kernel accepted the bytes. Wait for
+    // the receiving clients without advancing the simulation or generating
+    // any extra frames that could mask a missed delta.
+    const auto drain = [&](auto received) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        do {
+            h.server.serviceNetwork(1);
+            slow.poll(1);
+            healthy.poll(1);
+            if (received()) return true;
+        } while (std::chrono::steady_clock::now() < deadline);
+        return false;
+    };
+    const auto bothReceivedSnapshot = [&] {
+        const auto tick = GameServerPeer::snapshotTick(h.server);
+        return slow.view().tick() == tick && healthy.view().tick() == tick;
+    };
+    CHECK(drain([&] {
+        return healthy.view().tick() == GameServerPeer::snapshotTick(h.server) &&
+               rosterHealth(healthy) >= 0 &&
+               std::count_if(slow.chat().begin(), slow.chat().end(), [&](const auto& line) {
+                   return line.text == payload;
+               }) == 3;
+    }));
+    CHECK_EQ(slowConnection->pendingBytes(), std::size_t{0});
+    CHECK_NEAR(slow.view().self().health, original, 1e-4);
+
     CHECK_NEAR(rosterHealth(healthy), 0.5, 1e-4);
     const auto rosterBody = std::find_if(healthy.onlineRoster().begin(), healthy.onlineRoster().end(),
         [](const auto& row) { return row.name == "slowviewer"; });
@@ -187,7 +244,7 @@ TEST(a_backlogged_viewer_resumes_with_the_latest_delta_after_its_queue_drains) {
     CHECK_EQ(healthyConnection->pendingBytes(), std::size_t{0});
 
     GameServerPeer::stageSnapshots(h.server);
-    drain();
+    CHECK(drain(bothReceivedSnapshot));
     CHECK_NEAR(rosterHealth(slow), 0.5, 1e-4);
     CHECK_NEAR(slow.view().self().health, latest, 1e-4);
     const auto ownPicked = [](NetClient& client) {
@@ -215,7 +272,7 @@ TEST(a_backlogged_viewer_resumes_with_the_latest_delta_after_its_queue_drains) {
     world.add<Health>(spawnedDummy, Health{100, 100});
     CHECK_NEAR(combat.applyDamage(world, spawnedDummy, slowSession->entity, 25, h.clock).applied, 25, 1e-6);
     GameServerPeer::stageSnapshots(h.server);
-    drain();
+    CHECK(drain(bothReceivedSnapshot));
     CHECK_NEAR(slow.view().practiceMeter(spawnedDummyId).total, 25, 1e-6);
     CHECK_NEAR(healthy.view().practiceMeter(spawnedDummyId).total, 0, 1e-6);
     CHECK_NEAR(slow.view().practiceMeter(spawnedDummyId).lastHit, 25, 1e-6);
@@ -226,14 +283,14 @@ TEST(a_backlogged_viewer_resumes_with_the_latest_delta_after_its_queue_drains) {
     }));
     slow.view().events().clear();
     GameServerPeer::stageSnapshots(h.server);
-    drain();
+    CHECK(drain(bothReceivedSnapshot));
     CHECK_EQ(ownPicked(slow), std::uint32_t{0});
     CHECK_NEAR(slow.view().practiceMeter(dummyId).total, firstHit + nextHit, 1e-6);
 
     // No rendered frames during this interval, but ten seconds still pass on
     // the server. The cumulative amount survives the expired DPS window.
     h.server.tick(h.clock + 10'000);
-    drain();
+    CHECK(drain(bothReceivedSnapshot));
     CHECK_NEAR(slow.view().practiceMeter(dummyId).dps, 0, 1e-6);
     CHECK_NEAR(slow.view().practiceMeter(dummyId).total, firstHit + nextHit, 1e-6);
     CHECK_NEAR(slow.view().practiceMeter(dummyId).lastHit, nextHit, 1e-6);

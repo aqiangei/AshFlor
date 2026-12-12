@@ -200,9 +200,44 @@ TEST(a_new_sponge_hit_does_not_postpone_older_repayments) {
     CHECK_NEAR(arena.health(player), 100.0 - 10.0 * net::kTickSeconds, 1e-9);
 }
 
-TEST(only_wild_hyper_worm_contacts_swallow_a_flower) {
+TEST(contact_profiles_follow_live_rarity_and_reloaded_content) {
+    Arena arena;
+    ContentRegistry registry;
+    const auto dir = testsupport::tempDir("contact_reload");
+    std::string error;
+    double now = 1000.0;
+    const auto attacker = arena.mob({1000, 1000}, 500);
+    arena.world.add<ContactDamage>(attacker, ContactDamage{1, 0});
+    arena.world.add<MobType>(attacker);
+    for (const char* poison : {"0.001", "0.002"}) {
+        const std::string mobs = std::string(R"({"sample":{"name":"Sample","health":10,)"
+            R"("damage":1,"size":1,"speed":0.2,"poisonDuration":2000,"poison":)") + poison + "}}";
+        const bool loaded = test::loadFixtureContent(registry, dir, mobs,
+            R"({"basic":{"name":"Basic","damage":1,"health":5,"size":1}})", error);
+        CHECK(loaded);
+        if (!loaded) return;
+        const auto index = registry.mobIndex("sample");
+        CHECK(index != kInvalidIndex);
+        for (const auto tier : {Rarity::Common, Rarity::Apex, Rarity::Ascendant, Rarity::Common}) {
+            const Entity player = arena.player({1010, 1000});
+            arena.world.get<MobType>(attacker) = MobType{index, tier};
+            arena.world.get<Transform>(attacker).position = {1000, 1000};
+            arena.step(now, registry);
+            const auto* afflictions = arena.world.tryGet<Afflictions>(player);
+            CHECK(afflictions != nullptr);
+            if (afflictions) {
+                CHECK_NEAR(afflictions->poisonPerSecond, registry.mobStats(index, tier).poisonPerSecond, 1e-8);
+                CHECK_NEAR(afflictions->poisonUntilMillis, now + 2000.0, 1e-8);
+            }
+            arena.world.destroy(player);
+            now += 3000.0;
+        }
+    }
+}
+
+TEST(wild_hyper_and_ascendant_worm_contacts_swallow_a_flower) {
     const auto& content = testsupport::shippedContent();
-    for (const auto tier : {Rarity::Unique, Rarity::Apex}) {
+    for (const auto tier : {Rarity::Unique, Rarity::Apex, Rarity::Ascendant}) {
         Arena arena;
         const auto player = arena.player({1000, 1000});
         const auto worm = arena.mob({1010, 1000}, 100);
@@ -212,7 +247,7 @@ TEST(only_wild_hyper_worm_contacts_swallow_a_flower) {
         arena.step(3000, content);
         CHECK(arena.health(player) < 100);
         const auto* swallowed = arena.world.tryGet<WormSwallow>(player);
-        CHECK((swallowed != nullptr) == (tier == Rarity::Apex));
+        CHECK((swallowed != nullptr) == (tier != Rarity::Unique));
         if (swallowed) {
             CHECK_EQ(swallowed->worm, worm);
             CHECK_NEAR(swallowed->releaseAtMillis, 4250, 1e-9);
@@ -2561,6 +2596,31 @@ TEST(a_petal_without_a_knockback_field_uses_the_game_default) {
     a.step(0.0, f.registry);
     CHECK(a.world.has<Knockback>(mob));
     CHECK(a.world.get<Knockback>(mob).impulse.x > 0.0);
+}
+
+TEST(void_attractor_draws_a_distant_wild_mob_inward) {
+    const auto& registry = testsupport::shippedContent();
+    const auto attractor = registry.petalIndex("void_attractor");
+    Arena arena;
+    Terrain terrain;
+    MovementSystem movement;
+    const Entity player = arena.player({2000, 2000});
+    auto& slot = arena.world.add<Loadout>(player).slots[0];
+    slot = {attractor, Rarity::Common};
+    const Entity near = arena.mob({2700, 2700}, 1000);
+    const Entity far = arena.mob({3100, 2600}, 1000);
+    slot.broken = true;
+    arena.step(0, registry);
+    CHECK(!arena.world.has<Knockback>(near));
+    slot.broken = false;
+    for (int tick = 1; tick <= 20; ++tick) {
+        arena.step(tick * 50.0, registry, 0.05);
+        movement.runWorldPhase(arena.world, terrain, tick * 50.0, 0.05);
+    }
+    const Vec2 at = arena.world.get<Transform>(near).position;
+    CHECK(at.x < 2690 && at.y < 2690 && at.x > 2670 && at.y > 2670);
+    CHECK_NEAR(arena.world.get<Transform>(far).position.x, 3100, 1e-9);
+    CHECK_NEAR(arena.health(near), 1000, 1e-9);
 }
 
 TEST(feedback9739_void_attractor_contact_pulls_without_damage) {

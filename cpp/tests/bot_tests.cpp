@@ -46,6 +46,71 @@ std::vector<Entity> botBodies(World& world) {
 
 } // namespace
 
+TEST(bot_spawn_protection_uses_the_simulation_clock) {
+    Harness h("bot-spawn-clock", {}, dataDir(), 1);
+    CHECK(h.ready);
+    if (!h.ready) return;
+    // Force a clock offset without waiting for a real stall.
+    h.clock = 600000.0;
+    h.step(1, {});
+    World& world = h.server.world();
+    const auto bots = botBodies(world);
+    CHECK_EQ(bots.size(), std::size_t{1});
+    for (Entity bot : bots) {
+        CHECK_NEAR(world.get<Health>(bot).invulnerableUntilMillis,
+                   h.clock + kRespawnInvulnerabilitySeconds * 1000.0, 1e-9);
+    }
+}
+
+TEST(bot_raid_selection_preserves_realm_order_and_recycled_slots) {
+    Harness h("bot-raid-index", {}, dataDir(), 0);
+    CHECK(h.ready);
+    if (!h.ready) return;
+    World& world = h.server.world();
+    const auto beetle = content().mobIndex("beetle");
+    const auto add = [&](Realm realm, Rarity rarity, double x) {
+        const Entity e = world.create();
+        world.add<MobTag>(e);
+        world.add<MobType>(e, MobType{beetle, rarity});
+        world.add<Transform>(e, Transform{{x, 0}, 0, realm});
+        return e;
+    };
+    const auto here = Realm::Overworld;
+    const auto first = add(here, Rarity::Super, 10);
+    const auto second = add(here, Rarity::Super, 20);
+    const auto far = add(here, Rarity::Unique, kBotBossRallyRange + 1);
+    const auto remote = add(Realm::Arena, Rarity::Unique, 5);
+    const auto pet = add(here, Rarity::Unique, 5);
+    world.add<Pet>(pet);
+    // Exercise the sweep of retired handles. Apex bosses do not rally bots.
+    for (int i = 0; i < 70; ++i) add(here, Rarity::Apex, i);
+    GameServerPeer::recordBossSpawn(h.server, far, 50);
+    GameServerPeer::indexBotBosses(h.server, 100);
+    const auto local = [&] { return GameServerPeer::raidBoss(h.server, here, Vec2{}); };
+    CHECK_EQ(local(), first);
+    CHECK_EQ(GameServerPeer::raidBoss(h.server, here), far);
+    CHECK_EQ(GameServerPeer::raidBoss(h.server, std::nullopt), remote);
+    CHECK_EQ(GameServerPeer::raidBoss(h.server, Realm::Maze), NULL_ENTITY);
+    CHECK(world.destroy(first));
+    const auto fresh = add(here, Rarity::Super, 30);
+    CHECK_EQ(entityIndex(first), entityIndex(fresh));
+    CHECK(first != fresh);
+    GameServerPeer::recordBossSpawn(h.server, fresh, 120);
+    GameServerPeer::indexBotBosses(h.server, 200);
+    CHECK_EQ(local(), fresh);
+    // A real spawn stamp takes precedence over the later sweep time.
+    GameServerPeer::recordBossSpawn(h.server, second, 150);
+    GameServerPeer::indexBotBosses(h.server, 250);
+    CHECK_EQ(local(), second);
+    world.get<Transform>(second).realm = Realm::Maze;
+    GameServerPeer::indexBotBosses(h.server, 300);
+    CHECK_EQ(local(), fresh);
+    CHECK_EQ(GameServerPeer::raidBoss(h.server, Realm::Maze), second);
+    world.add<Dead>(fresh);
+    GameServerPeer::indexBotBosses(h.server, 350);
+    CHECK_EQ(local(), NULL_ENTITY);
+}
+
 TEST(bots_populate_and_move) {
     Harness h("bots-move");
     CHECK(h.ready);
@@ -469,12 +534,12 @@ void adminSpawn(NetClient& client, const char* mob, const char* rarity, Vec2 at,
 } // namespace
 
 TEST(a_bot_fights_what_is_put_in_front_of_it) {
-    // Enough bots that the player's own biome holds a working handful: the
-    // population is spread evenly over every biome with a door, so the default
-    // fourteen is two per map and this test stages five mobs.
-    Harness h("bots-fight", seedAdmin, dataDir(), 70);
+    // This test exercises a group on the observer's map. Keep the group
+    // independent of the number of other biomes in the shipped map list.
+    Harness h("bots-fight", seedAdmin, dataDir(), 12);
     CHECK(h.ready);
     if (!h.ready) return;
+    GameServerPeer::stageBotsInGarden(h.server);
 
     NetClient client;
     CHECK(connectClient(h, client));
@@ -608,11 +673,12 @@ TEST(a_bot_fights_what_is_put_in_front_of_it) {
 }
 
 TEST(bots_rally_onto_a_boss) {
-    // Same reason as the fight test: a rally is measured in one biome, and
-    // the default population spread over seven of them is too thin to crowd.
-    Harness h("bots-boss", seedAdmin, dataDir(), 70);
+    // This test exercises a group on the observer's map. Keep the group
+    // independent of the number of other biomes in the shipped map list.
+    Harness h("bots-boss", seedAdmin, dataDir(), 12);
     CHECK(h.ready);
     if (!h.ready) return;
+    GameServerPeer::stageBotsInGarden(h.server);
 
     NetClient client;
     CHECK(connectClient(h, client));
@@ -643,11 +709,24 @@ TEST(bots_rally_onto_a_boss) {
     CHECK(bots.size() > 4);
     if (bots.size() < 5) return;
 
-    // The middle of the population, so the boss lands inside the rally range
-    // of most of it rather than off in a corner.
-    Vec2 centre{0, 0};
+    // A map-wide mean can land behind walls or outside every bot's
+    // rally range. Stage the approach outside the measured 1000-unit
+    // crowd radius, on the same side of the walls as the new boss.
+    const auto& terrain = h.server.terrain();
+    Vec2 centre{};
     for (const Entity bot : bots) centre += world.get<Transform>(bot).position;
-    centre = centre / static_cast<double>(bots.size());
+    centre = terrain.resolveCircle(centre / static_cast<double>(bots.size()), 180, realm);
+    std::vector<Vec2> starts;
+    for (int i = 0; i < 48 && starts.size() < bots.size(); ++i) {
+        const auto point = centre + Vec2::fromAngle(i * kTau / 48) * 1600.0;
+        if (terrain.outside(point, realm) || terrain.resolveWall(point, 45, realm).collided ||
+            terrain.segmentBlocked(centre, point, realm)) continue;
+        starts.push_back(point);
+    }
+    CHECK_EQ(starts.size(), bots.size());
+    if (starts.size() != bots.size()) return;
+    for (std::size_t i = 0; i < bots.size(); ++i)
+        world.get<Transform>(bots[i]).position = starts[i];
 
     const std::unordered_map<Entity, double> before = mobHealths(world);
     adminSpawn(client, "beetle", "super", centre, 1);

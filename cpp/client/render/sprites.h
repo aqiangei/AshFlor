@@ -155,6 +155,7 @@ private:
         std::shared_ptr<SvgDocument> document;
         bool distanceAnimated = false;
         int smallDocumentFrames = 0;
+        bool largeStaticSheet = false;
         bool articulatedEyes = false;
         double facingOffset = 0.0; ///< Align the source art's head with the game's +X bearing.
         Vec2 bodyCentreOffset; ///< Source body centre relative to the middle of the fitted square.

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<path fill="#29483a" d="M0 0H256V256H0Z"/>
+<path fill="#284639" d="M110 41l4 -1l3 3l-7 2ZM69 68l5 -6l3 4l-2 4ZM104 209l5 -6l3 4l-2 4ZM125 91l4 -1l3 3l-7 2ZM229 51l7 -3l4 4l-6 5ZM65 219l5 -6l3 4l-2 4ZM85 64l5 -6l3 4l-2 4Z"/>
+<path fill="#426542" d="M216 19l5 -6l3 4l-2 4ZM182 214l7 -3l4 4l-6 5ZM219 65l7 -3l4 4l-6 5ZM77 153l7 -3l4 4l-6 5ZM69 222l4 -1l3 3l-7 2ZM139 126l7 -3l4 4l-6 5ZM8 232l5 -6l3 4l-2 4Z"/>
+<g transform="translate(77 75) rotate(122) scale(1.08)">
+<path fill="#45573d" d="M-52 -20Q-45 -59 -14 -48Q19 -77 36 -31Q68 -19 54 13Q50 57 13 47Q-13 74 -36 34Q-68 22 -52 -20Z" stroke="#253b36" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+<g transform="translate(-4 -8) rotate(25) scale(1.45)">
+<path fill="#506742" d="M-15 2Q-9 -17 18 -9Q14 11 -5 10Q-11 9 -15 2Z" stroke="#29483a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path fill="none" d="M-16 4L7 -4" stroke="#29483a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</g>
+<g transform="translate(193 108) rotate(70) scale(0.89)">
+<path fill="#4a5a3e" d="M-52 -20Q-45 -59 -14 -48Q19 -77 36 -31Q68 -19 54 13Q50 57 13 47Q-13 74 -36 34Q-68 22 -52 -20Z" stroke="#253b36" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+<g transform="translate(-4 -8) rotate(25) scale(1.45)">
+<path fill="#556942" d="M-15 2Q-9 -17 18 -9Q14 11 -5 10Q-11 9 -15 2Z" stroke="#29483a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path fill="none" d="M-16 4L7 -4" stroke="#29483a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</g>
+<g transform="translate(103 190) rotate(193) scale(0.94)">
+<path fill="#4e5d3e" d="M-52 -20Q-45 -59 -14 -48Q19 -77 36 -31Q68 -19 54 13Q50 57 13 47Q-13 74 -36 34Q-68 22 -52 -20Z" stroke="#253b36" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+<g transform="translate(-4 -8) rotate(25) scale(1.45)">
+<path fill="#586c42" d="M-15 2Q-9 -17 18 -9Q14 11 -5 10Q-11 9 -15 2Z" stroke="#29483a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path fill="none" d="M-16 4L7 -4" stroke="#29483a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</g>
+</svg>

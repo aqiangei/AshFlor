@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<path fill="#805e44" d="M0 0H256V256H0Z"/>
+<path fill="#7a5941" d="M194 126l5 -6l3 4l-2 4ZM48 172l7 -3l4 4l-6 5ZM161 78l4 -1l3 3l-7 2ZM125 220l4 -1l3 3l-7 2ZM234 35l4 -1l3 3l-7 2ZM164 105l4 -1l3 3l-7 2ZM103 139l5 -6l3 4l-2 4Z"/>
+<path fill="#9e7e55" d="M113 111l7 -3l4 4l-6 5ZM47 37l5 -6l3 4l-2 4ZM72 204l7 -3l4 4l-6 5ZM110 39l5 -6l3 4l-2 4ZM242 70l4 -1l3 3l-7 2ZM208 39l4 -1l3 3l-7 2ZM64 93l4 -1l3 3l-7 2Z"/>
+<g transform="translate(0 0) rotate(0) scale(1)">
+<path fill="#c59567" d="M2 6L12 1H238L254 7V42L247 49H10L2 44Z"/>
+<path fill="none" d="M43 19Q90 11 128 20T217 20" stroke="#a27249" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="20" cy="28" r="6" fill="#714831"/>
+<circle cx="235" cy="28" r="6" fill="#714831"/>
+</g>
+<g transform="translate(0 51) rotate(0) scale(1)">
+<path fill="#b88958" d="M2 6L12 1H238L254 7V42L247 49H10L2 44Z"/>
+<path fill="none" d="M43 19Q90 11 128 20T217 20" stroke="#a27249" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="20" cy="28" r="6" fill="#714831"/>
+<circle cx="235" cy="28" r="6" fill="#714831"/>
+</g>
+<g transform="translate(0 102) rotate(0) scale(1)">
+<path fill="#c59567" d="M2 6L12 1H238L254 7V42L247 49H10L2 44Z"/>
+<path fill="none" d="M43 19Q90 11 128 20T217 20" stroke="#a27249" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="20" cy="28" r="6" fill="#714831"/>
+<circle cx="235" cy="28" r="6" fill="#714831"/>
+</g>
+<g transform="translate(0 153) rotate(0) scale(1)">
+<path fill="#b88958" d="M2 6L12 1H238L254 7V42L247 49H10L2 44Z"/>
+<path fill="none" d="M43 19Q90 11 128 20T217 20" stroke="#a27249" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="20" cy="28" r="6" fill="#714831"/>
+<circle cx="235" cy="28" r="6" fill="#714831"/>
+</g>
+<g transform="translate(0 204) rotate(0) scale(1)">
+<path fill="#c59567" d="M2 6L12 1H238L254 7V42L247 49H10L2 44Z"/>
+<path fill="none" d="M43 19Q90 11 128 20T217 20" stroke="#a27249" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="20" cy="28" r="6" fill="#714831"/>
+<circle cx="235" cy="28" r="6" fill="#714831"/>
+</g>
+</svg>

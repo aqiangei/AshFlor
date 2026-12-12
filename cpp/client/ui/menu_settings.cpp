@@ -172,6 +172,7 @@ bool operator==(WidgetId a, WidgetId b) { return a.kind == b.kind && a.index == 
 /// writes one value per row rather than faking it.
 enum Toggle : int {
     kShowHitboxes,
+    kTransparentMinimap,
     kShowStats,
     kShowDetailedStats,
     kShowExactValues,
@@ -315,6 +316,7 @@ PanelState& panelState() {
 bool* toggleValue(PanelState& st, ClientSettings& settings, int id) {
     switch (id) {
         case kShowHitboxes: return &settings.render.hitboxes;
+        case kTransparentMinimap: return &settings.transparentMinimap;
         case kShowStats: return &settings.showStats;
         case kShowDetailedStats: return &settings.showDetailedStats;
         case kShowExactValues: return &settings.showExactValues;
@@ -867,6 +869,7 @@ bool SettingsPanel::render(MenuContext& ctx) {
 #endif
             p.checkbox(kClassicLoadoutBar, tr(Msg::ClassicLoadoutBar));
             p.checkbox(kShowHitboxes, tr(Msg::ShowHitboxes));
+            p.checkbox(kTransparentMinimap, trEnZh("Transparent minimap terrain", "小地图地形半透明"));
             p.checkbox(kHideOtherPetals, tr(Msg::HideOtherPetals));
             p.checkbox(kHideMobHealthBars, trEnZh("Hide mob health bars", "隐藏怪物血条"));
             p.checkbox(kHideGamblerPetals, trEnZh("Hide Gambler's Orbiting Petals", "隐藏赌徒环绕花瓣"));

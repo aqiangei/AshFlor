@@ -1,6 +1,7 @@
 #include "server/replication.h"
 
 #include <algorithm>
+#include <optional>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -504,6 +505,7 @@ void Replicator::build(World& world, Entity viewer, ClientView& view,
     constexpr double kNearbyLootReach = 700.0;
     std::array<Candidate, 48> nearbyLoot{};
     std::size_t nearbyLootCount = 0;
+    std::optional<std::size_t> nearestHighDrop;
     const auto nearer = [](const Candidate& a, const Candidate& b) {
         if (a.selectionKey != b.selectionKey) return a.selectionKey < b.selectionKey;
         return a.netId < b.netId;
@@ -594,8 +596,14 @@ void Replicator::build(World& world, Entity viewer, ClientView& view,
         else if (exempt(e)) selectionKey = -3.5;
         else if (mob && !outsideNearBox(entry.position, radius, true))
             selectionKey = -2.0 - 1.0 / (1.0 + distanceSq);
-        else if (drop && !outsideNearBox(entry.position, 0.0))
+        else if (drop && !outsideNearBox(entry.position, 0.0)) {
             selectionKey = -1.0 / (1.0 + distanceSq);
+            const Candidate stack{e, selectionKey, entry.netId, beamOnly, info.kind};
+            if (info.rarity >= Rarity::Ultra &&
+                (!nearestHighDrop || nearer(stack, candidates_[*nearestHighDrop]))) {
+                nearestHighDrop = candidates_.size();
+            }
+        }
         candidates_.push_back({e, selectionKey, entry.netId, beamOnly, info.kind});
     };
 
@@ -652,6 +660,7 @@ void Replicator::build(World& world, Entity viewer, ClientView& view,
             std::count_if(nearbyLoot.begin(), nearbyLoot.begin() + nearbyLootCount, inside);
         if (ordinary + static_cast<std::size_t>(priorityInside) >= maxEntities) return true;
         nearbyLootCount = 0;
+        nearestHighDrop.reset();
         candidates_.clear();
         return false;
     };
@@ -678,7 +687,9 @@ void Replicator::build(World& world, Entity viewer, ClientView& view,
     candidates_.insert(candidates_.end(), nearbyLoot.begin(), nearbyLoot.begin() + nearbyLootCount);
     view.selectionDistanceSq = limited ? limit : 0.0;
     if (candidates_.size() > maxEntities) {
-        // Reserve the squad, then keep the existing viewport priorities.
+        // Keep one nearby claimable Ultra+ stack after the squad, ahead
+        // of dense mobs. Additional loot must not crowd out threats.
+        if (nearestHighDrop) candidates_[*nearestHighDrop].selectionKey = -3.25;
         std::nth_element(candidates_.begin(),
                          candidates_.begin() + static_cast<std::ptrdiff_t>(maxEntities),
                          candidates_.end(),

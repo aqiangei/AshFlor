@@ -419,6 +419,69 @@ TEST(spatial_grid_fits_only_the_occupied_map_before_separation) {
     CHECK_EQ(countOf(out, across), 1);
 }
 
+TEST(spatial_grid_preserves_order_across_interleaved_crowded_cells) {
+    SpatialGrid grid(100);
+    SpatialGrid::QueryScratch scratch;
+    std::vector<Entity> out, expected, left, right;
+    grid.clearForDistinctEntities();
+    for (unsigned i = 1; i <= 137; ++i) {
+        // Interleaving forces overflow storage for both cells to grow
+        // while their members remain in first-seen order.
+        const auto a = makeEntity(i, 3);
+        const auto b = makeEntity(i + 200, 7);
+        grid.insert(a, Realm::Overworld, {150, 150});
+        grid.insert(b, Realm::Overworld, {250, 150});
+        left.push_back(a);
+        right.push_back(b);
+        if (i % 5 == 0) {
+            const auto both = makeEntity(i + 400, 11);
+            grid.insert(both, Realm::Overworld, {200, 150}, 10);
+            left.push_back(both);
+        }
+    }
+    grid.query(Realm::Overworld, {150, 150}, 0, out);
+    CHECK(out == left);
+    expected = left;
+    expected.insert(expected.end(), right.begin(), right.end());
+    grid.query(Realm::Overworld, {200, 150}, 30, out, scratch);
+    CHECK(out == expected);
+    grid.clear();
+    // Duplicate inserts are legal outside distinct mode. A stale chain
+    // must not be reachable even when the first page is reused.
+    for (const auto e : right) {
+        grid.insert(e, Realm::Overworld, {250, 150});
+        grid.insert(e, Realm::Overworld, {250, 150});
+    }
+    grid.query(Realm::Overworld, {150, 150}, 10, out, scratch);
+    CHECK(out.empty());
+    grid.query(Realm::Overworld, {250, 150}, 10, out, scratch);
+    CHECK(out == right);
+}
+
+TEST(spatial_grid_reuses_storage_when_a_crowd_changes_realms) {
+    SpatialGrid grid(100);
+    std::vector<Entity> out;
+    std::size_t reserved = 0;
+    for (unsigned round = 0; round < 20; ++round) {
+        const auto realm = worldRealm(30 + round % 2);
+        const auto other = worldRealm(30 + (round + 1) % 2);
+        grid.clearForDistinctEntities();
+        grid.fitEmptyRealm(realm, round % 3 ? 800 : 1600);
+        std::vector<Entity> expected;
+        for (unsigned i = 1; i <= 97; ++i) {
+            const auto e = makeEntity(i, round + 1);
+            grid.insert(e, realm, {350, 250});
+            expected.push_back(e);
+        }
+        grid.queryPointBuckets(other, {0, 0}, {800, 800}, out);
+        CHECK(out.empty());
+        grid.queryPointBuckets(realm, {0, 0}, {800, 800}, out);
+        CHECK(out == expected);
+        if (round == 0) reserved = grid.reservedEntries();
+        CHECK_EQ(grid.reservedEntries(), reserved);
+    }
+}
+
 TEST(spatial_grid_finds_a_fat_entity_from_every_cell_it_covers) {
     SpatialGrid grid(600.0);
     const Entity big = makeEntity(7, 1);

@@ -17,10 +17,10 @@ TEST(factory_and_cyberspace_assemblers_keep_small_collision_bodies){
             CHECK(npc.recipe<c.mob(npc.configIndex).npc.recipes.size());CHECK(!terrain.blocked(at.position,realm));
         });
         const bool baseFactory = std::string_view(mapId) == "computer";
-        CHECK_EQ(count, rarityIndex(Rarity::Unique) + 1 + (baseFactory ? 1 : 0));
+        CHECK_EQ(count, rarityIndex(Rarity::Unique) + 1 + (baseFactory ? 2 : 0));
         for (int tier = 0; tier < kRarityCount; ++tier) {
             const bool expected = tier <= rarityIndex(Rarity::Unique) ||
-                (baseFactory && tier == rarityIndex(Rarity::Ascendant));
+                (baseFactory && (tier == rarityIndex(Rarity::PermanentHyper) || tier == rarityIndex(Rarity::Ascendant)));
             CHECK_EQ(tiers[tier], expected ? 1 : 0);
         }
     }

@@ -88,6 +88,29 @@ TEST(equipped_card_shows_magic_golden_leaf_mana_cost_after_loadout_changes) {
     ui::setLanguage(previous);
 }
 
+TEST(magic_stick_and_sacrifice_report_the_displayed_summon_rarity) {
+    std::string error;
+    if (!loadContent(testsupport::dataDir(), error)) { CHECK(false); return; }
+    const auto previous = ui::language();
+    for (const auto language : {ui::Language::En, ui::Language::Zh}) {
+        ui::setLanguage(language);
+        const std::string label = language == ui::Language::Zh ? "召唤物稀有度：" : "Summon rarity: ";
+        for (const auto rarity : {Rarity::Unique, Rarity::PermanentHyper, Rarity::Ascendant}) {
+            for (const std::string_view id : {"magic_stick", "magic_blood_sacrifice"}) {
+                const auto summonRarity = id == "magic_blood_sacrifice" && rarity == Rarity::PermanentHyper
+                    ? Rarity::Apex : rarity;
+                const auto index = content().petalIndex(std::string(id));
+                const auto lines = ui::petalTooltipLines(index, rarity, {}, 1.0);
+                const auto expected = label + ui::rarityTr(summonRarity);
+                CHECK(std::count_if(lines.begin(), lines.end(), [&](const auto& line) {
+                    return line.text == expected;
+                }) == 1);
+            }
+        }
+    }
+    ui::setLanguage(previous);
+}
+
 TEST(fusion_radiation_tooltip_matches_fused_plutonium_and_marks_absorbed_mimics) {
     std::string error;
     if (!loadContent(testsupport::dataDir(), error)) { CHECK(false); return; }

@@ -413,6 +413,13 @@ public:
     }
 
     const std::unordered_map<std::uint32_t, RemoteEntity>& entities() const { return entities_; }
+    // In entity-map order. Entries point to live interpolation state and
+    // are valid only until the next spawn, removal or view reset.
+    struct DisplayLists {
+        std::vector<const RemoteEntity*> players, npcs, bosses, drops, shimmering;
+        std::size_t mobCount = 0;
+    };
+    const DisplayLists& displayLists() const;
     bool hasNpcs() const { return npcCount_ != 0; }
     struct BossDamageRanking {
         std::vector<net::BossDamageRow> rows;
@@ -505,13 +512,31 @@ private:
     bool plateShows(const RemoteEntity&) const;
 
     RemoteEntity& spawnSlot(std::uint32_t id, net::EntityKind kind);
+    // Copying a view must never copy pointers into the source map.
+    struct DisplayCache {
+        DisplayLists lists;
+        bool valid = false;
+        DisplayCache() = default;
+        DisplayCache(const DisplayCache&) {}
+        DisplayCache(DisplayCache&& other) noexcept { other.valid = false; }
+        DisplayCache& operator=(DisplayCache&& other) noexcept {
+            valid = other.valid = false;
+            return *this;
+        }
+        DisplayCache& operator=(const DisplayCache&) { valid = false; return *this; }
+    };
+    mutable DisplayCache displayCache_;
     std::size_t npcCount_ = 0;
     std::unordered_map<std::uint32_t, RemoteEntity> entities_;
     const ContentRegistry* content_ = nullptr;
-    /// Owner net id -> the net id of the moon its ring orbits, rebuilt every
-    /// frame by interpolate(). A member so a frame does not allocate it.
-    std::vector<RemoteEntity*> framePetals_;
-    std::unordered_map<std::uint32_t, std::uint32_t> ringAnchors_;
+    // Scratch rebuilt by interpolate(). No entity is inserted or erased
+    // between collecting an owner and reading its interpolated position.
+    struct RingMember {
+        RemoteEntity* petal;
+        const RemoteEntity* owner;
+    };
+    std::vector<RingMember> framePetals_;
+    std::unordered_map<std::uint32_t, const RemoteEntity*> ringAnchors_;
     std::unordered_map<std::string,std::string> guildNames_;
     std::vector<ViewEvent> events_;
     std::vector<net::PracticeMeter> practiceMeters_;

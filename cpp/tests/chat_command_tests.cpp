@@ -3271,11 +3271,22 @@ TEST(a_fire_ant_hole_springs_on_a_flower_and_falls_with_its_brood) {
 
     // The ring chews at it for two seconds and it never loses a point -- and
     // nothing more comes out of it.
+    // Spawn positions and knockback can let the ring clear all soldiers
+    // before the observation ends. Keep one alive to exercise both phases.
+    const auto initialBrood = brood();
+    if (initialBrood.empty()) return;  // the count assertion above has failed
+    const Entity survivor = initialBrood.front();
+    auto& guard = world.get<Health>(survivor);
+    const double originalDeadline = guard.invulnerableUntilMillis;
+    guard.invulnerableUntilMillis = HUGE_VAL;
     const double holeMax = world.get<Health>(hole).max;
     h.step(60, {&client});
     CHECK(world.isAlive(hole));
     if (!world.isAlive(hole)) return;
     CHECK_NEAR(world.get<Health>(hole).current, holeMax, 1e-9);
+    CHECK(world.isAlive(survivor) && !world.has<Dead>(survivor));
+    if (!world.isAlive(survivor)) return;
+    world.get<Health>(survivor).invulnerableUntilMillis = originalDeadline;
     CHECK(static_cast<int>(brood().size()) <= broodSize);
 
     // Every ant down to its last sliver, so the flower's own body and ring
@@ -3290,6 +3301,59 @@ TEST(a_fire_ant_hole_springs_on_a_flower_and_falls_with_its_brood) {
     for (const Entity ant : brood()) world.get<Health>(ant).current = 0.01;
     CHECK(h.stepUntil({&client}, [&] { return !world.isAlive(hole); }, 600));
     CHECK(brood().empty());
+}
+
+TEST(a_fire_ant_hole_springs_on_an_orbiting_petal_in_the_server_tick) {
+    Harness h("fire-ant-petal-trigger", [](const std::string& path) {
+        seedUser(path, "digger", "password7", true);
+    });
+    CHECK(h.ready);
+    if (!h.ready) return;
+    NetClient client;
+    CHECK(loginAs(h, client, "digger", "password7"));
+    client.joinGame(1920, 1080, {}, "Digger");
+    CHECK(h.stepUntil({&client}, [&] { return client.status() == NetClient::Status::Playing; }, 200));
+    CHECK(say(h, client, "/admin god on"));
+    CHECK(say(h, client, "/admin give digger basic common 1"));
+    client.setLoadoutSlot(0, content().petalIndex("basic"), Rarity::Common);
+
+    World& world = h.server.world();
+    Entity flower = NULL_ENTITY;
+    Query<PlayerTag, PlayerAccount>{world}.each([&](Entity e, PlayerTag&, PlayerAccount& account) {
+        if (account.connection != 0) flower = e;
+    });
+    CHECK(flower != NULL_ENTITY);
+    if (flower == NULL_ENTITY) return;
+    const auto owner = world.get<Transform>(flower);
+    const auto holeType = content().mobIndex("fire_ant_hole");
+    adminSpawnAt(client, "fire_ant_hole", "common", owner.position + Vec2{600.0, 0.0});
+    Entity hole = NULL_ENTITY;
+    CHECK(h.stepUntil({&client}, [&] {
+        Query<AmbushNest, MobType>{world}.each([&](Entity e, AmbushNest&, MobType& type) {
+            if (type.configIndex == holeType) hole = e;
+        });
+        return hole != NULL_ENTITY;
+    }));
+    if (hole == NULL_ENTITY) return;
+    const double rim = world.get<Body>(hole).radius * (1.0 + content().mob(holeType).ambush.triggerRadiusScale);
+    const double touchFromBody = rim + world.get<Body>(flower).radius;
+    bool placed = false;
+    for (int i = 0; i < 16 && !placed; ++i) {
+        const auto position = owner.position + Vec2::fromAngle(kTau * i / 16, touchFromBody + 12.0);
+        if (h.server.terrain().blocked(position, owner.realm) ||
+            h.server.terrain().segmentBlocked(owner.position, position, owner.realm)) continue;
+        world.get<Transform>(hole).position = position;
+        placed = true;
+    }
+    CHECK(placed);
+    if (!placed) return;
+
+    CHECK(h.stepUntil({&client}, [&] {
+        CHECK(distance(world.get<Transform>(flower).position, world.get<Transform>(hole).position) > touchFromBody);
+        return world.get<AmbushNest>(hole).released;
+    }, 100));
+    CHECK_EQ(world.get<AmbushNest>(hole).brood.size(),
+        static_cast<std::size_t>(content().mob(holeType).ambush.count));
 }
 
 TEST(an_apex_termite_mound_accepts_entry_and_returns_its_party) {
@@ -4087,4 +4151,38 @@ TEST(feedback265_ice_dragon_notice_reaches_lobby_other_map_and_late_login) {
  CHECK(h.stepUntil({&playing,&lobby},[&]{return sawText(playing,"has spawned")&&sawText(lobby,"has spawned");}));
  CHECK(sawText(playing,"Arctic"));CHECK(sawText(lobby,"Arctic"));
  CHECK(loginNew(h,late,"late","hunter2!"));CHECK(h.stepUntil({&late},[&]{return sawText(late,"has spawned");}));CHECK(sawText(late,"Arctic"));
+}
+
+
+TEST(magnetism_command_reports_live_pickup_and_ring_reach_to_the_requester) {
+    Harness h("magnetism-chat", [](const std::string& path) {
+        seedUser(path, "asker", "password7");
+        seedStack(path, "asker", "petal_ring_magnet", Rarity::Ascendant, 1);
+        seedUser(path, "bystander", "password7");
+    });
+    CHECK(h.ready);
+    if (!h.ready) return;
+    NetClient asker;
+    NetClient bystander;
+    CHECK(loginAs(h, asker, "asker", "password7"));
+    CHECK(loginAs(h, bystander, "bystander", "password7"));
+    CHECK(say(h, asker, "/magnetism"));
+    CHECK(sawText(asker, "Join alive"));
+    asker.joinGame(800, 600, "", "asker");
+    CHECK(h.stepUntil({&asker, &bystander}, [&] { return asker.status() == NetClient::Status::Playing; }));
+    World& world = h.server.world();
+    const Entity player = bodyNamed(world, "asker");
+    CHECK(player != NULL_ENTITY);
+    if (player == NULL_ENTITY) return;
+    CHECK(say(h, asker, "/magnetism"));
+    CHECK(sawText(asker, "Pickup: 50.0"));
+    CHECK(sawText(asker, "Ring pull: 0.0"));
+
+    asker.setLoadoutSlot(0, content().petalIndex("ring_magnet"), Rarity::Ascendant);
+    CHECK(h.stepUntil({&asker, &bystander}, [&] {
+        return world.get<PlayerModifiers>(player).ringMagnetism > 0.0;
+    }, 250));
+    asker.sendChat("/magnetism");
+    CHECK(h.stepUntil({&asker, &bystander}, [&] { return sawText(asker, "Ring pull: 3190.0"); }));
+    CHECK(!sawText(bystander, "Ring pull:"));
 }

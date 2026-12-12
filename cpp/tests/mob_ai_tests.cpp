@@ -16,6 +16,8 @@
 #include "client/ui/menu_widgets.h"
 #include "server/systems/petals.h"
 #include "shared/game/config.h"
+#include "shared/game/canopy_catalog.h"
+#include "shared/game/constants.h"
 #include "shared/game/spatial.h"
 #include "shared/game/terrain.h"
 
@@ -4015,17 +4017,34 @@ TEST(a_top_tier_shooter_still_aggros_and_fires_from_outside_its_own_body) {
 
 TEST(every_mobs_aggro_range_grows_with_its_body) {
     CHECK(contentReady());
-    // No per-mob rarity table: every mob's range rides the body-size ladder,
-    // apex included, so range over radius is the same at every tier.
+    // Tree Sea lanes cap reach and body size independently. Check both
+    // caps at every tier, retaining the proportional rule everywhere else.
+    int regional = 0;
     for (std::size_t i = 0; i < content().mobCount(); ++i) {
         const auto index = static_cast<std::uint16_t>(i);
+        const auto& mob = content().mob(index);
+        const auto& id = mob.id;
+        bool local = id.rfind("grove_", 0) == 0 || id.rfind("canopy_", 0) == 0;
+        for (int zone = 2; zone <= 6; ++zone)
+            local |= id.rfind("realm" + std::to_string(zone) + "_", 0) == 0;
+        if (local) ++regional;
         const MobStats common = content().mobStats(index, Rarity::Common);
         for (int tier = 0; tier < kLadderRarityCount; ++tier) {
             const MobStats s = content().mobStats(index, static_cast<Rarity>(tier));
+            if (local) {
+                const bool boss = id.rfind("canopy_", 0) == 0 && id.substr(id.size() - 2) == "_4";
+                const bool elite = canopy::elite(id);
+                const double radiusLimit = boss ? 91.0 : elite ? 60.0 : 27.0 + std::min(15.0, mob.size * 10);
+                const double rangeLimit = boss ? 810.0 : elite ? 600.0 : 390.0;
+                CHECK_NEAR(s.radius, std::min(radiusLimit, mob.size * kMobBaseRadius * kMobSizeScale[tier]), 1e-8);
+                CHECK_NEAR(s.aggroRange, std::min(rangeLimit, mob.range * kMobSizeScale[tier] / kMobSizeScale[0]), 1e-8);
+                continue;
+            }
             CHECK_NEAR(s.aggroRange * common.radius, common.aggroRange * s.radius,
                        std::fabs(s.aggroRange * common.radius) * 1e-9);
         }
     }
+    CHECK_EQ(regional, 153);
     // A ladybug is neutral from rare up, apex included: there is no tier at
     // which it goes back to hunting on its own.
     const std::uint16_t ladybug = content().mobIndex("ladybug");

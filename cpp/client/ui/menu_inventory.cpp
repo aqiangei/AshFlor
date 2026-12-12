@@ -640,6 +640,19 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     }
     lines.push_back(title);
     lines.push_back({rarityTr(rarity), 14.0, rarityColor(rarity)});
+    if (rarity == Rarity::Zenith && (config.id == "air" || petalSharesFlowerDamage(config))) {
+        const bool air = config.id == "air";
+        const char* note = language() == Language::Zh
+            ? (air ? "600 范围内的玩家共享放大效果，同类取最高。" : "600 范围内的玩家获得遗物生命加成，可与同区域队友分伤。")
+            : (air ? "Enlarges nearby players within 600 units. Strongest applies." : "Players within 600 gain relic health and can share damage with squadmates.");
+        TooltipLine line{note, 12.0, kPaper, 6.0};
+        line.maxWidth = 230.0;
+        lines.push_back(line);
+    }
+    if (rarity == Rarity::Ascendant && (petalCraftsToApex(content(), petalIndex) || config.id == "mjolnir") && !config.isAdminPetal) {
+        lines.push_back({(language() == Language::Zh ? "查看唯一锻造配方 " : "Unique forge recipe ") +
+                         std::string("/forge ") + config.id, 12.0, kPaper});
+    }
     if (!config.description.empty()) {
         // florr's descriptions, from its English table, colour markup and
         // all. "{rarity}" is the card's own tier in its colour, as florr's
@@ -663,7 +676,7 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
                 ? " 对其他玩家造成的腐化伤害降低 20%。"
                 : " Deals 20% less damage to players in Corruption combat.";
         }
-        if (config.id == "mjolnir" && rarity == Rarity::Ascendant) {
+        if (config.id == "mjolnir" && petalGameplayRarity(rarity) == Rarity::Ascendant) {
             const std::string cost = std::to_string(kApexHammerForgeCost);
             const std::string refund = std::to_string(hyperForgeRefund(kApexHammerForgeCost));
             description = language() == Language::Zh
@@ -695,7 +708,7 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
                 description = zh
                     ? "普通合成：每次投入 5 个永久超凡碎片，2.5% 概率获得 1 个 Apex 碎片。\n海洋神使：120 个永久超凡碎片必换 1 个 Apex 碎片。"
                     : "Crafting: offer 5 Permanent Hyper Fragments per attempt, with a 2.5% chance for 1 Apex Fragment.\nOcean Oracle: trade 120 Permanent Hyper Fragments for 1 guaranteed Apex Fragment.";
-            } else if (rarity == Rarity::Ascendant) {
+            } else if (petalGameplayRarity(rarity) == Rarity::Ascendant) {
                 description = zh
                     ? "泰坦的 Apex 雷神锤页签：5 个未装备的 Apex 碎片锻造 1 把 Apex 雷神之锤。"
                     : "At the Titan's Apex Hammer tab, forge 1 Apex Mjolnir with 5 unequipped Apex Fragments.";
@@ -761,7 +774,7 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
 
     if (technique && technique->technique != HyperTechnique::GhostSight) {
         const bool zh = language() == Language::Zh;
-        const bool apexOverride = rarity == Rarity::Ascendant &&
+        const bool apexOverride = petalGameplayRarity(rarity) == Rarity::Ascendant &&
             technique != hyperTechniqueInfo(config.id, Rarity::Apex);
         const char* title = apexOverride ? trEnZh("Apex technique · ", "Apex 机制 · ")
                                         : trEnZh("Hyper technique · ", "超凡机制 · ");
@@ -1016,7 +1029,7 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
             ? "对可突变的蛋，实际概率为基础概率 × 符合品质的 DNA 片数 × 角色总幸运（至少为 1）。"
             : "For eggs that can mutate, multiply the base chance by eligible DNA copies and your total Luck (at least 1).", 12.0});
     }
-    if ((config.id == "dna" || config.id == "magic_dna") && rarity == Rarity::Ascendant) {
+    if ((config.id == "dna" || config.id == "magic_dna") && petalGameplayRarity(rarity) == Rarity::Ascendant) {
         special("每片为原生 Apex 蛋宠增加生命与伤害：+", "Health and damage per copy for eggs that hatch at Apex: +",
                 kApexDnaStrengthPerSource * 100.0, "%");
         special("原生 Apex 蛋宠加成上限：+", "Apex hatchling bonus cap: +",
@@ -1066,7 +1079,11 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         lines.push_back({chinese?"主爆炸约占总伤害的64%，其余由外围子爆炸平分。子爆炸数量增加时，整套总伤害不变。":"The main blast deals about 64% of the total damage. The sub-blasts share the rest. More sub-blasts leave the total damage unchanged.",12.0});
     }
     if (config.id == "bubble_bomb" || config.id == "magic_bubble_bomb") {
-        const double radius = bubbleBombBaseRadius(rarity, config.id == "magic_bubble_bomb");
+        const bool magic = config.id == "magic_bubble_bomb";
+        const double radius = bubbleBombBaseRadius(rarity, magic);
+        special("单次爆炸基础伤害：", "Base damage per blast: ",
+                magic ? magicBubbleBombBaseDamage(rarity) : bubbleBombBaseDamage(rarity));
+        special("爆炸击退倍率：", "Blast knockback: ", bubbleBombKnockbackScale(rarity, magic), "x");
         special("基础爆炸半径：", "Base blast radius: ", radius);
         special("击退半径（含天赋）：", "Knockback radius with talents: ",
                 radius + skills.statScale(SkillId::ExplosionReach));
@@ -1237,10 +1254,9 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     if (!petalSharesFlowerDamage(config) && stats.modifiers.maxHealth != 1.0)
         special("最大生命：", "Max health: ", (stats.modifiers.maxHealth - 1.0) * 100.0, "%");
     if (config.id == "void_relativity" || config.id == "magic_void_relativity") {
-        const int tier = ladderIndex(rarity);
         const bool magic = config.id == "magic_void_relativity";
-        const double percent = magic ? 10.0 + 7.0 * tier
-            : 8.0 + 5.0 * tier + 10.0 * std::max(0, tier - 7);
+        const double percent = magic ? 10.0 + 7.0 * petalEffectTier(rarity)
+                                     : (voidRelativityMaxReloadScale(rarity) - 1.0) * 100.0;
         if (magic)
             special("二次蓄力计时最高加速：+", "Maximum secondary charge rate: +", percent, "%", "%.0f");
         else
@@ -1316,6 +1332,11 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
             special("召唤物生命：", "Summon health: ", stats.health);
             special("召唤物接触伤害：", "Summon contact damage: ", stats.contactDamage);
         }
+    }
+    if (config.id == "magic_blood_sacrifice") {
+        const auto summonRarity = configuredSummonRarity(config, rarity);
+        lines.push_back({std::string(chinese ? "召唤物稀有度：" : "Summon rarity: ") +
+                         rarityTr(summonRarity), 12.0, rarityColor(summonRarity)});
     }
     if (config.petMobIndex != kInvalidIndex) {
         const auto& summon=content().mob(config.petMobIndex);
@@ -1439,7 +1460,7 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
             lines.push_back({chinese ? "卸下后仍会短暂暴露，可被主动参与腐化对战的玩家反击。"
                                      : "After unequipping, you briefly remain vulnerable to opted-in opponents.", 12.0});
         }
-        if (rarity == Rarity::Ascendant) {
+        if (petalGameplayRarity(rarity) == Rarity::Ascendant) {
             special("腐化光环半径：", "Corruption aura radius: ", kApexCorruptionAuraRadius);
             lines.push_back({chinese ? "装备 Apex 腐化时，可与光环内达到 20 级的玩家互相攻击。"
                                      : "While wearing Apex Corruption, you can fight level 20+ players inside the aura.", 12.0});
@@ -1581,7 +1602,7 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     }
     if (config.id == "bulb") {
         special("单片召唤物索敌范围：", "Summon targeting range with one Bulb: ",
-                (bulbSummonTargetRangeScale(stats.modifiers.aggroRange - 1.0, rarity == Rarity::Ascendant) - 1.0) * 100.0, "%");
+                (bulbSummonTargetRangeScale(stats.modifiers.aggroRange - 1.0, petalGameplayRarity(rarity) == Rarity::Ascendant) - 1.0) * 100.0, "%");
         special("额外灯泡的引怪增量生效比例：", "Extra bulb aggro bonus retained: ",
                 kAdditionalBulbAggroScale * 100.0, "%");
         special("叠加上限（基础警觉范围）：", "Stack cap (base aggro range): ",

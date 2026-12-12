@@ -20,6 +20,7 @@
 #include "server/game_server.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <iterator>
@@ -636,7 +637,9 @@ Entity GameServer::createBotBody(const std::string& name, Realm realm, Vec2 spaw
     Health health;
     health.max = maxHealthForLevel(level);
     health.current = health.max;
-    health.invulnerableUntilMillis = monotonicMillis() + kRespawnInvulnerabilitySeconds * 1000.0;
+    // Combat compares this deadline against simulation time. Wall time can
+    // run ahead during slow ticks and grant a bot extra spawn protection.
+    health.invulnerableUntilMillis = clockMillis_ + kRespawnInvulnerabilitySeconds * 1000.0;
     world_.add<Health>(entity, health);
 
     // All ten active slots, matching a real player's maximum: a bot with five
@@ -1459,6 +1462,19 @@ int GameServer::botStrafeDirection(Bot& bot, double nowMillis) {
 // Per-tick indexes
 // ---------------------------------------------------------------------------
 
+void GameServer::recordBotBoss(Entity boss, double nowMillis, bool spawned) {
+    const auto slot = entityIndex(boss);
+    if (slot >= botBossFirstSeen_.size())
+        botBossFirstSeen_.resize(static_cast<std::size_t>(slot) + 1);
+    auto& sighting = botBossFirstSeen_[slot];
+    if (sighting.entity != boss) {
+        sighting = {boss, nowMillis};
+        botTrackedBosses_.push_back(boss);
+    } else if (spawned) {
+        sighting.firstSeenMillis = nowMillis;
+    }
+}
+
 void GameServer::noteBossSighting(Entity boss, double nowMillis) {
     if (boss == NULL_ENTITY || !world_.isAlive(boss)) return;
     // The true spawn moment, from the system that did the spawning. The index
@@ -1466,7 +1482,7 @@ void GameServer::noteBossSighting(Entity boss, double nowMillis) {
     // controller was between passes is a tick late and, for one that was
     // already standing when the server came up, is meaningless -- and "most
     // recently spawned" is exactly what a raid picker ranks on.
-    botBossFirstSeen_[boss] = nowMillis;
+    recordBotBoss(boss, nowMillis, true);
 
     // Bounded, oldest dropped first: a callout is on a minute-long cooldown,
     // so what matters is that the newest events survive to be shouted about.
@@ -1480,23 +1496,25 @@ void GameServer::noteBossSighting(Entity boss, double nowMillis) {
 
 void GameServer::rebuildBotBossIndex(double nowMillis) {
     botBosses_.clear();
+    for (auto& bosses : botBossesByRealm_) bosses.clear();
     Query<MobTag, MobType, Transform> mobs{world_};
-    mobs.each([&](Entity e, MobTag&, MobType& type, Transform&) {
-        if (!isBotBossTier(type.rarity)) return;
-        if (world_.has<Dead>(e) || world_.has<Pet>(e)) return;
-        if (excludedMobType(type.configIndex)) return;
+    mobs.without<Dead, Pet>().each([&](Entity e, MobTag&, MobType& type, Transform& at) {
+        if (!isBotBossTier(type.rarity) || excludedMobType(type.configIndex)) return;
         botBosses_.push_back(e);
-        botBossFirstSeen_.emplace(e, nowMillis);
+        botBossesByRealm_[realmIndex(at.realm)].push_back(e);
+        recordBotBoss(e, nowMillis, false);
     });
 
-    // Forget the ones that are gone, or both maps grow for the life of the
-    // server. Handles carry a generation, so a recycled slot is a new key.
-    if (botBossFirstSeen_.size() > 64) {
-        for (auto it = botBossFirstSeen_.begin(); it != botBossFirstSeen_.end();) {
-            it = (world_.isAlive(it->first) && !world_.has<Dead>(it->first))
-                     ? std::next(it)
-                     : botBossFirstSeen_.erase(it);
-        }
+    // An entity can have been destroyed and its slot reused between passes.
+    // Retiring the old handle must never reset the new occupant's timestamp.
+    if (botTrackedBosses_.size() > 64) {
+        auto& tracked = botTrackedBosses_;
+        tracked.erase(std::remove_if(tracked.begin(), tracked.end(), [&](Entity boss) {
+            if (world_.isAlive(boss) && !world_.has<Dead>(boss)) return false;
+            auto& sighting = botBossFirstSeen_[entityIndex(boss)];
+            if (sighting.entity == boss) sighting = {};
+            return true;
+        }), tracked.end());
     }
     if (botAnnouncedBosses_.size() > 32) {
         for (auto it = botAnnouncedBosses_.begin(); it != botAnnouncedBosses_.end();) {
@@ -1513,7 +1531,7 @@ void GameServer::rebuildBotMobHeat() {
     // the biomes it would have a desert mob's cell voting on where a garden
     // bot should work, because the two maps' coordinates overlap exactly.
     botMobHeat_.resize(kMaxRealms);
-    std::vector<bool> wanted(kMaxRealms, false);
+    std::array<bool, kMaxRealms> wanted{};
     for (const Bot& bot : bots_) wanted[realmIndex(bot.realm)] = true;
     for (std::size_t i = 0; i < botMobHeat_.size(); ++i) {
         BotHeatGrid& grid = botMobHeat_[i];
@@ -1538,10 +1556,9 @@ void GameServer::rebuildBotMobHeat() {
     }
 
     Query<MobTag, MobType, Transform> mobs{world_};
-    mobs.each([&](Entity e, MobTag&, MobType& type, Transform& transform) {
+    mobs.without<Dead, Pet>().each([&](Entity, MobTag&, MobType& type, Transform& transform) {
         BotHeatGrid& grid = botMobHeat_[realmIndex(transform.realm)];
         if (grid.cells.empty()) return;   // no bot works this realm
-        if (world_.has<Dead>(e) || world_.has<Pet>(e)) return;
         if (excludedMobType(type.configIndex)) return;
         // A mob a person is standing next to is not one a bot may take
         // (kBotPlayerClaimRadius), so counting it here would send bots to work
@@ -1654,7 +1671,8 @@ Entity GameServer::bestRaidBoss(std::optional<Realm> realm, std::optional<Vec2> 
     double bestSeen = 0;
     double bestHumanDistSq = 0;
 
-    for (const Entity boss : botBosses_) {
+    const auto& candidates = realm ? botBossesByRealm_[realmIndex(*realm)] : botBosses_;
+    for (const Entity boss : candidates) {
         if (!world_.isAlive(boss) || world_.has<Dead>(boss)) continue;
         const MobType* type = world_.tryGet<MobType>(boss);
         const Transform* bossAt = world_.tryGet<Transform>(boss);
@@ -1679,8 +1697,9 @@ Entity GameServer::bestRaidBoss(std::optional<Realm> realm, std::optional<Vec2> 
         // but the raid POOL only ever admits supers and uniques.
         if (!unique && type->rarity != Rarity::Super) continue;
 
-        const auto seenIt = botBossFirstSeen_.find(boss);
-        const double seen = seenIt == botBossFirstSeen_.end() ? 0.0 : seenIt->second;
+        const auto& sighting = botBossFirstSeen_[entityIndex(boss)];
+        const double seen = sighting.entity == boss ? sighting.firstSeenMillis : 0.0;
+        if (best != NULL_ENTITY && seen < bestSeen) continue;
         // Only walked when it can decide something: it is a pass over every
         // session per candidate.
         const double humanDistSq =

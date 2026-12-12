@@ -423,19 +423,10 @@ Entity LootSystem::spawnDrop(World& world, std::uint16_t petalIndex, Rarity rari
 // The tick
 // ---------------------------------------------------------------------------
 
-namespace {
-
-/// How far a flower reaches for loot.
-///
-/// Magnetism widens the reach and nothing else. Pulling the drop in would
-/// consume it before a snapshot ever carried it.
-double pickupReach(const World& world, Entity player, const PlayerModifiers& mods) {
-    const Body* body = world.tryGet<Body>(player);
+double lootPickupReach(const Body* body, double magnetism) {
     const double base = body != nullptr ? body->radius * 2.0 : kDropPickupRadius;
-    return base + std::max(0.0, mods.magnetism);
+    return base + std::max(0.0, magnetism);
 }
-
-} // namespace
 
 void LootSystem::bind(World& world) {
     if (boundWorld_ == &world) return;
@@ -457,7 +448,7 @@ void LootSystem::run(World& world, const SpatialGrid& grid, const ContentRegistr
     pickups_.clear();
 
     maintainDrops(dt, commands);
-    attractRingDrops(world, grid, dt);
+    attractRingDrops(world, grid, dt, events);
     collectPickups(world, grid, commands, events);
     awardDeaths(world, content, rng, nowMillis);
     // Deaths pay out after the broadphase pass, but their loot is still
@@ -579,7 +570,7 @@ void LootSystem::maintainDrops(double dt, CommandBuffer& commands) {
     }
 }
 
-void LootSystem::attractRingDrops(World& world, const SpatialGrid& grid, double dt) {
+void LootSystem::attractRingDrops(World& world, const SpatialGrid& grid, double dt, EventQueue& events) {
     struct Pull { Entity player; net::ConnectionId owner; Vec2 at; double gap; double speed; };
     std::unordered_map<Entity, Pull> pulls;
     collectors_->each([&](Entity player, PlayerTag&, Transform& at, PlayerModifiers& mods) {
@@ -631,7 +622,17 @@ void LootSystem::attractRingDrops(World& world, const SpatialGrid& grid, double 
             // One rolled item can stand for several separate copies. Move only
             // the puller's copy and leave the other owners' position untouched.
             const auto* life = world.tryGet<Lifetime>(entity);
-            if (!life || drops_->count() >= kMaxGroundDrops) continue;
+            if (!life) continue;
+            if (drops_->count() >= kMaxGroundDrops) {
+                // No slot for an individual copy. Settle only the reachable
+                // claim, as on cap retirement. Other players still own theirs.
+                if (!terrain || !terrain->segmentBlocked(at.position, pull.at, at.realm)) {
+                    const auto& flower = world.get<Transform>(pull.player);
+                    const double reach = world.get<PlayerModifiers>(pull.player).ringMagnetism;
+                    claimDrop(world, pull.player, flower.position, flower.realm, reach * reach, entity, events);
+                }
+                continue;
+            }
             const auto realm = at.realm;
             const double remaining = life->remainingSeconds;
             const auto quantity = drop.quantity;
@@ -659,7 +660,7 @@ void LootSystem::collectPickups(World& world, const SpatialGrid& grid, CommandBu
         const Health* health = world.tryGet<Health>(player);
         if (health != nullptr && !health->alive()) return;
 
-        const double reach = pickupReach(world, player, mods);
+        const double reach = lootPickupReach(world.tryGet<Body>(player), mods.magnetism);
         grid.query(transform.realm, transform.position, reach, candidates_);
         for (const Entity candidate : candidates_) {
             tryCollect(world, player, transform.position, transform.realm, reach * reach,
@@ -689,7 +690,7 @@ void LootSystem::collectFresh(World& world, CommandBuffer& commands, EventQueue&
         const Health* health = world.tryGet<Health>(player);
         if (health != nullptr && !health->alive()) return;
 
-        const double reach = pickupReach(world, player, mods);
+        const double reach = lootPickupReach(world.tryGet<Body>(player), mods.magnetism);
         const auto collect = [&](Entity candidate) {
             tryCollect(world, player, transform.position, transform.realm, reach * reach,
                        candidate, commands, events);

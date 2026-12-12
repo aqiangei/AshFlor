@@ -608,9 +608,8 @@ NearbyNpc App::nearbyNpc(Vec2 self) const {
     NearbyNpc nearest;
     if (!net_.view().hasNpcs()) return nearest;
     double nearestGap = std::numeric_limits<double>::infinity();
-    for (const auto& entry : net_.view().entities()) {
-        const RemoteEntity& entity = entry.second;
-        if (entity.kind != net::EntityKind::Npc) continue;
+    for (const auto* member : net_.view().displayLists().npcs) {
+        const RemoteEntity& entity = *member;
         const NpcService service = content().mob(entity.typeIndex).npc.service;
         if (service == NpcService::None) continue;
         const double serviceRadius = service == NpcService::Assembler
@@ -699,10 +698,8 @@ double App::drawBossBars(Canvas& canvas, bool altHeld, double hudBottom) {
     std::vector<BossBarTarget> bosses;
     const Vec2 playerPosition = net_.view().selfDrawnPosition();
     const Rect view = camera_.visibleWorld();
-    for (const auto& entry : net_.view().entities()) {
-        const RemoteEntity& entity = entry.second;
-        if (entity.kind != net::EntityKind::Mob) continue;
-        if (entity.rarity != Rarity::Apex && entity.rarity != Rarity::Ascendant) continue;
+    for (const auto* member : net_.view().displayLists().bosses) {
+        const RemoteEntity& entity = *member;
         if ((entity.spawnFlags & net::SpawnIsPet) != 0) continue;
         const MobConfig& config = content().mob(entity.typeIndex);
         if (config.id == "target_dummy" || config.chainBody) continue;

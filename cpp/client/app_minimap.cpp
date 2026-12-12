@@ -1,3 +1,4 @@
+#include "shared/game/canopy_catalog.h"
 #include "client/ui/touch_scroll.h"
 // The top-right corner: the world map, the maze map, and the arena's
 // scoreboard where neither of those applies.
@@ -90,7 +91,16 @@ constexpr std::array<std::uint32_t, kMazeZoneCount> kMazeZoneTints = {
 };
 constexpr double kMazeZoneTintAlpha = 0.30;
 
-enum class MapLabelPriority { Player, Guild, Self, Squad, Portal, RiftEntrance };
+using GroveZone = canopy::Zone;
+const GroveZone* groveZoneAt(const MapData& map, const canopy::Region& region, int x, int y) {
+    if (x < 0 || x >= map.width() || y < 0 || y >= map.height()) return nullptr;
+    int type = map.cellAt(0, x, y).type;
+    if (type < 0) type = map.cellAt(1, x, y).type;
+    if (type < 0 || type / 16 >= region.size) return nullptr;
+    return &region.first[static_cast<std::size_t>(type / 16)];
+}
+
+enum class MapLabelPriority { Player, Guild, Self, Squad, Zone, Portal, RiftEntrance };
 
 const char* riftEntranceMinimapLabel(bool open) {
     return open ? trEnZh("Rift Entrance", "裂隙入口")
@@ -136,6 +146,8 @@ void paintMapLabels(Canvas& canvas, const Rect& map, std::vector<MapLabel>& labe
     occupied.reserve(labels.size());
     for (const auto& label : labels) {
         style.size = label.priority == MapLabelPriority::RiftEntrance ? 12.0 : 9.0;
+        if (label.priority == MapLabelPriority::Zone)
+            style.size = std::clamp(map.w / 44.0, 9.0, 15.0);
         const double labelHeight = style.size + 2.0;
         const double width = textWidth(canvas, label.name, style.size) + 4.0;
         const double half = std::min(width, map.w) * 0.5;
@@ -150,10 +162,19 @@ void paintMapLabels(Canvas& canvas, const Rect& map, std::vector<MapLabel>& labe
     }
 }
 
-MapLabelPriority playerLabelPriority(const GuildState& guild, std::string_view tag, bool squadmate) {
+MapLabelPriority playerLabelPriority(const GuildState& guild, std::string_view tag,
+                                     bool squadmate, bool showGuild = true) {
     if (squadmate) return MapLabelPriority::Squad;
-    if (guild.joined && !tag.empty() && tag == guild.tag) return MapLabelPriority::Guild;
+    if (showGuild && guild.joined && !tag.empty() && tag == guild.tag) return MapLabelPriority::Guild;
     return MapLabelPriority::Player;
+}
+
+constexpr std::uint32_t playerMapDotColor(MapLabelPriority priority) {
+    switch (priority) {
+    case MapLabelPriority::Squad: return 0xFF69B4u;
+    case MapLabelPriority::Guild: return 0x419BFFu;
+    default: return kInk;
+    }
 }
 
 const char* mazeBiomeLabel(MazeBiome biome) {
@@ -268,6 +289,29 @@ const Canvas* App::minimapStatic(bool rarityGlow) {
             map.fillRect(0, 0, static_cast<float>(kMinimapSize), static_cast<float>(mapTop));
             map.fillRect(0, static_cast<float>(bottom), static_cast<float>(kMinimapSize),
                          static_cast<float>(std::max(0.0, kMinimapSize - bottom)));
+        }
+
+        // Merge adjacent cells in each row only during the normal bake.
+        // Keep ALT on neutral paper for accurate spawn band colours.
+        if (const auto* region = !bands && annotations ? canopy::region(annotations->templateId()) : nullptr) {
+            const double tile = kTileSize * annotations->worldScale() * fit.scale;
+            for (int row = 0; row < annotations->height(); ++row) {
+                int start = 0;
+                const GroveZone* zone = groveZoneAt(*annotations, *region, 0, row);
+                for (int col = 1; col <= annotations->width(); ++col) {
+                    const GroveZone* next = groveZoneAt(*annotations, *region, col, row);
+                    if (zone == next) continue;
+                    if (zone) {
+                        setFill(map, zone->tint);
+                        map.fillRect(static_cast<float>(mapLeft + start * tile),
+                                     static_cast<float>(mapTop + row * tile),
+                                     static_cast<float>((col - start) * tile + 0.5),
+                                     static_cast<float>(tile + 0.5));
+                    }
+                    start = col;
+                    zone = next;
+                }
+            }
         }
 
         // Spawn bands, under the walls, only while ALT is held. Their own palette,
@@ -558,6 +602,15 @@ static MinimapPlayerPolicy minimapPlayerPolicy(const MapData* map) {
     return {map && map->id().rfind("rift_", 0) == 0};
 }
 
+static void paintMinimapTerrain(Canvas& canvas, const Canvas& baked, const Rect& box,
+                               bool transparent) {
+    canvas.save();
+    if (transparent) canvas.setGlobalAlpha(0.55f);
+    canvas.drawCanvas(baked, static_cast<float>(box.x), static_cast<float>(box.y),
+                      static_cast<float>(box.w), static_cast<float>(box.h));
+    canvas.restore();
+}
+
 void App::drawMinimap(Canvas& canvas, bool expanded) {
     const Realm realm = net_.view().realm();
     if (realm == Realm::Arena) {
@@ -566,6 +619,7 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
     }
     if (!canShowMinimap()) return;
     const Rect box = minimapBounds(expanded);
+    const bool transparent = !expanded && menus_.settings().transparentMinimap;
     if (expanded) {
         setFill(canvas, 0x10151Bu, 0.72);
         canvas.fillRect(0, 0, static_cast<float>(window_.width()), static_cast<float>(window_.height()));
@@ -575,7 +629,7 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
         if (hovered) window_.setCursorShape(CursorShape::Hand);
     }
     if (realm == Realm::Maze) {
-        drawMazeMinimap(canvas, box);
+        drawMazeMinimap(canvas, box, transparent);
         return;
     }
     const double x = box.x;
@@ -586,14 +640,8 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
     const MinimapFit fit = minimapFit(net_.terrain().realmExtent(realm), side);
     const Vec2 me = net_.view().selfDrawnPosition();
 
-    if (const Canvas* baked = minimapStatic(altMode_)) {
-        // Sized explicitly rather than left to drawCanvas's two-argument form:
-        // that one takes the source's PIXEL size as its user-space extent,
-        // which would draw a bake rasterised for a Retina display at twice
-        // the size the minimap is meant to be.
-        canvas.drawCanvas(*baked, static_cast<float>(x), static_cast<float>(y),
-                          static_cast<float>(side), static_cast<float>(side));
-    }
+    if (const Canvas* baked = minimapStatic(altMode_))
+        paintMinimapTerrain(canvas, *baked, box, transparent);
 
     canvas.save();
     canvas.beginPath();
@@ -617,6 +665,16 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
         if (!label.empty()) labels.push_back({{dx, dy - radius - 2.0}, label, priority});
     };
     const MapData* map = worldMaps_.forRealm(realm);
+    const auto* grove = map ? canopy::region(map->templateId()) : nullptr;
+    if (grove && expanded) {
+        const double tile = kTileSize * map->worldScale();
+        for (int i = 0; i < grove->size; ++i) {
+            const auto& zone = grove->first[i];
+            const Vec2 pos = fit.toBox({(zone.x + 0.5) * tile, (zone.y + 0.5) * tile});
+            labels.push_back({{x + pos.x, y + pos.y - 10.0}, trEnZh(zone.en, zone.zh),
+                              MapLabelPriority::Zone});
+        }
+    }
     if (minimapPortalMap_ != map || minimapPortalLanguage_ != ui::language()) {
         minimapPortals_.clear();
         minimapPortalMap_ = map;
@@ -632,6 +690,15 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
                 const Realm target = worldMaps_.realmOfId(element.targetMap, found);
                 const MapData* dest = found ? worldMaps_.forRealm(target) : nullptr;
                 if (!dest) continue;
+                if (grove && element.targetMap == map->templateId() && !element.label.empty()) {
+                    const char* station = element.targetSpawn == "ring_5" ? "West" :
+                                          element.targetSpawn == "ring_7" ? "East" : "North";
+                    const std::string hint = language() == Language::Zh
+                        ? "回程 · " + element.label
+                        : std::string("Return · Market ") + station;
+                    minimapPortals_.push_back({element.centre(), hint, false, false});
+                    continue;
+                }
                 const auto& fallback = dest->displayName().empty() ? dest->id() : dest->displayName();
                 const bool arcane = element.targetMap == "zorr_void" ||
                                     element.targetMap == "zorr_astral" || element.targetMap == "zorr_null";
@@ -646,6 +713,11 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
             dot(portal.centre, open ? 5.0 : 4.0, open ? 0xDAA7FFu : 0xA6A8B0u, true,
                 riftEntranceMinimapLabel(open), MapLabelPriority::RiftEntrance);
         } else {
+            if (grove && portal.name.find(trEnZh("Return · ", "回程 · ")) == 0) {
+                dot(portal.centre, expanded ? 5.0 : 3.0, 0xFFE184u, true,
+                    expanded ? portal.name : "", MapLabelPriority::Portal);
+                continue;
+            }
             dot(portal.centre, portal.arcane ? 4.0 : 3.0, portal.arcane ? 0xBE9CEAu : 0x00FF00u,
                 true, portal.name, MapLabelPriority::Portal);
         }
@@ -656,13 +728,13 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
     const SquadState& squad = net_.squad();
     const auto* worldMaps = renderer_.worldMaps();
     const auto playerPolicy = minimapPlayerPolicy(worldMaps ? worldMaps->forRealm(realm) : nullptr);
-    for (const auto& entry : net_.view().entities()) {
-        const RemoteEntity& entity = entry.second;
-        if (entity.kind != net::EntityKind::Player || entity.isSelf()) continue;
-        const bool squadmate = squad.contains(entry.first);
+    for (const auto* member : net_.view().displayLists().players) {
+        const RemoteEntity& entity = *member;
+        if (entity.isSelf()) continue;
+        const bool squadmate = squad.contains(entity.netId);
         const std::string label = playerPolicy.label(entity.name, squadmate);
-        dot(entity.position, 4.0, squadmate ? 0xFF69B4u : kInk, squadmate, label,
-            playerLabelPriority(net_.guild(), entity.guildName, squadmate));
+        const auto priority = playerLabelPriority(net_.guild(), entity.guildName, squadmate, !playerPolicy.inRift);
+        dot(entity.position, 4.0, playerMapDotColor(priority), squadmate, label, priority);
     }
     const std::string selfName =
         net_.profile().username.empty() ? std::string(tr(Msg::You)) : net_.profile().username;
@@ -674,8 +746,8 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
         if (row.alreadyVisibleOnMap(net_.view())) continue;
         const std::string markerLabel=row.name+(projected?(ui::language()==ui::Language::Zh?"（白蚁丘内）":" (inside mound)"):"");
         const bool squadmate = squad.contains(row.bodyNetId);
-        dot(at, 4.0, squadmate ? 0xFF69B4u : kInk, squadmate, markerLabel,
-            playerLabelPriority(net_.guild(), row.guild, squadmate));
+        const auto priority = playerLabelPriority(net_.guild(), row.guild, squadmate);
+        dot(at, 4.0, playerMapDotColor(priority), squadmate, markerLabel, priority);
     }
     // Keep squadmates above unrelated dots from either position stream.
     for (const auto& marker : squadDots) paintMapDot(canvas, marker);
@@ -750,6 +822,17 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
         const bool useTranslation = named->biome() == "bio" || named->biome() == "jurassic" ||
                                     id == "wave" || id.rfind("rift_", 0) == 0;
         const char* localized = useTranslation ? ui::biomeTr(id, captionText.c_str()) : captionText.c_str();
+        if (grove) {
+            const double tile = kTileSize * named->worldScale();
+            if (const auto* zone = groveZoneAt(*named, *grove, static_cast<int>(std::floor(me.x / tile)),
+                                               static_cast<int>(std::floor(me.y / tile)))) {
+                const int surface = net_.terrain().groveSurface(me, realm);
+                const char* name = trEnZh(zone->en, zone->zh);
+                text(canvas, surface ? trEnZh(name, canopy::label(surface)) : name,
+                     x + side * 0.5, y + side + 18.0, caption);
+                return;
+            }
+        }
         text(canvas, localized, x + side * 0.5, y + side + 18.0, caption);
     }
 }
@@ -796,9 +879,7 @@ void App::drawOnlineRoster(Canvas& canvas) {
     const double x = canvas.width() - kRosterWidth - kMinimapPadding;
     double y = hudPanelTop(canvas.width()) + hudPanelHeaderHeight(hudPanelDensity(window_)) + kMinimapSize + kRosterGap;
     if (net_.view().realm() == Realm::Arena) {
-        std::size_t players = 0;
-        for (const auto& entry : net_.view().entities())
-            if (entry.second.kind == net::EntityKind::Player) ++players;
+        const auto players = net_.view().displayLists().players.size();
         const double boardHeight = 62.0 + 24.0 * std::min<std::size_t>(10, players);
         y = std::max(y, hudPanelTop(canvas.width()) + 10.0 + hudPanelHeaderHeight(hudPanelDensity(window_)) + boardHeight + kRosterGap);
     }
@@ -996,7 +1077,7 @@ const Canvas* App::mazeMinimapStatic() {
     return mazeMinimapStatic_.get();
 }
 
-void App::drawMazeMinimap(Canvas& canvas, const Rect& box) {
+void App::drawMazeMinimap(Canvas& canvas, const Rect& box, bool transparent) {
     const Maze& maze = activeMaze();
     const double x = box.x;
     const double y = box.y;
@@ -1005,10 +1086,8 @@ void App::drawMazeMinimap(Canvas& canvas, const Rect& box) {
     if (!(size > 0.0)) return;
     const double scale = side / size;
 
-    if (const Canvas* baked = mazeMinimapStatic()) {
-        canvas.drawCanvas(*baked, static_cast<float>(x), static_cast<float>(y),
-                          static_cast<float>(side), static_cast<float>(side));
-    }
+    if (const Canvas* baked = mazeMinimapStatic())
+        paintMinimapTerrain(canvas, *baked, box, transparent);
 
     canvas.save();
     canvas.beginPath();
@@ -1028,14 +1107,14 @@ void App::drawMazeMinimap(Canvas& canvas, const Rect& box) {
         if (!label.empty()) labels.push_back({{dx, dy - radius - 2.0}, label, priority});
     };
     const SquadState& squad = net_.squad();
-    for (const auto& entry : net_.view().entities()) {
-        const RemoteEntity& entity = entry.second;
-        if (entity.kind != net::EntityKind::Player || entity.isSelf()) continue;
-        const bool squadmate = squad.contains(entry.first);
+    for (const auto* member : net_.view().displayLists().players) {
+        const RemoteEntity& entity = *member;
+        if (entity.isSelf()) continue;
+        const bool squadmate = squad.contains(entity.netId);
         const std::string label =
             entity.name.empty() ? std::string(tr(Msg::Flower)) : entity.name;
-        dot(entity.position, 4.0, squadmate ? 0xFF69B4u : kInk, squadmate, label,
-            playerLabelPriority(net_.guild(), entity.guildName, squadmate));
+        const auto priority = playerLabelPriority(net_.guild(), entity.guildName, squadmate);
+        dot(entity.position, 4.0, playerMapDotColor(priority), squadmate, label, priority);
     }
     const std::string selfName =
         net_.profile().username.empty() ? std::string(tr(Msg::You)) : net_.profile().username;
@@ -1045,8 +1124,8 @@ void App::drawMazeMinimap(Canvas& canvas, const Rect& box) {
             row.alreadyVisibleOnMap(net_.view())) continue;
         const Vec2 at{row.x, row.y};
         const bool squadmate = squad.contains(row.bodyNetId);
-        dot(at, 4.0, squadmate ? 0xFF69B4u : kInk, squadmate, row.name,
-            playerLabelPriority(net_.guild(), row.guild, squadmate));
+        const auto priority = playerLabelPriority(net_.guild(), row.guild, squadmate);
+        dot(at, 4.0, playerMapDotColor(priority), squadmate, row.name, priority);
     }
     for (const auto& marker : squadDots) paintMapDot(canvas, marker);
     dot(net_.view().selfDrawnPosition(), 3.0, 0x0000FFu, true, selfName, MapLabelPriority::Self);
@@ -1079,9 +1158,8 @@ void App::drawArenaLeaderboard(Canvas& canvas) {
         double score = 0;
     };
     std::vector<Row> rows;
-    for (const auto& entry : net_.view().entities()) {
-        const RemoteEntity& entity = entry.second;
-        if (entity.kind != net::EntityKind::Player) continue;
+    for (const auto* member : net_.view().displayLists().players) {
+        const RemoteEntity& entity = *member;
         rows.push_back({entity.name.empty() ? std::string(tr(Msg::Unnamed)) : entity.name,
                         static_cast<double>(entity.arenaScore)});
     }

@@ -34,6 +34,9 @@ namespace flix {
 
 class ServerWorkers;
 
+/// Pickup reach used both by collection and the player stats command.
+double lootPickupReach(const Body* body, double magnetism);
+
 // ---------------------------------------------------------------------------
 // Components owned by this system
 // ---------------------------------------------------------------------------
@@ -292,7 +295,7 @@ public:
 private:
     friend struct MixedDropGradingTestPeer;
     void bind(World& world);
-    void attractRingDrops(World& world, const SpatialGrid& grid, double dt);
+    void attractRingDrops(World& world, const SpatialGrid& grid, double dt, EventQueue& events);
     void collectPickups(World& world, const SpatialGrid& grid, CommandBuffer& commands,
                         EventQueue& events);
     /// New and enlarged stacks can be picked up on the tick they are awarded.

@@ -163,7 +163,7 @@ TEST(apex_oracle_charges_the_stated_price_for_every_tier) {
     // The design's own numbers, tier by tier -- "unusual" is this game's
     // uncommon. Apex and universal cost nothing because nothing crafts out of
     // either.
-    const int expected[] = {7, 11, 19, 34, 65, 128, 253, 0, 0, 0, 0, 0, 30, 0};
+    const int expected[] = {7, 11, 19, 34, 65, 128, 253, 0, 0, 0, 0, 0, 120, 0, 0};
     static_assert(sizeof(expected) / sizeof(expected[0]) == kRarityCount);
     for (int i = 0; i < kRarityCount; ++i) {
         CHECK_EQ(oracleCraftCost(static_cast<Rarity>(i)), expected[i]);
@@ -1197,8 +1197,11 @@ TEST(oracle_shop_forecast_matches_future_rotations_and_requires_reach) {
         return h.stepUntil({&client}, [&] { return client.oracleShopForecast().has_value(); });
     };
     CHECK(query());
-    if (client.oracleShopForecast())
-        CHECK(!client.oracleShopForecast()->available);
+    if (const auto& denied = client.oracleShopForecast()) {
+        CHECK(!denied->available);
+        CHECK_EQ(denied->superPrice, 0.0);
+        CHECK_EQ(denied->eternalPrice, 0.0);
+    }
 
     client.joinGame(1920, 1080, {}, "seer");
     CHECK(h.stepUntil({&client}, [&] { return client.status() == NetClient::Status::Playing; }));
@@ -1211,14 +1214,19 @@ TEST(oracle_shop_forecast_matches_future_rotations_and_requires_reach) {
         CHECK_EQ(actual->petalIndex, index);
         const auto matches = [&](std::int64_t current) {
             std::int64_t superAt = -1, eternalAt = -1;
+            double superPrice = 0.0, eternalPrice = 0.0;
             for (int hour = 1; hour <= kShopForecastHours; ++hour) {
                 for (const auto& offer : shopOffers(current + hour)) {
                     if (offer.petalIndex != index) continue;
                     auto& at = offer.rarity == Rarity::Unique ? eternalAt : superAt;
-                    if (at == -1) at = shopRotationEnd(current + hour - 1);
+                    if (at != -1) continue;
+                    at = shopRotationEnd(current + hour - 1);
+                    auto& price = offer.rarity == Rarity::Unique ? eternalPrice : superPrice;
+                    price = offer.price;
                 }
             }
-            return actual->superAt == superAt && actual->eternalAt == eternalAt;
+            return actual->superAt == superAt && actual->eternalAt == eternalAt &&
+                   actual->superPrice == superPrice && actual->eternalPrice == eternalPrice;
         };
         CHECK(matches(before) || matches(after));
     }

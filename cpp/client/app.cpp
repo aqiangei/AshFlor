@@ -264,6 +264,8 @@ bool App::start(const AppConfig& config, std::string& errorOut) {
         const std::string& saved = menus_.settings().spawnChoice;
         bool offered = saved.empty();
         for (const SpawnChoice& choice : spawnChoices_) offered |= choice.id == saved;
+        if (menus_.settings().prestige && saved.rfind("canopy_", 0) == 0)
+            menus_.settings().spawnChoice.clear();
         if (!offered) {
             std::fprintf(stderr, "[spawn] the saved spawn point \"%s\" is not on this build's "
                                  "maps; starting at the default\n", saved.c_str());
@@ -610,6 +612,8 @@ void App::frame(double dt) {
     struct HideInactiveShopLink {
         ~HideInactiveShopLink() {
             EM_ASM({
+                const anchor = document.getElementById('ashflor-shop-link');
+                if (anchor && !anchor.hidden && !(Module.ashflorShopVisible & 1)) anchor.hidden = true;
                 const redeem = document.getElementById('ashflor-petal-redeem-link');
                 if (redeem && !redeem.hidden && !(Module.ashflorShopVisible & 2)) redeem.hidden = true;
             });
@@ -779,10 +783,10 @@ void App::frame(double dt) {
     if (screen_ == Screen::Lobby) {
         mobile_.layoutLobbyPreset(lobbyPreset);
     } else {
-        mobile_.layout(window_.width(), window_.height(),
+        mobile_.layoutForHud(window_.width(), window_.height(),
                        inGameLoadoutBarHeight(menus_.settings().classicLoadoutBar,
                                               window_.width(), net_.profile().loadoutSlotCount()),
-                       !menus_.settings().hudPanelsCollapsed);
+                       !menus_.settings().hudPanelsCollapsed, canShowMinimap() ? minimapBounds(false) : Rect{});
     }
     // This frame's contacts, before any screen reads them. Here rather than in
     // updatePlaying because the frames the controls are NOT up for are the
@@ -1917,12 +1921,9 @@ void App::drawStatsCounters(Canvas& canvas, bool titleScreen) {
             {"FPS: " + std::to_string(framesPerSecond_) + " | Memory: 0.00 MB", 0x00FF00u},
         };
     } else {
-        int players = 0;
-        int mobs = 0;
-        for (const auto& entry : net_.view().entities()) {
-            if (entry.second.kind == net::EntityKind::Player) ++players;
-            else if (entry.second.kind == net::EntityKind::Mob) ++mobs;
-        }
+        const auto& lists = net_.view().displayLists();
+        const auto players = lists.players.size();
+        const auto mobs = lists.mobCount;
 
         // Bottom-up, in the reference's order, so the frame counter is near the
         // corner and the render breakdown is the top line.

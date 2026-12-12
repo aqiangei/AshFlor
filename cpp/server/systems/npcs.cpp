@@ -75,9 +75,12 @@ void NpcSystem::loadSites(const WorldMaps& maps, const ContentRegistry& content,
                     })) sites_.push_back(site);
                 }
                 if (element.npcEveryRarity && map.id() == "computer") {
-                    site.rarity = Rarity::Ascendant;
                     site.position = Vec2{element.bounds.x, element.bounds.y + 3 * 420.0};
-                    sites_.push_back(site);
+                    for (Rarity tier : {Rarity::Ascendant, Rarity::PermanentHyper}) {
+                        site.rarity = tier;
+                        sites_.push_back(site);
+                        site.position.x += 420.0;
+                    }
                 }
                 continue;
             }

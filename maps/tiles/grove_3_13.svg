@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<g transform="translate(91 101) rotate(-22) scale(1.08)">
+<path fill="#f5d7a0" d="M-17 2Q-18 41 -41 51Q-26 70 10 65Q27 63 38 43L15 2Z" stroke="#734941" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<path fill="#cf6555" d="M-69 15Q-68 -31 -19 -52Q26 -80 60 -21Q86 18 46 26Q-24 43 -69 15Z" stroke="#843f40" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="-41" cy="0" r="9" fill="#f5d7a0"/>
+<circle cx="-14" cy="-31" r="12" fill="#f5d7a0"/>
+<circle cx="23" cy="-26" r="7" fill="#f5d7a0"/>
+<circle cx="31" cy="5" r="10" fill="#f5d7a0"/>
+<circle cx="-5" cy="10" r="6" fill="#f5d7a0"/>
+</g>
+<g transform="translate(178 175) rotate(19) scale(0.8)">
+<path fill="#f5d7a0" d="M-17 2Q-18 41 -41 51Q-26 70 10 65Q27 63 38 43L15 2Z" stroke="#734941" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<path fill="#cf6555" d="M-69 15Q-68 -31 -19 -52Q26 -80 60 -21Q86 18 46 26Q-24 43 -69 15Z" stroke="#843f40" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="-41" cy="0" r="9" fill="#f5d7a0"/>
+<circle cx="-14" cy="-31" r="12" fill="#f5d7a0"/>
+<circle cx="23" cy="-26" r="7" fill="#f5d7a0"/>
+<circle cx="31" cy="5" r="10" fill="#f5d7a0"/>
+<circle cx="-5" cy="10" r="6" fill="#f5d7a0"/>
+</g>
+</svg>

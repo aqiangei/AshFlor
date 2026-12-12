@@ -157,14 +157,19 @@ void OraclePanel::renderShopForecast(MenuContext& ctx, const SlotCardLayout& car
         drawSlotLine(ctx.canvas, line, trEnZh("Ask while standing near an oracle.", "请靠近神使后重试。"));
         return;
     }
-    if (petalComesAt(petal, Rarity::Super)) {
-        drawSlotLine(ctx.canvas, line, std::string(trEnZh("Super  ", "超级  ")) + forecastTime(result->superAt),
-                     rarityColor(Rarity::Super));
-        line.lineY += 32.0;
-    }
-    if (petalComesAt(petal, Rarity::Unique))
-        drawSlotLine(ctx.canvas, line, std::string(trEnZh("Eternal  ", "永恒  ")) + forecastTime(result->eternalAt),
-                     rarityColor(Rarity::Unique));
+    const auto drawListing = [&](Rarity rarity, const char* label, std::int64_t at, double price) {
+        if (!petalComesAt(petal, rarity)) return;
+        drawSlotLine(ctx.canvas, line, std::string(label) + forecastTime(at), rarityColor(rarity));
+        line.lineY += 24.0;
+        if (at >= 0) {
+            const auto amount = std::to_string(std::llround(price));
+            drawSlotLine(ctx.canvas, line, trEnZh("Forecast price: ", "预计售价：") +
+                         amount + trEnZh(" stars", " 星星"));
+            line.lineY += 24.0;
+        }
+    };
+    drawListing(Rarity::Super, trEnZh("Super  ", "超级  "), result->superAt, result->superPrice);
+    drawListing(Rarity::Unique, trEnZh("Eternal  ", "永恒  "), result->eternalAt, result->eternalPrice);
 }
 
 bool OraclePanel::render(MenuContext& ctx) {

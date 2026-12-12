@@ -219,6 +219,30 @@
       "file": "zorr_polar.tmj",
       "appendPrestige": true,
       "appendAfterPrestige": true
+    },
+    {
+      "file": "canopy_grove.tmj",
+      "appendAfterPrestige": true
+    },
+    {
+      "file": "canopy_fen.tmj",
+      "appendAfterPrestige": true
+    },
+    {
+      "file": "canopy_ridge.tmj",
+      "appendAfterPrestige": true
+    },
+    {
+      "file": "canopy_reef.tmj",
+      "appendAfterPrestige": true
+    },
+    {
+      "file": "canopy_hollow.tmj",
+      "appendAfterPrestige": true
+    },
+    {
+      "file": "canopy_crown.tmj",
+      "appendAfterPrestige": true
     }
   ]
 }

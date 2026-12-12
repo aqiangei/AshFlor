@@ -32,7 +32,7 @@ using ConnectionId = std::uint32_t;
 inline constexpr std::uint8_t kLevelLeaderboardRows = 100;
 inline constexpr std::uint8_t kGuildDirectoryPageSize = 8;
 inline constexpr std::uint8_t kClearLoadoutSlot = 255;
-inline constexpr std::uint16_t kProtocolVersion = 166; // Practice, owner Luck, and online roster fields.
+inline constexpr std::uint16_t kProtocolVersion = 168; // Unique inventory and forge counts, plus priced Oracle forecasts.
 inline constexpr std::size_t kBossDamageRows = 3;
 inline constexpr std::size_t kBossDamageTargets = 6;
 inline constexpr std::uint32_t kBossDamageOwnUnavailable = UINT32_MAX;
@@ -505,7 +505,7 @@ enum class ServerMessage : std::uint8_t {
     BossDamage,         ///< u8 count, {u32 mob ID, u8 rows, {str name, f64 damage}*,
                         ///< varU32 own rank (0 if unranked, UINT32_MAX if unavailable),
                         ///< f64 own damage if a real rank is outside the public rows}*.
-    OracleShopForecast, ///< u16 itemType, bool available, i64 superAt, i64 eternalAt (Unix seconds, -1 if absent).
+    OracleShopForecast, ///< u16 itemType, bool available, i64 superAt, i64 eternalAt, f64 superPrice, f64 eternalPrice.
     BulkCraftTicket,    ///< u32 request, u64 ticket (zero on refusal).
     HelPlinko,          ///< u32 request ID, u8 HelPlinkoStatus, u16 path bits.
     TraderAccess,       ///< u32 request, bool accepted.

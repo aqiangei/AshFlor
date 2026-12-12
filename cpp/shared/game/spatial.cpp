@@ -8,24 +8,17 @@
 
 namespace flix {
 
-namespace {
-
-/// Sizes one layer to a span, keeping its buckets when the count is unchanged.
-void fitLayer(int& cols, int& rows, std::vector<std::vector<Entity>>& buckets,
-              std::vector<std::uint32_t>& bucketEpoch, double span, double invCellSize,
-              int maxAxisCells) {
+void SpatialGrid::Layer::fit(double span, double invCellSize, int maxAxisCells) {
     const double side = std::isfinite(span) && span > 0 ? span : kWorldSize;
     const int axis = clamp(static_cast<int>(std::ceil(std::min(side, 1e9) * invCellSize)), 1,
                            maxAxisCells);
-    if (axis == cols && axis == rows && !buckets.empty()) return;
-    cols = axis;
-    rows = axis;
-    const std::size_t cells = static_cast<std::size_t>(cols) * static_cast<std::size_t>(rows);
-    buckets.assign(cells, {});
-    bucketEpoch.assign(cells, 0);
+    if (axis == cols && axis == rows) return;
+    cols = rows = axis;
+    // The player and pickup grids often use only a handful of realms.
+    // Allocate a layer's cells on its first insert, never during a query.
+    cells.clear();
+    epoch = 0;
 }
-
-} // namespace
 
 SpatialGrid::SpatialGrid(double cellSize) {
     cellSize_ = (std::isfinite(cellSize) && cellSize > 1.0) ? cellSize : kDefaultCellSize;
@@ -43,8 +36,7 @@ SpatialGrid::SpatialGrid(double cellSize) {
         else if (realm == Realm::Arena) span = kArenaWorldSize;
         else if (realm == Realm::Maze) span = activeMaze().worldSize();
         Layer& layer = layers_[static_cast<std::size_t>(i)];
-        fitLayer(layer.cols, layer.rows, layer.buckets, layer.bucketEpoch, span, invCellSize_,
-                 span > 0.0 ? kMaxAxisCells : 1);
+        layer.fit(span, invCellSize_, span > 0.0 ? kMaxAxisCells : 1);
     }
 }
 
@@ -55,23 +47,13 @@ void SpatialGrid::sizeToRealms(const Terrain& terrain) {
         // A map realm nothing was staged for stays one cell: nothing can be
         // in it, and a layer the size of the world for it is pure waste.
         const bool live = !isWorldRealm(realm) || terrain.hasMap(realm);
-        fitLayer(layer.cols, layer.rows, layer.buckets, layer.bucketEpoch,
-                 terrain.realmSize(realm), invCellSize_, live ? kMaxAxisCells : 1);
+        layer.fit(terrain.realmSize(realm), invCellSize_, live ? kMaxAxisCells : 1);
     }
-    // Every bucket is new or reused, and any that was reused may still hold
-    // last tick's entities under a live epoch. Retire the lot.
-    epoch_ = 1;
-    distinctEntities_ = false;
-    for (Layer& layer : layers_) {
-        std::fill(layer.bucketEpoch.begin(), layer.bucketEpoch.end(), 0);
-    }
-    inserted_ = 0;
+    clear();
 }
 
 void SpatialGrid::fitEmptyRealm(Realm realm, double span) {
-    Layer& target = layer(realm);
-    fitLayer(target.cols, target.rows, target.buckets, target.bucketEpoch, span,
-             invCellSize_, kMaxAxisCells);
+    layer(realm).fit(span, invCellSize_, kMaxAxisCells);
 }
 
 int SpatialGrid::cellIndex(double offset, double invCellSize, int axisCells) {
@@ -92,15 +74,28 @@ void SpatialGrid::clearForDistinctEntities() {
 void SpatialGrid::clear() {
     distinctEntities_ = false;
     inserted_ = 0;
+    usedPages_ = 0;
     if (++epoch_ == 0) {
         // Once every four billion ticks the epoch wraps onto the value stale
         // buckets already carry, so retire them all for real. Never hit in a
         // session; cheap enough that it does not need to be.
         for (Layer& layer : layers_) {
-            std::fill(layer.bucketEpoch.begin(), layer.bucketEpoch.end(), 0);
+            layer.epoch = 0;
+            std::fill(layer.cells.begin(), layer.cells.end(), Cell{});
         }
         epoch_ = 1;
     }
+}
+
+std::uint32_t SpatialGrid::startPage(Entity first) {
+    if (usedPages_ == pages_.size()) pages_.emplace_back();
+    const auto index = usedPages_++;
+    Page& page = pages_[index];
+    page.entries[0] = first;
+    page.count = 1;
+    page.last = index;
+    page.next = 0;
+    return index;
 }
 
 void SpatialGrid::insert(Entity e, Realm realm, Vec2 position, double radius) {
@@ -118,12 +113,28 @@ void SpatialGrid::insert(Entity e, Realm realm, Vec2 position, double radius) {
     }
 
     Layer& target = layer(realm);
+    if (target.epoch != epoch_) {
+        if (target.cells.empty())
+            target.cells.resize(static_cast<std::size_t>(target.cols) * target.rows);
+        target.epoch = epoch_;
+    }
     const auto file = [&](std::size_t bucket) {
-        if (target.bucketEpoch[bucket] != epoch_) {
-            target.buckets[bucket].clear();
-            target.bucketEpoch[bucket] = epoch_;
+        Cell& cell = target.cells[bucket];
+        if (cell.epoch != epoch_) {
+            cell.first = startPage(e);
+            cell.epoch = epoch_;
+            return;
         }
-        target.buckets[bucket].push_back(e);
+        const auto last = pages_[cell.first].last;
+        Page& tail = pages_[last];
+        if (tail.count < kPageSize) {
+            tail.entries[tail.count++] = e;
+            return;
+        }
+        // startPage may reallocate. Use indices again after it returns.
+        const auto next = startPage(e);
+        pages_[last].next = next;
+        pages_[cell.first].last = next;
     };
     if (radius == 0.0) {
         file(target.bucketAt(cellX(realm, position.x), cellY(realm, position.y)));
@@ -177,18 +188,12 @@ void SpatialGrid::queryBuckets(Realm realm, Vec2 min, Vec2 max, std::vector<Enti
     if (min.y > max.y) std::swap(min.y, max.y);
 
     const Layer& source = layer(realm);
+    if (source.epoch != epoch_) return;
     const int x0 = cellX(realm, min.x);
     const int x1 = cellX(realm, max.x);
     const int y0 = cellY(realm, min.y);
     const int y1 = cellY(realm, max.y);
-    if (distinctEntities_ && x0 == x1 && y0 == y1) {
-        const auto bucket = source.bucketAt(x0, y0);
-        if (source.bucketEpoch[bucket] == epoch_) {
-            const auto& entries = source.buckets[bucket];
-            out.assign(entries.begin(), entries.end());
-        }
-        return;
-    }
+    if (distinctEntities_ && x0 == x1 && y0 == y1) scratch = nullptr;
 
     if (scratch) {
         if (scratch->stamp.size() < defaultScratch_.stamp.size())
@@ -201,29 +206,30 @@ void SpatialGrid::queryBuckets(Realm realm, Vec2 min, Vec2 max, std::vector<Enti
 
     for (int cy = y0; cy <= y1; ++cy) {
         for (int cx = x0; cx <= x1; ++cx) {
-            const std::size_t b = source.bucketAt(cx, cy);
-            if (source.bucketEpoch[b] != epoch_) continue;   // last tick's contents
-            const auto& bucket = source.buckets[b];
-            if (!scratch) {
-                out.insert(out.end(), bucket.begin(), bucket.end());
-                continue;
-            }
-            for (const Entity e : bucket) {
-                const std::uint32_t idx = entityIndex(e);
-                if (scratch->stamp[idx] == scratch->epoch) continue;
-                scratch->stamp[idx] = scratch->epoch;
-                out.push_back(e);
-            }
+            const Cell& cell = source.cells[source.bucketAt(cx, cy)];
+            if (cell.epoch != epoch_) continue;
+            auto index = cell.first;
+            do {
+                const Page& page = pages_[index];
+                if (!scratch) {
+                    out.insert(out.end(), page.entries, page.entries + page.count);
+                } else {
+                    for (std::uint32_t i = 0; i < page.count; ++i) {
+                        const Entity e = page.entries[i];
+                        auto& stamp = scratch->stamp[entityIndex(e)];
+                        if (stamp == scratch->epoch) continue;
+                        stamp = scratch->epoch;
+                        out.push_back(e);
+                    }
+                }
+                index = page.next;
+            } while (index != 0);
         }
     }
 }
 
 std::size_t SpatialGrid::reservedEntries() const {
-    std::size_t total = 0;
-    for (const Layer& layer : layers_) {
-        for (const std::vector<Entity>& bucket : layer.buckets) total += bucket.capacity();
-    }
-    return total;
+    return pages_.capacity() * kPageSize;
 }
 
 } // namespace flix

@@ -3171,15 +3171,17 @@ void MobAiSystem::steerSilverfish(World& world, const Terrain& terrain,
     for (const auto& row : silverfishLoads_) claimed.insert(row.second.bag);
     constexpr double kBagReach = 900.0;
     constexpr double kHomeArrival = 64.0;
+    const auto silverfish = content().mobIndex("silverfish");
+    if (silverfish == kInvalidIndex) return;
     for (const Entity fish : stepList_) {
         const auto* type = world.tryGet<MobType>(fish);
+        if (!type || type->configIndex != silverfish) continue;
         auto* at = world.tryGet<Transform>(fish);
         auto* motion = world.tryGet<Motion>(fish);
         auto* brain = world.tryGet<MobAi>(fish);
         const auto* hp = world.tryGet<Health>(fish);
-        if (!type || !at || !motion || !brain || !hp || !hp->alive() || brain->sleeping ||
-            world.has<Dead>(fish) || world.has<Pet>(fish) || type->configIndex >= content().mobCount() ||
-            content().mob(type->configIndex).id != "silverfish") continue;
+        if (!at || !motion || !brain || !hp || !hp->alive() || brain->sleeping ||
+            world.has<Dead>(fish) || world.has<Pet>(fish)) continue;
         const double speed = wildDriveFor(type->configIndex, type->rarity).chaseSpeed *
                              slowFactorOf(world, fish, nowMillis);
         auto load = silverfishLoads_.find(fish);
@@ -3198,6 +3200,9 @@ void MobAiSystem::steerSilverfish(World& world, const Terrain& terrain,
             grid.query(at->realm, at->position, bagReach, gridScratch_);
             double best = bagReach * bagReach;
             for (Entity e : gridScratch_) {
+                // The shared body grid also contains rings and other
+                // non-targets. Keep the same eligibility as the prey list.
+                if (!world.has<MobTag>(e) && !world.has<Npc>(e) && !world.has<PlayerTag>(e)) continue;
                 const auto* other = world.tryGet<MobType>(e);
                 const auto* pos = world.tryGet<Transform>(e);
                 const auto* health = world.tryGet<Health>(e);
@@ -3242,7 +3247,7 @@ void MobAiSystem::steerSilverfish(World& world, const Terrain& terrain,
             desired = world.get<Transform>(bag).position - at->position;
         } else if (!carrying && !sewers) {
             Entity player = NULL_ENTITY; double best = 900.0 * 900.0;
-            grid.query(at->realm, at->position, 900.0, gridScratch_);
+            playerTargets.query(at->realm, at->position, 900.0, gridScratch_);
             for (Entity e : gridScratch_) {
                 const auto* pos = world.tryGet<Transform>(e);
                 const auto* health = world.tryGet<Health>(e);

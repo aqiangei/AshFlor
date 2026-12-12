@@ -1,14 +1,15 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
     <!-- First, before anything else in the file: the wasm is embedded in the
          script below as UTF-8 text, and a browser that guessed another
          encoding for a file opened from disk would decode it into garbage. -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>flowrix (offline)</title>
-    <meta name="description" content="florr.io clone, single-player, in one file">
-    <!-- Nothing external: no stylesheet, no favicon, no web fonts. This page
+    <title>AshFlor · 离线版</title>
+    <meta name="description" content="AshFlor 单人离线版">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23ffe763' stroke='%23cfbb50' stroke-width='2'/%3E%3Cpath d='M12 10v4m8-4v4m-8 7q4 3 8 0' fill='none' stroke='%23222' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
+    <!-- Nothing external: no external images, stylesheets or web fonts. This page
          is opened from a file:// URL with no server behind it, and every
          reference it made would be a request that fails. The faces the
          client draws with are registered from the bytes inside the wasm. -->
@@ -23,7 +24,7 @@
             width: 100%;
             height: 100%;
             overflow: hidden;
-            font-family: 'Ubuntu', sans-serif;
+            font-family: 'Ubuntu', 'Microsoft YaHei', sans-serif;
             font-weight: 700;
             background-color: #000;
         }
@@ -39,25 +40,87 @@
             -webkit-touch-callout: none;
         }
         #loadingScreen {
-            position: absolute;
-            top: 50%;
-            left: 50%;
-            width: 100vw;
+            position: fixed;
+            inset: 0;
+            z-index: 1;
+            display: grid;
+            place-items: center;
+            overflow: auto;
+            padding: 16px;
             text-align: center;
-            font-size: 48px;
-            transform: translate(-50%, -50%);
             color: #fff;
+            background: #1ea761 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='170' height='156'%3E%3Cg fill='%23005a39' opacity='.12'%3E%3Ccircle cx='18' cy='31' r='6'/%3E%3Ccircle cx='107' cy='98' r='5'/%3E%3Cpath d='M58 69q-3-5 3-5l18-1q6 0 3 5l-9 15q-3 5-6 0zM129 16q5-4 6 2l2 15q1 6-4 4l-14-6q-5-2-1-6zM25 122q0-5 4-3l12 6q5 2 0 5l-12 6q-4 2-4-3z'/%3E%3C/g%3E%3C/svg%3E");
         }
+        #loadingScreen[hidden] { display: none; }
+        .loading-entry { width: min(100%, 400px); }
+        .loading-mascot { display: block; margin: auto; width: clamp(76px, 22vmin, 146px); }
+        .loading-orbit { transform-origin: center; animation: orbit 9s linear infinite; }
+        @keyframes orbit { to { transform: rotate(360deg); } }
+        @media (prefers-reduced-motion: reduce) { .loading-orbit { animation: none; } }
+        .loading-title {
+            margin: 10px 0 18px;
+            font-size: clamp(38px, 8vmin, 56px);
+            letter-spacing: -1px;
+            line-height: 1.12;
+            paint-order: stroke fill;
+            -webkit-text-stroke: 5px #18251d;
+            text-shadow: 0 4px #18251d;
+        }
+        #loadingDetail {
+            display: inline-block;
+            font-size: 16px;
+            line-height: 1.55;
+            padding: 9px 18px;
+            border-radius: 10px;
+            background: #0d5039;
+            overflow-wrap: anywhere;
+        }
+        #loadingRetry {
+            margin: 14px auto 0;
+            border: 3px solid #397747;
+            border-radius: 8px;
+            padding: 8px 25px;
+            background: #a4ec77;
+            color: #142d17;
+            font: inherit;
+            cursor: pointer;
+        }
+        #loadingRetry:not([hidden]) { display: block; }
     </style>
 </head>
 <body>
-    <span id="loadingScreen">Loading...</span>
+    <section id="loadingScreen">
+      <div class="loading-entry">
+        <svg class="loading-mascot" viewBox="0 0 128 128" aria-hidden="true">
+          <g class="loading-orbit" stroke-width="3" fill="#fff" stroke="#d1d1d1">
+            <circle cx="64" cy="15" r="9" fill="#ff94f4" stroke="#d17bc9"/>
+            <circle cx="110.6" cy="48.9" r="9"/><circle cx="92.8" cy="103.6" r="9"/>
+            <circle cx="35.2" cy="103.6" r="9"/><circle cx="17.4" cy="48.9" r="9"/>
+          </g>
+          <circle cx="64" cy="64" r="26" fill="#ffe763" stroke="#cfbb50" stroke-width="3"/>
+          <ellipse cx="57" cy="59" rx="3.6" ry="6.6"/><ellipse cx="71" cy="59" rx="3.6" ry="6.6"/>
+          <circle cx="57" cy="57" r="2.3" fill="#fff"/><circle cx="71" cy="57" r="2.3" fill="#fff"/>
+          <path d="M57 73Q64 79 71 73" fill="none" stroke="#222" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+        <h1 class="loading-title">AshFlor</h1>
+        <p id="loadingDetail" role="status">正在加载离线游戏…</p>
+        <button id="loadingRetry" hidden type="button">重新加载</button>
+      </div>
+    </section>
     <canvas id="canvas" oncontextmenu="return false;"></canvas>
     <script>
 (function () {
   const query = new URLSearchParams(location.search);
   const status = document.getElementById('loadingScreen');
   const canvas = document.getElementById('canvas');
+  const detail = document.getElementById('loadingDetail');
+  const retry = document.getElementById('loadingRetry');
+  retry.onclick = () => location.reload();
+  const offlineError = (reason) => {
+    status.hidden = false;
+    detail.textContent = '离线游戏启动失败。' + String(reason);
+    retry.hidden = false;
+  };
 
   // The server is in this page, so there is no host to name: offline/main.cpp
   // knows where it is. What the query may still say is the same set of
@@ -74,22 +137,22 @@
   var Module = {
     canvas,
     arguments: args,
+    // The server is embedded. Never probe a file or an unrelated HTTP
+    // origin for the online directory, including on a failed fetch.
+    shardDirectoryText: null,
+    offlineError,
     print: (text) => console.log(text),
     printErr: (text) => console.warn(text),
     setStatus: (text) => {
+      if (!retry.hidden) return;
+      status.hidden = !text;
       if (!text) {
-        status.hidden = true;
         canvas.focus();
         return;
       }
-      status.hidden = false;
-      status.textContent = text;
+      detail.textContent = '正在准备本地世界…';
     },
-    onAbort: (what) => {
-      canvas.style.display = 'none';
-      status.hidden = false;
-      status.innerHTML = '<b style="color: red;">game crashed: ' + what + '</b>';
-    },
+    onAbort: offlineError,
   };
   window.Module = Module;
 
@@ -107,7 +170,7 @@
   let runBootScript = null;
   document.addEventListener('DOMContentLoaded', () => {
     if (runBootScript) runBootScript();
-    createFlowrix(game).catch(() => {});
+    createFlowrix(game).catch(offlineError);
   }, { once: true });
 
   // --- the boot script ------------------------------------------------------

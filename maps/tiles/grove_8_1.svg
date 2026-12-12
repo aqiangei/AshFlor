@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<path fill="#528965" d="M0 0H256V256H0Z"/>
+<path fill="#4d8160" d="M64 137l5 -6l3 4l-2 4ZM29 212l4 -1l3 3l-7 2ZM64 83l7 -3l4 4l-6 5ZM143 132l5 -6l3 4l-2 4ZM20 18l7 -3l4 4l-6 5ZM168 163l4 -1l3 3l-7 2ZM133 181l4 -1l3 3l-7 2Z"/>
+<path fill="#5a9064" d="M156 35l5 -6l3 4l-2 4ZM152 161l7 -3l4 4l-6 5ZM48 193l5 -6l3 4l-2 4ZM152 141l5 -6l3 4l-2 4ZM12 195l5 -6l3 4l-2 4ZM112 144l5 -6l3 4l-2 4ZM116 241l7 -3l4 4l-6 5Z"/>
+<g transform="translate(124 62) rotate(131) scale(0.77)">
+<path fill="#5a9064" d="M-15 2Q-9 -17 18 -9Q14 11 -5 10Q-11 9 -15 2Z" stroke="#4d8160" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path fill="none" d="M-16 4L7 -4" stroke="#4d8160" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g transform="translate(82 191) rotate(-113) scale(0.65)">
+<path fill="#5a9064" d="M-15 2Q-9 -17 18 -9Q14 11 -5 10Q-11 9 -15 2Z" stroke="#4d8160" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path fill="none" d="M-16 4L7 -4" stroke="#4d8160" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g transform="translate(118 106) rotate(36) scale(0.58)">
+<path fill="#5a9064" d="M-15 2Q-9 -17 18 -9Q14 11 -5 10Q-11 9 -15 2Z" stroke="#4d8160" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path fill="none" d="M-16 4L7 -4" stroke="#4d8160" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</svg>

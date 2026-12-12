@@ -377,6 +377,26 @@ TEST(feedback_3685_combat_and_row_switch_share_a_clear_right_edge) {
     }
 }
 
+TEST(mobile_compact_map_and_hidden_roster_do_not_share_swap_taps) {
+    Fixture f;
+    for (int height : {720, 800, 887, 960, 1080}) {
+        for (bool classic : {false, true}) {
+            const double bar = inGameLoadoutBarHeight(classic, 1920, 10);
+            const Rect map{1710, 10 + 42 * 1920.0 / 800, 200, 200};
+            f.controls.layoutForHud(1920, height, bar, false, map);
+            const auto boxes = f.controls.hitBounds();
+            for (std::size_t i = 1; i < boxes.size(); ++i) CHECK(!boxes[i].intersects(map));
+            const auto r = boxes[1];
+            const double x = r.x + r.w / 2, y = r.y + r.h / 2;
+            CHECK(!map.contains({x, y}));
+            f.feed({began(1, x, y), ended(1, x, y)});
+            CHECK(f.controls.consumeSwapRowsTap());
+            f.controls.layoutForHud(1920, height, bar, false, {});
+            CHECK(f.controls.hitBounds()[1].x >= r.x);
+        }
+    }
+}
+
 TEST(mobile_right_controls_use_the_freed_sidebar_space) {
     flix::ui::MobileControls controls;
     controls.layout(1440, 800, 100, true);

@@ -718,6 +718,13 @@ private:
     /// for it too or a dummy under-reports every build that relies on it.
     std::unique_ptr<Query<NpcTag, Transform, Body, Faction>> npcs_;
 
+    struct UniqueAura {
+        double size = 1.0;
+        double relicHealth = 1.0;
+        bool sharesDamage = false;
+    };
+    void gatherUniqueAuras(World&, const ContentRegistry&);
+    std::unordered_map<Entity, UniqueAura> uniqueAuras_;
     std::vector<Entity> playerList_;
     std::vector<Entity> ringNpcList_;
     /// gatherCrownLenders' snapshot of this tick's standing crown wearers,

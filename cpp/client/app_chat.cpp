@@ -24,6 +24,7 @@
 
 #include "client/app.h"
 #include "client/ui/chat_i18n.h"
+#include "client/ui/content_i18n.h"
 
 #include <algorithm>
 #include <cctype>
@@ -234,6 +235,8 @@ constexpr ChatCommand kChatCommands[] = {
     {"/help", "Show available commands", false},
     {"/mob-damage", "Nearby mob damage ranking and reward eligibility", false},
     {"/dps", "Personal target dummy damage by source", false},
+    {"/magnetism", "Current pickup and ring pull ranges", false},
+    {"/forge", "Forge Unique: /forge <petal> to see the Apex cost", false},
     {"/dungeon-leave", "Leave the termite mound", false},
     {"/wave", "Wave challenge: start / join code / leave", false},
     {"/biome", "Show the most populated biome", false},
@@ -877,6 +880,20 @@ bool App::scrollChat() {
     return true;
 }
 
+static std::string chatMapLabel(const MapData* map) {
+    if (!map || map->id().rfind("rift_", 0) == 0) return {};
+    return ui::biomeTr(map->id(), map->displayName().c_str());
+}
+
+static bool appendChatMap(std::string& draft, const std::string& label, std::size_t maxBytes) {
+    if (label.empty() || (!draft.empty() && draft.front() == '/')) return false;
+    const std::string addition = (draft.empty() || draft.back() == ' ' ? "" : " ") +
+        std::string(ui::trEnZh("[Map: ", "[地图：")) + label + "]";
+    if (draft.size() + addition.size() > maxBytes) return false;
+    draft += addition;
+    return true;
+}
+
 void App::editChatLine() {
     // Do not read typed/pasted text (including /w commands) from another field.
     if (menus_.wantsText()) return;
@@ -903,6 +920,16 @@ void App::editChatLine() {
         chatSuggestion_ = -1;
         return;
     }
+    if (chatMapButton_.w > 0 && window_.mousePressed(MouseButton::Left) &&
+        chatMapButton_.contains({window_.mouseX(), window_.mouseY()})) {
+        if (net_.status() == NetClient::Status::Playing &&
+            appendChatMap(chatDraft_, chatMapLabel(worldMaps_.forRealm(net_.view().realm())), typing.maxBytes)) {
+            window_.resetSoftKeyboardBuffer();
+            chatField_.focusAtEnd(chatDraft_, timeSeconds_);
+        }
+        return;
+    }
+
     // The channel strip, as last painted. The checkbox end of a tab -- all of
     // it up to the label, not just the box -- shows or hides that channel;
     // the rest picks it for sending.
@@ -1595,6 +1622,17 @@ void App::drawChatTabs(Canvas& canvas, double x, double y, double availableWidth
 }
 
 void App::drawChatField(Canvas& canvas, Rect box, double time) {
+    chatMapButton_ = {};
+    if (chatOpen_ && net_.status() == NetClient::Status::Playing && box.w >= 160.0 &&
+        !chatMapLabel(worldMaps_.forRealm(net_.view().realm())).empty()) {
+        constexpr double width = 58.0;
+        constexpr double gap = 4.0;
+        chatMapButton_ = {box.right() - width, box.y, width, box.h};
+        box.w -= width + gap;
+        const bool hover = chatMapButton_.contains({window_.mouseX(), window_.mouseY()});
+        ui::button(canvas, chatMapButton_, ui::trEnZh("Map", "地图"), hover, false);
+        if (hover) window_.setCursorShape(CursorShape::Hand);
+    }
     chatBox_ = box;
     // Open, the line is white on a black edge with the channel it sends to at
     // its head. Closed, it is the browser build's dark see-through slot, so it

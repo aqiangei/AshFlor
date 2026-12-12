@@ -1,3 +1,4 @@
+#include "shared/game/canopy_catalog.h"
 #include "shared/game/config.h"
 #include "shared/game/hyper_petal_techniques.h"
 #include "shared/game/dark_mark.h"
@@ -1357,6 +1358,11 @@ PetalConfig parsePetal(Ctx& ctx, const std::string& id, const Json& src,
         if (row["magnetism"].isNumber()) target.magnetism = ctx.range(row,"magnetism",0.0,0.0,1e30);
     }
     p.name = ctx.text(src, "name", id);
+    if (id.size() == 7 && id.compare(0, 4, "bud_") == 0 && id[5] == '_' &&
+        id[4] >= '1' && id[4] <= '6' && id[6] >= '1' && id[6] <= '4') {
+        p.canopyBit = 1u << ((id[4] - '1') * 4 + id[6] - '1');
+    }
+    p.grovePass = canopy::pass(id);
     p.magicDropSource = ctx.text(src, "magicDropSource");
     p.description = ctx.text(src, "description");
     p.image = ctx.text(src, "image");
@@ -2082,6 +2088,17 @@ MobStats ContentRegistry::mobStats(std::uint16_t index, Rarity r) const {
     s.armor = c.armor * kMobArmorScale[t] * (tier == rarityIndex(Rarity::Apex) ? 2.0 : 1.0);
     s.evasion = c.evasion;
     s.radius = scaledSize * kMobBaseRadius;
+    // Short lanes and dense packs must leave room to see the floor.
+    // Change the shared physical radius before deriving mass and reach.
+    const bool wildCanopy = c.id.rfind("canopy_", 0) == 0 || c.id.rfind("grove_", 0) == 0 ||
+        (c.id.size() > 7 && c.id.compare(0,5,"realm") == 0 && c.id[5] >= '2' &&
+         c.id[5] <= '6' && c.id[6] == '_');
+    const bool guardian = wildCanopy && c.id.rfind("canopy_", 0) == 0 && c.id.back() == '4';
+    const bool elite = wildCanopy && !guardian && canopy::elite(c.id);
+    if (wildCanopy) {
+        const double limit = guardian ? 91.0 : elite ? 60.0 : 27.0 + 10.0 * std::min(c.size, 1.5);
+        s.radius = std::min(s.radius, limit);
+    }
     s.mass = bodyMassForRadius(s.radius) * c.massMultiplier *
         (c.speed == 0.0 || c.ai == AiKind::Stationary ? kAnchoredMassScale : 1.0);
     s.speed = c.speed * kMobSpeedUnitsPerSecond;
@@ -2099,6 +2116,7 @@ MobStats ContentRegistry::mobStats(std::uint16_t index, Rarity r) const {
     // reference's RARITY_OVERRIDES table, which ramped a hand-picked list of
     // ids and left every other mob seeing exactly as far at apex as at common.
     s.aggroRange = c.range * kMobSizeScale[t] / kMobSizeScale[0];
+    if (wildCanopy) s.aggroRange = std::min(s.aggroRange, guardian ? 810.0 : elite ? 600.0 : 390.0);
     s.attackCooldownMillis = c.cooldownMillis;
     // Poison is damage, so it rides the damage ladder; otherwise an apex
     // centipede's bite would tick for exactly what a common one's does.
@@ -2133,6 +2151,22 @@ namespace {
 PetalStats buildPetalStats(const PetalConfig& c, Rarity r) {
     // Universal reads everything below at apex, `tier`, except health and
     // damage, which take `strength` -- apex's times sqrt(2).
+    if (r == Rarity::Zenith) {
+        auto stats = buildPetalStats(c, Rarity::Ascendant);
+        for (double* field : {&stats.damage, &stats.bodyDamage, &stats.critDamage,
+                              &stats.poisonPerSecond, &stats.lightningDamagePerHit, &stats.health}) {
+            if (*field > 0.0) *field *= 1.25;
+        }
+        for (double* field : {&stats.heal, &stats.passiveHealPerSecond, &stats.conditionalHealPerSecond,
+                              &stats.totemHealPerSecond, &stats.shield, &stats.overhealShield,
+                              &stats.armorPerStack, &stats.petalArmor, &stats.flowerHealthBonus,
+                              &stats.mana, &stats.passiveManaPerSecond}) {
+            if (*field > 0.0) *field *= 1.10;
+        }
+        if (c.id == "splitter") stats.reloadMillis *= 0.90;
+        if (c.id == "magic_poo") stats.summonRangeBonus *= 1.10;
+        return stats;
+    }
     if (r == Rarity::Ascendant) {
         auto stats = buildPetalStats(c, Rarity::PermanentHyper);
         const auto* profile = hyperTechniqueInfo(c.id, r);
@@ -2152,6 +2186,10 @@ PetalStats buildPetalStats(const PetalConfig& c, Rarity r) {
             if (value > 0.0) value *= factor;
         };
         // Grow the shared reload bonus after each form has applied its own ratio.
+        // Web control comes from the covered area. Continue the same radius
+        // increment the web gained from Eternal to Hyper.
+        stats.webRadius += c.webRadius * (1.2 / 8.0);
+        if (c.id == "magic_poo") stats.summonRangeBonus += 17.0;
         boost(stats.reloadCut, 1.10);
         boost(stats.damage, kAscendantPetalDamageScale);
         boost(stats.bodyDamage, kAscendantPetalDamageScale);
@@ -2630,6 +2668,8 @@ PetalStats buildPetalStats(const PetalConfig& c, Rarity r) {
         m.damageReflection *= boost;
         if (c.id == "lentil") m.petalAttractionRadius = kWorldSize * 0.2;
     }
+    // Both bubble bombs use the same durability ladder, including the Hyper row.
+    if (c.id == "bubble_bomb" || c.id == "magic_bubble_bomb") s.health = bubbleBombBaseDamage(graded);
     if (petalIsEgg(c)) s.knockback = 0.0;
     return s;
 }

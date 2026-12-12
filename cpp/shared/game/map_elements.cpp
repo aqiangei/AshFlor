@@ -1179,6 +1179,8 @@ void WorldMaps::retargetPrestigePads() {
             if (!found) continue;
             const Realm twin = prestigeRealm(plain, found, map.prestigeLevel());
             if (found) pad.targetMap = forRealm(twin)->id();
+            // The ordinary Garden gate must not silently end a prestige run.
+            else if (pad.targetMap == "canopy_grove") pad = MapElement{};
         }
     }
 }

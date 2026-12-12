@@ -59,7 +59,10 @@ public:
     /// World position. f32 resolves to ~0.004 units at the far edge of a 60k
     /// world, well under a pixel once drawn, so positions never need eight
     /// bytes on the wire even though the simulation keeps them as doubles.
-    void position(Vec2 p) { f32(static_cast<float>(p.x)); f32(static_cast<float>(p.y)); }
+    void position(Vec2 p) {
+        const float xy[] = {static_cast<float>(p.x), static_cast<float>(p.y)};
+        raw(xy, sizeof xy);
+    }
 
     /// Angle quantised to 1/65536 of a turn (~0.005 degrees).
     void angle(double radians) {
@@ -151,9 +154,14 @@ public:
     }
 
     Vec2 position() {
-        const float x = f32();
-        const float y = f32();
-        return {x, y};
+        float xy[2];
+        if (remaining() < sizeof xy) {
+            // Preserve the scalar reader's partial result and sticky failure.
+            return {f32(), f32()};
+        }
+        std::memcpy(xy, data_ + pos_, sizeof xy);
+        pos_ += sizeof xy;
+        return {xy[0], xy[1]};
     }
 
     double angle() { return (static_cast<double>(u16()) / 65536.0 - 0.5) * kTau; }

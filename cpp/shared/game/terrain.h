@@ -475,6 +475,9 @@ public:
     /// deck, which leaves nothing there to be water at all.
     bool inWater(Vec2 p, Realm realm) const;
 
+    /// Passable hazard bit at the body centre, or zero outside a hazard.
+    int groveSurface(Vec2 p, Realm realm) const;
+
     // -- realm geometry -------------------------------------------------------
 
     /// The rectangle a realm's coordinates span, from (0, 0).
@@ -750,6 +753,8 @@ private:
         std::vector<CollisionShapeSet> sets;
         std::vector<Ref> refs;
         std::vector<std::uint32_t> firstRef;
+        // Client and server both load local art alongside collision, independently of the wire grid.
+        std::vector<std::uint8_t> groveSurfaces;
         int cellsWithShapes = 0;
         /// Cells a `negate_collision` layer actually took collision away
         /// from: cells where a deck above dropped a lower layer's refs when

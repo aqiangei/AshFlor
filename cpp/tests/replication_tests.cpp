@@ -676,6 +676,58 @@ TEST(equipped_custom_skin_id_reaches_the_client) {
     CHECK(client.entities().at(client.self().netId).equippedSkinId.empty());
 }
 
+TEST(display_lists_follow_spawns_updates_removals_and_copies) {
+    Fixture f;
+    WorldView view;
+    CHECK(view.displayLists().players.empty());
+    const Entity boss = f.addMob({1050, 1000}, Rarity::Apex);
+    const auto id = netIdOf(f.world, boss);
+    f.tick(view, 1, 1000);
+    CHECK_EQ(view.displayLists().mobCount, std::size_t(1));
+    CHECK_EQ(view.displayLists().players.size(), std::size_t(1));
+    CHECK_EQ(view.displayLists().bosses.size(), std::size_t(1));
+    f.world.get<Transform>(boss).position.x += 50;
+    f.tick(view, 2, 1050);
+    CHECK_EQ(view.displayLists().bosses.at(0)->targetPosition.x, 1100.0);
+
+    WorldView copy = view;
+    CHECK(copy.displayLists().bosses.at(0) == &copy.entities().at(id));
+    f.world.destroy(boss);
+    f.tick(view, 3, 1100);
+    CHECK(view.displayLists().bosses.empty());
+    CHECK_EQ(view.displayLists().mobCount, std::size_t(0));
+
+    RemoteEntity replacement;
+    replacement.netId = id;
+    replacement.kind = net::EntityKind::Npc;
+    copy.seedForTest(replacement);
+    CHECK(copy.displayLists().bosses.empty());
+    CHECK_EQ(copy.displayLists().npcs.size(), std::size_t(1));
+    view = copy;
+    copy.clear();
+    CHECK(copy.displayLists().npcs.empty());
+    CHECK(view.displayLists().npcs.at(0) == &view.entities().at(id));
+}
+
+TEST(display_lists_preserve_particle_order_and_exclude_low_rarities) {
+    WorldView view;
+    for (unsigned i = 1; i <= 96; ++i) {
+        RemoteEntity entity;
+        entity.netId = i;
+        entity.kind = i % 2 ? net::EntityKind::Petal : net::EntityKind::Drop;
+        entity.rarity = i % 3 ? Rarity::Ultra : Rarity::Common;
+        view.seedForTest(entity);
+    }
+    const auto& lists = view.displayLists();
+    std::size_t drops = 0, shimmering = 0;
+    for (const auto& entry : view.entities()) {
+        if (entry.first % 2 == 0) CHECK(lists.drops.at(drops++) == &entry.second);
+        if (entry.first % 3 != 0) CHECK(lists.shimmering.at(shimmering++) == &entry.second);
+    }
+    CHECK_EQ(drops, lists.drops.size());
+    CHECK_EQ(shimmering, lists.shimmering.size());
+}
+
 TEST(entities_leaving_view_are_removed) {
     Fixture f;
     const Entity mob = f.addMob({1100, 1000});
@@ -1027,6 +1079,36 @@ TEST(claimable_loot_stays_visible_when_snapshot_entity_budget_is_full) {
     CHECK_EQ(client.entities().size(), std::size_t(10));
     CHECK(client.entities().count(netIdOf(f.world, f.viewer)) == 1);
     CHECK(client.entities().count(netIdOf(f.world, drop)) == 1);
+}
+
+TEST(crowded_snapshot_reserves_one_claimable_high_drop_after_squad) {
+    Fixture f;
+    f.replicator.maxEntities = 4;
+    const Entity mate = f.addPlayer("mate", {50000, 50000});
+    f.world.get<PlayerAccount>(mate).connection = 2;
+    f.squad.push_back(mate);
+    const Entity mob = f.addMob({1001, 1000});
+    LootSystem loot;
+    const auto add = [&](double x, std::vector<Entity> eligible) {
+        const Entity drop = loot.spawnDrop(f.world, 2, Rarity::Super, {x, 1000},
+                                           Realm::Overworld, eligible);
+        f.world.add<NetId>(drop, NetId{f.ids.next()});
+        return netIdOf(f.world, drop);
+    };
+    const auto reserved = add(1010, {mate});
+    const auto far = add(1200, {});
+    const auto near = add(1100, {f.viewer});
+    f.addMob({1002, 1000});
+    WorldView client;
+    f.tick(client, 1, 1000);
+    const auto& entities = client.entities();
+    CHECK_EQ(entities.size(), std::size_t(4));
+    CHECK(entities.count(netIdOf(f.world, f.viewer)));
+    CHECK(entities.count(netIdOf(f.world, mate)));
+    CHECK(entities.count(netIdOf(f.world, mob)));
+    CHECK(entities.count(near));
+    CHECK(!entities.count(reserved));
+    CHECK(!entities.count(far));
 }
 
 TEST(nearby_low_tier_ground_loot_is_bounded_and_keeps_claims) {

@@ -278,6 +278,7 @@ struct ClientSettings {
     bool desynchronizedCanvas = false;
     bool showChat = true;
     bool hudPanelsCollapsed = false;
+    bool transparentMinimap = false;
     /// Which of the chat box's channel tabs its transcript shows, one bit per
     /// tab in strip order: Local, Global, Squad, Guild, Whisper, Admin. All on
     /// by default. The server's own lines belong to no tab and always show.
@@ -1294,6 +1295,11 @@ private:
     /// them until the answer comes back.
     enum class Phase : std::uint8_t { Idle, Forging, Result };
 
+    bool choosingRecipe_ = true;
+    double catalogueScroll_ = 0.0;
+    bool uniqueForge_ = false;
+    bool uniqueHammer_ = false;
+    std::uint32_t approvedCost_ = 0;
     bool hyper_ = false;
     bool abandon_ = false;
     bool eternalFragment_ = true;

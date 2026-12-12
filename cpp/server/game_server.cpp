@@ -485,6 +485,16 @@ WornSlot wornSlot(const PlayerRecord& record, std::size_t slot, Realm realm) {
     // than resolving to whatever index 0 happens to be.
     if (worn.petalIndex == kInvalidIndex) worn.petalIndex = kNoPetal;
     worn.rarity = item.rarity;
+    // A hammer upgrade belongs to the account. The physical contested item
+    // retains its original identity for every transfer, refund and lease check.
+    if (item.rarity == Rarity::Ascendant && item.petalType == "mjolnir") {
+        int upgrades = PlayerRecord::stackCount(record.extra["zenithForgeCounts"]["mjolnir"]);
+        for (std::size_t i = 0; i < slot && upgrades > 0; ++i) {
+            const auto& prior = record.loadout[i];
+            if (prior && prior->rarity == Rarity::Ascendant && prior->petalType == "mjolnir") --upgrades;
+        }
+        if (upgrades > 0) worn.rarity = Rarity::Zenith;
+    }
 
     if (realm == Realm::Maze && worn.petalIndex != kNoPetal) {
         worn.rarity = clampRarity(std::max(0, petalTier(worn.rarity) - 1));
@@ -494,6 +504,14 @@ WornSlot wornSlot(const PlayerRecord& record, std::size_t slot, Realm realm) {
         }
     }
     return worn;
+}
+
+// These rewards are earned in their habitats. Keep the legacy lottery
+// rules for other special-source petals and leave trading untouched.
+bool canopyReward(const PetalConfig& p) {
+    return p.canopyBit != 0 || p.id.rfind("grove_", 0) == 0 ||
+           (p.id.size() > 7 && p.id.compare(0, 5, "realm") == 0 &&
+            p.id[5] >= '2' && p.id[5] <= '6' && p.id[6] == '_');
 }
 
 /// What a brand-new account starts with.
@@ -525,7 +543,7 @@ void grantStarterKit(PlayerRecord& record, const std::string& accountId) {
         const PetalConfig& petal = content().petal(i);
         if (petal.isAdminPetal) continue;
         if (!petal.tradable) continue;
-        if (!petalComesAt(petal, Rarity::Super)) continue;
+        if (canopyReward(petal) || !petalComesAt(petal, Rarity::Super)) continue;
         pool.push_back(i);
     }
     if (pool.empty()) return;
@@ -674,7 +692,7 @@ Json transferForgeClaims(const Database& database, const std::string& userId) {
 
 bool hasHighRarityTransferItems(const PlayerRecord& progress) {
     const Json stored = playerRecordJson(progress);
-    for (const char* rarity : {"apex", "ascendant"}) {
+    for (const char* rarity : {"apex", "ascendant", "zenith"}) {
         for (const auto& [item, count] : stored["inventory"][rarity].members())
             if (count.asDouble() > 0) return true;
     }
@@ -688,7 +706,7 @@ Json transferableProgress(const PlayerRecord& record) {
             "loadoutInInventory", "loadoutRowWidth", "loadoutPresets", "skills", "tp", "talentPointBonus",
             "mazeTotalXP", "mazeSkills", "mazeTp", "dailyStreak", "lastStreakDate",
             "lastStreakReward", "loadoutPresetSkills", "presetAutosaveOff",
-            "titanForgeCounts", "lockedShopRotation", "lockedShopOffers",
+            "titanForgeCounts", "zenithForgeCounts", "lockedShopRotation", "lockedShopOffers",
             "lockedShopOffersRotation", "shopTierLocks", "dailyDropBonus",
             "titanHammerLeases", "titanHammerExpiresAt", "temporaryHyperHammer",
             "waveBonusHammerDay", "waveStars", "waveBestCleared", "riftPrizes", "practiceRecords",
@@ -1131,7 +1149,6 @@ bool GameServer::start(const ServerConfig& config, std::string& errorOut) {
     // The broadphase was built before the maps were: its layers are sized to
     // the default world until it is told what shape each realm really is.
     grid_.sizeToRealms(*terrain_);
-    mobTargetGrid_.sizeToRealms(*terrain_);
     playerTargetGrid_.sizeToRealms(*terrain_);
     pickupGrid_.sizeToRealms(*terrain_);
     snapshotGrid_.sizeToRealms(*terrain_);
@@ -2717,7 +2734,6 @@ void GameServer::runSystems(double nowMillis, double dt, double excessVolleyMill
     };
     refreshActivePlayers();
     grid_.clearForDistinctEntities();
-    mobTargetGrid_.clearForDistinctEntities();
     playerTargetGrid_.clearForDistinctEntities();
     // Every body but the projectiles, which combat files in a broadphase of
     // its own (CombatSystem::fileShots): nothing else that asks this grid
@@ -2734,8 +2750,6 @@ void GameServer::runSystems(double nowMillis, double dt, double excessVolleyMill
     contactBodies_.clear();
     afterPlayers.eachArchetype([&](Archetype& layout) {
         const bool player = layout.has(componentId<PlayerTag>());
-        const bool mobTarget = player || ((layout.has(componentId<MobTag>()) ||
-            layout.has(componentId<Npc>())) && !layout.has(componentId<Pet>()));
         const Entity* entities = layout.entities();
         const Transform* transforms = layout.data<Transform>();
         const Body* bodies = layout.data<Body>();
@@ -2746,7 +2760,6 @@ void GameServer::runSystems(double nowMillis, double dt, double excessVolleyMill
             grid_.insert(e, transform.realm, transform.position, radius);
             contactBodies_.push_back({e, transform.realm, transform.position, radius});
             if (player) playerTargetGrid_.insert(e, transform.realm, transform.position, radius);
-            if (mobTarget) mobTargetGrid_.insert(e, transform.realm, transform.position, radius);
         }
     });
     markTickPhase("broadphase");
@@ -2772,7 +2785,10 @@ void GameServer::runSystems(double nowMillis, double dt, double excessVolleyMill
         nextContactVisitBurstMs_ = contactPhaseStart + 10000.0;
     }
 
-    mobAi_->run(world_, *terrain_, mobTargetGrid_, activePlayers_, nowMillis,
+    // Wild scans use the flower-only layer. Pets and silverfish already
+    // filter prey by component, so share the contact grid's pre-move
+    // positions and bucket order instead of indexing every wild body twice.
+    mobAi_->run(world_, *terrain_, grid_, activePlayers_, nowMillis,
                 net::kTickSeconds, commands_, &playerTargetGrid_, excessVolleyMillis);
     markTickPhase("mob ai");
     applyVoidGravity(net::kTickSeconds, true);
@@ -2806,7 +2822,7 @@ void GameServer::runSystems(double nowMillis, double dt, double excessVolleyMill
     // the AI snapshot. Wake and clearance must use the committed positions.
     refreshActivePlayers();
     spawning_->run(world_, *terrain_, content(), activePlayers_, rng_, nowMillis,
-                   net::kTickSeconds, commands_);
+                   net::kTickSeconds, commands_, &grid_);
     // What this tick's dead leave behind -- a tomb's mummy, its opened shell
     // -- read while combat's corpses are still in the world.
     {
@@ -3217,8 +3233,12 @@ void GameServer::replicate(double nowMillis, double wallMillis) {
                     complete = false;
                     return;
                 }
-                snapshotGrid_.insert(e, at.realm, at.position);
+                // Snapshot queries and out-of-view squad additions never
+                // cross realms. Only this tick's actual viewpoints count,
+                // including spectating and after backlogged jobs are removed.
                 const auto realm = realmIndex(at.realm);
+                if (!viewersPerRealm[realm]) return;
+                snapshotGrid_.insert(e, at.realm, at.position);
                 if (viewersPerRealm[realm] >= minSharedViews) {
                     const auto slot = entityIndex(e);
                     if (slot >= snapshotEntities_.size()) snapshotEntities_.resize(slot + 1);
@@ -4679,6 +4699,18 @@ void GameServer::sendProfile(Session& session, net::Connection& connection) {
     }
     w.patchU16(ledgerAt, ledgerSize);
 
+    const auto uniqueAt = w.reserveU16();
+    std::uint16_t uniqueEntries = 0;
+    for (const auto& [id, saved] : std::as_const(record.extra)["zenithForgeCounts"].members()) {
+        const auto index = content().petalIndex(id);
+        const int completed = PlayerRecord::stackCount(saved);
+        if (index == kInvalidIndex || !completed) continue;
+        w.u16(index);
+        w.u32(static_cast<std::uint32_t>(completed));
+        ++uniqueEntries;
+    }
+    w.patchU16(uniqueAt, uniqueEntries);
+
     const auto leaseCountAt = w.reserveU16();
     std::uint16_t leaseCount = 0;
     const auto& leases = std::as_const(record.extra)["titanHammerLeases"];
@@ -6080,28 +6112,30 @@ void GameServer::handleOracleShopForecast(Session& session, net::Connection& con
     const bool available = body && shopSellsPetal(index) &&
         npcs_->findService(world_, NpcService::Oracle, body->position, body->realm,
                            kNpcServiceReach + kNpcServiceSlack) != NULL_ENTITY;
-    std::array<std::int64_t, 2> starts{-1, -1};
+    std::array<ShopForecastListing, 2> listings{};
     if (available) {
         const auto current = shopRotation(shopClockNow());
         if (shopForecastRotation_ != current || shopForecast_.empty()) {
-            shopForecast_.assign(content().petalCount(), starts);
+            shopForecast_.assign(content().petalCount(), {});
             for (int hour = 1; hour <= kShopForecastHours; ++hour) {
                 const auto rotation = current + hour;
                 for (const auto& offer : shopOffers(rotation)) {
                     auto& first = shopForecast_[offer.petalIndex][offer.rarity == Rarity::Unique ? 1 : 0];
-                    if (first == -1) first = shopRotationEnd(rotation - 1);
+                    if (first.at == -1) first = {shopRotationEnd(rotation - 1), offer.price};
                 }
             }
             shopForecastRotation_ = current;
         }
-        starts = shopForecast_[index];
+        listings = shopForecast_[index];
     }
     ByteWriter w;
     w.u8(static_cast<std::uint8_t>(net::ServerMessage::OracleShopForecast));
     w.u16(index);
     w.boolean(available);
-    w.i64(starts[0]);
-    w.i64(starts[1]);
+    w.i64(listings[0].at);
+    w.i64(listings[1].at);
+    w.f64(listings[0].price);
+    w.f64(listings[1].price);
     connection.send(w);
 }
 
@@ -6302,7 +6336,7 @@ void GameServer::handleTrade(Session& session, net::Connection& connection, Byte
         std::vector<std::uint16_t> candidates;
         for (std::uint16_t i = 0; i < content().petalCount(); ++i) {
             const auto& petal = content().petal(i);
-            if (i != coin && petal.id != kPlinkoChipPetal && !excludedRewards.count(petal.id) && !petal.isAdminPetal && petalComesAt(petal, rarity) &&
+            if (!canopyReward(petal) && i != coin && petal.id != kPlinkoChipPetal && !excludedRewards.count(petal.id) && !petal.isAdminPetal && petalComesAt(petal, rarity) &&
                 petalCraftsToApex(content(), i)) candidates.push_back(i);
         }
         if (candidates.empty()) { refuse("No Apex petals available."); return; }
@@ -6422,8 +6456,7 @@ void GameServer::handleAssemble(Session& session, net::Connection& connection,
         reply(0, "The assembler does not make that.");
         return;
     }
-    const bool factoryApex = rarity == Rarity::Ascendant && !hourly && npc.rarity == rarity;
-    if (rarityIndex(rarity) >= rarityIndex(Rarity::Apex) && !factoryApex) {
+    if (!assemblerAcceptsTier(rarity, hourly) || (!hourly && npc.rarity != rarity)) {
         reply(0, "The assembler cannot work at that rarity.");
         return;
     }
@@ -6439,11 +6472,6 @@ void GameServer::handleAssemble(Session& session, net::Connection& connection,
         return assemblerInputCount(recipe, content(), rarity, petal, recipe.takes(petal));
     };
     const Rarity outputRarity = recipe.outputRarity.value_or(rarity);
-    if (rarityIndex(outputRarity) >= rarityIndex(Rarity::Apex) &&
-        !(factoryApex && outputRarity == rarity)) {
-        reply(0, "Hyper items cannot be created by an assembler.");
-        return;
-    }
     // Assemblers change kinds at the same tier. Promotions belong to the
     // forge, so neither stale clients nor future data can bypass its costs.
     if (outputRarity != rarity) {

@@ -296,6 +296,19 @@ TEST(angle_wrapping_takes_the_short_way_round) {
     CHECK_NEAR(lerpAngle(0, kTau - 0.2, 0.5), -0.1, 1e-9);
 }
 
+TEST(angle_wrapping_preserves_full_turn_boundaries_and_signed_zero) {
+    for (double boundary : {-3 * kTau, -kTau, -kPi, -0.0, 0.0, kPi, kTau, 3 * kTau}) {
+        for (double a : {std::nextafter(boundary, -100.0), boundary,
+                         std::nextafter(boundary, 100.0)}) {
+            double expected = std::fmod(a, kTau);
+            if (expected <= -kPi) expected += kTau;
+            else if (expected > kPi) expected -= kTau;
+            CHECK_EQ(wrapAngle(a), expected);
+            CHECK_EQ(std::signbit(wrapAngle(a)), std::signbit(expected));
+        }
+    }
+}
+
 TEST(rng_is_deterministic_and_in_range) {
     Rng a{1234}, b{1234};
     for (int i = 0; i < 64; ++i) CHECK_EQ(a.next(), b.next());

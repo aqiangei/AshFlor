@@ -1,3 +1,4 @@
+#include "shared/game/canopy_paths.h"
 #include "server/systems/movement.h"
 #include "server/systems/spawning.h"
 #include "server/workers.h"
@@ -569,7 +570,11 @@ void MovementSystem::movePlayers(World& world, const Terrain& terrain,
                 ? afflictions->webbedFactor : 1.0;
             maxSpeed *= std::min(clamp(web, 0.0, 1.0), afflictions->frostSpeed(nowMillis));
         }
-        if (terrain.inWater(transform.position, transform.realm)) maxSpeed *= kWaterSpeedScale;
+        if (const int surface = terrain.groveSurface(transform.position, transform.realm)) {
+            const auto* mods = world.tryGet<PlayerModifiers>(e);
+            maxSpeed *= canopy::traversal(surface, mods ? mods->grovePass : 0,
+                                         input.current.moveAngle, (input.current.flags & net::InputDefend) != 0);
+        } else if (terrain.inWater(transform.position, transform.realm)) maxSpeed *= kWaterSpeedScale;
 
         MoveState state{transform.position, motion.velocity};
         Vec2 target = desiredVelocity(input.current.moveAngle, input.current.moveStrength, maxSpeed);

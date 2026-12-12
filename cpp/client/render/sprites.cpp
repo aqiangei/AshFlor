@@ -658,7 +658,9 @@ bool SpriteCache::build(const ContentRegistry& content, const std::string& dataD
                              : walkingLegs ? walkingLegArtwork(config.image) : config.image;
         compile(art, config.colorRgba, "mob " + config.id, mobs_[i]);
         if (silverfish) mobs_[i].smallDocumentFrames = 16;
-        if (config.id == "garbage" && mobs_[i].document && !mobs_[i].document->animated())
+        mobs_[i].largeStaticSheet = config.id.rfind("canopy_", 0) == 0 || config.id.rfind("grove_", 0) == 0 || (config.id.size() > 7 && config.id.compare(0,5,"realm") == 0 && config.id[5] >= '2' && config.id[5] <= '6' && config.id[6] == '_');
+        if ((mobs_[i].largeStaticSheet || config.id == "garbage") &&
+            mobs_[i].document && !mobs_[i].document->animated())
             mobs_[i].smallDocumentFrames = 1;
         mobs_[i].distanceAnimated = walkingLegs || walksWithDistance(config.image);
         // These imported sprites face up-left; simulation heading zero is right.
@@ -808,10 +810,11 @@ void SpriteCache::draw(Canvas& canvas, const Sprite& sprite, double x, double y,
         const auto transform = canvas.currentTransform();
         const double scale = std::max(std::hypot(transform[0], transform[1]),
                                       std::hypot(transform[2], transform[3]));
-        if (side * scale <= 64.0) {
+        if (side * scale <= (sprite.largeStaticSheet ? 160.0 : 64.0)) {
             // walkingLegArtwork makes a single 2*pi cycle. Keep the viewBox and
             // centre offset of the live SVG, with a gutter around each pose.
-            constexpr int tile = 128, body = 96, pad = (tile - body) / 2;
+            const int tile = sprite.largeStaticSheet ? 256 : 128;
+            const int body = tile * 3 / 4, pad = (tile - body) / 2;
             if (!sprite.smallPoseSheet || !sprite.smallPoseSheet->canDraw()) {
                 sprite.smallPoseSheet = std::make_shared<Canvas>(Canvas::createVirtual(frames * tile, tile));
                 if (sprite.smallPoseSheet->canDraw()) {

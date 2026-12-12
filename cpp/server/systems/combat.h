@@ -603,6 +603,7 @@ private:
         double radius = 0;
         double damage = 0;
         Realm realm = Realm::Overworld;
+        double pullPerSecond = 0;
     };
 
     /// A mob that shocks whatever comes near it, resolved once per tick.
@@ -747,7 +748,8 @@ private:
     /// field chips. Split in two for the usual reason: resolving a hit can
     /// mark a mob Dead, which relocates the row the gather is walking.
     void gatherAuras(World& world, const ContentRegistry& content);
-    void resolveAuras(World& world, const SpatialGrid& grid, double nowMillis);
+    double tickSeconds_ = net::kTickSeconds;
+    void resolveAuras(World& world, const SpatialGrid& grid, double nowMillis, double dt);
     void gatherMeleeTargets();
     void gatherContact(World& world, const ContentRegistry& content, double nowMillis);
     /// One pass of lightning at RANGE: which mobs are charged and have somebody

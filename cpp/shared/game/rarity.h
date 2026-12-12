@@ -15,7 +15,7 @@ namespace flix {
 enum class Rarity : std::uint8_t {
     Common = 0, Uncommon, Rare, Epic, Legendary,
     Mythic, Ultra, Super, Unique, Apex,
-    Universal, Admin, PermanentHyper, Ascendant,
+    Universal, Admin, PermanentHyper, Ascendant, Zenith,
     Count
 };
 
@@ -24,7 +24,7 @@ inline constexpr int kRarityCount = static_cast<int>(Rarity::Count);
 inline constexpr std::array<const char*, kRarityCount> kRarityNames = {
     "common", "uncommon", "rare", "epic", "legendary",
     "mythic", "ultra", "super", "unique", "apex",
-    "universal", "admin", "permanent_hyper", "ascendant",
+    "universal", "admin", "permanent_hyper", "ascendant", "zenith",
 };
 
 /// Display names, used on drop labels and inventory tooltips.
@@ -32,7 +32,7 @@ inline constexpr std::array<const char*, kRarityCount> kRarityNames = {
 inline constexpr std::array<const char*, kRarityCount> kRarityLabels = {
     "Common", "Unusual", "Rare", "Epic", "Legendary",
     "Mythic", "Ultra", "Super", "Eternal", "Hyper",
-    "Devine", "Admin", "Permanent Hyper", "Apex",
+    "Devine", "Admin", "Permanent Hyper", "Apex", "Unique",
 };
 
 /// Tier colours. These carry meaning at a glance -- a player reads rarity from
@@ -53,16 +53,21 @@ inline constexpr std::array<std::uint32_t, kRarityCount> kRarityColors = {
     0x29292Fu,  // devine     near-black
     0xFFB020u,  // admin      gold (give-only; not in florrclone)
     0xE7BD60u,  // permanent hyper
-    0xFF00FFu,  // Apex (new player-facing tier)
+    0xFF00FFu,  // Apex
+    0x555555u,  // Zenith
 };
 
 inline constexpr int rarityIndex(Rarity r) { return static_cast<int>(r); }
 inline constexpr Rarity petalGameplayRarity(Rarity r) {
+    if (r == Rarity::Zenith) return Rarity::Ascendant;
     return r == Rarity::PermanentHyper ? Rarity::Apex : r;
 }
 inline constexpr int petalTier(Rarity r) { return rarityIndex(petalGameplayRarity(r)); }
-inline constexpr bool isHyperPetal(Rarity r) { return petalGameplayRarity(r) == Rarity::Apex || r == Rarity::Ascendant; }
+// Rarity ordering for modifiers that only accept targets at or below their own tier.
+inline constexpr int petalRank(Rarity r) { return r == Rarity::Zenith ? rarityIndex(r) : petalTier(r); }
+inline constexpr bool isHyperPetal(Rarity r) { return petalGameplayRarity(r) == Rarity::Apex || petalGameplayRarity(r) == Rarity::Ascendant; }
 inline constexpr bool samePetalTier(Rarity a, Rarity b) {
+    if (a == Rarity::Zenith || b == Rarity::Zenith) return a == b;
     return petalGameplayRarity(a) == petalGameplayRarity(b);
 }
 inline constexpr double mobKillXpMultiplier(Rarity rarity) {
@@ -258,12 +263,14 @@ inline constexpr double kAscendantPetalHealthScale = 2.0;
 /// Baseline strength for shared formulas, including mob missile damage and
 /// defensive effects. Playable petal damage and health use their own bonuses.
 inline double petalStrengthScale(Rarity r) {
+    if (r == Rarity::Zenith) return petalStrengthScale(Rarity::Ascendant) * 1.25;
     if (r == Rarity::Ascendant) return petalStrengthScale(Rarity::PermanentHyper) * 1.25;
     return petalStatScale(r) * strengthBoost(r);
 }
 
 /// Offensive effects that calculate their own damage instead of using PetalStats.
 inline double petalDamageScale(Rarity r) {
+    if (r == Rarity::Zenith) return petalDamageScale(Rarity::Ascendant) * 1.25;
     return r == Rarity::Ascendant
         ? petalStrengthScale(Rarity::PermanentHyper) * kAscendantPetalDamageScale
         : petalStrengthScale(r);

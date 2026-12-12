@@ -102,10 +102,7 @@ double g_nextMirrorMillis = 0;
 /// runtime hides that element when main() runs, so a failure has to unhide
 /// it: stderr goes to the console, which nobody double-clicking a file reads.
 EM_JS(void, offline_report, (const char* textPtr), {
-    const status = document.getElementById('loadingScreen');
-    if (!status) return;
-    status.hidden = false;
-    status.textContent = UTF8ToString(textPtr);
+    Module.offlineError(UTF8ToString(textPtr));
 });
 
 /// Registers one embedded face with the document, so the canvas draws the

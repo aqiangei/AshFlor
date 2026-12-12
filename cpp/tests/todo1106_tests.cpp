@@ -680,7 +680,7 @@ TEST(mecha_missile_uses_summon_damage_talent_for_its_shot) {
     }
 }
 
-TEST(factory_assemblers_have_a_single_apex_site_only_in_the_base_factory) {
+TEST(factory_assemblers_have_one_ph_and_one_apex_site_only_in_the_base_factory) {
     const auto& c=shippedContent();WorldMaps maps;Terrain terrain;std::string error;CHECK(maps.load(dataDir(),&terrain,error));
     NpcSystem npcs;std::vector<std::string> warnings;npcs.loadSites(maps,c,warnings);World w;npcs.placeMissing(w,terrain,c,0);
     for(const auto* id:{"computer","prestige_computer"}){
@@ -692,7 +692,7 @@ TEST(factory_assemblers_have_a_single_apex_site_only_in_the_base_factory) {
         const bool baseFactory = std::string_view(id) == "computer";
         for (int tier = 0; tier < kRarityCount; ++tier) {
             const bool expected = tier <= rarityIndex(Rarity::Unique) ||
-                (baseFactory && tier == rarityIndex(Rarity::Ascendant));
+                (baseFactory && (tier == rarityIndex(Rarity::PermanentHyper) || tier == rarityIndex(Rarity::Ascendant)));
             CHECK_EQ(tiers[tier], expected ? 1 : 0);
         }
     }

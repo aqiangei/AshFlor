@@ -358,7 +358,7 @@ private:
     /// The maze realm's map: the whole layout rasterised, corridors light and
     /// tinted by depth band, walls dark, with the same player dots the
     /// overworld map draws. Replaces the world minimap inside the maze.
-    void drawMazeMinimap(Canvas&, const Rect&);
+    void drawMazeMinimap(Canvas&, const Rect&, bool transparent);
     /// The arena realm has no map to show; the reference puts the live
     /// scoreboard in the minimap's corner instead.
     void drawArenaLeaderboard(Canvas&);
@@ -429,6 +429,7 @@ private:
     /// Where drawChatField last painted, so the pointer can be tracked against
     /// it on the frame that follows.
     Rect chatBox_{};
+    Rect chatMapButton_{};
     /// Where the lobby name box last painted, for the same reason.
     Rect nameBox_{};
     /// The transcript and its input line as one box, for the press that

@@ -1201,9 +1201,8 @@ void WorldRenderer::ingestEvents(WorldView& view) {
     // flourish, so both are recovered by diffing what is on screen against
     // what was last frame. Done AFTER the events above so a pickup has already
     // claimed its drop and is not mistaken for a timeout.
-    for (const auto& entry : view.entities()) {
-        const RemoteEntity& entity = entry.second;
-        if (entity.kind != net::EntityKind::Drop) continue;
+    for (const auto* member : view.displayLists().drops) {
+        const RemoteEntity& entity = *member;
         DyingDrop& record = knownDrops_[entity.netId];
         const bool firstSight = record.netId == 0;
         record.netId = entity.netId;
@@ -1260,9 +1259,8 @@ void WorldRenderer::ingestEvents(WorldView& view) {
     if (sinceLast <= 0.0) return;
     const double since = nowSeconds_ - sinceLast;
     const double chance = clamp(kSparkleChance * sinceLast * kFramesPerSecond, 0.0, 1.0);
-    for (const auto& entry : view.entities()) {
-        const RemoteEntity& entity = entry.second;
-        if (!sparklingRarity(entity.rarity)) continue;
+    for (const auto* member : view.displayLists().shimmering) {
+        const RemoteEntity& entity = *member;
 
         if (entity.kind == net::EntityKind::Drop) {
             if (dropSparkles_.size() >= kDropShimmerBudget) continue;
@@ -4657,7 +4655,13 @@ void WorldRenderer::drawTeleporters(Canvas& canvas, const Camera& camera, Realm 
             ui::text(canvas, ui::biomeTr(element.targetMap, fallback.c_str()), at.x, at.y - radius - 8.0, label);
         }
         const char* label = nullptr;
-        if (rift) label = ui::trEnZh("Rift Entrance", "裂隙入口");
+        if (map->id().rfind("canopy_", 0) == 0 && element.targetMap == map->id())
+            label = ui::trEnZh("Market return", element.label.c_str());
+        else if (element.targetMap.rfind("canopy_", 0) == 0)
+            label = ui::biomeTr(element.targetMap, element.targetMap.c_str() + 7);
+        else if (map->id() == "canopy_grove" && element.targetMap == "garden")
+            label = ui::trEnZh("Garden", "花园");
+        else if (rift) label = ui::trEnZh("Rift Entrance", "裂隙入口");
         else if (element.padId == "bio-centre-entry") label = ui::trEnZh("To the centre", "前往中心");
         else if (element.padId == "bio-centre-return") label = ui::trEnZh("Back to the entrance", "返回入口");
         if (label) {

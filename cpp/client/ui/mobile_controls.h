@@ -51,6 +51,18 @@ public:
     /// edge: the bar is centred and reaches nearly to the edge on its own, so
     /// everything here hangs ABOVE it rather than below.
     void layout(int viewWidth, int viewHeight, double loadoutBarHeight, bool rightSidebarVisible = true);
+    void layoutForHud(int width, int height, double bar, bool rosterVisible, Rect minimap) {
+        layout(width, height, bar, rosterVisible);
+        // Hiding the roster leaves the compact map visible and touchable.
+        if (rosterVisible || minimap.w <= 0 || width < 1200 || height >= 1000) return;
+        const auto boxes = hitBounds();
+        for (std::size_t i = 1; i < boxes.size(); ++i) {
+            if (boxes[i].intersects(minimap)) {
+                layout(width, height, bar, true);
+                return;
+            }
+        }
+    }
     void layoutLobbyPreset(Rect bounds);
     bool presetPressed() const { return preset_.held; }
     bool lobbyPresetMode() const { return presetOnly_; }

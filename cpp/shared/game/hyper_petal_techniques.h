@@ -13,11 +13,12 @@ inline constexpr Rarity pharaohCrownSummonRarity(Rarity crown) {
 }
 
 inline constexpr Rarity pharaohCrownSummonLabelRarity(Rarity crown) {
+    if (crown == Rarity::Zenith) return Rarity::Ascendant;
     return crown == Rarity::PermanentHyper || crown == Rarity::Ascendant ? crown : pharaohCrownSummonRarity(crown);
 }
 
 inline constexpr int pharaohCrownSummonSeconds(Rarity crown) {
-    if (crown == Rarity::Ascendant) return 10;
+    if (petalGameplayRarity(crown) == Rarity::Ascendant) return 10;
     return isHyperPetal(crown) ? 8 : 6;
 }
 
@@ -869,7 +870,7 @@ inline const HyperTechniqueInfo* hyperTechniqueInfo(std::string_view id, Rarity 
     const auto* entry = std::lower_bound(kHyperTechniques, end, id,
         [](const HyperTechniqueInfo& info, std::string_view key) { return info.id < key; });
     if (entry == end || entry->id != id || !entry->enabled) return nullptr;
-    if (rarity == Rarity::Ascendant) {
+    if (petalGameplayRarity(rarity) == Rarity::Ascendant) {
         for (const auto& apex : kApexTechniqueOverrides)
             if (apex.id == id) return &apex;
     }
@@ -890,7 +891,7 @@ inline double voidPowderFlatSpeed(Rarity rarity) {
         25, 50, 100, 200, 400, 800, 1600, 3200, 6400, 12800};
     return speed[ladderIndex(rarity)] *
         hyperAmount(hyperTechniqueInfo("void_powder", rarity), HyperTechnique::PowderRush) *
-        (rarity == Rarity::Ascendant ? 1.10 : 1.0);
+        (petalGameplayRarity(rarity) == Rarity::Ascendant ? 1.10 : 1.0);
 }
 
 inline const char* hyperMysteryHint(HyperTechnique technique, bool chinese) {

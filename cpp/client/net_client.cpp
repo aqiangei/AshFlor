@@ -1857,6 +1857,12 @@ void NetClient::handleProfile(ByteReader& reader) {
         next.titanForgeCounts[petal] = std::min<unsigned>(count, 2);
     }
 
+    const auto uniqueCount = reader.u16();
+    if (uniqueCount > reader.remaining() / 6) return;
+    for (unsigned i = 0; i < uniqueCount; ++i) {
+        const auto petal = reader.u16();
+        next.uniqueForgeCounts[petal] = reader.u32();
+    }
     const auto leaseCount = reader.u16();
     if (leaseCount > reader.remaining() / 5) return;
     const double receivedAt = renderClockMillis();
@@ -1998,6 +2004,8 @@ void NetClient::handleOracleShopForecast(ByteReader& reader) {
     result.available = reader.boolean();
     result.superAt = reader.i64();
     result.eternalAt = reader.i64();
+    result.superPrice = reader.f64();
+    result.eternalPrice = reader.f64();
     if (reader.ok()) oracleShopForecast_ = result;
 }
 
