@@ -35,7 +35,7 @@ inline int physicalApexCount(const PlayerRecord& record,const std::string& petal
 }
 inline int hyperClaimCount(const Database& db, const std::string& userId,
                            const std::string& petal, Rarity rarity) {
-    if (rarity != Rarity::Apex && rarity != Rarity::Ascendant) return 0;
+    if (rarity != Rarity::Zenith && rarity != Rarity::Apex && rarity != Rarity::Ascendant) return 0;
 
     int count = 0;
     for (const auto& [key, row] : db.storedTable("hyperForges").members()) {
@@ -45,7 +45,7 @@ inline int hyperClaimCount(const Database& db, const std::string& userId,
             continue;
         }
         const auto colon = key.find(':');
-        if (rarity == Rarity::Apex &&
+        if (rarity == (zenithClaim(key) ? Rarity::Zenith : Rarity::Apex) &&
             (colon == std::string::npos ? key : key.substr(colon + 1)) == petal) ++count;
     }
     return count;
@@ -69,6 +69,7 @@ inline int hyperHoldingCount(const Database& db,const std::string& userId){
             ++apexHammers;
             continue;
         }
+        if (zenithClaim(key)) continue;
         const auto colon=key.find(':');++claims[colon==std::string::npos?key:key.substr(colon+1)];
     }
     for(const auto& [petal,count]:claims)physical[petal]=std::max(physical[petal],count);
@@ -81,10 +82,10 @@ inline bool discardForgeCopy(PlayerRecord& record, const std::string& forgeKey,
     const bool apexHammer = forgeKey.rfind("apex-hammer:",0)==0;
     const auto petal = apexHammer ? std::string("mjolnir")
         : colon==std::string::npos ? forgeKey : forgeKey.substr(colon+1);
-    const auto outputTier = apexHammer ? Rarity::Ascendant : Rarity::Apex;
+    const auto outputTier = zenithClaim(forgeKey) ? Rarity::Zenith : apexHammer ? Rarity::Ascendant : Rarity::Apex;
     const auto key="petal_"+petal;
     const auto& lease = std::as_const(record.extra)["temporaryHyperHammer"];
-    const bool leased = preserveTemporaryHammer && !apexHammer && petal == "mjolnir" &&
+    const bool leased = preserveTemporaryHammer && outputTier == Rarity::Apex && petal == "mjolnir" &&
                         lease["active"].asBool();
     const int leasedSlot = leased ? lease["slot"].asInt(-1) : -1;
     bool destroyed=false;
@@ -130,7 +131,7 @@ inline HyperForgeResult abandonHyper(Database& db,const std::string& userId,cons
         out.reason="存档失败，未放弃超凡。";return out;
     }
     out.ok=true;out.affected.push_back(userId);
-    out.reason=destroyed
+    out.reason=zenithClaim(forgeKey) ? "已放弃唯一，未返还材料。其他玩家接手后才能再次争夺。" : destroyed
         ?"已放弃所选1份超凡，持有名额已释放。其他玩家接手后，你才能再次争夺。"
         :"超凡花瓣已不在库存（例如已换成硬币），已释放持有名额。其他玩家接手后，你才能再次争夺。";
     return out;
@@ -165,20 +166,28 @@ struct HyperForgePlan {
 // accounted separately, and presets are references only.
 inline HyperForgePlan planHyperForge(const Database& db,const std::string& userId,
                                    const std::string& input,std::int64_t now,
-                                   const std::string& operatorRequest = {},const std::string& titan={}, bool apexHammer=false) {
+                                   const std::string& operatorRequest = {},const std::string& titan={}, bool apexHammer=false, int quoted=0) {
     HyperForgePlan plan;
     auto& out=plan.result;
     if(db.deferredCommits()){out.reason="跨服超凡事务暂未就绪，请稍后重试。";return plan;}
-    if(!hyperForgeEligible(input) || (apexHammer && input != "fragment")){
+    const bool q = zenithScope(titan);
+    if (q && (apexHammer || input == "timed_mjolnir" || input == "mjolnir")) {
+        out.reason="唯一争夺材料不正确。";return plan;
+    }
+    if(!q && (!hyperForgeEligible(input) || (apexHammer && input != "fragment"))){
         out.reason="超凡锤子只能使用10个永恒碎片，限时永恒锤不能用于争夺。";return plan;
     }
     const std::string petal=hyperForgeOutput(input);
     const auto forgeKey=hyperForgeKey(petal,titan,apexHammer);
     const auto state=hyperForgeState(db,petal,titan,apexHammer);
-    const auto materialTier = apexHammer ? Rarity::Ascendant : Rarity::Unique;
-    const auto outputTier = apexHammer ? Rarity::Ascendant : Rarity::Apex;
-    if(hyperHoldingCount(db,userId)>=kMaxHyperHoldings){out.reason="账号超凡持有已达5份上限；已有物品保留，数量降低后才能继续锻造。";return plan;}
-    const int cost=apexHammer ? kApexHammerForgeCost : hyperForgeCost(state.claims,input);
+    const auto materialTier = q || apexHammer ? Rarity::Ascendant : Rarity::Unique;
+    const auto outputTier = q ? Rarity::Zenith : apexHammer ? Rarity::Ascendant : Rarity::Apex;
+    if(!q && hyperHoldingCount(db,userId)>=kMaxHyperHoldings){out.reason="账号超凡持有已达5份上限；已有物品保留，数量降低后才能继续锻造。";return plan;}
+    const int cost=q ? zenithPrice(state.claims) : apexHammer ? kApexHammerForgeCost : hyperForgeCost(state.claims,input);
+    if (q && (quoted != cost || state.claims >= 1000000)) {
+        out.reason="唯一争夺价格已变，请重新确认。";return plan;
+    }
+    if (q && state.owner == userId) {out.reason="你已持有这份唯一。";return plan;}
     if(state.owner==userId){out.reason="你已经持有该超凡花瓣。";return plan;}
     if(state.abandonedBy==userId){
         out.reason=kHyperAbandonedRefusal;
@@ -190,6 +199,15 @@ inline HyperForgePlan planHyperForge(const Database& db,const std::string& userI
     const std::string material="petal_"+input;
     PlayerRecord available=original?*original:PlayerRecord{};
     if(input=="timed_mjolnir")expireHammerLeases(available,static_cast<double>(now));
+    if (q) {
+        bool owns = available.itemCount(Rarity::Zenith, key) > 0;
+        for (const auto& slot : available.loadout)
+            if (slot && slot->petalType == petal && slot->rarity == Rarity::Zenith) owns = true;
+        if (owns) {out.reason="每个账号只能持有一份同种唯一。";return plan;}
+        if (available.itemCount(materialTier, material) < cost) {
+            out.reason="需要"+std::to_string(cost)+"个未装备的同种 Apex 材料。";return plan;
+        }
+    }
     if(!original || available.itemCount(materialTier,material)<cost){
         out.reason = apexHammer ? "需要5个未装备的Apex碎片。"
                                 : "需要"+std::to_string(cost)+"个未装备的同种永恒材料。";
@@ -210,6 +228,7 @@ inline HyperForgePlan planHyperForge(const Database& db,const std::string& userI
     }
     const auto* previous=state.owner.empty()?nullptr:db.findProgress(state.owner);
     const Json& oldTable=db.storedTable("hyperForges");
+    if (q && !state.owner.empty() && !previous) {out.reason="原持有人存档不可用。";return plan;}
     const auto previousInput=oldTable[forgeKey]["input"].asString(
         petal=="mjolnir"?"fragment":petal);
     const std::string refundMaterial="petal_"+previousInput;
@@ -237,6 +256,10 @@ inline HyperForgePlan planHyperForge(const Database& db,const std::string& userI
             for(auto& slot:slots)if(slot&&slot->rarity==outputTier&&slot->petalType==petal)slot.reset();
         const int refund=static_cast<int>(std::min<std::int64_t>(
             static_cast<std::int64_t>(lost)*refundPerCopy,kMaxStackCount));
+        if (q && (!lost || previousInput != input ||
+                  changed.itemCount(materialTier, refundMaterial) > kMaxStackCount - refund)) {
+            out.reason="无法安全回收唯一并返还材料。";return plan;
+        }
         const bool timedRefund = previousInput == "timed_mjolnir";
         if (timedRefund) expireHammerLeases(changed, static_cast<double>(now));
         const int beforeRefund = changed.itemCount(materialTier, refundMaterial);
@@ -281,8 +304,8 @@ inline HyperForgePlan planHyperForge(const Database& db,const std::string& userI
 
 inline HyperForgeResult forgeHyper(Database& db,const std::string& userId,
                                    const std::string& input,std::int64_t now,
-                                   const std::string& operatorRequest = {},const std::string& titan={}, bool apexHammer=false) {
-    auto plan=planHyperForge(db,userId,input,now,operatorRequest,titan,apexHammer);
+                                   const std::string& operatorRequest = {},const std::string& titan={}, bool apexHammer=false, int quoted=0) {
+    auto plan=planHyperForge(db,userId,input,now,operatorRequest,titan,apexHammer,quoted);
     auto& out=plan.result;
     if(!out.ok) return std::move(out);
     const Json oldTable=db.storedTable("hyperForges");

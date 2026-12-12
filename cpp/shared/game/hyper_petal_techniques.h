@@ -861,9 +861,27 @@ inline constexpr HyperTechniqueInfo kApexTechniqueOverrides[] = {
      "重装后补盾蓄力时间缩短 30%。", 0.70},
 };
 
+inline constexpr HyperTechniqueInfo kUniqueTechniqueOverrides[] = {
+    {"antennae", HyperTechnique::WideSight, "See 11.6 times the default width.", "可见宽度提高到默认的 11.6 倍。", 11.6},
+    {"observer", HyperTechnique::Existing, "See 10 times the default width.", "可见宽度提高到默认的 10 倍。", 10.0},
+    {"paranormal_goggles", HyperTechnique::GhostSight, "Lose only 10% of your view.", "视野损失减至 10%。", 1.0 / 0.90},
+    {"magic_bubble", HyperTechnique::SteeredBubble, "Dash with 20% more push.", "定向冲刺推力提高 20%。", 1.20},
+    {"magic_eye", HyperTechnique::WideMagicEye, "Lightning searches 40% farther.", "闪电索敌范围增加 40%。", 1.40},
+    {"third_eye", HyperTechnique::OpenEye, "Attacking extends the bonus reach by 35%.", "攻击时额外攻击距离提高 35%。", 1.35},
+    {"shovel", HyperTechnique::QuickDig, "Burrow charge time is 30% shorter.", "潜地准备时间缩短 30%。", 0.70},
+    {"magic_shovel", HyperTechnique::QuickDig, "Burrow charge time is 20% shorter.", "潜地准备时间缩短 20%。", 0.80},
+    {"nazar_amulet", HyperTechnique::NazarWard,
+     "Defending cuts one wild physical hit of at least 30% max HP by 68%, once per 30 seconds.",
+     "防御时将一次达到最大生命 30% 的野怪物理伤害削减 68%，每 30 秒一次。", 0.68},
+};
+
 inline const HyperTechniqueInfo* hyperTechniqueInfo(std::string_view id, Rarity rarity,
                                                      bool copiedFromOtherTier = false) {
     if (!isHyperPetal(rarity) || copiedFromOtherTier) return nullptr;
+    if (rarity == Rarity::Zenith) {
+        for (const auto& unique : kUniqueTechniqueOverrides)
+            if (unique.id == id) return &unique;
+    }
     if (id == "magic_pearl") id = "pearl";
     if (id == "arctic_stick") id = "mysterious_stick";
     const auto* end = kHyperTechniques + sizeof(kHyperTechniques) / sizeof(*kHyperTechniques);

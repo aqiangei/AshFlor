@@ -720,6 +720,9 @@ struct PlayerModifiers {
     bool magicAntennae = false;
     bool magicSponge = false;
     bool sharesMana = false;
+    bool uniqueManaSharing = false;
+    bool uniqueManaDeferral = false;
+    bool uniqueAimVision = false;
     bool concentratesBlasts = false;
     bool wideReflection = false;
     double retaliationBlast = 0.0;
@@ -811,6 +814,7 @@ struct PlayerModifiers {
     /// Flat poison DPS absorbed. Multiple lotus petals use the strongest one,
     /// rather than stacking.
     double poisonArmor = 0.0;
+    double statusDamageTakenScale = 1.0;
     /// Chance, 0..1, that a direct hit on this flower misses. Several
     /// talismans are independent rolls -- 1 - (1-a)(1-b) -- so a stack of them
     /// closes on a sure dodge without ever reaching one.

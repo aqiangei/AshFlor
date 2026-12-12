@@ -3,6 +3,7 @@
 #include "shared/core/world.h"
 #include <algorithm>
 namespace flix {
+inline constexpr double kCapacitorChargeLimit = 60.0;
 // Functional parts, not copies: software, memory, bus, power, controller,
 // geometry. Raw slots are counted so Mimic cannot create fictitious hardware.
 inline unsigned computerPart(const std::string& id) {

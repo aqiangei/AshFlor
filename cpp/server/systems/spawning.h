@@ -1148,6 +1148,7 @@ private:
     std::vector<BiomeBossClock> bossClocks_;
     /// restoreBossClock's entries still waiting for their biome's slot.
     std::vector<BiomeBossClock> restoredBossClocks_;
+    bool pendingHyperRecovery_ = false;
     Rng bossRng_{0xB0551E5C0CC1ull};
     /// Each realm's slot in bossClocks_, or kInvalidIndex. Rebuilt with the
     /// zones.

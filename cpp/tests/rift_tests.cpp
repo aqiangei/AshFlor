@@ -80,6 +80,12 @@ static void verifyRiftEliminationAndPrizes(bool duringAdmission) {
 
     h.clock += 4.0 * 60 * 60 * 1000;
     CHECK(h.stepUntil(clients, [&] { return winner.riftOpen() && second.riftOpen(); }));
+    winner.sendChat("/rift");
+    CHECK(h.stepUntil(clients, [&] {
+        for (const auto& line : winner.chat())
+            if (line.text.find("场内在线 0 人") != std::string::npos) return true;
+        return false;
+    }));
     // Keep each flower within the charging radius despite player shoves and
     // wandering ambient mobs during this accelerated-clock test.
     bool bothEntered = false;
@@ -93,6 +99,13 @@ static void verifyRiftEliminationAndPrizes(bool duringAdmission) {
         bothEntered = winner.view().realm() == main && second.view().realm() == main;
     }
     CHECK(bothEntered);
+    winner.sendChat("/rift");
+    CHECK(h.stepUntil(clients, [&] {
+        for (const auto& line : winner.chat())
+            if (line.text.find("场内在线 2 人") != std::string::npos) return true;
+        return false;
+    }));
+
     if (winner.view().realm() != main || second.view().realm() != main) return;
     CHECK_EQ(winner.profile().inventory.size(), std::size_t{0});
     CHECK(winner.inRiftMap());

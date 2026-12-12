@@ -1,6 +1,7 @@
 #pragma once
 #include "server/db.h"
 #include "server/hyper_history.h"
+#include <map>
 #include "server/hyper_board.h"
 #include "server/playtime_board.h"
 #include "shared/game/constants.h"
@@ -37,6 +38,7 @@ inline Json weightInputs(const Database& db) {
         if(level<2 && seconds<60) continue;
         Json row=Json::object(); row["id"]=id; row["name"]=a->username;
         row["level"]=level; row["apexCount"]=static_cast<double>(apexHoldingCount(*p));
+        row["qCount"]=static_cast<double>(physicalPetalCount(*p,Rarity::Zenith));
         row["recordedSeconds"]=seconds;
         row["levelScore"]=std::max(0.0,level-1.0);
         rows.push(row);
@@ -55,7 +57,7 @@ inline Json weights(const Database& db) {
         row["timeScore"] = timeScore;
         totals[0] += timeScore;
         totals[1] += row["levelScore"].asDouble();
-        totals[2] += std::sqrt(row["apexCount"].asDouble());
+        totals[2] += std::sqrt(row["apexCount"].asDouble()+5.0*row["qCount"].asDouble());
     }
     constexpr double apexWeight = 0.05;
     constexpr double activityWeight = 0.50;
@@ -63,7 +65,7 @@ inline Json weights(const Database& db) {
     std::vector<std::pair<double,std::size_t>> remainders; int allocated=0;
     for(std::size_t i=0;i<rows.size();++i) {
         const double levelShare=totals[1]>0?rows[i]["levelScore"].asDouble()/totals[1]:1.0/rows.size();
-        const double apexShare=totals[2]>0?std::sqrt(rows[i]["apexCount"].asDouble())/totals[2]:1.0/rows.size();
+        const double apexShare=totals[2]>0?std::sqrt(rows[i]["apexCount"].asDouble()+5.0*rows[i]["qCount"].asDouble())/totals[2]:1.0/rows.size();
         const double timeShare=totals[0]>0?rows[i]["timeScore"].asDouble()/totals[0]:1.0/rows.size();
         rows[i]["activityWeight"]=activityWeight;
         rows[i]["levelContribution"]=levelWeight*levelShare;
@@ -121,6 +123,24 @@ inline Json request(Database& db,const std::string& token,const Json& input,
         const auto id=input["id"].asString();const auto* a=db.findUserById(id);const auto* p=db.findProgress(id);
         if(!a||a->admin||a->guest||!p) return error("该玩家暂无公开详情");
         Json out=Json::object();out["id"]=id;out["name"]=a->username;out["current"]=Json::array();out["history"]=Json::array();
+        out["qHoldings"]=Json::array();
+        out["apexCount"]=static_cast<double>(apexHoldingCount(*p));
+        std::map<std::string,std::uint64_t> counts;
+        visitPhysicalPetals(*p,Rarity::Zenith,[&](const auto& id, auto count){counts[id]+=count;});
+        static constexpr struct { const char* id; const char* name; } names[] = {
+#include "shared/game/petal_names_zh.inc"
+        };
+        std::uint64_t total = 0;
+        for (const auto& [petal,count] : counts) {
+            Json row=Json::object();
+            row["petal"]=petal;
+            row["name"]=petal;
+            for (const auto& entry : names) if (petal==entry.id) {row["name"]=entry.name;break;}
+            row["count"]=static_cast<double>(count);
+            out["qHoldings"].push(row);
+            total+=count;
+        }
+        out["qCount"]=static_cast<double>(total);
         std::uint64_t apexKills = 0;
         for (const auto& mob : p->mobKills.keys())
             apexKills += std::max(0, p->killCount(mob, Rarity::Ascendant));
@@ -154,7 +174,7 @@ inline Json request(Database& db,const std::string& token,const Json& input,
             Json poll=Json::object(); poll["title"]=title;
             poll["authorId"]=account->id;poll["authorName"]=account->username;poll["createdAt"]=static_cast<double>(db.nowMillis());
             poll["endsAt"]=static_cast<double>(db.nowMillis())+86400000.0;
-            poll["weights"]=snapshot; poll["votes"]=Json::object();poll["weightRule"]=8;
+            poll["weights"]=snapshot; poll["votes"]=Json::object();poll["weightRule"]=9;
             if(poll["weights"].size()==0) return error("暂无符合条件的玩家");
             polls[std::to_string(db.nowMillis())+"-"+std::to_string(polls.size())]=poll;
         } else if(action=="close") {
@@ -186,7 +206,7 @@ inline Json request(Database& db,const std::string& token,const Json& input,
         }
     }
     Json out=Json::object(); out["players"]=weights(db); out["me"]=account?account->id:"";
-    out["weightRule"]=8;
+    out["weightRule"]=9;
     out["apexWeightCurve"]="sqrt";
     out["activityWeight"]=out["players"].size()?out["players"][0]["activityWeight"]:Json(0);
     out["canPublish"]=false;

@@ -3352,6 +3352,50 @@ TEST(summoned_black_and_white_hole_rays_use_the_authored_distance) {
     }
 }
 
+TEST(summoned_zatan_bombs_keep_the_base_range_at_high_tiers) {
+    CHECK(contentReady());
+    for (const auto tier : {Rarity::Super, Rarity::Apex, Rarity::Ascendant}) {
+        for (bool summoned : {false, true}) {
+            Sim sim;
+            const Entity zatan = sim.spawnMob("void_zatan", kOrigin, tier);
+            if (summoned) {
+                const auto owner = sim.spawnPlayer(kOrigin - Vec2{100, 0});
+                sim.world.add<Pet>(zatan, Pet{owner, 0});
+                sim.world.get<Faction>(zatan) = Faction{Team::Players, false};
+                sim.spawnMob("soldier_ant", kOrigin + Vec2{400, 0});
+            } else {
+                sim.spawnPlayer(kOrigin + Vec2{400, 0});
+            }
+            const Entity first = fireAndCatch(sim);
+            CHECK(first != NULL_ENTITY);
+            if (first == NULL_ENTITY) continue;
+            int count = 0;
+            Query<Projectile>{sim.world}.each([&](Entity e, Projectile& shot) {
+                if (shot.owner != zatan) return;
+                ++count;
+                CHECK_EQ(shot.petalConfigIndex, content().petalIndex("void_fire_bomb"));
+                if (summoned) {
+                    CHECK_NEAR(shot.remainingDistance, 690.0, 1e-8);
+                    CHECK_NEAR(sim.world.get<Lifetime>(e).remainingSeconds, 690.0 / 450.0, 1e-8);
+                } else {
+                    CHECK(shot.remainingDistance > 690.0);
+                }
+            });
+            CHECK_EQ(count, 4);
+            if (summoned) {
+                const auto start = sim.positionOf(first);
+                MovementSystem movement;
+                for (int tick = 0; tick < 40 && !sim.world.has<Dead>(first); ++tick) {
+                    movement.runWorldPhase(sim.world, sim.terrain, sim.now, sim.dt);
+                    sim.now += net::kTickMillis;
+                }
+                CHECK(sim.world.has<Dead>(first));
+                CHECK_NEAR(distance(start, sim.positionOf(first)), 690.0, 1e-6);
+            }
+        }
+    }
+}
+
 TEST(permanent_hyper_summon_passes_its_visual_tier_to_ammunition) {
     CHECK(contentReady());
     double apexDamage = 0.0;
@@ -4017,8 +4061,7 @@ TEST(a_top_tier_shooter_still_aggros_and_fires_from_outside_its_own_body) {
 
 TEST(every_mobs_aggro_range_grows_with_its_body) {
     CHECK(contentReady());
-    // Tree Sea lanes cap reach and body size independently. Check both
-    // caps at every tier, retaining the proportional rule everywhere else.
+    // Tree Sea limits detection range but shares the physical size ladder.
     int regional = 0;
     for (std::size_t i = 0; i < content().mobCount(); ++i) {
         const auto index = static_cast<std::uint16_t>(i);
@@ -4034,9 +4077,8 @@ TEST(every_mobs_aggro_range_grows_with_its_body) {
             if (local) {
                 const bool boss = id.rfind("canopy_", 0) == 0 && id.substr(id.size() - 2) == "_4";
                 const bool elite = canopy::elite(id);
-                const double radiusLimit = boss ? 91.0 : elite ? 60.0 : 27.0 + std::min(15.0, mob.size * 10);
                 const double rangeLimit = boss ? 810.0 : elite ? 600.0 : 390.0;
-                CHECK_NEAR(s.radius, std::min(radiusLimit, mob.size * kMobBaseRadius * kMobSizeScale[tier]), 1e-8);
+                CHECK_NEAR(s.radius, mob.size * kMobBaseRadius * kMobSizeScale[tier], 1e-8);
                 CHECK_NEAR(s.aggroRange, std::min(rangeLimit, mob.range * kMobSizeScale[tier] / kMobSizeScale[0]), 1e-8);
                 continue;
             }

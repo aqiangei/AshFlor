@@ -55,7 +55,7 @@ TEST(council_weights_votes_snapshot_and_persistence) {
     CHECK_NEAR(out["polls"][0]["endsAt"].asDouble()-out["polls"][0]["createdAt"].asDouble(),86400000.0,1);
     Json vote=Json::object();vote["action"]="vote";vote["id"]=out["polls"][0]["id"];vote["choice"]="yes";
     const auto pollId=vote["id"].asString();
-    CHECK_EQ(db.storedTable("councilPolls")[pollId]["weightRule"].asInt(),8);
+    CHECK_EQ(db.storedTable("councilPolls")[pollId]["weightRule"].asInt(),9);
     const std::string frozenSnapshot=db.storedTable("councilPolls")[pollId]["weights"].dump();
     // Simulate an existing v2 poll. Changing rankings or casting votes must not migrate it.
     db.rawTable("councilPolls")[pollId]["weightRule"]=2;
@@ -108,7 +108,7 @@ TEST(council_publish_checks_top_thirty_five_and_rate_limits) {
     CHECK(!council::request(db,tokens[35],create)["error"].isNull());
 }
 
-TEST(council_cold_start_matches_public_rule_eight) {
+TEST(council_cold_start_matches_public_rule_nine) {
     Database db;std::string error;const std::string path="/tmp/florr-council-cold.json";std::remove(path.c_str());CHECK(db.load(path,error));db.setPasswordCost(4);
     std::string first;
     for(int i=0;i<40;++i){auto a=db.createUser("cold"+std::to_string(i),"password123");CHECK(a.ok());a.account->admin=false;db.progress(a.account->id).totalXp=1000000;if(i==0)first=a.account->id;}
@@ -168,6 +168,17 @@ TEST(council_counts_only_bag_and_equipped_apex_once) {
     auto rows = council::weightInputs(db);
     CHECK_EQ(rows.size(), 1u);
     CHECK_EQ(rows[0]["apexCount"].asInt(), 4);
+    CHECK_EQ(rows[0]["qCount"].asInt(), 0);
+    worn.rarity=Rarity::Zenith;
+    record.loadout.push_back(worn);
+    record.loadoutPresets["K1"]=record.loadout;
+    record.setItemCount(Rarity::Zenith,"petal_rose",1);
+    Json detail=Json::object();detail["action"]="player";detail["id"]=account.account->id;
+    const auto out=council::request(db,"",detail);
+    CHECK_EQ(out["qCount"].asInt(),2);
+    CHECK_EQ(out["qHoldings"].size(),2u);
+    CHECK_EQ(out["apexCount"].asInt(),4);
+    CHECK_EQ(council::weightInputs(db)[0]["qCount"].asInt(),2);
 }
 
 TEST(council_level_time_and_apex_budgets) {
@@ -322,4 +333,28 @@ TEST(playtime3756_real_input_idle_hold_disconnect_and_angle_seam) {
         CHECK_NEAR(final[n],0,.001);
     }
     CHECK(GameServerPeer::sessionOf(h.server,names[4])==nullptr);
+}
+
+TEST(council_one_q_equals_five_apex_with_square_root_after_addition) {
+    Database db;db.setPasswordCost(4);
+    for (const auto* name : {"qonly","apexonly","combined"}) {
+        const auto account=db.createUser(name,"password123");
+        CHECK(account.ok());
+        if (!account.ok()) return;
+        account.account->admin=false;
+        auto& p=db.progress(account.account->id);
+        p.totalXp=10000;
+        if (account.account->username!="apexonly") p.setItemCount(Rarity::Zenith,"petal_rose",1);
+        if (account.account->username!="qonly") p.setItemCount(Rarity::Ascendant,"petal_rock",
+            account.account->username=="combined"?15:5);
+    }
+    const auto rows=council::weights(db);
+    CHECK_EQ(rows.size(),3u);
+    int total=0;
+    for (const auto& row : rows.items()) {
+        const int units=row["units"].asInt();
+        CHECK_NEAR(units,row["name"].asString()=="combined"?341667:329167,1);
+        total+=units;
+    }
+    CHECK_EQ(total,1000000);
 }

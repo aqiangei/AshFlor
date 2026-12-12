@@ -8,7 +8,7 @@
 <style>
 body{font:16px/1.55 system-ui,sans-serif;background:#102a22;color:#edf7f1;margin:0;padding:24px}main{max-width:450px;margin:auto;background:#193b30;padding:24px;border-radius:14px}h1{margin:0 0 12px}label{display:block;margin:12px 0}input,select,button{width:100%;box-sizing:border-box;font:inherit;padding:9px;border-radius:6px;border:1px solid #658779}button{background:#b9eccb;color:#102a22;cursor:pointer;font-weight:700}button:disabled{opacity:.5}.confirm input{width:auto}a{color:#cbf7d7}p[role=status]{min-height:2em}[hidden]{display:none!important}
 </style>
-<script defer src="/transfer/portal.js?v=20261210-archive-review"></script>
+<script defer src="/transfer/portal.js?v=20261212-refund-170"></script>
 </head>
 <body>
 <main>
@@ -27,7 +27,7 @@ body{font:16px/1.55 system-ui,sans-serif;background:#102a22;color:#edf7f1;margin
 <label>目标服新密码<input name="password" type="password" required maxlength="72" autocomplete="new-password"></label>
 <label>再次输入目标服新密码<input name="confirmPassword" type="password" required maxlength="72" autocomplete="new-password"></label>
 <label class="confirm"><input type="checkbox" required> 确认迁入成功后原服账号会归档注销，原服绑定权益不会随迁。</label>
-<p><strong>如需解除原服锻造名额，系统会另外请你确认。</strong></p>
+<p><strong>解除原服锻造名额前会请你确认。成功转服后，每件收回的锻造花瓣返还实付材料数减 1。</strong></p>
 <button type="submit">确认转服</button>
 </form>
 <p role="status" aria-live="polite"></p>

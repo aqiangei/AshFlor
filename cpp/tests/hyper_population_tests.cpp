@@ -2,7 +2,10 @@
 #include "test_data.h"
 #include "server/systems/spawning.h"
 #include "server/systems/loot.h"
+#include <algorithm>
 #include <map>
+#include <set>
+#include <vector>
 #include <string>
 #include <utility>
 using namespace flix;
@@ -385,4 +388,77 @@ TEST(entrance_tile_objects_survive_map_loading_with_their_authored_size) {
   bool found=false;for(const auto& d:map.decorations())if(map.artFiles()[d.art]==expected){found=true;CHECK(d.width>300);CHECK(d.height>300);}
   CHECK(found);
  }
+}
+
+TEST(restored_hyper_clocks_spread_overdue_biomes_without_shortening_cooldowns) {
+    WorldMaps maps;
+    Terrain terrain;
+    std::string error;
+    CHECK(maps.load(testsupport::dataDir(), &terrain, error));
+    World world;
+    CommandBuffer commands{world};
+    SpawnSystem spawn;
+    spawn.worldMaps = &maps;
+    Rng rng{88113};
+    constexpr double start = 1000.0;
+    const std::vector<std::string> biomes = {
+        "garden","desert","computer","ocean","jungle","hel","ant_hell","sewers",
+        "pyramid","cyberspace","jurassic","bio","zorr_void","zorr_arctic","zorr_glacier","zorr_polar"
+    };
+    // Some bosses were still alive at shutdown. Others died together, or
+    // have a separate deadline that must stay where it was.
+    const std::vector<double> offsets = {
+        -200000,-150000,-120000,-90000,-80000,-70000,-60000,-50000,
+        -40000,-30000,-20000,-10000,-5000,60000,600000,600001
+    };
+    for (std::size_t i=0; i<biomes.size(); ++i)
+        spawn.restoreBossClock(biomes[i], start + 180000, start + offsets[i]);
+    const auto step = [&](double now) {
+        spawn.run(world, terrain, data(), std::vector<RealmPoint>{}, rng, now, net::kTickSeconds, commands);
+        commands.flush();
+    };
+    step(start);
+    std::map<std::string,double> deadlines;
+    std::set<double> times;
+    int spawned = 0;
+    for (const auto& clock : spawn.bossClocks()) {
+        const auto it=std::find(biomes.begin(),biomes.end(),clock.biome);
+        if (it==biomes.end()) continue;
+        const double ready=clock.apexReadyMillis-start;
+        CHECK(ready >= offsets[it-biomes.begin()]);
+        CHECK_NEAR(clock.uniqueReadyMillis, start+180000, 1e-6);
+        if (ready >= kApexSpawnCooldownMillis) ++spawned;
+        deadlines[clock.biome]=ready;
+        times.insert(ready >= kApexSpawnCooldownMillis ? 0.0 : ready);
+    }
+    CHECK_EQ(times.size(),biomes.size());
+    CHECK_EQ(spawned,1);
+    CHECK_NEAR(deadlines.at("zorr_arctic"),60000,1e-6);
+    CHECK_NEAR(deadlines.at("zorr_glacier"),600000,1e-6);
+    double previous=-30000;
+    for (double time : times) {
+        CHECK(time-previous>=30000);
+        previous=time;
+    }
+    step(start+500);
+    for (const auto& clock : spawn.bossClocks())
+        if (deadlines.count(clock.biome))
+            CHECK_NEAR(clock.apexReadyMillis-start,deadlines.at(clock.biome),1e-6);
+
+    // Walk the recovered deadlines, then repeat a full cooldown later.
+    // Each successful spawn must charge exactly one biome's next deadline.
+    for (int cycle = 0; cycle < 2; ++cycle) {
+        for (double time : times) {
+            if (cycle == 0 && time == 0) continue;
+            const double now = start + cycle * kApexSpawnCooldownMillis + time;
+            step(now);
+            int charged = 0;
+            for (const auto& clock : spawn.bossClocks()) {
+                if (deadlines.count(clock.biome) &&
+                    clock.apexReadyMillis == now + kApexSpawnCooldownMillis)
+                    ++charged;
+            }
+            CHECK_EQ(charged, 1);
+        }
+    }
 }

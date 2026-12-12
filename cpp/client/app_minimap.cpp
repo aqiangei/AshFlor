@@ -1,3 +1,4 @@
+#include "shared/game/canopy_spawns.h"
 #include "shared/game/canopy_catalog.h"
 #include "client/ui/touch_scroll.h"
 // The top-right corner: the world map, the maze map, and the arena's
@@ -246,17 +247,18 @@ const Canvas* App::minimapStatic(bool rarityGlow) {
     // and the maze have none, which is correct: neither is an authored map, so
     // there are no bands and no pads to draw.
     const MapData* annotations = worldMaps_.forRealm(realm);
+    const auto canopyStock = annotations ? canopySpawns(annotations->id()) : CanopySpawns{};
+    const bool referenceFarm = annotations && annotations->usesReferenceSpawnCurve() &&
+        supportsSuperFarm(annotations->biome() == "pyramid" ? annotations->biome() : annotations->id());
     double farmHighest=-1;
-    if (annotations && !worldMaps_.isPrestige(realm) &&
-        annotations->usesReferenceSpawnCurve() && supportsSuperFarm(
-            annotations->biome() == "pyramid" ? annotations->biome() : annotations->id())) {
+    if (annotations && !worldMaps_.isPrestige(realm) && (canopyStock || referenceFarm)) {
         for (const auto& element:annotations->elements())
             if (element.isSpawnBand() && !element.singular && element.forceRarity<0)
                 farmHighest=std::max(farmHighest,element.difficulty);
     }
     const auto superFarmBand=[&](const MapElement& element){
         return farmHighest>=0 && element.isSpawnBand() && !element.singular &&
-            element.forceRarity<0 && element.difficulty>=farmHighest-kSuperFarmDifficultyWindow;
+            element.forceRarity<0 && element.difficulty >= (canopyStock ? canopyStock.superFloor : farmHighest-kSuperFarmDifficultyWindow);
     };
 
     // What lies UNDER the walls: the paper, the letterbox, and -- in the ALT

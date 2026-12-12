@@ -30,7 +30,8 @@
     ineligible_account:'该账号暂不支持自助转服。',
     no_character:'原服没有可迁移的角色。',
     transfer_cooldown:'转服冷却尚未结束，请稍后再试。',
-    transfer_capacity:'转服服务当前繁忙，请稍后再试。',
+    transfer_capacity:'原服待处理的转服申请已满，本次未扣除花瓣，请稍后再试。',
+      transfer_refund_full:'返还材料超出背包容量，转服未办理，请整理背包后重试。',
     transfer_unavailable:'原服已有转服记录，请保留原申请并联系服主核对。',
     transfer_forge_review:'原服仍持有锻造名额，请刷新页面并确认解除规则后转服。',
     password_mismatch:'请填写首次提交时设置的目标账号密码。',
@@ -190,7 +191,7 @@
       })).json();
       let result = await requestTransfer();
       if (result.error === 'transfer_forge_review' && !pending.releaseForgeClaims) {
-        if (window.confirm('原服的独占锻造名额会解除，对应花瓣会永久销毁，材料不退。确定继续转服吗？')) {
+        if (window.confirm('转服成功后将解除原服独占锻造名额。每收回一件实物，在目标服返还原锻造材料，数量为实付减 1。已兑换或不存在的实物不退料。确定继续转服吗？')) {
           pending.releaseForgeClaims = true;
           localStorage.setItem(storageKey,JSON.stringify(pending));
           result = await requestTransfer();
@@ -211,7 +212,7 @@
           : '转服完成，正在打开目标服。请使用新账号和密码登录。';
         if (!archiveReview) location.assign(done.href);
       } else {
-        if (['username_taken','invalid_username','invalid_password','cancelled','login_required','source_credentials_required','ineligible_account','no_character','transfer_cooldown','transfer_capacity','transfer_forge_review'].includes(result.error)) {
+        if (['username_taken','invalid_username','invalid_password','cancelled','login_required','source_credentials_required','ineligible_account','no_character','transfer_cooldown','transfer_capacity','transfer_refund_full','transfer_forge_review'].includes(result.error)) {
           localStorage.removeItem(storageKey);
           pending=null;
           if (['login_required','source_credentials_required'].includes(result.error)) {

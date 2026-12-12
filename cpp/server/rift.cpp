@@ -477,12 +477,21 @@ void GameServer::handleRiftCommand(Session& session, net::Connection& peer, cons
         return;
     }
     const auto minutes = static_cast<int>(std::ceil(std::max(0.0, riftDeadline_ - wallClockMillis_) / kRiftMinute));
+    int online = 0;
+    if (riftPhase_ == RiftPhase::Open || riftPhase_ == RiftPhase::Running) {
+        for (const auto& entry : sessions_) {
+            const Session& player = entry.second;
+            if (player.inRift && player.playing() && !player.riftPrizeRoom &&
+                !player.riftEliminated && listener_.find(player.connection)) ++online;
+        }
+    }
+    const auto occupancy = "场内在线 " + std::to_string(online) + " 人。";
     if (riftPhase_ == RiftPhase::Open)
         sendSystem(peer, "裂隙可报名，剩余 " + std::to_string(minutes) + " 分钟。"
-            "从花园、沙漠或丛林的裂隙传送门进入。");
+            "从花园、沙漠或丛林的裂隙传送门进入。" + occupancy);
     else if (riftPhase_ == RiftPhase::Running)
         sendSystem(peer, "裂隙进行中，剩余 " + std::to_string(minutes) +
-            " 分钟。输入 /rift leave 可退出。");
+            " 分钟。输入 /rift leave 可退出。" + occupancy);
     else if (riftPhase_ == RiftPhase::Results)
         sendSystem(peer, "本局裂隙已结束。距离下次开放约 " +
             std::to_string(minutes + static_cast<int>(kRiftCooldownMin)) + "–" +

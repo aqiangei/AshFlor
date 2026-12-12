@@ -2682,9 +2682,10 @@ void MobAiSystem::steerPets(World& world, const Terrain& terrain, const SpatialG
         Drive drive = driveFor(type->configIndex, type->rarity);
         if (drive.shoots) {
             const auto& config = content().mob(type->configIndex);
-            if (config.id == "void_black_hole" || config.id == "void_white_hole") {
-                // A stationary summon uses the authored ray distance, without
-                // the wild boss's rarity multiplier on the projectile budget.
+            if (config.id == "void_black_hole" || config.id == "void_white_hole" ||
+                config.id == "void_zatan") {
+                // Use the authored reach for both targeting and flight. Zatan
+                // volleys otherwise linger for over a minute at high tiers.
                 drive.shotReach = std::min(drive.shotReach, config.projectile.distance);
             }
         }

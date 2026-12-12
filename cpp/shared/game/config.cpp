@@ -2088,17 +2088,12 @@ MobStats ContentRegistry::mobStats(std::uint16_t index, Rarity r) const {
     s.armor = c.armor * kMobArmorScale[t] * (tier == rarityIndex(Rarity::Apex) ? 2.0 : 1.0);
     s.evasion = c.evasion;
     s.radius = scaledSize * kMobBaseRadius;
-    // Short lanes and dense packs must leave room to see the floor.
-    // Change the shared physical radius before deriving mass and reach.
+    // Tree Sea uses the normal body growth curve. Only its sight range is capped.
     const bool wildCanopy = c.id.rfind("canopy_", 0) == 0 || c.id.rfind("grove_", 0) == 0 ||
         (c.id.size() > 7 && c.id.compare(0,5,"realm") == 0 && c.id[5] >= '2' &&
          c.id[5] <= '6' && c.id[6] == '_');
     const bool guardian = wildCanopy && c.id.rfind("canopy_", 0) == 0 && c.id.back() == '4';
     const bool elite = wildCanopy && !guardian && canopy::elite(c.id);
-    if (wildCanopy) {
-        const double limit = guardian ? 91.0 : elite ? 60.0 : 27.0 + 10.0 * std::min(c.size, 1.5);
-        s.radius = std::min(s.radius, limit);
-    }
     s.mass = bodyMassForRadius(s.radius) * c.massMultiplier *
         (c.speed == 0.0 || c.ai == AiKind::Stationary ? kAnchoredMassScale : 1.0);
     s.speed = c.speed * kMobSpeedUnitsPerSecond;
@@ -2154,15 +2149,21 @@ PetalStats buildPetalStats(const PetalConfig& c, Rarity r) {
     if (r == Rarity::Zenith) {
         auto stats = buildPetalStats(c, Rarity::Ascendant);
         for (double* field : {&stats.damage, &stats.bodyDamage, &stats.critDamage,
-                              &stats.poisonPerSecond, &stats.lightningDamagePerHit, &stats.health}) {
-            if (*field > 0.0) *field *= 1.25;
+                              &stats.poisonPerSecond, &stats.lightningDamagePerHit, &stats.health,
+                              &stats.heal, &stats.passiveHealPerSecond, &stats.conditionalHealPerSecond,
+                              &stats.totemHealPerSecond, &stats.shield, &stats.armorPerStack,
+                              &stats.petalArmor, &stats.modifiers.poisonArmor}) {
+            if (*field > 0.0) *field *= kZenithCombatScale;
         }
-        for (double* field : {&stats.heal, &stats.passiveHealPerSecond, &stats.conditionalHealPerSecond,
-                              &stats.totemHealPerSecond, &stats.shield, &stats.overhealShield,
-                              &stats.armorPerStack, &stats.petalArmor, &stats.flowerHealthBonus,
-                              &stats.mana, &stats.passiveManaPerSecond}) {
+        for (double* field : {&stats.overhealShield, &stats.flowerHealthBonus, &stats.mana,
+                              &stats.passiveManaPerSecond, &stats.healBonus, &stats.spongeDamageDurationMillis}) {
             if (*field > 0.0) *field *= 1.10;
         }
+        if (c.id == "antennae" || c.id == "observer")
+            stats.cameraZoom = 1.0 / hyperTechniqueInfo(c.id, r)->amount;
+        if (c.id == "magic_air") stats.modifiers.playerRadius += 0.025;
+        if (c.id == "disc") stats.collisionResist += (1.0 - stats.collisionResist) * 0.05;
+        if (c.id == "bandage") stats.undeadMillis += 2000.0;
         if (c.id == "splitter") stats.reloadMillis *= 0.90;
         if (c.id == "magic_poo") stats.summonRangeBonus *= 1.10;
         return stats;

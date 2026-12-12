@@ -376,7 +376,7 @@
           <p><label>新账号 <input name="username" autocomplete="off" maxlength="32" required></label></p>
           <p><label>新密码 <input name="password" type="password" autocomplete="new-password" maxlength="72" required></label></p>
           <p><label><input type="checkbox" required> 我确认转服并注销原服账号</label></p>
-          <p><strong>如需解除原服锻造名额，系统会另外请你确认。</strong></p>
+          <p><strong>解除原服锻造名额前会请你确认。成功转服后，每件收回的锻造花瓣返还实付材料数减 1。</strong></p>
           <button type="submit">确认转服</button>
           <p role="status" aria-live="polite"></p>
           <a id="transfer-destination" hidden>前往目标服登录</a>
@@ -794,7 +794,8 @@
       transfer_forge_review:'原服仍持有锻造名额，请刷新页面并确认解除规则后转服。',
       no_character:'这个账号还没有可转服的角色。',
       character_too_large:'该角色的存档过大，请联系管理员。',
-      transfer_capacity:'转服服务当前已达容量上限，请稍后再试。',
+      transfer_capacity:'原服待处理的转服申请已满，本次未扣除花瓣，请稍后再试。',
+      transfer_refund_full:'返还材料超出背包容量，转服未办理，请整理背包后重试。',
       username_taken:'目标服已有这个账号，请换一个新账号名。',
       invalid_username:'新账号名不符合目标服要求。',
       invalid_password:'新密码不符合目标服要求。',
@@ -876,7 +877,7 @@
           body:JSON.stringify({...pending,password:password.value})})).json();
         let result = await requestTransfer();
         if (result.error === 'transfer_forge_review' && !pending.releaseForgeClaims) {
-          if (window.confirm('原服的独占锻造名额会解除，对应花瓣会永久销毁，材料不退。确定继续转服吗？')) {
+          if (window.confirm('转服成功后将解除原服独占锻造名额。每收回一件实物，在目标服返还原锻造材料，数量为实付减 1。已兑换或不存在的实物不退料。确定继续转服吗？')) {
             pending.releaseForgeClaims = true;
             localStorage.setItem(key,JSON.stringify(pending));
             result = await requestTransfer();
@@ -1263,11 +1264,27 @@
       const controller=new AbortController();let timer;
       try {
         if(!attempt&&!recoveryToken&&cachePath){
-          const bytes=await packedWasmCache(cachePath);
+          const previous=await packedWasmCache(cachePath,null,true);
+          const bytes=previous?.path===cachePath ? previous.bytes : null;
           if(bytes){
             downloadCompleted(name);
             const cached=unpack(bytes);
             return consumeStream ? await consumeStream(cached) : cached;
+          }
+          if(previous && nativeInflate && !gameArguments.includes('--low-memory') &&
+              typeof CompressionStream==='function' && (navigator.deviceMemory||8)>=4){
+            try {
+              const moduleBytes=await upgradeCachedModule(previous,directAssets,networkFetch,
+                ()=>ui.phase('正在增量更新','复用本地资源，正在校验新版本。'));
+              if(moduleBytes){
+                const compressed=new Response(moduleBytes).body.pipeThrough(new CompressionStream('deflate-raw'));
+                void new Response(compressed).blob().then(blob=>packedWasmCache(cachePath,blob)).catch(()=>{});
+                const updated=new Response(moduleBytes,{headers:{'Content-Type':contentType}});
+                const compiled=consumeStream ? await consumeStream(updated) : updated;
+                downloadCompleted(name);
+                return compiled;
+              }
+            } catch (_) { /* Missing, stale or invalid patch: use normal download. */ }
           }
         }
         let packed=true;

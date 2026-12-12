@@ -1,3 +1,4 @@
+#include "shared/game/canopy_spawns.h"
 #include "server/systems/spawning.h"
 
 #include "server/loot_eligibility.h"
@@ -2603,6 +2604,7 @@ void SpawnSystem::restoreBossClock(const std::string& biome, double uniqueReadyM
     restored.uniqueReadyMillis = uniqueReadyMillis;
     restored.apexReadyMillis = apexReadyMillis;
     restored.scattered = true;
+    pendingHyperRecovery_ = true;
     for (BiomeBossClock& clock : bossClocks_) {
         if (clock.biome == biome) {
             clock = std::move(restored);
@@ -3013,13 +3015,14 @@ void SpawnSystem::stockSuperFarms(World& world, const Terrain& terrain,
         if (mob.zone < zones_.size() && zones_[mob.zone].realm == at.realm) ++zoneLiving[mob.zone];
     });
     for (const auto& map : worldMaps->maps()) {
+        const auto canopy = canopySpawns(map.id());
         const bool dedicatedFarm = map.templateId() == "super";
         const auto& farmId = map.biome() == "pyramid" ? map.biome() : map.id();
         if (inactiveLayoutRealms_[realmIndex(map.realm())] || map.prestige() ||
-            (!dedicatedFarm && !map.usesReferenceSpawnCurve()) || !supportsSuperFarm(farmId)) continue;
+            (!canopy && ((!dedicatedFarm && !map.usesReferenceSpawnCurve()) || !supportsSuperFarm(farmId)))) continue;
         const double highest = highestByRealm[realmIndex(map.realm())];
         if (highest < 0) continue;
-        const int farmPopulation = 2 * (map.templateId() == "hel" ? 36 :
+        const int farmPopulation = canopy ? canopy.supers : 2 * (map.templateId() == "hel" ? 36 :
             map.templateId() == "computer" ? kSuperFarmPopulation + 6 : kSuperFarmPopulation);
         auto state=std::find_if(superFarmPopulations_.begin(),superFarmPopulations_.end(),
             [&](const SuperMapState& entry){return entry.realm==map.realm();});
@@ -3028,12 +3031,13 @@ void SpawnSystem::stockSuperFarms(World& world, const Terrain& terrain,
             state=std::prev(superFarmPopulations_.end());
         }
         state->population.observe(standing[realmIndex(map.realm())], nowMillis);
-        if (!state->population.ready(nowMillis)) continue;
+        if (!state->population.ready(nowMillis) || (canopy && !realmOccupied_[realmIndex(map.realm())])) continue;
+        const double farmFloor = canopy ? canopy.superFloor : highest-kSuperFarmDifficultyWindow;
         std::vector<std::uint16_t> candidates;
         for (std::size_t i=0;i<zones_.size();++i) {
             const auto& zone=zones_[i];
             if (zone.realm==map.realm() && !zone.prestige && !zone.singular && zone.forceRarity<0 &&
-                (dedicatedFarm || zone.difficulty>=highest-kSuperFarmDifficultyWindow))
+                (dedicatedFarm || zone.difficulty>=farmFloor))
                 candidates.push_back(static_cast<std::uint16_t>(i));
         }
         if (candidates.empty()) continue;
@@ -3078,7 +3082,9 @@ void SpawnSystem::stockSuperFarms(World& world, const Terrain& terrain,
         const double otherTarget = (farmPopulation - deepTarget * deepest - entryStock) /
             std::max(1, static_cast<int>(candidates.size()) - deepest - entryBands);
         std::vector<unsigned> attemptsByZone(zones_.size(), 0);
-        for (int attempt=0;attempt<160 && state->population.ready(nowMillis);++attempt) {
+        // Spread first entry across population passes, even in blocked rooms.
+        const int attemptLimit = canopy ? 8 : 160;
+        for (int attempt=0;attempt<attemptLimit && state->population.ready(nowMillis);++attempt) {
             auto index=candidates[rng.below(static_cast<std::uint32_t>(candidates.size()))];
             double largest=-1e9;
             for(const auto candidate:candidates){
@@ -3128,7 +3134,8 @@ void SpawnSystem::stockEternals(World& world, const Terrain& terrain,
         const auto& id = map.biome() == "pyramid" ? map.biome() : map.id();
         const bool deepArctic = hasDeepArcticEternalSlot(map);
         if (inactiveLayoutRealms_[realmIndex(map.realm())]) continue;
-        if (!deepArctic && (map.prestige() || !map.usesReferenceSpawnCurve() ||
+        const auto canopy = canopySpawns(id);
+        if (!deepArctic && !canopy && (map.prestige() || !map.usesReferenceSpawnCurve() ||
             (id!="garden"&&id!="desert"&&id!="computer"&&id!="ocean"&&id!="jungle"&&
              id!="hel"&&id!="ant_hell"&&id!="sewers"&&id!="pyramid"&&id!="cyberspace"))) continue;
         const int target = deepArctic ? 1 : kEternalPopulationTarget;
@@ -3148,19 +3155,20 @@ void SpawnSystem::stockEternals(World& world, const Terrain& terrain,
             if(slot<bossClocks_.size())bossClocks_[slot].uniqueDeathCooldown=true;
         }
         state->previousLiving=living;
+        if (canopy && !realmOccupied_[realmIndex(map.realm())]) continue;
         if (living >= target || bossCooldownLeft(Rarity::Unique, map.realm(), nowMillis) > 0.0) continue;
         double highest=-1e9;
         for (const auto& zone : zones_)
             if (eligibleZone(zone)) highest = std::max(highest, zone.difficulty);
         std::vector<std::uint16_t> candidates;
-        const double floor = deepArctic ? highest : std::min(highest, std::max(45.0, highest-20.0));
+        const double floor = canopy ? canopy.eternalFloor : deepArctic ? highest : std::min(highest, std::max(45.0, highest-20.0));
         for (std::size_t n=0; n<zones_.size(); ++n) {
             const auto& zone = zones_[n];
             if (eligibleZone(zone) && zone.difficulty >= floor)
                 candidates.push_back(static_cast<std::uint16_t>(n));
         }
         int refill = 0;
-        for (int attempt=0; attempt<240 && !candidates.empty() &&
+        for (int attempt=0; attempt<(canopy ? 12 : 240) && !candidates.empty() &&
              living < target && refill < 3; ++attempt) {
             const auto n=candidates[rng.below(static_cast<std::uint32_t>(candidates.size()))];
             if(stockZone(world,terrain,content,zones_[n],n,viewers,rng,nowMillis,
@@ -3185,6 +3193,8 @@ void SpawnSystem::stockHypers(World& world, const Terrain& terrain,
         if (biome == "bio" || biome == "jurassic" || biome == "zorr_void" || biome == "zorr_arctic" ||
             biome == "zorr_glacier" || biome == "zorr_polar") {
             expansionMaps.push_back(&map);
+        } else if (canopySpawns(map.id())) {
+            if (realmOccupied_[realmIndex(map.realm())]) candidatesByMap.push_back(&map);
         } else if (map.usesReferenceSpawnCurve() &&
                    (map.id() == "garden" || map.id() == "desert" || map.id() == "computer" ||
                     map.id() == "ocean" || map.id() == "jungle" || map.id() == "hel" ||
@@ -3200,6 +3210,41 @@ void SpawnSystem::stockHypers(World& world, const Terrain& terrain,
         std::rotate(expansionMaps.begin(), expansionMaps.begin() + first, expansionMaps.end());
     }
     candidatesByMap.insert(candidatesByMap.end(), expansionMaps.begin(), expansionMaps.end());
+    if (pendingHyperRecovery_) {
+        pendingHyperRecovery_ = false;
+        // A restart returns the clocks of living bosses. If all overdue maps
+        // refill at once they also repeat together every 20 minutes. Reserve
+        // existing distinct deadlines first, then delay only simultaneous ones.
+        std::set<std::uint16_t> slots;
+        for (const auto* map : candidatesByMap) {
+            const auto slot = realmBiome_[realmIndex(map->realm())];
+            if (slot < bossClocks_.size()) slots.insert(slot);
+        }
+        std::vector<BiomeBossClock*> ordered;
+        for (auto slot : slots) ordered.push_back(&bossClocks_[slot]);
+        std::stable_sort(ordered.begin(), ordered.end(), [](const auto* a, const auto* b) {
+            return a->apexReadyMillis < b->apexReadyMillis;
+        });
+        std::set<double> reserved;
+        std::vector<BiomeBossClock*> queued;
+        for (auto* clock : ordered) {
+            const double ready = std::max(nowMillis, clock->apexReadyMillis);
+            if (!reserved.empty() && ready - *reserved.rbegin() < 2 * kPopulationIntervalMillis)
+                queued.push_back(clock);
+            else
+                reserved.insert(ready);
+        }
+        constexpr double spacing = 30000.0;
+        for (auto* clock : queued) {
+            double ready = std::max(nowMillis, clock->apexReadyMillis);
+            for (double other : reserved) {
+                if (ready + spacing <= other) break;
+                ready = std::max(ready, other + spacing);
+            }
+            clock->apexReadyMillis = ready;
+            reserved.insert(ready);
+        }
+    }
     std::array<int, kMaxRealms> standingByRealm{};
     ambient_->each([&](Entity e, MobTag&, Transform& at, Body&, MobType& type, AmbientMob& ambient) {
         if (world.has<HoleTether>(e) || world.has<Dead>(e) ||
@@ -3231,13 +3276,14 @@ void SpawnSystem::stockHypers(World& world, const Terrain& terrain,
         for(const auto& zone:zones_)if(zone.realm==map.realm()&&!zone.prestige&&!zone.singular&&zone.forceRarity<0)
             highest=std::max(highest,zone.difficulty);
         std::vector<std::uint16_t> candidates;
-        const double floor=std::min(highest,std::max(45.0,highest-20.0));
+        const auto canopy = canopySpawns(map.id());
+        const double floor = canopy ? canopy.hyperFloor : std::min(highest,std::max(45.0,highest-20.0));
         for(std::size_t n=0;n<zones_.size();++n) {
             const auto& zone=zones_[n];
             if(zone.realm==map.realm()&&!zone.prestige&&!zone.singular&&zone.forceRarity<0&&zone.difficulty>=floor)
                 candidates.push_back(static_cast<std::uint16_t>(n));
         }
-        for (int attempt = 0; attempt < 240 && !candidates.empty() && living < kHyperPopulationTarget &&
+        for (int attempt = 0; attempt < (canopy ? 12 : 240) && !candidates.empty() && living < kHyperPopulationTarget &&
              !topBossTaken(world, Rarity::Apex, map.realm()); ++attempt) {
             const auto n=candidates[rng.below(static_cast<std::uint32_t>(candidates.size()))];
             if(stockZone(world,terrain,content,zones_[n],n,viewers,rng,nowMillis,
@@ -3525,7 +3571,7 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
         if (!fixedSuper) {
             const auto* authored=worldMaps?worldMaps->forRealm(zone.realm):nullptr;
             // Reference maps use separate S and E populations, not random promotions.
-            rarity = authored && authored->usesReferenceSpawnCurve() ? Rarity::Super :
+            rarity = authored && (authored->usesReferenceSpawnCurve() || canopySpawns(authored->id())) ? Rarity::Super :
                      rollBossUpgrade(world, zone, nowMillis);
         }
         upgraded = rarity != Rarity::Super;

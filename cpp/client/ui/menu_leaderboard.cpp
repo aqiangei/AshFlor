@@ -125,8 +125,8 @@ bool LeaderboardPanel::render(MenuContext& ctx) {
     const auto& practice = ctx.net.practiceBoard();
     const bool pending = damage_ ? practice.pending : ctx.net.leaderboardPending();
     const std::size_t rowCount = hyper_ ? holdings.size() : rows.size();
-    const Rect xpTab{panel.x+12, panel.y+50, 70, 28};
-    const Rect hyperTab{panel.x+89, panel.y+50, 86, 28};
+    const Rect xpTab{panel.x+12, panel.y+50, 60, 28};
+    const Rect hyperTab{panel.x+77, panel.y+50, 100, 28};
     const Rect timeTab{panel.x+182, panel.y+50, 105, 28};
     const Rect damageTab{panel.x+294, panel.y+50, 83, 28};
     const Rect prevPage{panel.right()-99, panel.y+50, 26, 28};
@@ -238,7 +238,7 @@ bool LeaderboardPanel::render(MenuContext& ctx) {
     pillButton(canvas, refreshRect, tipRefresh(), kLeaderboardSkin.border);
     panelClose(canvas, closeRect, closeRect.contains(mouse));
     pillButton(canvas, xpTab, trEnZh("Levels", "等级榜"), !hyper_ && !playtime_ && !damage_ ? 0x85530Cu : kLeaderboardSkin.border);
-    pillButton(canvas, hyperTab, legacyHoldings ? trEnZh("Apex", "超凡持有") : trEnZh("Total Apex", "Apex 总数"), hyper_ ? 0x85530Cu : kLeaderboardSkin.border);
+    pillButton(canvas, hyperTab, legacyHoldings ? trEnZh("Apex", "超凡持有") : trEnZh("Total Unique", "Unique 总数"), hyper_ ? 0x85530Cu : kLeaderboardSkin.border);
     pillButton(canvas, timeTab, trEnZh("Playtime", "有效游玩时间"), playtime_ ? 0x85530Cu : kLeaderboardSkin.border);
     pillButton(canvas, damageTab, trEnZh("Damage", "伤害统计"), damage_ ? 0x85530Cu : kLeaderboardSkin.border);
     if (!damage_) {
@@ -416,7 +416,7 @@ bool LeaderboardPanel::render(MenuContext& ctx) {
         empty.align = Align::Centre;
         empty.baseline = Baseline::Top;
         empty.strokeWidth = 0.0;
-        textAtAlpha(canvas, pending ? trEnZh("Loading…", "加载中…") : (hyper_ ? trEnZh("No Apex holdings yet", "暂无 Apex 持有记录") : trEnZh("No accounts yet", "暂无账号")),
+        textAtAlpha(canvas, pending ? trEnZh("Loading…", "加载中…") : (hyper_ ? trEnZh("No Unique petals yet", "暂无 Unique 持有记录") : trEnZh("No accounts yet", "暂无账号")),
                     panel.x + panel.w * 0.5, y + 20.0, empty, 0.7);
     } else {
         const double rankX = panel.x + 15.0;
@@ -432,7 +432,7 @@ bool LeaderboardPanel::render(MenuContext& ctx) {
         textAtAlpha(canvas, trEnZh("Player", "玩家"), nameX, y + 8.0, header, 0.8);
         textAtAlpha(canvas, showLegacyHoldings ? trEnZh("Petal", "花瓣") : (hyper_ || playtime_ ? "" : trEnZh("Level", "等级")), levelX, y + 8.0, header, 0.8);
         header.align = Align::Right;
-        textAtAlpha(canvas, hyper_ ? (showLegacyHoldings ? trEnZh("Count", "数量") : trEnZh("Total Apex", "Apex 总数")) : (playtime_ ? trEnZh("Active hours", "活跃小时") : "XP"), xpX, y + 8.0, header, 0.8);
+        textAtAlpha(canvas, hyper_ ? (showLegacyHoldings ? trEnZh("Count", "数量") : trEnZh("Total Unique", "Unique 总数")) : (playtime_ ? trEnZh("Active hours", "活跃小时") : "XP"), xpX, y + 8.0, header, 0.8);
         y += kColumnHeader;
 
         for (std::size_t i = 0; i < rowCount; ++i) {

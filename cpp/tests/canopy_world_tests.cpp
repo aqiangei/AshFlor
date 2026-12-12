@@ -146,7 +146,8 @@ TEST(canopy_world_shipped_doors_bands_and_art) {
                 CHECK(m != kInvalidIndex && sprites.mobDrawable(m));
                 if (m == kInvalidIndex) continue;
                 const auto apex = registry.mobStats(m,Rarity::Apex);
-                CHECK(apex.radius <= 91.0);
+                CHECK_NEAR(apex.radius,registry.mob(m).size * registry.mobStats(registry.mobIndex("ladybug"),Rarity::Apex).radius,1e-8);
+                CHECK_NEAR(registry.mobStats(m,Rarity::Ascendant).radius,apex.radius*1.10,1e-8);
                 CHECK(apex.aggroRange <= 810.0);
                 const auto& rows = tables.forMob(m);
                 CHECK(rows.size() >= 2 && rows.size() <= 5);

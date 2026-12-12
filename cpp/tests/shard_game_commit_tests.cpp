@@ -27,6 +27,11 @@ TEST(account_transfer_requires_source_password_before_freezing_and_recovers_by_r
     CHECK_EQ(prepare(token)["error"].asString(), "source_credentials_required");
     CHECK(db.storedTable("accountTransferUsers")[id].isNull());
     request["sourcePassword"] = "example-password";
+    for(int n=0;n<512;++n) {
+        auto& r=db.rawTable("accountTransferOutgoing")[std::to_string(n)];
+        r["state"]=n%2?"cancelled":"transferred";
+        r["sourceDeleted"]=true;
+    }
     CHECK_EQ(prepare(token)["state"].asString(), "frozen");
     request.erase("sourceUsername");
     request.erase("sourcePassword");
@@ -40,6 +45,7 @@ TEST(account_transfer_active_receipts_do_not_exhaust_import_bytes) {
     auto& db = GameServerPeer::authorityDb(h.server);
     db.setPasswordCost(4);
     auto& incoming = db.rawTable("accountTransferIncoming");
+    for(int n=0;n<512;++n) incoming[std::to_string(n)]["state"]="active";
     incoming["old-active"]["state"] = "active";
     incoming["old-active"]["bytes"] = 32 * 1024 * 1024;
     incoming["pending"]["state"] = "staged";
@@ -245,4 +251,49 @@ TEST(shard_game_unknown_commit_never_emits_auth_success_or_shutdown_retry) {
     CHECK(!h.server.step());
     h.server.shutdown();
     CHECK_EQ(calls, before + 1);
+}
+
+TEST(account_transfer_refunds_only_recovered_items_once_and_cancel_preserves_source) {
+    Harness h("refund-transfer");
+    auto& db = GameServerPeer::authorityDb(h.server);
+    db.setPasswordCost(4);
+    const auto account=db.createUser("RefundSource","example-password");
+    CHECK(account.account);
+    if(!account.account) return;
+    const auto id=account.account->id;
+    auto& player=db.progress(id);
+    player.addItem(Rarity::Zenith,"petal_rose",1);
+    player.addItem(Rarity::Ascendant,"petal_rose",9);
+    player.addItem(Rarity::Apex,"petal_mjolnir",1);
+    for(const auto* slot:{"zenith-garden:rose","garden:mjolnir","garden:leaf"}){
+        auto& e=db.rawTable("hyperForges")[slot];
+        e["owner"]=id;
+        e["paid"]=std::string(slot)=="garden:mjolnir"?10:7;
+    }
+    const auto token=db.createSession(id,"RefundSource");
+    Json req=Json::object();
+    req["action"]="account-transfer-prepare";
+    req["operation"]=std::string(64,'c');
+    req["sourceUsername"]="RefundSource";
+    req["sourcePassword"]="example-password";
+    req["username"]="RefundTarget";
+    req["realm"]="2";
+    const auto call=[&]{return GameServerPeer::transfer(h.server,token,req);};
+    CHECK_EQ(call()["error"].asString(),"transfer_forge_review");
+    req["releaseForgeClaims"]=true;
+    for(int i=0;i<2;++i){
+        const auto result=call();
+        CHECK_EQ(result["state"].asString(),"frozen");
+        const auto& bag=result["progress"]["inventory"];
+        CHECK_EQ(bag["ascendant"]["petal_rose"].asInt(),15);
+        CHECK_EQ(bag["unique"]["petal_fragment"].asInt(),9);
+        CHECK_EQ(bag["unique"]["petal_leaf"].asInt(),0);
+        CHECK_EQ(bag["zenith"]["petal_rose"].asInt(),0);
+    }
+    req["action"]="account-transfer-cancel";
+    CHECK(call()["ok"].asBool());
+    CHECK_EQ(db.progress(id).itemCount(Rarity::Zenith,"petal_rose"),1);
+    CHECK_EQ(db.progress(id).itemCount(Rarity::Ascendant,"petal_rose"),9);
+    CHECK_EQ(db.progress(id).itemCount(Rarity::Apex,"petal_mjolnir"),1);
+    CHECK_EQ(db.storedTable("hyperForges")["zenith-garden:rose"]["owner"].asString(),id);
 }

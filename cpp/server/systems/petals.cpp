@@ -25,6 +25,7 @@
 #include "server/systems/movement.h"
 #include "server/systems/spawning.h"
 #include "shared/game/summon_combat_stats.h"
+#include "shared/game/unique_petal_techniques.h"
 #include "shared/game/terrain.h"
 #include "shared/game/dark_mark.h"
 #include "shared/game/domino.h"
@@ -111,7 +112,6 @@ constexpr double kLightningCutterIntervalMillis = 500.0;
 /// Common figures. The strike goes up the same 3x petal ladder a lightning
 /// petal's does, so an apex capacitor charges at 3^n points a millisecond.
 constexpr double kCapacitorChargePerMillis = 1.0;
-constexpr double kCapacitorMaxCharge = 60.0;
 constexpr double kCapacitorWindowMillis = 1000.0;
 
 /// An explosion reaches three times the petal's DRAWN size, and the reference
@@ -718,7 +718,7 @@ bool payPetalMana(World& world, Entity player, const SquadEntityIndex* squads, d
         const auto* pool = world.tryGet<ManaPool>(flower);
         const auto* mod = world.tryGet<PlayerModifiers>(flower);
         const double room = pool && mod && mod->magicSponge
-            ? std::max(0.0, pool->max * .25 - pool->deferred) : 0.0;
+            ? std::max(0.0, pool->max * (mod->uniqueManaDeferral ? kUniqueManaDeferral : 0.25) - pool->deferred) : 0.0;
         return share - std::min(share * .5, room);
     };
     auto affordable = [&](Entity flower, double share) {
@@ -753,12 +753,17 @@ bool payPetalMana(World& world, Entity player, const SquadEntityIndex* squads, d
         if (member.body != player && peer && peer->sharesMana && at && origin &&
             at->realm == origin->realm && isStanding(world, member.body)) others.push_back(member.body);
     }
-    double share = cost / (others.size() + 1);
+    // Recompute after removing an insolvent ally. A lone caster pays full cost.
+    const auto perMember = [&] {
+        const double scale = mod->uniqueManaSharing && !others.empty() ? 1 - kUniqueManaShareDiscount : 1.0;
+        return cost * scale / (others.size() + 1);
+    };
+    double share = perMember();
     for (;;) {
         const auto end = std::remove_if(others.begin(), others.end(), [&](Entity e){ return !affordable(e, share); });
         if (end == others.end()) break;
         others.erase(end, others.end());
-        share = cost / (others.size() + 1);
+        share = perMember();
     }
     if (!affordable(player, share)) return false;
     if (pay) {
@@ -889,7 +894,7 @@ bool championCrownTier(const ContentRegistry& registry, const Loadout& loadout, 
         // Resolved, so a mimic beside a crown is a crown at the mimic's tier.
         const EquippedPetal slot = equippedPetal(registry, loadout, i);
         if (slot.empty() || !petalLendsBasic(registry.petal(slot.configIndex))) continue;
-        if (!worn || petalTier(slot.rarity) > petalTier(tier)) tier = slot.rarity;
+        if (!worn || petalRank(slot.rarity) > petalRank(tier)) tier = slot.rarity;
         worn = true;
     }
     return worn;
@@ -1617,7 +1622,7 @@ void PetalSystem::reconcileSlots(World& world, const ContentRegistry& registry, 
             for(int seat=0;seat<std::min(bar->activeSlots,kLoadoutActiveSlots);++seat) {
                 const auto rival=equippedPetal(registry,*bar,seat);
                 if(!rival.empty() && registry.petal(rival.configIndex).id==config.id &&
-                   petalTier(rival.rarity)>petalTier(equipped.rarity))stats.count=0;
+                   petalRank(rival.rarity)>petalRank(equipped.rarity))stats.count=0;
             }
         }
         // Nut requires three equipped slots of its own kind and gameplay rarity.
@@ -2539,6 +2544,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
     // loadout. Petal healing is added below and talent-scaled separately.
     aggregate.modifiers.passiveHealPerSecond = 1.0;
     std::uint16_t equipFlags = EquipNone;
+    std::array<bool, static_cast<std::size_t>(UniqueRole::Count)> uniqueRoles{};
     bool hasToiletPaper = false;
     bool equippedCorruption = false;
     bool hyperCorruption = false;
@@ -2614,9 +2620,18 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                 }
                 equipFlags |= worn.equipFlags;
                 if (!slot.broken || worn.noPhysics) {
-                    if (worn.id == "magic_antennae") magic.magicAntennae = true;
-                    if (worn.id == "magic_sponge") magic.magicSponge = true;
-                    if (worn.id == "magic_mysterious_relic") magic.sharesMana = true;
+                    if (worn.id == "magic_antennae") {
+                        magic.magicAntennae = true;
+                        magic.uniqueAimVision |= equipped.rarity == Rarity::Zenith;
+                    }
+                    if (worn.id == "magic_sponge") {
+                        magic.magicSponge = true;
+                        magic.uniqueManaDeferral |= equipped.rarity == Rarity::Zenith;
+                    }
+                    if (worn.id == "magic_mysterious_relic") {
+                        magic.sharesMana = true;
+                        magic.uniqueManaSharing |= equipped.rarity == Rarity::Zenith;
+                    }
                     if (worn.id == "magic_salt") magic.wideReflection = true;
                     if (worn.id == "magic_agarbatti")
                         magic.manaShieldFraction += (.5 - magic.manaShieldFraction) * .4;
@@ -2807,6 +2822,10 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
             // but the aggro pair, which is gated below.
             if (equipped.empty()) continue;
             const PetalStats stats = equippedPetalStats(registry, equipped);
+            if (equipped.rarity == Rarity::Zenith && world.has<PlayerTag>(player)) {
+                const auto role = uniqueRole(registry.petal(equipped.configIndex), stats);
+                uniqueRoles[static_cast<std::size_t>(role)] = true;
+            }
             const PetalModifiers& mods = stats.modifiers;
             const auto* technique = world.has<PlayerTag>(player) ?
                 hyperTechniqueInfo(registry.petal(equipped.configIndex).id, equipped.rarity,
@@ -3111,6 +3130,32 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
         timers && nowMillis >= 0.0 && nowMillis < timers->coinPickupUntilMillis) {
         aggregate.modifiers.magnetism += timers->coinPickupBonus;
     }
+    // Apply after the slot fold, so a later slot cannot overwrite a bonus.
+    const auto hasRole = [&](UniqueRole role) { return uniqueRoles[static_cast<std::size_t>(role)]; };
+    auto& equippedMods = aggregate.modifiers;
+    if (attacking) {
+        if (hasRole(UniqueRole::Vision)) equippedMods.attackRange += kUniqueReach;
+        if (hasRole(UniqueRole::Escort)) equippedMods.petMoveSpeedScale *= 1 + kUniquePetPace;
+        if (hasRole(UniqueRole::Ranged)) equippedMods.speedScale *= 1 + kUniqueRangedStride;
+        if (hasRole(UniqueRole::Orbit)) aggregate.spinScale *= 1 + kUniqueSpin;
+        if (hasRole(UniqueRole::Blast)) equippedMods.magicExplosionRadiusScale *= 1 + kUniqueBlastRadius;
+        if (hasRole(UniqueRole::Field)) {
+            equippedMods.spillRadiusScale *= 1 + kUniqueFieldRadius;
+            equippedMods.radiationRadiusScale *= 1 + kUniqueFieldRadius;
+        }
+    }
+    if (blocking) {
+        if (hasRole(UniqueRole::Purge)) equippedMods.statusDamageTakenScale *= 1 - kUniqueStatusReduction;
+        if (stationary && hasRole(UniqueRole::Anchor))
+            equippedMods.knockbackTakenScale *= 1 - kUniqueKnockbackReduction;
+        if (hasRole(UniqueRole::Guard)) equippedMods.collisionDamageTakenScale *= 1 - kUniqueGuard;
+        if (hasRole(UniqueRole::Mobility)) equippedMods.speedScale *= 1 + kUniqueMobility;
+    }
+    if (neutral && hasRole(UniqueRole::Harvest)) equippedMods.magnetism += kUniquePickupReach;
+    if (hasRole(UniqueRole::Recovery) && wearerHealth && wearerHealth->fraction() < 0.5)
+        equippedMods.healBonus += kUniqueHealing;
+    if (hasRole(UniqueRole::Mana) && wearerMana && wearerMana->current < wearerMana->max * 0.5)
+        equippedMods.magicRegenScale *= 1 + kUniqueMana;
     if (cogwheelPause) aggregate.spinScale = 0.0;
     // Basils stack harmonically (user's rule): best first, and the n-th best
     // adds 1/n of its bonus -- so each one more is worth having, and a bar
@@ -3134,7 +3179,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
         // side at all. Collapsing the two costs an apex-talented ring 2.5x its
         // damage, so the two factors are published separately.
         aggregate.modifiers.spillRadiusScale *= tree->skills.effectScale(SkillId::FluidReach);
-        aggregate.modifiers.radiationRadiusScale = tree->skills.effectScale(SkillId::RadiationReach);
+        aggregate.modifiers.radiationRadiusScale *= tree->skills.effectScale(SkillId::RadiationReach);
         aggregate.modifiers.radiationDamageScale = tree->skills.effectScale(SkillId::RadiationPower);
         aggregate.modifiers.petalDamageScale *= tree->skills.effectScale(SkillId::Damage);
         aggregate.modifiers.maxHealthScale *= tree->skills.statScale(SkillId::Health);
@@ -3467,7 +3512,7 @@ void PetalSystem::updateManaPool(World& world, Entity player, const Aggregate& a
         if (pool->deferred <= 1e-9) pool->deferred = pool->repaymentPerSecond = 0;
     }
     if (dt > 0 && aggregate.modifiers.magicAntennae)
-        spendPetalMana(world, player, squads, dt);
+        spendPetalMana(world, player, squads, dt * (aggregate.modifiers.uniqueAimVision ? kUniqueAimUpkeep : 1.0));
     if (aggregate.cutterDamage > 0) {
         if (auto* bite = world.tryGet<ContactDamage>(player)) bite->amount += aggregate.cutterDamage;
     }
@@ -4098,6 +4143,11 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
             shieldLeafTier = tier;
         }
     }
+    // Share one escort and its recovery across copies and slot swaps.
+    if (state.corruptionGambler != NULL_ENTITY && !isStanding(world, state.corruptionGambler)) {
+        state.corruptionGambler = NULL_ENTITY;
+        state.nextGamblerMillis = nowMillis + kCorruptionGamblerRecoveryMillis;
+    }
     bool pharaohSummoned = false;
     for (const Entity petal : actionList_) {
         PetalInstance* instance = world.tryGet<PetalInstance>(petal);
@@ -4108,6 +4158,22 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
         const PetalStats stats = instanceStats(world, registry, *instance);
         const auto* profile = hyperTechniqueInfo(config.id, instance->rarity, instance->mimicked);
         const auto technique = profile ? profile->technique : HyperTechnique::None;
+        if (config.id == "corruption" && instance->rarity == Rarity::Zenith &&
+            !instance->mimicked && instance->slot < kLoadoutActiveSlots && isStanding(world, petal)) {
+            auto& escorts = world.get<PetalSlotState>(player);
+            if (escorts.corruptionGambler != NULL_ENTITY || nowMillis < escorts.nextGamblerMillis ||
+                nowMillis < instance->spawnedAtMillis + kCorruptionGamblerDelayMillis) continue;
+            const auto gambler = registry.mobIndex("gambler");
+            const auto slot = instance->slot;
+            const auto origin = world.get<Transform>(player).position;
+            if (gambler != kInvalidIndex && summonPets(world, registry, player, slot, gambler,
+                    Rarity::Ascendant, 1, origin, escorts, 1.0) == 1) {
+                escorts.corruptionGambler = escorts.slots[slot].pets.back();
+            } else {
+                escorts.nextGamblerMillis = nowMillis + 1000.0;
+            }
+            continue;
+        }
         if (config.id == "magic_sunflower" && isStanding(world, petal)) {
             if (attackHeld && instance->plantedUntilMillis == 0)
                 instance->plantedUntilMillis = nowMillis + 15000;
@@ -4371,7 +4437,7 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
                 continue;
 
             const PetalInstance* crown = instance;
-            if (petalGameplayRarity(crown->rarity) != Rarity::Ascendant) {
+            if (crown->rarity != Rarity::Zenith) {
                 for (const Entity candidate : actionList_) {
                     const auto* other = world.tryGet<PetalInstance>(candidate);
                     if (other && other->configIndex == instance->configIndex &&
@@ -4379,9 +4445,10 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
                         !world.has<Dead>(candidate) &&
                         (pharaohCrownSummonSeconds(other->rarity) > pharaohCrownSummonSeconds(crown->rarity) ||
                          (pharaohCrownSummonSeconds(other->rarity) == pharaohCrownSummonSeconds(crown->rarity) &&
-                          pharaohCrownSummonStatsRarity(other->rarity) > pharaohCrownSummonStatsRarity(crown->rarity)))) {
+                          (other->rarity == Rarity::Zenith ||
+                           pharaohCrownSummonStatsRarity(other->rarity) > pharaohCrownSummonStatsRarity(crown->rarity))))) {
                         crown = other;
-                        if (petalGameplayRarity(crown->rarity) == Rarity::Ascendant) break;
+                        if (crown->rarity == Rarity::Zenith) break;
                     }
                 }
             }
@@ -4504,7 +4571,9 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
             world.add<Dead>(petal, Dead{player});
             continue;
         }
-        if (config.id == "magic_corruption" && attackHeld && nowMillis >= instance->spawnedAtMillis + 2000.0) {
+        if (config.id == "magic_corruption" && attackHeld &&
+            nowMillis >= instance->spawnedAtMillis +
+                (instance->rarity == Rarity::Zenith ? kUniqueCorruptionChargeMillis : 2000.0)) {
             if (auto* visuals = world.tryGet<PlayerVisuals>(player)) {
                 visuals->corrupted = true;
                 visuals->activatedMagicCorruption = true;
@@ -5251,7 +5320,7 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
             if (GroundEffect* field = world.tryGet<GroundEffect>(cloud)) {
                 // Uranium's stronger offensive radiation uses the original self-poison rate.
                 field->poisonDurationMillis = config.radiation.poisonDurationMillis;
-                field->ownerPoisonPerSecond = pulse * config.radiation.selfPoisonScale;
+                field->ownerPoisonPerSecond = pulse * config.radiation.selfPoisonScale * selfDamageRatio(rarity);
                 const double burn = radiation.burnDamage * strength * damageScale * enemyScale;
                 if (config.id == "pyrite") {
                     field->burnPerSecond = burn * (2000.0 / kFireBombBurnMillis);
@@ -5923,7 +5992,7 @@ void PetalSystem::castMagicEye(World& world, const ContentRegistry& registry, En
     const int targets = std::clamp(tier - 3, 1, 5);
     // Was half the pool per cast -- burned dry in two shots. A quarter
     // keeps the same conversion rate while leaving mana for other magic.
-    const double spent = mana->current * 0.25;
+    const double spent = mana->current * kMagicEyeManaFraction;
     const double damage = spent * magicEyeDamagePerMana(eye.rarity);
     if (!strikeLightning(world, player, owner->position, damage, eye.rarity,
                          nowMillis, targets - 1, reachScale, true)) return;
@@ -6028,7 +6097,7 @@ bool PetalSystem::strikeLightning(World& world, Entity player, Vec2 at, double d
         std::vector<Vec2> points;
         for (int hop = 0; hop <= bounces; ++hop) {
             Entity next = hop == 0 ? firstTarget : NULL_ENTITY;
-            double best = 240.0 * reachScale;
+            double best = kChainSearchRange * reachScale;
             if (next == NULL_ENTITY) for (Entity e : candidates) {
                 if (!multiHit && std::find(selected.begin(),selected.end(),e) != selected.end()) continue;
                 // Reach is between body edges: large touching mobs must chain too.
@@ -6051,7 +6120,7 @@ bool PetalSystem::strikeLightning(World& world, Entity player, Vec2 at, double d
         }
         if (events_ && !points.empty()) {
             const auto style = magicEye ? net::LightningMagicEye : 0;
-            events_->lightning(at, 240.0 * reachScale, realm, points, true, player, style);
+            events_->lightning(at, kChainSearchRange * reachScale, realm, points, true, player, style);
         }
         return !points.empty();
     }
@@ -6259,7 +6328,7 @@ void PetalSystem::strikeWornLightning(World& world, const ContentRegistry& regis
         // Maximised independently of the damage, as the raindrop aura maximises
         // its reach: two cutters are one strike, and it is thrown at the best
         // of everything the flower is wearing.
-        if (petalTier(slot.rarity) > petalTier(tier)) tier = slot.rarity;
+        if (petalRank(slot.rarity) > petalRank(tier)) tier = slot.rarity;
     }
     if (!worn) return;
 
@@ -6376,12 +6445,12 @@ void PetalSystem::dischargeCapacitors(World& world, const ContentRegistry& regis
         // is thrown, because the strike creates entities and nothing past this
         // point may reach back through `instance`.
         const double charge =
-            std::min(instance->contactMillis * kCapacitorChargePerMillis, kCapacitorMaxCharge);
+            std::min(instance->contactMillis * kCapacitorChargePerMillis, kCapacitorChargeLimit);
         instance->contactMillis = 0.0;
         const auto* modifiers = world.tryGet<PlayerModifiers>(player);
         const double setScale = modifiers && computerPartCount(modifiers->computerParts[petalTier(rarity)]) >= 3 ? 1.12 : 1.0;
         const auto* technique = hyperTechniqueInfo("capacitor", rarity, instance->mimicked);
-        const double reach = !touching && charge < kCapacitorMaxCharge - 1e-6 &&
+        const double reach = !touching && charge < kCapacitorChargeLimit - 1e-6 &&
             hyperDefending(world, player) ? hyperAmount(technique, HyperTechnique::CapacitorRelease) : 1.0;
         strikeLightning(world, player, at, charge * petalDamageScale(rarity) * setScale,
                         rarity, nowMillis, -1, reach, false, NULL_ENTITY, false, 0.0, false, 0.0,

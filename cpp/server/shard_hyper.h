@@ -41,7 +41,7 @@ inline Json planHeldHyper(const Json& state,const Node& node,const Json& input,
     if(!scratch.loadAuthoritative(seed.dump(),[](const std::string&){return Database::CommitOutcome::Committed;},error))
         return reject("hyper_projection_invalid");
     HyperForgeResult business;
-    if(action=="forge")business=forgeHyper(scratch,user,material,now,input["operatorRequest"].asString(),titan,apexHammer);
+    if(action=="forge")business=forgeHyper(scratch,user,material,now,input["operatorRequest"].asString(),titan,apexHammer,input["quoted"].asInt());
     else if(action=="abandon")business=abandonHyper(scratch,user,forgeKey);
     else {
         const auto request=input["operatorRequest"].asString();

@@ -236,7 +236,6 @@ constexpr ChatCommand kChatCommands[] = {
     {"/mob-damage", "Nearby mob damage ranking and reward eligibility", false},
     {"/dps", "Personal target dummy damage by source", false},
     {"/magnetism", "Current pickup and ring pull ranges", false},
-    {"/forge", "Forge Unique: /forge <petal> to see the Apex cost", false},
     {"/dungeon-leave", "Leave the termite mound", false},
     {"/wave", "Wave challenge: start / join code / leave", false},
     {"/biome", "Show the most populated biome", false},

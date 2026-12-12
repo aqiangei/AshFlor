@@ -6045,6 +6045,182 @@ TEST(imported_mana_recovery_supplies_capacity_and_apex_outpaces_permanent_hyper)
     }
 }
 
+TEST(unique_effects_require_their_trigger_and_do_not_stack) {
+    auto read = [](const char* id, int flags, bool duplicate, double fraction) {
+        ArcticBlast rig(id, Rarity::Zenith);
+        if (duplicate) rig.equip(1, id, Rarity::Zenith);
+        rig.world.get<PlayerInput>(rig.player).current.flags = flags;
+        auto& hp = rig.world.get<Health>(rig.player);
+        hp.current = hp.max * fraction;
+        auto& mana = rig.world.get<ManaPool>(rig.player);
+        mana.current = mana.max * fraction;
+        rig.tickPetals(5000);
+        return rig.world.get<PlayerModifiers>(rig.player);
+    };
+    for (bool duplicate : {false, true}) {
+        CHECK_NEAR(read("observer", net::InputAttack, duplicate, 1).attackRange, 30, 1e-6);
+        CHECK_NEAR(read("observer", net::InputDefend, duplicate, 1).attackRange, 0, 1e-6);
+        CHECK_NEAR(read("cursor", net::InputAttack, duplicate, 1).petMoveSpeedScale, 1.12, 1e-6);
+        CHECK_NEAR(read("bandage", 0, duplicate, .4).healBonus, .08, 1e-6);
+        CHECK_NEAR(read("bandage", 0, duplicate, .5).healBonus, 0, 1e-6);
+        CHECK_NEAR(read("nazar_amulet", net::InputDefend, duplicate, 1).collisionDamageTakenScale, .94, 1e-6);
+        CHECK_NEAR(read("shovel", net::InputDefend, duplicate, 1).speedScale, 1.06, 1e-6);
+        CHECK_NEAR(read("magic_sponge", 0, duplicate, .4).magicRegenScale, 1.12, 1e-6);
+        CHECK_NEAR(read("magic_sponge", 0, duplicate, .5).magicRegenScale, 1.0, 1e-6);
+        CHECK_NEAR(read("magic_eye", net::InputAttack, duplicate, 1).speedScale, 1.04, 1e-6);
+        CHECK_NEAR(read("uranium", net::InputAttack, duplicate, 1).radiationRadiusScale, 1.08, 1e-6);
+        CHECK_NEAR(read("bomb", net::InputAttack, duplicate, 1).magicExplosionRadiusScale, 1.06, 1e-6);
+        CHECK_NEAR(read("rock", net::InputDefend, duplicate, 1).knockbackTakenScale, .85, 1e-6);
+        CHECK_NEAR(read("arctic_ice", net::InputDefend, duplicate, 1).statusDamageTakenScale, .90, 1e-6);
+        CHECK_NEAR(read("clover", 0, duplicate, 1).magnetism -
+                   read("clover", net::InputAttack, duplicate, 1).magnetism, 60, 1e-6);
+    }
+    ArcticBlast rig("observer", Rarity::Zenith);
+    rig.world.get<PlayerInput>(rig.player).current.flags = net::InputAttack;
+    rig.equip(1, "mimic", Rarity::Zenith);
+    rig.tickPetals(5000);
+    CHECK_NEAR(rig.world.get<PlayerModifiers>(rig.player).attackRange, 30, 1e-6);
+    rig.equip(0, "basic", Rarity::Zenith);
+    rig.tickPetals(6000);
+    CHECK_NEAR(rig.world.get<PlayerModifiers>(rig.player).attackRange, 0, 1e-6);
+    const double start = rig.world.get<PetalRing>(rig.player).spin;
+    rig.tickPetals(6100);
+    const double boosted = rig.world.get<PetalRing>(rig.player).spin - start;
+    rig.equip(0, "basic", Rarity::Ascendant);
+    rig.equip(1, "basic", Rarity::Ascendant);
+    rig.tickPetals(6200);
+    CHECK_NEAR(boosted, (rig.world.get<PetalRing>(rig.player).spin - start - boosted) * 1.08, 1e-6);
+}
+
+TEST(unique_mana_effects_charge_only_eligible_allies_and_preserve_debt) {
+    ArcticBlast rig("magic_mysterious_relic", Rarity::Zenith, "magic_cactus");
+    const auto peer = rig.world.create();
+    rig.world.add<Transform>(peer, rig.world.get<Transform>(rig.player));
+    rig.world.add<Health>(peer, Health{100, 100});
+    rig.world.add<ManaPool>(peer, ManaPool{100, 100});
+    rig.world.add<PlayerModifiers>(peer).sharesMana = true;
+    SquadEntityIndex squad;
+    squad.group[rig.player] = squad.group[peer] = 0;
+    squad.groups.push_back({{rig.player, 1}, {peer, 2}});
+    rig.tickPetals(15000);
+    auto& mana = rig.world.get<ManaPool>(rig.player);
+    mana.max = mana.current = 100;
+    CHECK(spendPetalMana(rig.world, rig.player, &squad, 40));
+    CHECK_NEAR(mana.current, 82, 1e-6);
+    CHECK_NEAR(rig.world.get<ManaPool>(peer).current, 82, 1e-6);
+    rig.world.get<ManaPool>(peer).current = 0;
+    CHECK(spendPetalMana(rig.world, rig.player, &squad, 40));
+    CHECK_NEAR(mana.current, 42, 1e-6);
+    CHECK(!spendPetalMana(rig.world, rig.player, &squad, 43));
+    CHECK_NEAR(mana.current, 42, 1e-6);
+    rig.equip(1, "magic_cactus", Rarity::Ascendant);
+    rig.tickPetals(18000);
+    rig.world.get<ManaPool>(rig.player).current = rig.world.get<ManaPool>(rig.player).max;
+    rig.equip(0, "magic_sponge", Rarity::Zenith);
+    rig.tickPetals(25000);
+    rig.tickPetals(35000);
+    auto& pool = rig.world.get<ManaPool>(rig.player);
+    pool.max = pool.current = 100;
+    CHECK(spendPetalMana(rig.world, rig.player, nullptr, 90));
+    CHECK_NEAR(pool.current, 45, 1e-6);
+    CHECK_NEAR(pool.deferred, 35, 1e-6);
+    rig.world.get<Loadout>(rig.player).slots[0] = {};
+    rig.tickPetals(35100);
+    CHECK(!rig.world.get<PlayerModifiers>(rig.player).uniqueManaDeferral);
+    CHECK(rig.world.get<ManaPool>(rig.player).deferred > 0);
+}
+
+TEST(unique_magic_eye_wins_over_apex_and_matches_cast_cost) {
+    for (int slot : {0, 1}) {
+        ArcticBlast rig("magic_eye", Rarity::Ascendant);
+        rig.equip(1, "magic_eye", Rarity::Ascendant);
+        rig.equip(slot, "magic_eye", Rarity::Zenith);
+        rig.tickPetals(6000);
+        const auto target = rig.mob({5350, 5000});
+        rig.world.get<Health>(target) = Health{1e8, 1e8};
+        auto& mana = rig.world.get<ManaPool>(rig.player);
+        mana.current = mana.max;
+        const double before = mana.current;
+        rig.world.get<PlayerInput>(rig.player).current.flags = net::InputAttack;
+        rig.tickPetals(7000);
+        rig.combatTick(7000);
+        CHECK_NEAR(rig.world.get<ManaPool>(rig.player).current, before * .75, 1e-6);
+        CHECK_NEAR(1e8 - rig.world.get<Health>(target).current, before * .25 * 405.0, 1e-4);
+    }
+}
+
+TEST(unique_crowns_take_priority_in_either_slot_order) {
+    for (int slot : {0, 1}) {
+        ArcticBlast rig("basic");
+        rig.equip(slot, "pharaoh_s_crown", Rarity::Zenith);
+        rig.equip(1 - slot, "pharaoh_s_crown", Rarity::Ascendant);
+        rig.tickPetals(4500);
+        rig.tickPetals(20000);
+        rig.tickPetals(22000);
+        int count = 0;
+        Query<Pet>{rig.world}.each([&](Entity, Pet& pet) {
+            if (!pet.crownSummon) return;
+            CHECK_EQ(pet.slot, slot);
+            ++count;
+        });
+        CHECK(count > 0);
+        rig.equip(slot, "champion_crown", Rarity::Zenith);
+        rig.equip(1 - slot, "champion_crown", Rarity::Ascendant);
+        rig.tickPetals(23000);
+        rig.tickPetals(38000);
+        const auto& lent = rig.world.get<PetalSlotState>(rig.player).lent;
+        CHECK(lent.active);
+        CHECK(lent.rarity == Rarity::Zenith);
+    }
+}
+
+TEST(unique_corruption_gambler_is_one_pve_escort_per_owner) {
+    ArcticBlast rig("corruption", Rarity::Zenith);
+    auto escort = [&] { return rig.world.get<PetalSlotState>(rig.player).corruptionGambler; };
+    CHECK_EQ(escort(), NULL_ENTITY);
+    rig.equip(1, "corruption", Rarity::Zenith);
+    rig.tickPetals(10000);
+    rig.tickPetals(14999);
+    CHECK_EQ(escort(), NULL_ENTITY);
+    rig.tickPetals(15000);
+    const auto first = escort();
+    CHECK(isStanding(rig.world, first));
+    if (!isStanding(rig.world, first)) return;
+    CHECK_EQ(rig.world.get<MobType>(first).configIndex, rig.registry.mobIndex("gambler"));
+    CHECK(rig.world.get<MobType>(first).rarity == Rarity::Ascendant);
+    CHECK(!rig.world.has<Bounty>(first));
+    rig.tickPetals(18000);
+    CHECK_EQ(first, escort());
+    int count = 0;
+    Query<Pet>{rig.world}.each([&](Entity, Pet& pet) { if (pet.owner == rig.player) ++count; });
+    CHECK_EQ(count, 1);
+    const auto enemy = rig.mob({6000, 5000});
+    rig.world.get<Transform>(first).position = {6000, 5000};
+    rig.world.get<Health>(enemy) = Health{1e9, 1e9};
+    const auto damage = rig.world.get<ContactDamage>(first).amount;
+    rig.combatTick(18200);
+    const auto hit = 1e9 - rig.world.get<Health>(enemy).current;
+    CHECK_NEAR(hit, damage, 1e-5);
+    CHECK(hit > 0);
+    const auto other = rig.world.create();
+    rig.world.add<PlayerTag>(other);
+    rig.world.add<Faction>(other, Faction{Team::Players,true});
+    CHECK(!CombatSystem::canDamage(rig.world, first, other));
+    rig.world.destroy(first);
+    rig.tickPetals(19000);
+    rig.tickPetals(48999);
+    CHECK_EQ(escort(), NULL_ENTITY);
+    rig.tickPetals(49000);
+    const auto second = escort();
+    CHECK(isStanding(rig.world, second));
+    rig.equip(0, "corruption", Rarity::Ascendant);
+    rig.equip(1, "corruption", Rarity::Ascendant);
+    rig.tickPetals(49100);
+    CHECK(!rig.world.isAlive(second));
+    rig.tickPetals(95000);
+    CHECK_EQ(escort(), NULL_ENTITY);
+}
+
 TEST(apex_magic_dahlia_regenerates_enough_to_cast_permanent_hyper_magic_stick) {
     ArcticBlast rig("magic_dahlia", Rarity::Ascendant);
     rig.equip(1, "magic_stick", Rarity::PermanentHyper);
