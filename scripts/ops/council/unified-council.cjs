@@ -8,7 +8,7 @@ const { randomUUID } = require('node:crypto');
 
 const realms = [1, 2, 3];
 const totalUnits = 3_000_000;
-const weightRule = 8;
+const weightRule = 9;
 const activityWeight = 0.50;
 const levelWeight = 0.45;
 const apexWeight = 0.05;
@@ -27,6 +27,7 @@ function combineRanking(results) {
     if (!Array.isArray(players)) throw Error(`无法读取${realm}服权重`);
     for (const row of players) {
       if (typeof row.id !== 'string' || !row.id || ids.has(row.id) ||
+          !Number.isSafeInteger(row.qCount) || row.qCount < 0 ||
           ![row.levelScore, row.recordedSeconds, row.apexCount].every(score => Number.isFinite(score) && score >= 0)) {
         throw Error(`无法读取${realm}服权重`);
       }
@@ -36,8 +37,8 @@ function combineRanking(results) {
     // seconds and timeScore fields. Count recorded play time on every realm.
     return players.filter(row => row.levelScore > 0 || row.recordedSeconds >= 60)
       .map(row => ({realm, id: accountKey(realm, row.id), name: row.name, level: row.level,
-        levelScore: row.levelScore, recordedSeconds: row.recordedSeconds, apexCount: row.apexCount,
-        apexScore: Math.sqrt(row.apexCount),
+        levelScore: row.levelScore, recordedSeconds: row.recordedSeconds, apexCount: row.apexCount, qCount: row.qCount,
+        apexScore: Math.sqrt(row.apexCount + 5 * row.qCount),
         seconds: row.recordedSeconds, timeScore: Math.log1p(row.recordedSeconds / 3600)}));
   });
   if (!rows.length) return [];

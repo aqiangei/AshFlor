@@ -569,56 +569,7 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
     if (session.inRift && !effectiveAdmin(session)) return true;
 
     if (verb == "/forge") {
-        if (!session.authenticated() || session.inRift || session.arena || session.controlledBy || session.controlling) {
-            out("Forge is unavailable in your current state.");
-            return true;
-        }
-        std::istringstream args(argument);
-        std::string id, quote, trailing;
-        args >> id >> quote;
-        const auto index = content().petalIndex(id);
-        const bool hammer = id == "mjolnir";
-        if (index == kInvalidIndex || (!hammer && !petalCraftsToApex(content(), index)) ||
-            content().petal(index).isAdminPetal || args >> trailing) {
-            out("Use /forge <petal id> to see its Unique recipe.");
-            return true;
-        }
-        auto& record = liveRecord(session);
-        const auto& saved = static_cast<const Json&>(record.extra)["zenithForgeCounts"][id];
-        const int completed = PlayerRecord::stackCount(saved);
-        if (completed > kMaxStackCount - 5) {
-            out("The next recipe exceeds the maximum stack size.");
-            return true;
-        }
-        const int cost = completed + 5;
-        const std::string material = hammer ? "fragment" : id;
-        const auto key = "petal_" + material;
-        if (hammer) {
-            std::int64_t owned = record.itemCount(Rarity::Ascendant, "petal_mjolnir");
-            for (const auto& slot : record.loadout)
-                if (slot && slot->petalType == id && slot->rarity == Rarity::Ascendant) ++owned;
-            if (owned <= completed) {
-                out("Each hammer upgrade requires another owned Apex Mjolnir. It uses Apex Fragments.");
-                return true;
-            }
-        }
-        if (quote != std::to_string(cost)) {
-            out("Unique " + id + " costs " + std::to_string(cost) + " Apex " + material +
-                ". Forge one with /forge " + id + " " + std::to_string(cost));
-            return true;
-        }
-        if (record.itemCount(Rarity::Ascendant, key) < cost ||
-            (!hammer && record.itemCount(Rarity::Zenith, key) >= kMaxStackCount)) {
-            out("Insufficient Apex petals or full Unique stack.");
-            return true;
-        }
-        record.addItem(Rarity::Ascendant, key, -cost);
-        if (!hammer) record.addItem(Rarity::Zenith, key, 1);
-        record.extra["zenithForgeCounts"][id] = completed + 1;
-        database_.markDirty();
-        if (hammer && session.playing()) applyAccountToSession(session);
-        sendProfile(session, connection);
-        out("Forged 1 Unique " + id + " using " + quote + " Apex.");
+        out("唯一花瓣需在泰坦处查看持有人、保护期和价格，确认后争夺。");
         return true;
     }
 
@@ -1582,7 +1533,7 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
     if (verb == "/hyper-abandon") {
         persistPlayer(session);
         if(argument.empty()) {
-            out("主动放弃会销毁所选1份超凡，不返还材料；若已换成硬币也可解除并释放名额。请按下列编号输入 /hyper-abandon 编号 confirm；可放弃的持有记录：");
+            out("主动放弃会销毁所选1份超凡或唯一，不返还材料；若已换成硬币也可解除并释放名额。请按下列编号输入 /hyper-abandon 编号 confirm；可放弃的持有记录：");
             for(const auto& [key,row]:database_.storedTable("hyperForges").members())
                 if(row["owner"].asString()==session.userId)out(escapedMarkup(key));
             return true;
@@ -1605,7 +1556,7 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
             if (!confirmed) {out("请在泰坦界面确认销毁所选超凡花瓣。");return true;}
         }
         if(database_.storedTable("hyperForges")[key]["owner"].asString()!=session.userId){out("你未持有这份超凡，请输入 /hyper-abandon 查看编号。");return true;}
-        if(!confirmed){out("确认永久销毁这1份超凡且不返还材料？其他玩家接手前，你不能重新锻造这份超凡。再次输入：/hyper-abandon "+escapedMarkup(key)+" confirm");return true;}
+        if(!confirmed){out("确认永久销毁所选花瓣且不返还材料？其他玩家接手前，你不能重新争夺该名额。再次输入：/hyper-abandon "+escapedMarkup(key)+" confirm");return true;}
         if(config_.authorityAuth) {
             Json request=Json::object();request["action"]="abandon";request["forgeKey"]=key;
             if(!beginSharedHyper(session,connection,request,0,false))out("超凡事务正在处理，请稍后重试。");

@@ -9,6 +9,7 @@
 #include "client/ui/draw.h"
 #include "client/ui/touch_scroll.h"
 #include "client/ui/menu_theme.h"
+#include "client/ui/menu_widgets.h"
 #include "client/ui/menus.h"
 #include "client/ui/text.h"
 #include "shared/game/config.h"
@@ -136,7 +137,12 @@ bool TitanPanel::render(MenuContext& ctx) {
     TitanForgeOutcome& outcome = ctx.net.titanForgeOutcome();
     if (outcome.pending) {
         outcome.pending = false;
-        if (outcome.petalIndex == kNoPetal) {
+        if (uniqueForge_) {
+            askedAt_ = -1.0;
+            approvedCost_ = 0;
+            refusal_ = outcome.success ? "" : outcome.reason;
+            refusalUntil_ = now + kRefusalSeconds;
+        } else if (outcome.petalIndex == kNoPetal) {
             if (phase_ == Phase::Forging && offeredPetal_ == kNoPetal) phase_ = Phase::Idle;
             if (outcome.success) {
                 allForgeSummary_ = outcome.reason;
@@ -198,23 +204,23 @@ bool TitanPanel::render(MenuContext& ctx) {
     if (choosingRecipe_)
         bounds.w = std::min(bounds.w, std::max(0.0, canvas.width() - bounds.x - 8.0));
     const SlotCardLayout card = drawSlotCard(canvas, bounds, kTitanSkin,
-                                            choosingRecipe_ ? "泰坦工坊" : uniqueForge_ ? (uniqueHammer_ ? "唯一雷神锤" : "唯一花瓣锻造") : apexHammer_ ? "Apex 雷神之锤争夺" : abandon_ ? "解除超凡花瓣" : permanentHyper_ ? "永久超凡兑换" :
+                                            choosingRecipe_ ? "泰坦工坊" : uniqueForge_ ? (uniqueHammer_ ? trEnZh("Unique Hammer", "唯一雷神锤") : trEnZh("Unique Forge", "唯一花瓣锻造")) : apexHammer_ ? "Apex 雷神之锤争夺" : abandon_ ? "解除超凡花瓣" : permanentHyper_ ? "永久超凡兑换" :
                                             hyper_ ? "超凡争夺锻造" : eternalFragment_ ? "永久永恒锻造" : "限时永恒锤（1小时）",
                                             "Forge", mouse);
     const Rect panel = card.panel;
     if (choosingRecipe_) {
         struct Recipe { const char* title; const char* detail; const char* petal; Rarity tier; };
-        static constexpr Recipe recipes[] = {
+        const Recipe recipes[] = {
             {"永久永恒", "超级花瓣 → 永恒", "rose", Rarity::Unique},
             {"永久超凡", "永恒花瓣 → 永久超凡", "rose", Rarity::PermanentHyper},
             {"限时永恒锤", "超级碎片 · 使用 1 小时", "timed_mjolnir", Rarity::Unique},
             {"Apex 雷神锤", "Apex 碎片 · 争夺持有权", "mjolnir", Rarity::Ascendant},
             {"争夺超凡", "查看材料与当前持有者", "rock", Rarity::Apex},
             {"解除持有", "查看可放弃的超凡", "rock", Rarity::Apex},
-            {"唯一花瓣", "同种 Apex → 唯一", "rose", Rarity::Zenith},
-            {"唯一雷神锤", "Apex 碎片强化持有的锤", "mjolnir", Rarity::Zenith}
+            {trEnZh("Unique Petal", "唯一花瓣"), trEnZh("Same Apex → Unique", "同种 Apex → 唯一"), "rose", Rarity::Zenith},
+            {trEnZh("Unique Hammer", "唯一雷神锤"), trEnZh("Apex Shards → Unique", "Apex 碎片 → 唯一锤"), "mjolnir", Rarity::Zenith}
         };
-        static constexpr const char* groups[] = {"永久兑换", "雷神之锤", "持有权管理", "唯一锻造"};
+        const char* groups[] = {"永久兑换", "雷神之锤", "持有权管理", trEnZh("Unique Forge", "唯一锻造")};
         const double gap = 12.0, margin = 20.0;
         const bool single = panel.w < 460.0;
         const double width = single ? panel.w - 2 * margin : (panel.w - 2 * margin - gap) * .5;
@@ -279,26 +285,31 @@ bool TitanPanel::render(MenuContext& ctx) {
     if (!(uniqueForge_ && uniqueHammer_) && editSlotSearch(ctx, searchRect, search_, searchField_)) grid_.reset();
 
     if (uniqueForge_) {
+        Rect preview{};
         const auto hammer = content().petalIndex("mjolnir");
         if (uniqueHammer_) stagedPetal_ = hammer;
         const bool staged = knownPetal(stagedPetal_);
         const auto material = uniqueHammer_ ? content().petalIndex("fragment") : stagedPetal_;
-        const auto found = profile.uniqueForgeCounts.find(stagedPetal_);
-        const unsigned completed = found == profile.uniqueForgeCounts.end() ? 0 : found->second;
-        const unsigned cost = completed + 5;
+        const auto query = static_cast<std::uint16_t>(material | kZenithQuery);
+        if (staged && (askedPetal_ != query || now - askedAt_ > 1.0)) {
+            ctx.net.requestTitanHolder(query);
+            askedPetal_ = query;
+            askedAt_ = now;
+        }
+        const auto* holder = staged ? ctx.net.titanHolder(query) : nullptr;
+        const bool garden = ctx.net.zenithGarden(query);
+        const unsigned cost = ctx.net.hyperInputCost(query);
+        const unsigned quote = cost * 2 + garden;
+        const auto wait = ctx.net.hyperProtectionLeft(query);
         const auto owned = profile.stackCount(material, Rarity::Ascendant);
-        if (approvedCost_ != cost) approvedCost_ = 0;
+        if (!holder || approvedCost_ != quote) approvedCost_ = 0;
         SlotCardLayout line = card;
         line.lineY = panel.y + 125;
-        drawSlotLine(canvas, line, uniqueHammer_ ? "强化随账号保留，只有装备 Apex 雷神锤时生效。" :
-                     "首件消耗 5 个同种 Apex，每成功一次，下次增加 1 个。");
+        if (!refusal_.empty() && now < refusalUntil_) drawSlotLine(canvas, line, refusal_, kSlotCardRefusalInk);
+        else if (holder) drawSlotLine(canvas, line, std::string(garden ? "花园" : "丛林") +
+            "泰坦 · " + (holder->empty() ? "暂无持有者" : "持有者 " + *holder) + " · 下次 +1");
+        else drawSlotLine(canvas, line, trEnZh("One per Titan per type. Starts at 5 Apex, then +1.", "每座泰坦每种仅一件，首件 5 个 Apex，易主后价格 +1"));
         if (staged) {
-            std::uint64_t hammers = profile.stackCount(hammer, Rarity::Ascendant);
-            if (uniqueHammer_) {
-                for (const auto& slot : profile.loadout)
-                    if (slot.petalIndex == hammer &&
-                        (slot.rarity == Rarity::Ascendant || slot.rarity == Rarity::Zenith)) ++hammers;
-            }
             const double mid = panel.x + panel.w * 0.5;
             const Rect recipe{panel.x + 20, panel.y + 153, panel.w - 40, 133};
             plate(canvas, recipe, 0x3E403Eu, 9, 0x555955u, 1);
@@ -307,32 +318,35 @@ bool TitanPanel::render(MenuContext& ctx) {
             caption.strokeWidth = 0; caption.size = 14;
             const double fromX = mid - 100, toX = mid + 100;
             text(canvas, "所需材料", fromX, recipe.y + 15, caption);
-            text(canvas, uniqueHammer_ ? "装备后生效" : "锻造结果", toX, recipe.y + 15, caption);
+            text(canvas, "锻造结果", toX, recipe.y + 15, caption);
             ItemTile item;
             item.petalIndex = material; item.rarity = Rarity::Ascendant;
-            item.badge = "x" + std::to_string(cost); item.showName = true;
+            item.badge = holder ? "x" + std::to_string(cost) : "?"; item.showName = true;
             drawItemTile(canvas, ctx.sprites, {fromX - 32, recipe.y + 30, 64, 64}, item);
             item.petalIndex = stagedPetal_; item.rarity = Rarity::Zenith; item.badge.clear();
-            drawItemTile(canvas, ctx.sprites, {toX - 32, recipe.y + 30, 64, 64}, item);
+            preview = {toX - 32, recipe.y + 30, 64, 64};
+            drawItemTile(canvas, ctx.sprites, preview, item);
             caption.size = 22;
             text(canvas, "→", mid, recipe.y + 61, caption);
             caption.size = 13;
             text(canvas, "背包持有 " + stackCountText(owned), fromX, recipe.y + 112, caption);
-            text(canvas, "已锻造 " + std::to_string(completed) + " 次", toX, recipe.y + 112, caption);
+            text(canvas, !holder ? "查询中" : wait > 0 ? "保护剩余 " + std::to_string(int(std::ceil(wait / 60000))) + " 分钟" : "可争夺", toX, recipe.y + 112, caption);
             const Rect action{mid - 115, recipe.bottom() + 15, 230, 42};
-            const bool room = uniqueHammer_ ? hammers > completed :
-                profile.stackCount(stagedPetal_, Rarity::Zenith) < static_cast<unsigned>(kMaxStackCount);
-            const bool canPay = room && owned >= cost;
-            const char* actionLabel = !room ? (uniqueHammer_ ? "需要可强化的 Apex 锤" : "产物堆叠已满") :
-                owned < cost ? "材料不足" : approvedCost_ ? "确认消耗材料" : "锻造唯一";
+            bool held = profile.stackCount(stagedPetal_, Rarity::Zenith) > 0;
+            for (const auto& slot : profile.loadout)
+                if (slot.petalIndex == stagedPetal_ && slot.rarity == Rarity::Zenith) held = true;
+            const bool canPay = holder && !held && wait <= 0 && owned >= cost;
+            const char* actionLabel = !holder ? "查询中" : held ? trEnZh("Unique already owned", "已持有同款唯一") :
+                wait > 0 ? "保护期内" : owned < cost ? "材料不足" : approvedCost_ ? "确认消耗材料" : trEnZh("Forge Unique", "锻造唯一");
             drawSlotButton(canvas, action, actionLabel,
                            canPay ? std::optional<std::uint32_t>(0x68776Bu) : std::nullopt,
                            canPay && action.contains(mouse), false);
             if (ctx.pressed() && canPay && action.contains(mouse)) {
-                if (approvedCost_ == cost) {
-                    ctx.net.sendChat("/forge " + content().petal(stagedPetal_).id + " " + std::to_string(cost));
+                if (approvedCost_ == quote) {
+                    ctx.net.requestZenithForge(material, cost, garden);
+                    ctx.net.forgetTitanHolder(query);
                     approvedCost_ = 0;
-                } else approvedCost_ = cost;
+                } else approvedCost_ = quote;
                 return true;
             }
         } else {
@@ -344,7 +358,7 @@ bool TitanPanel::render(MenuContext& ctx) {
                 [&](std::uint16_t index, std::uint32_t count) {
                     SlotCell cell;
                     cell.count = count;
-                    cell.greyed = !petalCraftsToApex(content(), index) || content().petal(index).isAdminPetal;
+                    cell.greyed = index == content().petalIndex("fragment") || !petalCraftsToApex(content(), index) || content().petal(index).isAdminPetal;
                     cell.badge = "x" + stackCountText(count);
                     return cell;
                 }, search_);
@@ -352,6 +366,14 @@ bool TitanPanel::render(MenuContext& ctx) {
                 stagedPetal_ = pick->petalIndex;
                 approvedCost_ = 0;
             }
+        }
+        if (staged && preview.contains(mouse)) {
+            const double reload = profile.skills.reloadScale() * (1.0 - barReloadCut(
+                content(), [&](int i) { return profile.equipped(content(), i); }, &profile.skills));
+            const auto lines = petalTooltipLines(stagedPetal_, Rarity::Zenith, profile.skills, reload);
+            const auto size = measureTooltip(lines, 0.0, 0.0, ctx.altMode);
+            const auto at = tooltipAnchor(preview, size, canvas.width(), canvas.height());
+            paintTooltip(canvas, at.x, at.y, lines, 0.0, 0.0, ctx.altMode);
         }
         return !(ctx.pressed() && card.close.contains(mouse));
     }

@@ -485,17 +485,6 @@ WornSlot wornSlot(const PlayerRecord& record, std::size_t slot, Realm realm) {
     // than resolving to whatever index 0 happens to be.
     if (worn.petalIndex == kInvalidIndex) worn.petalIndex = kNoPetal;
     worn.rarity = item.rarity;
-    // A hammer upgrade belongs to the account. The physical contested item
-    // retains its original identity for every transfer, refund and lease check.
-    if (item.rarity == Rarity::Ascendant && item.petalType == "mjolnir") {
-        int upgrades = PlayerRecord::stackCount(record.extra["zenithForgeCounts"]["mjolnir"]);
-        for (std::size_t i = 0; i < slot && upgrades > 0; ++i) {
-            const auto& prior = record.loadout[i];
-            if (prior && prior->rarity == Rarity::Ascendant && prior->petalType == "mjolnir") --upgrades;
-        }
-        if (upgrades > 0) worn.rarity = Rarity::Zenith;
-    }
-
     if (realm == Realm::Maze && worn.petalIndex != kNoPetal) {
         worn.rarity = clampRarity(std::max(0, petalTier(worn.rarity) - 1));
         if (slot < kLoadoutActiveSlots && rarityIndex(worn.rarity) > rarityIndex(Rarity::Mythic)) {
@@ -635,6 +624,7 @@ struct GameServer::PendingLocalHyper {
     bool submitted = false, publishing = false;
     bool cancelledForConflict = false;
     bool apexHammer = false;
+    int quoted = 0;
     int retriesRemaining = 1;
 
     void capturePlan(Database& database, HyperForgePlan next) {
@@ -706,7 +696,7 @@ Json transferableProgress(const PlayerRecord& record) {
             "loadoutInInventory", "loadoutRowWidth", "loadoutPresets", "skills", "tp", "talentPointBonus",
             "mazeTotalXP", "mazeSkills", "mazeTp", "dailyStreak", "lastStreakDate",
             "lastStreakReward", "loadoutPresetSkills", "presetAutosaveOff",
-            "titanForgeCounts", "zenithForgeCounts", "lockedShopRotation", "lockedShopOffers",
+            "titanForgeCounts", "lockedShopRotation", "lockedShopOffers",
             "lockedShopOffersRotation", "shopTierLocks", "dailyDropBonus",
             "titanHammerLeases", "titanHammerExpiresAt", "temporaryHyperHammer",
             "waveBonusHammerDay", "waveStars", "waveBestCleared", "riftPrizes", "practiceRecords",
@@ -734,7 +724,7 @@ Json GameServer::accountTransfer(const std::string& token, const Json& request) 
     if (database_.authoritative() || config_.authorityAuth || pendingLocalHyper_ || persistenceFrozen_)
         return transferError("busy");
     const auto action = request["action"].asString();
-    constexpr std::size_t maxTransferRecords = 512;
+    constexpr std::size_t maxStagedImports = 512;
     constexpr int maxPendingTransfers = 16;
     constexpr std::int64_t stageWindowMillis = 90000;
     const auto now = database_.nowMillis();
@@ -792,7 +782,7 @@ Json GameServer::accountTransfer(const std::string& token, const Json& request) 
             if (forgeClaims.size() != 0 && !request["releaseForgeClaims"].asBool())
                 return transferError("transfer_forge_review");
             const auto& journal = database_.storedTable("accountTransferOutgoing");
-            if (journal.size() >= maxTransferRecords) return transferError("transfer_capacity");
+            // Keep completed and cancelled receipts for replay protection.
             if (std::count_if(journal.members().begin(), journal.members().end(),
                     [&](const auto& entry) { return unfinished(entry.second); }) >= maxPendingTransfers)
                 return transferError("transfer_capacity");
@@ -814,8 +804,26 @@ Json GameServer::accountTransfer(const std::string& token, const Json& request) 
             row["expiresAt"] = Json(static_cast<long long>(now + stageWindowMillis));
             if (forgeClaims.size() != 0) {
                 auto snapshot = *progress;
-                for (const auto& claim : forgeClaims.items())
-                    discardForgeCopy(snapshot, claim.asString(), true);
+                // Only the destination snapshot receives materials. Retries reuse
+                // this frozen snapshot and cancellation leaves the source untouched.
+                for (const auto& claim : forgeClaims.items()) {
+                    const auto slot = claim.asString();
+                    if (!discardForgeCopy(snapshot, slot, true)) continue;
+                    const auto& entry = database_.storedTable("hyperForges")[slot];
+                    const auto petal = slot.substr(slot.rfind(':') + 1);
+                    const auto input = entry["input"].asString(petal == "mjolnir" ? "fragment" : petal);
+                    const auto tier = zenithClaim(slot) || slot.rfind("apex-hammer:", 0) == 0
+                        ? Rarity::Ascendant : Rarity::Unique;
+                    const auto refund = hyperForgeRefund(std::max(1, entry["paid"].asInt(5)));
+                    const auto material = "petal_" + input;
+                    if (snapshot.itemCount(tier, material) > kMaxStackCount - refund)
+                        return transferError("transfer_refund_full");
+                    if (input == "timed_mjolnir") {
+                        if (refund > 10 || tier != Rarity::Unique) return transferError("transfer_refund_full");
+                        expireHammerLeases(snapshot, now);
+                        for (int n = 0; n < refund; ++n) addHammerLease(snapshot, now);
+                    } else snapshot.addItem(tier, material, refund);
+                }
                 row["progress"] = transferableProgress(snapshot);
                 row["forgeClaimsToRelease"] = forgeClaims;
             } else {
@@ -880,8 +888,6 @@ Json GameServer::accountTransfer(const std::string& token, const Json& request) 
         const auto cutoff = database_.storedTable("accountTransferMeta")["stageCutoff"].asInt64();
         if (expiresAt <= now || expiresAt <= cutoff || expiresAt > now + 2 * stageWindowMillis)
             return transferError("stage_expired");
-        if (database_.storedTable("accountTransferIncoming").size() >= maxTransferRecords)
-            return transferError("transfer_capacity");
         const auto reject = [&](const std::string& reason) -> Json {
             const auto reply = transferError(reason);
             database_.rawTable("accountTransferIncoming")[key] = reply;
@@ -898,10 +904,11 @@ Json GameServer::accountTransfer(const std::string& token, const Json& request) 
         // Include space for this account's ID in each matching redeemed-code row.
         const auto payloadBytes = request["progress"].dump().size() + request["codes"].size() * 96;
         constexpr std::size_t maxImportedBytes = 32 * 1024 * 1024;
-        std::size_t usedBytes = 0;
+        std::size_t usedBytes = 0, stagedImports = 0;
         // Active receipts are retained for deduplication, but no longer reserve import space.
         for (const auto& [key, row] : database_.storedTable("accountTransferIncoming").members()) {
             if (row["state"].asString() != "staged") continue;
+            if (++stagedImports >= maxStagedImports) return transferError("transfer_capacity");
             usedBytes += static_cast<std::size_t>(std::max<std::int64_t>(0, row["bytes"].asInt64()));
         }
         if (payloadBytes > maxImportedBytes || usedBytes > maxImportedBytes - payloadBytes)
@@ -1652,7 +1659,8 @@ void GameServer::serviceSharedViews() {
             } else if(work.query["kind"].asString()=="titan") {
                 w.u8(static_cast<std::uint8_t>(net::ServerMessage::TitanHolder));w.u16(work.query["petal"].asInt());
                 w.str(view["name"].asString());w.u32(static_cast<std::uint32_t>(view["remaining"].asDouble()));
-                w.u8(view["cost"].asInt());w.u8(std::min(255,view["held"].asInt()));
+                w.u32(view["cost"].asInt());w.u8(std::min(255,view["held"].asInt()));
+                w.boolean(work.query["titan"].asString()=="zenith-garden");
             } else {
                 w.u8(static_cast<std::uint8_t>(net::ServerMessage::Leaderboard));w.u8(view["rows"].size());
                 w.u32(view["users"].asInt());w.u32(view["active"].asInt());
@@ -1688,7 +1696,7 @@ void GameServer::finishSharedHyper(const Json& result) {
             ByteWriter w;w.u8(static_cast<std::uint8_t>(net::ServerMessage::TitanForgeResult));w.boolean(ok);
             const auto output=content().petalIndex(hyperForgeOutput(content().petal(pendingHyper_.petal).id));
             w.u16(ok?output:pendingHyper_.petal);w.str(ok?"":reason);w.u32(ok ? 1 : 0);peer->send(w);
-            if(ok)announceRareCraft(*session,output,pendingHyper_.request["apexHammer"].asBool() ? Rarity::Ascendant : Rarity::Apex,1,result["consumed"].asInt(),true);
+            if(ok)announceRareCraft(*session,output,zenithScope(pendingHyper_.request["titan"].asString()) ? Rarity::Zenith : pendingHyper_.request["apexHammer"].asBool() ? Rarity::Ascendant : Rarity::Apex,1,result["consumed"].asInt(),true);
         } else sendNotice(*peer,ok?net::NoticeSeverity::Info:net::NoticeSeverity::Warning,reason);
     }
     pendingHyper_=PendingHyper{};
@@ -4699,18 +4707,6 @@ void GameServer::sendProfile(Session& session, net::Connection& connection) {
     }
     w.patchU16(ledgerAt, ledgerSize);
 
-    const auto uniqueAt = w.reserveU16();
-    std::uint16_t uniqueEntries = 0;
-    for (const auto& [id, saved] : std::as_const(record.extra)["zenithForgeCounts"].members()) {
-        const auto index = content().petalIndex(id);
-        const int completed = PlayerRecord::stackCount(saved);
-        if (index == kInvalidIndex || !completed) continue;
-        w.u16(index);
-        w.u32(static_cast<std::uint32_t>(completed));
-        ++uniqueEntries;
-    }
-    w.patchU16(uniqueAt, uniqueEntries);
-
     const auto leaseCountAt = w.reserveU16();
     std::uint16_t leaseCount = 0;
     const auto& leases = std::as_const(record.extra)["titanHammerLeases"];
@@ -6540,6 +6536,7 @@ void GameServer::handleAbsorb(Session& session, net::Connection& connection,
     const auto mode = reader.u8();
     const int stackCount = reader.u16();
     std::vector<Stack> stacks;
+    std::unordered_map<std::uint32_t, std::size_t> positions;
     stacks.reserve(static_cast<std::size_t>(std::min(stackCount, kMaxAbsorbStacks)));
     bool malformed = mode != 0 || stackCount <= 0 || stackCount > kMaxAbsorbStacks;
     // Always consume the declared stacks (capped) so a trailing password string
@@ -6560,11 +6557,10 @@ void GameServer::handleAbsorb(Session& session, net::Connection& connection,
         stack.rarity = static_cast<Rarity>(rarity);
         // One stack per petal and tier: a request naming one twice is asking
         // for the sum of them, and is checked against the bag as that.
-        const auto same = std::find_if(stacks.begin(), stacks.end(), [&](const Stack& other) {
-            return other.petalIndex == stack.petalIndex && other.rarity == stack.rarity;
-        });
-        if (same != stacks.end()) same->count += stack.count;
-        else stacks.push_back(stack);
+        const auto key = (static_cast<std::uint32_t>(stack.petalIndex) << 8) | rarity;
+        const auto slot = positions.emplace(key, stacks.size());
+        if (slot.second) stacks.push_back(stack);
+        else stacks[slot.first->second].count += stack.count;
     }
     const std::string password = reader.ok() ? reader.str() : std::string();
     if (!reader.ok() || !session.authenticated()) return;
@@ -6673,14 +6669,17 @@ void GameServer::handleTitanForge(Session& session, net::Connection& connection,
     const std::uint16_t petalIndex = reader.u16();
     const auto forgeMode=reader.u8();
     const bool apexHammer=forgeMode==kApexHammerForgeMode;
-    const bool hyper=forgeMode==1 || apexHammer;
+    const bool zenith = forgeMode == kZenithForgeMode;
+    const auto quoted = zenith ? reader.u32() : 0u;
+    const bool quotedGarden = zenith && reader.boolean();
+    const bool hyper=forgeMode==1 || apexHammer || zenith;
     const bool eternalFragment=forgeMode==2;
     const bool timedHammer=forgeMode==3;
     const bool batch = forgeMode == 4;
     const bool permanentHyper = forgeMode == kPermanentHyperForgeMode;
     const bool all = forgeMode == kTitanForgeAllMode ||
                      (permanentHyper && petalIndex == kNoPetal);
-    if (forgeMode > kApexHammerForgeMode ||
+    if (forgeMode > kZenithForgeMode ||
         (forgeMode == kTitanForgeAllMode && petalIndex != kNoPetal)) return;
     if (!reader.ok() || !session.authenticated()) return;
 
@@ -6799,17 +6798,26 @@ void GameServer::handleTitanForge(Session& session, net::Connection& connection,
     }
     if (eternalFragment && petal.id != "fragment") { reply(false,"该配方仅用于永恒碎片。"); return; }
     if (timedHammer && petal.id != "fragment") { reply(false,"限时锤配方仅接受超级碎片。"); return; }
-    if (!(hyper ? hyperForgeEligible(petal.id) : titanForgeEligible(petal.id))) {
+    if (zenith && (petal.isAdminPetal || !petalCraftsToApex(content(),petalIndex) ||
+                   quoted < 5 || quoted > 1000005 || session.inRift || session.arena ||
+                   session.controlledBy || session.controlling)) {
+        reply(false,"无法争夺这份唯一。");return;
+    }
+    if (!zenith && !(hyper ? hyperForgeEligible(petal.id) : titanForgeEligible(petal.id))) {
         reply(false, hyper ? "超凡锤子需10个永恒碎片，不能用限时永恒锤或血祭。" : "该花瓣不能用于泰坦锻造。");
         return;
     }
     if (apexHammer && petal.id != "fragment") { reply(false,"Apex雷神之锤需要5个Apex碎片。"); return; }
     if(hyper) {
-        const auto titan=titanForgeScope(worldMaps_,body->realm);
+        auto titan=titanForgeScope(worldMaps_,body->realm);
+        if (zenith) {
+            if (quotedGarden != (titan=="garden")) {reply(false,"泰坦已改变，请重新确认。");return;}
+            titan=quotedGarden ? "zenith-garden" : "zenith-jungle";
+        }
         outputIndex=content().petalIndex(hyperForgeOutput(petal.id));
         if(outputIndex>=content().petalCount()){reply(false,"超凡产物不存在。");return;}
         if(config_.authorityAuth) {
-            Json request=Json::object();request["action"]="forge";request["input"]=petal.id;request["titan"]=titan;request["apexHammer"]=apexHammer;
+            Json request=Json::object();request["action"]="forge";request["input"]=petal.id;request["titan"]=titan;request["apexHammer"]=apexHammer;request["quoted"]=static_cast<int>(quoted);
             if(!beginSharedHyper(session,connection,request,petalIndex,true))reply(false,"超凡事务正在处理，请稍后重试。");
             return;
         }
@@ -6818,7 +6826,7 @@ void GameServer::handleTitanForge(Session& session, net::Connection& connection,
             return;
         }
         const auto state=hyperForgeState(database_,hyperForgeOutput(petal.id),titan,apexHammer);
-        if(state.owner==session.userId){reply(false,"你已经持有该超凡花瓣。");return;}
+        if(state.owner==session.userId){reply(false,zenith ? "你已持有这份唯一。" : "你已经持有该超凡花瓣。");return;}
         if(state.abandonedBy==session.userId){
             reply(false,kHyperAbandonedRefusal);
             return;
@@ -6826,10 +6834,11 @@ void GameServer::handleTitanForge(Session& session, net::Connection& connection,
         if(state.protectedUntil>database_.nowMillis()){
             reply(false,"保护期尚未结束，剩余"+std::to_string((state.protectedUntil-database_.nowMillis()+59999)/60000)+"分钟。");return;
         }
-        const int cost=apexHammer ? kApexHammerForgeCost : hyperForgeCost(state.claims,petal.id);
-        const auto materialTier=apexHammer ? Rarity::Ascendant : Rarity::Unique;
+        const int cost=zenith ? zenithPrice(state.claims) : apexHammer ? kApexHammerForgeCost : hyperForgeCost(state.claims,petal.id);
+        if (zenith && quoted != static_cast<unsigned>(cost)) {reply(false,"价格已变，请重新确认。");return;}
+        const auto materialTier=zenith || apexHammer ? Rarity::Ascendant : Rarity::Unique;
         if(liveRecord(session).itemCount(materialTier,inventoryKey(petalIndex))<cost){
-            reply(false,apexHammer ? "需要5个未装备的Apex碎片。" :
+            reply(false,zenith ? "需要"+std::to_string(cost)+"个未装备的 Apex 材料。" : apexHammer ? "需要5个未装备的Apex碎片。" :
                 "需要"+std::to_string(cost)+"个未装备的同种永恒材料。");return;
         }
         if (database_.authoritative()) {
@@ -6841,12 +6850,13 @@ void GameServer::handleTitanForge(Session& session, net::Connection& connection,
             captureBossClocksForSave();
         }
         if (database_.backgroundSaveEnabled()) {
-            auto plan = planHyperForge(database_, session.userId, petal.id, database_.nowMillis(), {}, titan, apexHammer);
+            auto plan = planHyperForge(database_, session.userId, petal.id, database_.nowMillis(), {}, titan, apexHammer, quoted);
             if (!plan.result.ok) { reply(false, plan.result.reason); return; }
             auto pending = std::make_unique<PendingLocalHyper>();
             pending->capturePlan(database_, std::move(plan));
             pending->titan = titan;
             pending->apexHammer = apexHammer;
+            pending->quoted = quoted;
             pending->connection = connection.id();
             pending->input = petalIndex;
             pending->output = outputIndex;
@@ -6856,7 +6866,7 @@ void GameServer::handleTitanForge(Session& session, net::Connection& connection,
             pendingLocalHyper_ = std::move(pending);
             return;
         }
-        const auto result=forgeHyper(database_,session.userId,petal.id,database_.nowMillis(),{},titan,apexHammer);
+        const auto result=forgeHyper(database_,session.userId,petal.id,database_.nowMillis(),{},titan,apexHammer,quoted);
         if (database_.backgroundSaveEnabled() && database_.commitUncertain()) {
             // A rename may already have published the transaction. Stop before
             // answering or accepting another mutation against uncertain state.
@@ -6865,8 +6875,8 @@ void GameServer::handleTitanForge(Session& session, net::Connection& connection,
             return;
         }
         if(!result.ok){reply(false,result.reason);return;}
-        notifyLocalHyper(session.userId, outputIndex, result.affected, apexHammer);
-        announceRareCraft(session,outputIndex,apexHammer ? Rarity::Ascendant : Rarity::Apex,1,result.consumed,true);
+        notifyLocalHyper(session.userId, outputIndex, result.affected, apexHammer, zenith);
+        announceRareCraft(session,outputIndex,zenith ? Rarity::Zenith : apexHammer ? Rarity::Ascendant : Rarity::Apex,1,result.consumed,true);
         reply(true,"");return;
     }
     outputIndex = timedHammer ? content().petalIndex("timed_mjolnir") : petalIndex;
@@ -6902,7 +6912,7 @@ void GameServer::handleTitanForge(Session& session, net::Connection& connection,
 }
 
 void GameServer::notifyLocalHyper(const std::string& winner, std::uint16_t input,
-                                  const std::vector<std::string>& affected, bool apexHammer) {
+                                  const std::vector<std::string>& affected, bool apexHammer, bool zenith) {
     for (auto& [id, other] : sessions_) {
         if (!other.authenticated() ||
             std::find(affected.begin(), affected.end(), other.userId) == affected.end()) continue;
@@ -6910,8 +6920,8 @@ void GameServer::notifyLocalHyper(const std::string& winner, std::uint16_t input
         if (auto* peer = listener_.find(id)) {
             sendProfile(other, *peer);
             if (other.userId != winner)
-                sendNotice(*peer, net::NoticeSeverity::Warning, std::string(apexHammer ? "你的Apex" : "你的超凡") + content().petal(input).name +
-                           (apexHammer ? "已被夺取，已返还4个Apex碎片。" : "已被其他玩家夺取，已返还原投入材料，净损失1个永恒材料。"));
+                sendNotice(*peer, net::NoticeSeverity::Warning, std::string(zenith ? "你的唯一" : apexHammer ? "你的Apex" : "你的超凡") + content().petal(input).name +
+                           (zenith ? "已被夺取，已返还原投入的 Apex 材料，扣除 1 个。" : apexHammer ? "已被夺取，已返还4个Apex碎片。" : "已被其他玩家夺取，已返还原投入材料，净损失1个永恒材料。"));
         }
     }
 }
@@ -6938,7 +6948,7 @@ void GameServer::pollLocalHyper(bool shuttingDown) {
         if (!valid) {
             const auto& input = content().petal(pending.input).id;
             auto next = planHyperForge(database_, pending.user, input, database_.nowMillis(),
-                                       {}, pending.titan, pending.apexHammer);
+                                       {}, pending.titan, pending.apexHammer, pending.quoted);
             valid = next.result.ok;
             if (valid) pending.capturePlan(database_, std::move(next));
             else refusal = next.result.reason;
@@ -6986,7 +6996,7 @@ void GameServer::pollLocalHyper(bool shuttingDown) {
         captureBossClocksForSave();
         const double started = monotonicMillis();
         pending.plan.result = forgeHyper(database_, pending.user, content().petal(pending.input).id,
-                                         database_.nowMillis(), {}, pending.titan, pending.apexHammer);
+                                         database_.nowMillis(), {}, pending.titan, pending.apexHammer, pending.quoted);
         if (database_.commitUncertain()) {
             persistenceFrozen_ = true;
             running_.store(false);
@@ -7011,9 +7021,9 @@ void GameServer::pollLocalHyper(bool shuttingDown) {
             database_.markDirty();
         }
         if (!shuttingDown) {
-            notifyLocalHyper(pending.user, pending.output, pending.plan.result.affected, pending.apexHammer);
+            notifyLocalHyper(pending.user, pending.output, pending.plan.result.affected, pending.apexHammer, zenithScope(pending.titan));
             if (sameSession)
-                announceRareCraft(*session, pending.output, pending.apexHammer ? Rarity::Ascendant : Rarity::Apex, 1, pending.plan.result.consumed, true);
+                announceRareCraft(*session, pending.output, zenithScope(pending.titan) ? Rarity::Zenith : pending.apexHammer ? Rarity::Ascendant : Rarity::Apex, 1, pending.plan.result.consumed, true);
         }
     }
     for (const auto& [id, elapsed] : pending.councilActivityCredits) {
@@ -7039,8 +7049,10 @@ void GameServer::handleTitanHolder(Session& session, net::Connection& connection
     const std::uint16_t petalIndex = reader.u16();
     if (!reader.ok() || !session.authenticated()) return;
     const bool apexHammer = petalIndex == kNoPetal;
-    if (!apexHammer && petalIndex >= content().petalCount()) return;
-    const auto material = apexHammer ? std::string("fragment") : content().petal(petalIndex).id;
+    const bool zenith = !apexHammer && (petalIndex & kZenithQuery);
+    const auto index = zenith ? petalIndex ^ kZenithQuery : petalIndex;
+    if (!apexHammer && static_cast<std::size_t>(index) >= content().petalCount()) return;
+    const auto material = apexHammer ? std::string("fragment") : content().petal(index).id;
     // Each answer can be a sweep of every account, so one session gets one
     // every kTitanHolderQueryMillis; the client asks again for one dropped.
     if (wallClockMillis_ < session.nextTitanQueryMillis) return;
@@ -7054,9 +7066,11 @@ void GameServer::handleTitanHolder(Session& session, net::Connection& connection
         return;
     }
     session.nextTitanQueryMillis = wallClockMillis_ + kTitanHolderQueryMillis;
+    auto scope=titanForgeScope(worldMaps_,body->realm);
+    if (zenith) scope=scope=="garden" ? "zenith-garden" : "zenith-jungle";
     if(config_.authorityHyper) {
         Json query=Json::object();query["kind"]="titan";query["petal"]=petalIndex;
-        query["input"]=material;query["apexHammer"]=apexHammer;query["titan"]=titanForgeScope(worldMaps_,body->realm);query["account"]=session.userId;
+        query["input"]=material;query["apexHammer"]=apexHammer;query["titan"]=scope;query["account"]=session.userId;
         queueSharedView(session,connection,query);return;
     }
 
@@ -7064,12 +7078,13 @@ void GameServer::handleTitanHolder(Session& session, net::Connection& connection
     ByteWriter w;
     w.u8(static_cast<std::uint8_t>(net::ServerMessage::TitanHolder));
     w.u16(petalIndex);
-    const auto state=hyperForgeState(database_,hyperForgeOutput(material),titanForgeScope(worldMaps_,body->realm),apexHammer);
+    const auto state=hyperForgeState(database_,hyperForgeOutput(material),scope,apexHammer);
     const auto* owner=database_.findUserById(state.owner);
     w.str(owner?owner->username:"");
     w.u32(static_cast<std::uint32_t>(std::max<std::int64_t>(0,state.protectedUntil-database_.nowMillis())));
-    w.u8(static_cast<std::uint8_t>(apexHammer ? kApexHammerForgeCost : hyperForgeCost(state.claims,material)));
+    w.u32(zenith ? zenithPrice(state.claims) : apexHammer ? kApexHammerForgeCost : hyperForgeCost(state.claims,material));
     w.u8(static_cast<std::uint8_t>(std::min(255,hyperHoldingCount(database_,session.userId))));
+    w.boolean(scope=="zenith-garden");
     connection.send(w);
 }
 
@@ -8427,7 +8442,7 @@ void GameServer::handleLeaderboard(const Session& session, net::Connection& conn
         cache.refreshAtMillis = wallClockMillis_ + kLeaderboardCacheMillis;
     }
     if (wallClockMillis_ >= leaderboardHoldingsRefreshAtMillis_) {
-        leaderboardHoldings_ = apexHoldingBoard(database_);
+        leaderboardHoldings_ = zenithHoldingBoard(database_);
         leaderboardHoldingsRefreshAtMillis_ = wallClockMillis_ + kLeaderboardCacheMillis;
     }
 

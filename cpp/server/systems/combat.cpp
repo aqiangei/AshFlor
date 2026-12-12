@@ -820,6 +820,11 @@ bool CombatSystem::canDamage(const World& world, Entity source, Entity victim) {
     // actually share and because combat has no business knowing what a
     // splitter is. A bot's connection is 0 and two bots are still enemies.
     if (oneConnection(world, sourcePlayer, victimPlayer)) return false;
+    // The Corruption escort only fights wild mobs, even inside a PvP aura.
+    if (sourcePlayer != NULL_ENTITY && world.has<Pet>(source) && !isWildMob(world, victim)) {
+        const auto* slots = world.tryGet<PetalSlotState>(sourcePlayer);
+        if (slots && slots->corruptionGambler == source) return false;
+    }
     // Equip Corruption to become neutral to the Gambler and its ring.
     if ((victimPlayer != NULL_ENTITY && sourcePlayer == NULL_ENTITY &&
          woreCorruption(world, victimPlayer) && isGamblerAttack(world, source)) ||
@@ -3285,7 +3290,7 @@ void CombatSystem::tickAfflictions(World& world, const ContentRegistry& content,
             }
             double dps = afflictions.poisonPerSecond;
             if (const PlayerModifiers* modifiers = world.tryGet<PlayerModifiers>(e)) {
-                dps = std::max(0.0, dps - modifiers->poisonArmor);
+                dps = std::max(0.0, dps - modifiers->poisonArmor) * modifiers->statusDamageTakenScale;
             }
             if (dps > 0.0) poison_.push_back({e, afflictions.poisonSource, dps * dt});
         } else {
@@ -3320,7 +3325,8 @@ void CombatSystem::tickAfflictions(World& world, const ContentRegistry& content,
     const auto applyBurn = [&](const PoisonTick& burn, Entity source) {
         const auto* modifiers = world.tryGet<PlayerModifiers>(burn.victim);
         const auto ice = iceScales.find(burn.victim);
-        const double resistance = modifiers ? 1.0 - modifiers->fireResistance : 1.0;
+        const double resistance = modifiers
+            ? (1.0 - modifiers->fireResistance) * modifiers->statusDamageTakenScale : 1.0;
         const double iceScale = ice != iceScales.end() ? ice->second : 1.0;
         applyDamage(world, burn.victim, source, burn.amount * resistance * iceScale,
                     nowMillis, DamageKind::Burn, burn.critical);

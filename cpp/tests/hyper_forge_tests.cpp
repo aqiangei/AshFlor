@@ -539,3 +539,66 @@ TEST(hyper_hammer_ten_fragment_cost_applies_independently_to_both_titans_and_cou
     f.db.progress(f.a).addItem(Rarity::Apex,"petal_leaf",3);f.give(f.a,"rose");
     const auto before=f.db.serialise();CHECK(!forgeHyper(f.db,f.a,"rose",0).ok);CHECK_EQ(f.db.serialise(),before);
 }
+
+TEST(zenith_each_titan_has_one_owner_and_reclaims_equipment_at_the_quoted_price) {
+    Fixture f;
+    const auto c=f.db.createUser("third","password8").account->id;
+    for (const auto& id : {f.a,f.b,c}) f.db.progress(id).addItem(Rarity::Ascendant,"petal_rose",20);
+    const auto take=[&](const std::string& id,int price,std::int64_t at,const std::string& scope="zenith-garden"){
+        return forgeHyper(f.db,id,"rose",at,{},scope,false,price).ok;
+    };
+    CHECK(take(f.a,5,0));
+    constexpr auto until=15LL*3600000;
+    CHECK(!take(f.a,6,until));
+    CHECK(!take(f.a,5,0,"zenith-jungle"));
+    CHECK(take(c,5,0,"zenith-jungle"));
+    CHECK(!take(f.b,6,until-1));
+    CHECK(!take(f.b,5,until));
+    CHECK_EQ(hyperHoldingCount(f.db,f.a),0);
+    auto& p=f.db.progress(f.a);
+    p.addItem(Rarity::Zenith,"petal_rose",-1);
+    StoredItem item;item.petalType="rose";item.rarity=Rarity::Zenith;
+    p.loadout.resize(20);p.loadout[0]=item;p.loadoutPresets["K1"]={item};
+    CHECK(!take(f.a,6,until,"zenith-jungle"));
+    CHECK(take(f.b,6,until));
+    CHECK(!f.db.progress(f.a).loadout[0]);
+    CHECK(!f.db.progress(f.a).loadoutPresets["K1"][0]);
+    CHECK_EQ(f.db.progress(f.a).itemCount(Rarity::Ascendant,"petal_rose"),19);
+    CHECK_EQ(f.db.progress(f.b).itemCount(Rarity::Ascendant,"petal_rose"),14);
+    const auto state=hyperForgeState(f.db,"rose","zenith-garden");
+    CHECK_EQ(state.protectedUntil,until+14LL*3600000);
+    CHECK_EQ(state.owner,f.b);
+    CHECK_EQ(hyperForgeState(f.db,"rose","zenith-jungle").owner,c);
+    CHECK(!take(f.a,6,state.protectedUntil));
+    CHECK(take(f.a,7,state.protectedUntil));
+    CHECK_EQ(f.db.progress(f.b).itemCount(Rarity::Ascendant,"petal_rose"),19);
+    CHECK_EQ(f.db.progress(f.b).itemCount(Rarity::Zenith,"petal_rose"),0);
+    CHECK_EQ(zenithPrice(20),25);
+}
+
+TEST(zenith_hammer_is_a_single_claim_from_apex_fragments) {
+    Fixture f;
+    for (const auto& id : {f.a,f.b}) f.db.progress(id).addItem(Rarity::Ascendant,"petal_fragment",6);
+    CHECK(forgeHyper(f.db,f.a,"fragment",0,{},"zenith-garden",false,5).ok);
+    CHECK_EQ(f.db.progress(f.a).itemCount(Rarity::Zenith,"petal_mjolnir"),1);
+    CHECK(forgeHyper(f.db,f.b,"fragment",15LL*3600000,{},"zenith-garden",false,6).ok);
+    CHECK_EQ(f.db.progress(f.a).itemCount(Rarity::Zenith,"petal_mjolnir"),0);
+    CHECK_EQ(f.db.progress(f.a).itemCount(Rarity::Ascendant,"petal_fragment"),5);
+}
+
+TEST(zenith_failed_save_rolls_back_both_accounts_and_owner) {
+    Database db;std::string error;
+    db.load("/proc/florr-zenith-cannot-write.json",error);db.setPasswordCost(4);
+    const auto a=db.createUser("former","password8").account->id;
+    const auto b=db.createUser("challenger","password8").account->id;
+    db.progress(a).addItem(Rarity::Zenith,"petal_rose",1);
+    db.progress(b).addItem(Rarity::Ascendant,"petal_rose",6);
+    Json row=Json::object();row["owner"]=a;row["claims"]=1;row["paid"]=5;
+    db.rawTable("hyperForges")["zenith-garden:rose"]=row;
+    CHECK(!forgeHyper(db,b,"rose",12345,{},"zenith-garden",false,6).ok);
+    CHECK_EQ(db.progress(a).itemCount(Rarity::Zenith,"petal_rose"),1);
+    CHECK_EQ(db.progress(a).itemCount(Rarity::Ascendant,"petal_rose"),0);
+    CHECK_EQ(db.progress(b).itemCount(Rarity::Ascendant,"petal_rose"),6);
+    CHECK_EQ(db.progress(b).itemCount(Rarity::Zenith,"petal_rose"),0);
+    CHECK_EQ(db.storedTable("hyperForges")["zenith-garden:rose"].dump(),row.dump());
+}

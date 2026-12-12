@@ -29,7 +29,7 @@ inline constexpr double kAbsorbXpByTier[] = {1, 4, 16, 80, 500, 3000, 18500, 140
 
 /// How many petal stacks one Absorb request may name. More than a grid holds:
 /// a type at every ladder tier for every petal there is.
-inline constexpr int kMaxAbsorbStacks = 4096;
+inline constexpr int kMaxAbsorbStacks = 8192;
 
 /// Whole base XP, summed before applying the talent and rounding once.
 inline double absorbUnits(Rarity rarity) {

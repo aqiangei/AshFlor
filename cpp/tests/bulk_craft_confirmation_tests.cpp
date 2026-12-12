@@ -5,6 +5,7 @@
 #include "server_harness.h"
 #include "fixture_content.h"
 #include "shared/game/hyper_petal_techniques.h"
+#include "shared/game/unique_petal_techniques.h"
 #include "client/render/world_renderer.h"
 #include "client/ui/craft_bulk_confirmation.h"
 #include "client/ui/text.h"
@@ -613,56 +614,6 @@ TEST(board_4629_only_a_failed_permanent_hyper_roll_adds_a_local_apex_notice) {
     CHECK_EQ(hasNotice(maker), 1);
 }
 
-TEST(zenith_forge_prices_are_per_account_and_petal_and_stale_quotes_cannot_spend) {
-    Harness h("zenith-forge", [](const std::string& path) {
-        for (const char* name : {"smithone", "smithtwo"}) {
-            seedUser(path, name, "Fixture42!");
-            seedStack(path, name, "petal_rose", Rarity::Ascendant, 11);
-            seedStack(path, name, "petal_rock", Rarity::Ascendant, 5);
-        }
-    }, dataDir(), 0);
-    CHECK(h.ready);
-    if (!h.ready) return;
-    const auto rose = content().petalIndex("rose");
-    const auto rock = content().petalIndex("rock");
-    for (const char* name : {"smithone", "smithtwo"}) {
-        NetClient client;
-        CHECK(loginAs(h, client, name, "Fixture42!"));
-        client.sendChat("/forge rose 5");
-        CHECK(awaitProfile(h, client, [&](const Profile& p) {
-            return p.stackCount(rose, Rarity::Zenith) == 1;
-        }));
-        client.sendChat("/forge rose 5");
-        client.sendChat("/forge rock 5");
-        CHECK(awaitProfile(h, client, [&](const Profile& p) {
-            return p.stackCount(rock, Rarity::Zenith) == 1;
-        }));
-        CHECK_EQ(client.profile().stackCount(rose, Rarity::Ascendant), 6u);
-        client.sendChat("/forge rose 6");
-        CHECK(awaitProfile(h, client, [&](const Profile& p) {
-            return p.stackCount(rose, Rarity::Zenith) == 2;
-        }));
-        CHECK_EQ(client.profile().stackCount(rose, Rarity::Ascendant), 0u);
-        CHECK_EQ(client.profile().uniqueForgeCounts.at(rose), 2u);
-        CHECK_EQ(client.profile().uniqueForgeCounts.at(rock), 1u);
-    }
-    h.server.shutdown();
-    Database reopened;
-    std::string error;
-    CHECK(reopened.load(h.dbPath, error));
-    for (const char* name : {"smithone", "smithtwo"}) {
-        const auto* account = reopened.findUser(name);
-        CHECK(account);
-        if (!account) continue;
-        const auto* record = reopened.findProgress(account->id);
-        CHECK(record);
-        if (!record) continue;
-        CHECK_EQ(record->extra["zenithForgeCounts"]["rose"].asInt(), 2);
-        CHECK_EQ(record->itemCount(Rarity::Zenith, "petal_rose"), 2);
-        CHECK_EQ(record->itemCount(Rarity::Ascendant, "petal_rose"), 0);
-    }
-}
-
 TEST(unique_forge_catalog_checks_every_petal_in_batches) {
     ContentRegistry registry;
     std::string error;
@@ -677,15 +628,16 @@ TEST(unique_forge_catalog_checks_every_petal_in_batches) {
             const auto& unique = registry.petalStats(index, Rarity::Zenith);
             for (const auto field : {&PetalStats::damage, &PetalStats::health, &PetalStats::bodyDamage,
                                      &PetalStats::critDamage, &PetalStats::poisonPerSecond,
-                                     &PetalStats::lightningDamagePerHit}) {
+                                     &PetalStats::lightningDamagePerHit, &PetalStats::heal,
+                                     &PetalStats::passiveHealPerSecond, &PetalStats::conditionalHealPerSecond,
+                                     &PetalStats::totemHealPerSecond, &PetalStats::shield,
+                                     &PetalStats::armorPerStack, &PetalStats::petalArmor}) {
                 const auto base = apex.*field;
                 CHECK(std::isfinite(unique.*field));
-                CHECK_NEAR(unique.*field, base > 0 ? 1.25 * base : base, 1e-7);
+                CHECK_NEAR(unique.*field, base > 0 ? 3.0 * base : base, 1e-7);
             }
-            for (const auto field : {&PetalStats::heal, &PetalStats::passiveHealPerSecond,
-                                     &PetalStats::conditionalHealPerSecond, &PetalStats::totemHealPerSecond,
-                                     &PetalStats::shield, &PetalStats::overhealShield, &PetalStats::armorPerStack,
-                                     &PetalStats::petalArmor, &PetalStats::flowerHealthBonus, &PetalStats::mana,
+            CHECK_NEAR(unique.modifiers.poisonArmor, 3.0 * apex.modifiers.poisonArmor, 1e-7);
+            for (const auto field : {&PetalStats::overhealShield, &PetalStats::flowerHealthBonus, &PetalStats::mana,
                                      &PetalStats::passiveManaPerSecond}) {
                 const auto base = apex.*field;
                 CHECK(std::isfinite(unique.*field));
@@ -697,49 +649,38 @@ TEST(unique_forge_catalog_checks_every_petal_in_batches) {
             const auto& id = registry.petal(index).id;
             CHECK_NEAR(unique.reloadMillis, apex.reloadMillis * (id == "splitter" ? 0.90 : 1.0), 1e-7);
             CHECK_NEAR(unique.summonRangeBonus, apex.summonRangeBonus * (id == "magic_poo" ? 1.10 : 1.0), 1e-7);
-            CHECK(hyperTechniqueInfo(id, Rarity::Zenith) == hyperTechniqueInfo(id, Rarity::Ascendant));
+            const auto role = uniqueRole(registry.petal(index), unique);
+            CHECK(role < UniqueRole::Count);
+            CHECK((role == UniqueRole::Copy) == (id == "mimic" || id == "magic_mimic"));
+            const auto* expected = hyperTechniqueInfo(id, Rarity::Ascendant);
+            for (const auto& entry : kUniqueTechniqueOverrides) {
+                if (entry.id == id) expected = &entry;
+            }
+            CHECK(hyperTechniqueInfo(id, Rarity::Zenith) == expected);
+            if (id == "antennae" || id == "observer") CHECK(unique.cameraZoom < apex.cameraZoom);
+            if (id == "bandage") CHECK_NEAR(unique.undeadMillis, apex.undeadMillis + 2000, 1e-6);
+            if (id == "disc") CHECK(unique.collisionResist > apex.collisionResist && unique.collisionResist < 1);
+            if (id == "magic_air") CHECK(unique.modifiers.playerRadius > apex.modifiers.playerRadius);
         }
         std::printf("Unique catalog entries %zu-%zu of %zu checked\n", start + 1, end, registry.petalCount());
     }
 }
 
-TEST(unique_forge_hammer_upgrades_only_owned_apex_gear_and_preserves_its_identity) {
-    Harness h("unique-hammer", [](const std::string& path) {
-        seedUser(path, "hammersmith", "Fixture42!");
-        seedStack(path, "hammersmith", "petal_fragment", Rarity::Ascendant, 11);
-        seedStack(path, "hammersmith", "petal_mjolnir", Rarity::Ascendant, 1);
-    }, dataDir(), 0);
-    CHECK(h.ready);
-    if (!h.ready) return;
-    NetClient client;
-    CHECK(loginAs(h, client, "hammersmith", "Fixture42!"));
-    const auto hammer = content().petalIndex("mjolnir");
-    const auto fragment = content().petalIndex("fragment");
-    client.sendChat("/forge mjolnir 5");
-    CHECK(awaitProfile(h, client, [&](const Profile& p) {
-        return p.stackCount(fragment, Rarity::Ascendant) == 6u;
-    }));
-    CHECK_EQ(client.profile().stackCount(hammer, Rarity::Ascendant), 1u);
-    client.sendChat("/forge mjolnir 6");
-    client.setLoadoutSlot(0, hammer, Rarity::Ascendant);
-    CHECK(awaitProfile(h, client, [&](const Profile& p) {
-        return !p.loadout.empty() && p.loadout[0].petalIndex == hammer && p.loadout[0].rarity == Rarity::Zenith;
-    }));
-    CHECK_EQ(client.profile().stackCount(fragment, Rarity::Ascendant), 6u);
-    client.setLoadoutSlot(0, kNoPetal, Rarity::Common);
-    CHECK(awaitProfile(h, client, [&](const Profile& p) {
-        return p.stackCount(hammer, Rarity::Ascendant) == 1u;
-    }));
-    CHECK_EQ(client.profile().stackCount(hammer, Rarity::Zenith), 0u);
-}
-
 TEST(unique_forge_titan_catalogue_selects_recipe_and_confirms_the_displayed_price) {
+    const double cell = kTileSize;
+    const auto map = fixtureMap(24,24,fixtureDoor("spawn","Spawn",cell*12,cell*12,cell,cell,true,0.0),
+        std::string(),std::string(),{},{},{},fixtureNpc(cell*12,cell*12,"titan","unique"));
+    const auto dir = stageDataDir("unique-catalogue",{{"garden",map}});
     Harness h("unique-catalogue", [](const std::string& path) {
         seedUser(path, "cataloguesmith", "Fixture42!");
         seedStack(path, "cataloguesmith", "petal_rose", Rarity::Ascendant, 11);
-    }, dataDir(), 0);
+    }, dir, 0);
     NetClient client;
     CHECK(h.ready && loginAs(h, client, "cataloguesmith", "Fixture42!"));
+    client.sendChat("/forge rose 5");
+    h.step(5,{&client});
+    client.joinGame(1280,720,"garden:spawn","cataloguesmith");
+    CHECK(h.stepUntil({&client},[&]{return client.status()==NetClient::Status::Playing;},200));
     if (!h.ready) return;
     Window window;
     std::string error;
@@ -770,6 +711,9 @@ TEST(unique_forge_titan_catalogue_selects_recipe_and_confirms_the_displayed_pric
     CHECK(panel.render(ctx));
     click(220, 501); // Unique petals in the fourth group
     click(400, 505); // the one centred bag stack
+    const auto key = rose | kZenithQuery;
+    CHECK(h.stepUntil({&client},[&]{return client.titanHolder(key)!=nullptr;},120));
+    CHECK(client.zenithGarden(key));
     click(400, 374); // review the five-petal price
     h.step(3, {&client});
     CHECK_EQ(client.profile().stackCount(rose, Rarity::Ascendant), 11u);
@@ -786,7 +730,7 @@ TEST(unique_forge_titan_catalogue_selects_recipe_and_confirms_the_displayed_pric
     h.step(3, {&client});
     CHECK_EQ(client.profile().stackCount(rose, Rarity::Ascendant), 6u);
     click(400, 374);
-    CHECK(awaitProfile(h, client, [&](const Profile& p) {
-        return p.stackCount(rose, Rarity::Zenith) == 2u;
-    }));
+    h.step(15,{&client});
+    CHECK_EQ(client.profile().stackCount(rose,Rarity::Zenith),1u);
+    CHECK_EQ(client.profile().stackCount(rose,Rarity::Ascendant),6u);
 }

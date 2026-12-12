@@ -111,7 +111,7 @@ def compile_all():
     src=raw.decode()
     for group,items in i18n.items():
         anchor='constexpr Pair '+group+'[] = {'
-        old=src.split(anchor)[1].split('};')[0]
+        old=(ROOT/'cpp/shared/game/petal_names_zh.inc').read_text(encoding='utf8') if group=='kPetals' else src.split(anchor)[1].split('};')[0]
         rows='\n'.join('    {'+q(k)+', '+q(v)+'},' for k,v in items.items() if '"'+k+'"' not in old)
         out='canopy_'+group+'.inc'
         save(path.parent/out, (rows+'\n').encode())

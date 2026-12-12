@@ -166,7 +166,7 @@ async function parallelMirrorAsset(fetchAsset, {mirror, origin, path, progress, 
 }
 // IndexedDB also works on the HTTP game entrances. Keep one complete package
 // per origin, so a release change cannot leave obsolete packages piling up.
-async function packedWasmCache(path, bytes) {
+async function packedWasmCache(path, bytes, previous=false) {
   if (!/^\/client-assets\/sha256-[a-f0-9]{64}\/bundle\.wasm\.bin$/.test(path)) return null;
   let db;
   try {
@@ -180,7 +180,7 @@ async function packedWasmCache(path, bytes) {
       const tx = db.transaction('packages', bytes ? 'readwrite' : 'readonly');
       const store = tx.objectStore('packages');
       const request = bytes ? store.put({path, bytes}, 'wasm') : store.get('wasm');
-      tx.oncomplete = () => resolve(!bytes && request.result?.path === path ? request.result.bytes : null);
+      tx.oncomplete = () => resolve(previous ? request.result : (!bytes && request.result?.path === path ? request.result.bytes : null));
       tx.onabort = tx.onerror = reject;
     });
   } catch {
@@ -188,4 +188,88 @@ async function packedWasmCache(path, bytes) {
   } finally {
     db?.close();
   }
+}
+
+// HTTP game entries lack SubtleCrypto. Verify the reconstructed module against
+// the same SHA-256 used by its immutable URL before compiling or caching it.
+function moduleDigest(bytes) {
+  const h = new Uint32Array(8), k = new Uint32Array(64);
+  for (let n=2,i=0; i<64; n++) {
+    let prime=true;
+    for(let d=2;d*d<=n;d++) if(n%d===0){ prime=false; break; }
+    if(!prime) continue;
+    if(i<8) h[i]=Math.sqrt(n)*4294967296;
+    k[i++]=Math.cbrt(n)*4294967296;
+  }
+  const w=new Uint32Array(64);
+  const rotate=(v,r)=>(v>>>r)|(v<<(32-r));
+  const end=Math.ceil((bytes.length+9)/64)*64;
+  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  for(let off=0;off<end;off+=64){
+    if(off+64<=bytes.length){
+      for(let j=0;j<16;j++) w[j]=view.getUint32(off+4*j);
+    }else{
+      w.fill(0,0,16);
+      for(let j=0;j<64 && off+j<=bytes.length;j++)
+        w[j>>2]|=(off+j===bytes.length?128:bytes[off+j])<<(24-(j%4)*8);
+      if(off+64===end) w[15]=bytes.length*8;
+    }
+    for(let j=16;j<64;j++){
+      const x=w[j-15],y=w[j-2];
+      w[j]=w[j-16]+(rotate(x,7)^rotate(x,18)^(x>>>3))+w[j-7]+(rotate(y,17)^rotate(y,19)^(y>>>10));
+    }
+    let a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],z=h[7];
+    for(let j=0;j<64;j++){
+      const t=z+(rotate(e,6)^rotate(e,11)^rotate(e,25))+((e&f)^(~e&g))+k[j]+w[j];
+      const u=(rotate(a,2)^rotate(a,13)^rotate(a,22))+((a&b)^(a&c)^(b&c));
+      z=g;g=f;f=e;e=(d+t)|0;d=c;c=b;b=a;a=(t+u)|0;
+    }
+    h[0]+=a;h[1]+=b;h[2]+=c;h[3]+=d;h[4]+=e;h[5]+=f;h[6]+=g;h[7]+=z;
+  }
+  return Array.from(h,x=>x.toString(16).padStart(8,'0')).join('');
+}
+function patchModule(base, commands, digest) {
+  const view=new DataView(commands.buffer,commands.byteOffset,commands.byteLength);
+  let pos=0, next=0;
+  const word=()=>{const v=view.getUint32(pos,true);pos+=4;return v;};
+  const size=word();
+  if(!size || size>96*1024*1024) throw Error('Invalid module size');
+  const out=new Uint8Array(size);
+  while(pos<commands.length){
+    const cmd=word(),len=cmd&0x7fffffff, copy=cmd>>>31;
+    const input=copy?base:commands, at=copy?word():pos;
+    if(!len || next+len>size || at+len>input.length) throw Error('Invalid delta');
+    out.set(input.subarray(at,at+len),next);
+    next+=len;
+    if(!copy) pos+=len;
+  }
+  if(next!==size || moduleDigest(out)!==digest) throw Error('Wrong module digest');
+  return out;
+}
+async function upgradeCachedModule(previous, assets, fetchAsset, phase) {
+  const tag=path=>/^\/client-assets\/sha256-([a-f0-9]{64})\/bundle\.wasm\.bin$/.exec(path)?.[1];
+  const from=tag(previous?.path), to=tag(assets['bundle.wasm.bin']);
+  const digest=/^\/client-assets\/sha256-([a-f0-9]{64})\/bundle\.wasm$/.exec(assets['bundle.wasm'])?.[1];
+  if(!from || !to || from===to || !digest || !previous.bytes) return null;
+  const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),15000);
+  try {
+    const url='/client-assets/delta-'+from+'-'+to+'.bin';
+    const resp=await fetchAsset(url,{signal:ctrl.signal,redirect:'error'});
+    if(resp.status!==200 || !(Number(resp.headers.get('content-length'))>0)) return null;
+    phase();
+    const decode=async body=>{
+      const reader=body.pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+      const chunks=[];let size=0;
+      for(;;){
+        const {done,value}=await reader.read();
+        if(done)break;
+        if((size+=value.length)>96*1024*1024){await reader.cancel();throw Error('Oversize delta');}
+        chunks.push(value);
+      }
+      return new Uint8Array(await new Blob(chunks).arrayBuffer());
+    };
+    const patch=await decode(resp.body);
+    const base=await decode(new Response(previous.bytes).body);
+    return patchModule(base,patch,digest);
+  } finally {clearTimeout(timer);}
 }

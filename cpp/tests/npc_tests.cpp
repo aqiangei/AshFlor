@@ -3994,6 +3994,50 @@ TEST(row_swap_keeps_primary_when_reserve_is_empty_and_equips_nonempty_reserves){
 }
 
 namespace { std::int64_t hyperForgeTestNow=1000; }
+TEST(zenith_online_takeover_rechecks_titan_price_and_protection_before_saving) {
+    const auto dir=titanWorld("zenith-network");
+    Harness h("zenith-network",[](const std::string& path){
+        for (const auto* name : {"alpha","beta"}) {
+            seedAccount(path,name);
+            seedStack(path,name,"petal_rose",Rarity::Ascendant,12);
+        }
+    },dir,0,[](ServerConfig& config){config.backgroundSave=true;});
+    CHECK(h.ready);if(!h.ready){removeDataDir(dir);return;}
+    NetClient alpha,beta;
+    CHECK(joinAs(h,alpha,"alpha"));CHECK(joinAs(h,beta,"beta"));
+    std::vector<NetClient*> both{&alpha,&beta};
+    h.step(3,both);standAtTitan(h,both,"alpha");standAtTitan(h,both,"beta");
+    auto& db=const_cast<Database&>(h.server.database());hyperForgeTestNow=1000;
+    db.setClock(+[](){return hyperForgeTestNow;});
+    const auto rose=content().petalIndex("rose");
+    const auto query=rose | kZenithQuery;
+    alpha.requestTitanHolder(query);
+    CHECK(h.stepUntil(both,[&]{return alpha.titanHolder(query)!=nullptr;},120));
+    const bool garden=alpha.zenithGarden(query);
+    const auto request=[&](NetClient& client,int price,bool scope){
+        client.requestZenithForge(rose,price,scope);
+        TitanForgeOutcome out;
+        CHECK(awaitForge(h,both,client,out));
+        return out.success;
+    };
+    CHECK(!request(alpha,5,!garden));
+    CHECK(request(alpha,5,garden));
+    beta.requestTitanHolder(query);
+    CHECK(h.stepUntil(both,[&]{const auto* owner=beta.titanHolder(query);return owner&&*owner=="alpha";},120));
+    CHECK_EQ(beta.hyperInputCost(query),6);
+    CHECK(beta.hyperProtectionLeft(query)>0);
+    CHECK(!request(beta,6,garden));
+    hyperForgeTestNow+=15LL*3600000;
+    CHECK(!request(beta,5,garden));
+    CHECK_EQ(beta.profile().stackCount(rose,Rarity::Ascendant),12u);
+    CHECK(request(beta,6,garden));
+    CHECK(h.stepUntil(both,[&]{return alpha.profile().stackCount(rose,Rarity::Zenith)==0 &&
+        alpha.profile().stackCount(rose,Rarity::Ascendant)==11 &&
+        beta.profile().stackCount(rose,Rarity::Zenith)==1 &&
+        beta.profile().stackCount(rose,Rarity::Ascendant)==6;},120));
+    removeDataDir(dir);
+}
+
 TEST(hyper_forge_network_publishes_holder_protection_and_replaces_online_owner) {
     const auto dir=titanWorld("hyper-network");
     Harness h("hyper-network",[](const std::string& path){

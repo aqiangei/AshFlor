@@ -14,7 +14,7 @@ inline Json publicShardView(const Database& db,const Json& input) {
         const auto* owner=db.findUserById(state.owner);
         result["name"]=owner?owner->username:"";
         result["remaining"]=double(std::max<std::int64_t>(0,state.protectedUntil-db.nowMillis()));
-        result["cost"]=apexHammer ? kApexHammerForgeCost : hyperForgeCost(state.claims,material);
+        result["cost"]=zenithScope(input["titan"].asString()) ? zenithPrice(state.claims) : apexHammer ? kApexHammerForgeCost : hyperForgeCost(state.claims,material);
         result["held"]=hyperHoldingCount(db,input["account"].asString());
     } else if (action == "practice") {
         auto board = practiceBoardView(db, input["account"].asString(), input["includeAdmins"].asBool());
@@ -50,7 +50,7 @@ inline Json publicShardView(const Database& db,const Json& input) {
         }
         result["rows"]=Json::array();result["users"]=double(db.userCount());result["active"]=double(input["admin"].asBool()?active:0);
         for(std::size_t i=0;i<shown;++i){Json row=Json::object();row["name"]=rows[i].first;row["xp"]=rows[i].second;row["level"]=levelFromTotalXp(rows[i].second).level;result["rows"].push(row);}
-        const auto holdings=apexHoldingBoard(db);const auto total=static_cast<unsigned>(holdings.size());
+        const auto holdings=zenithHoldingBoard(db);const auto total=static_cast<unsigned>(holdings.size());
         if (self) result["hyperRank"] = double(hyperHoldingOwnerRank(holdings, self->username));
         const auto requested=static_cast<unsigned>(std::max(0.,input["offset"].asDouble()));
         const auto offset=total?std::min(requested/kHyperBoardPageSize,(total-1)/kHyperBoardPageSize)*kHyperBoardPageSize:0;

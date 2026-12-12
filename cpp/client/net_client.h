@@ -59,7 +59,6 @@ struct Profile {
     };
     std::vector<Stack> inventory;
     std::unordered_map<std::uint16_t, unsigned> titanForgeCounts;
-    std::unordered_map<std::uint16_t, unsigned> uniqueForgeCounts;
     unsigned titanForgeCount(std::uint16_t petal) const {
         const auto it = titanForgeCounts.find(petal);
         return it == titanForgeCounts.end() ? 0 : it->second;
@@ -794,6 +793,11 @@ public:
     /// Pass kNoPetal to exchange all eligible Eternal stacks in the bag.
     void requestPermanentHyperForge(std::uint16_t petalIndex);
     void requestTitanForgeAll(const std::vector<std::uint16_t>& excluded = {}, bool permanentHyper = false);
+    void requestZenithForge(std::uint16_t material, std::uint32_t cost, bool garden);
+    bool zenithGarden(std::uint16_t index) const {
+        const auto it = zenithGardens_.find(index);
+        return it != zenithGardens_.end() && it->second;
+    }
     void requestApexHammerForge(std::uint16_t fragmentIndex);
     /// Asks the titan the body is standing at who holds this petal at
     /// universal. The answer lands in titanHolder(); the server drops a query
@@ -807,7 +811,7 @@ public:
     void forgetTitanHolder(std::uint16_t petalIndex) { titanHolders_.erase(petalIndex); }
     double hyperProtectionLeft(std::uint16_t index) const;
     int hyperInputCost(std::uint16_t index) const {const auto i=hyperInputCosts_.find(index);return i==hyperInputCosts_.end()?5:i->second;}
-    void clearTitanQuotes(){titanHolders_.clear();hyperProtectedUntil_.clear();hyperInputCosts_.clear();}
+    void clearTitanQuotes(){titanHolders_.clear();hyperProtectedUntil_.clear();hyperInputCosts_.clear();zenithGardens_.clear();}
     int hyperHoldings() const {return hyperHoldings_;}
     void requestRespawn();
     void requestDungeonEntry();
@@ -1439,6 +1443,7 @@ private:
     /// The titan's answers, by petal: who holds it at universal.
     std::unordered_map<std::uint16_t, std::string> titanHolders_;
     std::unordered_map<std::uint16_t,double> hyperProtectedUntil_;
+    std::unordered_map<std::uint16_t,bool> zenithGardens_;
     std::unordered_map<std::uint16_t,int> hyperInputCosts_;
     int hyperHoldings_=0;
     ShopOutcome shopOutcome_;

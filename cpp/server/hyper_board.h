@@ -17,27 +17,35 @@ inline std::uint32_t hyperHoldingOwnerRank(const std::vector<HyperHoldingRow>& r
     return 0;
 }
 
-inline std::uint64_t apexHoldingCount(const PlayerRecord& record) {
-    // The database normalizes saves to bag-only inventory on load.
+template<class Visit>
+inline void visitPhysicalPetals(const PlayerRecord& record, Rarity rarity, Visit visit) {
+    // Inventory is bag-only after save normalization. Presets are references.
+    for (const auto& [key, value] : record.inventory[rarityName(rarity)].members()) {
+        if (key.rfind("petal_", 0) == 0 && PlayerRecord::stackCount(value) > 0)
+            visit(key.substr(6), PlayerRecord::stackCount(value));
+    }
+    for (const auto& slot : record.loadout)
+        if (slot && slot->rarity == rarity) visit(slot->petalType, 1);
+}
+
+inline std::uint64_t physicalPetalCount(const PlayerRecord& record, Rarity rarity) {
     std::uint64_t total = 0;
-    for (const auto& [key, value] : record.inventory[rarityName(Rarity::Ascendant)].members()) {
-        if (key.rfind("petal_", 0) == 0)
-            total += PlayerRecord::stackCount(value);
-    }
-    for (const auto& slot : record.loadout) {
-        if (slot && slot->rarity == Rarity::Ascendant) ++total;
-    }
+    visitPhysicalPetals(record, rarity, [&](const auto&, auto count){ total += count; });
     return total;
 }
 
-inline std::vector<HyperHoldingRow> apexHoldingBoard(const Database& db) {
+inline std::uint64_t apexHoldingCount(const PlayerRecord& record) {
+    return physicalPetalCount(record, Rarity::Ascendant);
+}
+
+inline std::vector<HyperHoldingRow> zenithHoldingBoard(const Database& db) {
     std::vector<HyperHoldingRow> rows;
     for (const auto& username : db.usernames()) {
         const auto* account = db.findUser(username);
         const auto* record = account ? db.findProgress(account->id) : nullptr;
         if (!record) continue;
 
-        const auto total = apexHoldingCount(*record);
+        const auto total = physicalPetalCount(*record, Rarity::Zenith);
         if (total == 0) continue;
 
         const auto count = static_cast<std::uint32_t>(

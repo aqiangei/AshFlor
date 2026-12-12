@@ -1550,7 +1550,7 @@ inline double referenceOffenseScale(const PetalConfig& config,Rarity rarity) {
         config.id.rfind("arctic_",0)==0 || config.id.rfind("bio_",0)==0 || config.id.rfind("jurassic_",0)==0;
     if(imported && isHyperPetal(rarity))
         return petalStrengthScale(Rarity::Unique) * 3.0 *
-               (rarity == Rarity::Zenith ? kAscendantPetalDamageScale * 1.25 :
+               (rarity == Rarity::Zenith ? kAscendantPetalDamageScale * kZenithCombatScale :
                 rarity == Rarity::Ascendant ? kAscendantPetalDamageScale : 1.0);
     return petalDamageScale(rarity);
 }
@@ -1866,8 +1866,13 @@ inline double chromosomeShieldAmount(Rarity rarity) {
 }
 inline double chromosomeShieldMana(Rarity rarity) { return .75 * petalManaScale(rarity); }
 
+// Self-hits and radiation keep their original cost even when offense increases.
+inline constexpr double selfDamageRatio(Rarity rarity) {
+    return rarity == Rarity::Zenith ? 1.25 / kZenithCombatScale : 1.0;
+}
+
 inline double petalContactSelfDamage(const PetalConfig& config, Rarity rarity) {
-    return config.contactSelfDamage * petalStrengthScale(rarity);
+    return config.contactSelfDamage * petalStrengthScale(rarity) * selfDamageRatio(rarity);
 }
 
 /// Base duration of armor shred after a qualifying hit.
@@ -2084,11 +2089,11 @@ inline double configuredSummonStrength(const PetalConfig& config, Rarity rarity,
 /// (buildPetalStats). Its summons take the same step over Permanent Hyper's,
 /// which the Hyper rung of petalStatScale would otherwise flatten away.
 inline double ascendantSummonHealthScale(Rarity petalRarity) {
-    if (petalRarity == Rarity::Zenith) return kAscendantPetalHealthScale * 1.25;
+    if (petalRarity == Rarity::Zenith) return kAscendantPetalHealthScale * kZenithCombatScale;
     return petalRarity == Rarity::Ascendant ? kAscendantPetalHealthScale : 1.0;
 }
 inline double ascendantSummonDamageScale(Rarity petalRarity) {
-    if (petalRarity == Rarity::Zenith) return kAscendantPetalDamageScale * 1.25;
+    if (petalRarity == Rarity::Zenith) return kAscendantPetalDamageScale * kZenithCombatScale;
     return petalRarity == Rarity::Ascendant ? kAscendantPetalDamageScale : 1.0;
 }
 
@@ -2136,7 +2141,7 @@ inline bool petalLendsBasic(const PetalConfig& config) {
 
 inline constexpr const char* kCrownLentPetalId = "basic";
 inline constexpr Rarity crownBasicRarity(Rarity crown) {
-    return upgradeRarity(petalGameplayRarity(crown));
+    return crown == Rarity::Zenith ? crown : upgradeRarity(petalGameplayRarity(crown));
 }
 inline constexpr int crownBasicCount(Rarity crown) {
     return isHyperPetal(crown) ? 2 : 1;
@@ -2547,7 +2552,7 @@ inline double bubbleBombBaseDamage(Rarity rarity) {
     constexpr std::array<double, kLadderRarityCount> damage{
         1, 3, 9, 27, 81, 243, 729, 2187, 19683, 59049
     };
-    if (rarity == Rarity::Zenith) return damage.back() * kAscendantPetalDamageScale * 1.25;
+    if (rarity == Rarity::Zenith) return damage.back() * kAscendantPetalDamageScale * kZenithCombatScale;
     if (rarity == Rarity::Ascendant) return damage.back() * kAscendantPetalDamageScale;
     return damage[ladderIndex(rarity)] * strengthBoost(rarity);
 }
@@ -2645,7 +2650,10 @@ inline constexpr int voidGunpowderMissileSpeedBonus(Rarity rarity) {
 
 /// Lightning dealt per mana spent by a worn Magic Eye. The mana pool already
 /// scales with rarity, so Hyper's conversion rises by a third over Eternal.
+inline constexpr double kMagicEyeManaFraction = 0.25;
+inline constexpr double kChainSearchRange = 240.0;
 inline constexpr double magicEyeDamagePerMana(Rarity rarity) {
+    if (rarity == Rarity::Zenith) return 135.0 * kZenithCombatScale;
     // Raised with the eye's quarter-pool spend so a cast still bites while
     // leaving mana for missile / stinger / palm leaf reloads.
     constexpr std::array<double, kLadderRarityCount> conversion{
@@ -2729,7 +2737,7 @@ int bestCopySlot(std::uint16_t configIndex, EquippedAt&& equippedAt) {
         const EquippedPetal petal = equippedAt(i);
         if (petal.empty() || petal.configIndex != configIndex) continue;
         // Strictly higher, so the leftmost of equal tiers keeps it.
-        if (best < 0 || petalTier(petal.rarity) > petalTier(held)) {
+        if (best < 0 || petalRank(petal.rarity) > petalRank(held)) {
             best = i;
             held = petal.rarity;
         }

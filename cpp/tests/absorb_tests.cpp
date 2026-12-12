@@ -466,3 +466,30 @@ TEST(bulk_absorb_preserves_singletons_and_loadouts_on_the_server) {
         return p.stackCount(rose, Rarity::Unique) == 2u && p.totalXp == 6048887.0;
     }));
 }
+
+TEST(absorb_full_catalog_batch_does_not_truncate_or_partially_debit) {
+    Harness h("large-absorb", [](const std::string& path) {
+        seedUser(path, "eater", "password7");
+        seedStack(path, "eater", "petal_light", Rarity::Common, 8192);
+    });
+    CHECK(h.ready);
+    if (!h.ready) return;
+    NetClient client;
+    const auto light = content().petalIndex("light");
+    CHECK(loginAs(h, client, "eater", "password7"));
+    CHECK(awaitProfile(h, client, [&](const Profile& p) {
+        return p.stackCount(light, Rarity::Common) == 8192u;
+    }));
+    std::vector<NetClient::AbsorbStack> rows(8192, {light, Rarity::Common, 1});
+    AbsorbOutcome outcome;
+    rows.back().count = 2;
+    CHECK(absorb(h, client, rows, outcome));
+    CHECK(!outcome.success);
+    rows.back().count = 1;
+    CHECK(absorb(h, client, rows, outcome));
+    CHECK(outcome.success);
+    CHECK_EQ(outcome.absorbed, 8192u);
+    CHECK(awaitProfile(h, client, [&](const Profile& p) {
+        return p.stackCount(light, Rarity::Common) == 0u;
+    }));
+}

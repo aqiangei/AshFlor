@@ -165,6 +165,8 @@ struct PetalSlotState {
     /// PLAYER rather than per petal, so two cutters share one cadence.
     double nextLightningMillis = 0;
     double nextPharaohSummonMillis = 0;
+    Entity corruptionGambler = NULL_ENTITY;
+    double nextGamblerMillis = 0;
     double nextMagicEyeMillis = 0;
     double nextExplosionMillis = 0;
     std::vector<Entity> pollenClouds; // Oldest first, bounded when a cloud is released.

@@ -242,8 +242,22 @@ async function main(){
         'Prior public asset hash differs from its route: '+name);
       verifiedRetiringAliases[name]=asset.path;
     }
-    fs.writeFileSync(path.join(local,'nginx-client-assets.conf'),
-        renderLiveFrontend(frontendBefore,{role,old,release,assetHashes,mirrorWasmSha256,verifiedRetiringAliases,storefrontUrl}));
+    let frontend=renderLiveFrontend(frontendBefore,{role,old,release,assetHashes,mirrorWasmSha256,verifiedRetiringAliases,storefrontUrl});
+    let deltaUri;
+    if(process.env.FLORR_CLIENT_DELTA_FROM){
+      const from=process.env.FLORR_CLIENT_DELTA_FROM;
+      assert(/^[a-f0-9]{64}$/.test(from));
+      assert.equal(ssh('sha256sum '+q(old+'/bundle.wasm.bin')).split(/\s/)[0],from);
+      const uri='/client-assets/delta-'+from+'-'+assetHashes['bundle.wasm.bin']+'.bin';
+      deltaUri=uri;
+      assert(/^[a-f0-9]{64}$/.test(process.env.FLORR_CLIENT_DELTA_SHA256));
+      assert.equal(ssh('sha256sum '+q(release+'/client.delta')).split(/\s/)[0],process.env.FLORR_CLIENT_DELTA_SHA256);
+      const anchor=/^[ \t]*location = \/ \{/m;
+      assert(anchor.test(frontend));
+      frontend=frontend.replace(anchor,match=>'    location = '+uri+' { alias '+release+
+        '/client.delta; default_type application/octet-stream; gzip off; add_header Cache-Control "public, max-age=31536000, immutable"; }\n'+match);
+    }
+    fs.writeFileSync(path.join(local,'nginx-client-assets.conf'),frontend);
     // Announce while players are still connected, before the maintenance gate.
     // Only an echoed Admin-channel broadcast counts as delivery confirmation.
     assert(!bootstrap && preserveSave,'Coordinated maintenance requires standard announcements and save preservation');
@@ -575,6 +589,10 @@ async function main(){
       installNginx(nginx,remote+'/nginx-before.conf');
     }
     const assetUrl='http://127.0.0.1:'+publicPort;
+    if(deltaUri) {
+      const served=ssh('set -o pipefail; curl -fsS '+q(assetUrl+deltaUri)+' | sha256sum');
+      assert.equal(served.split(/\s/)[0],process.env.FLORR_CLIENT_DELTA_SHA256,'Served client delta differs');
+    }
     const wasmPath=clientAssets.cacheAssetPath('bundle.wasm.bin',assetHashes);
     const servedCommand='set -o pipefail; curl -fsS '+q(assetUrl+wasmPath)+' | sha256sum';
     if(third){

@@ -138,6 +138,15 @@ inline int titanForgeCost(unsigned completed, const std::string& inputId = {}) {
 }
 inline constexpr std::uint8_t kTitanForgeAllMode = 6;
 inline constexpr std::uint8_t kApexHammerForgeMode = 7;
+inline constexpr std::uint8_t kZenithForgeMode = 8;
+inline constexpr std::uint16_t kZenithQuery = 0x8000;
+inline bool zenithScope(const std::string& titan) {
+    return titan == "zenith-garden" || titan == "zenith-jungle";
+}
+inline bool zenithClaim(const std::string& key) {
+    return key.rfind("zenith-garden:", 0) == 0 || key.rfind("zenith-jungle:", 0) == 0;
+}
+inline int zenithPrice(int claims) { return 5 + std::clamp(claims, 0, 1000000); }
 inline constexpr int kApexHammerForgeCost = 5;
 
 struct TitanForgeBatch {

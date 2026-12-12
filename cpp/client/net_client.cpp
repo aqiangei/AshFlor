@@ -413,6 +413,7 @@ void NetClient::forgetAccount() {
     absorbOutcome_ = AbsorbOutcome{};
     titanHolders_.clear();
     hyperInputCosts_.clear();
+    zenithGardens_.clear();
     hyperHoldings_=0;
     hyperProtectedUntil_.clear();
     shopOutcome_ = ShopOutcome{};
@@ -735,8 +736,8 @@ void NetClient::requestAssemble(Rarity rarity, std::uint8_t recipe, std::uint16_
 }
 
 void NetClient::requestAbsorb(const std::vector<AbsorbStack>& stacks, const std::string& password) {
-    if (stacks.empty()) return;
-    const std::size_t count = std::min<std::size_t>(stacks.size(), kMaxAbsorbStacks);
+    if (stacks.empty() || stacks.size() > kMaxAbsorbStacks) return;
+    const std::size_t count = stacks.size();
     ByteWriter w;
     beginMessage(w, net::ClientMessage::Absorb);
     w.u8(0); // reserved mode, XP only
@@ -776,6 +777,16 @@ void NetClient::requestApexHammerForge(std::uint16_t fragmentIndex) {
     beginMessage(w, net::ClientMessage::TitanForge);
     w.u16(fragmentIndex);
     w.u8(kApexHammerForgeMode);
+    send(w);
+}
+
+void NetClient::requestZenithForge(std::uint16_t material, std::uint32_t cost, bool garden) {
+    ByteWriter w;
+    beginMessage(w, net::ClientMessage::TitanForge);
+    w.u16(material);
+    w.u8(kZenithForgeMode);
+    w.u32(cost);
+    w.boolean(garden);
     send(w);
 }
 
@@ -1857,12 +1868,6 @@ void NetClient::handleProfile(ByteReader& reader) {
         next.titanForgeCounts[petal] = std::min<unsigned>(count, 2);
     }
 
-    const auto uniqueCount = reader.u16();
-    if (uniqueCount > reader.remaining() / 6) return;
-    for (unsigned i = 0; i < uniqueCount; ++i) {
-        const auto petal = reader.u16();
-        next.uniqueForgeCounts[petal] = reader.u32();
-    }
     const auto leaseCount = reader.u16();
     if (leaseCount > reader.remaining() / 5) return;
     const double receivedAt = renderClockMillis();
@@ -2072,12 +2077,14 @@ void NetClient::handleTitanHolder(ByteReader& reader) {
     const std::uint16_t petalIndex = reader.u16();
     std::string holder = reader.str();
     const auto remaining=reader.u32();
-    const int cost=reader.u8();
+    const auto cost=reader.u32();
     const int holdings=reader.u8();
-    if (!reader.ok()) return;
+    const bool garden=reader.boolean();
+    if (!reader.ok() || cost > 1000005) return;
+    zenithGardens_[petalIndex]=garden;
     titanHolders_[petalIndex] = std::move(holder);
     hyperProtectedUntil_[petalIndex]=renderClockMillis()+remaining;
-    hyperInputCosts_[petalIndex]=clamp(cost,5,10);
+    hyperInputCosts_[petalIndex]=static_cast<int>(cost);
     hyperHoldings_=holdings;
 }
 double NetClient::hyperProtectionLeft(std::uint16_t index) const {

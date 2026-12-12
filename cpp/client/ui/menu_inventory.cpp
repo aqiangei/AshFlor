@@ -37,6 +37,7 @@
 #include "shared/game/npc.h"
 #include "shared/game/rarity.h"
 #include "shared/game/summon_combat_stats.h"
+#include "shared/game/unique_petal_techniques.h"
 #include "shared/game/zorr_mana.h"
 
 namespace flix {
@@ -462,6 +463,43 @@ std::string percentNumber(double fraction) {
     return buffer;
 }
 
+std::string uniqueRoleText(UniqueRole role) {
+    const auto percent = [](double value) { return percentNumber(value) + "%"; };
+    switch (role) {
+    case UniqueRole::Copy:
+        return trEnZh("Copies the resolved petal's Unique effect. Matching effects do not stack.",
+                      "随复制目标获得对应的唯一效果，同类效果不叠加。");
+    case UniqueRole::Vision:
+        return trEnZh("On attack, ring reach +", "攻击时，花环半径 +") + tooltipStatNumber(kUniqueReach);
+    case UniqueRole::Escort:
+        return trEnZh("On attack, pet movement speed +", "攻击时，随从移速 +") + percent(kUniquePetPace);
+    case UniqueRole::Recovery:
+        return trEnZh("Below half HP, healing received bonus +", "生命低于一半时，受治疗加成 +") + percent(kUniqueHealing);
+    case UniqueRole::Guard:
+        return trEnZh("On defense, collision damage taken −", "防御时，受到的碰撞伤害 −") + percent(kUniqueGuard);
+    case UniqueRole::Mobility:
+        return trEnZh("On defense, movement speed +", "防御时，移动速度 +") + percent(kUniqueMobility);
+    case UniqueRole::Mana:
+        return trEnZh("Below half mana, mana recovery +", "法力低于一半时，魔力恢复 +") + percent(kUniqueMana);
+    case UniqueRole::Ranged:
+        return trEnZh("On attack, movement speed +", "攻击时，移动速度 +") + percent(kUniqueRangedStride);
+    case UniqueRole::Field:
+        return trEnZh("On attack, pool and radiation radii +", "攻击时，液池和辐射半径 +") + percent(kUniqueFieldRadius);
+    case UniqueRole::Blast:
+        return trEnZh("On attack, base blast radius +", "攻击时，基础爆炸半径 +") + percent(kUniqueBlastRadius);
+    case UniqueRole::Harvest:
+        return trEnZh("With attack and defense released, pickup range +", "松开攻防时，拾取距离 +") + tooltipStatNumber(kUniquePickupReach);
+    case UniqueRole::Purge:
+        return trEnZh("On defense, poison and burn damage taken −", "防御时，受到的中毒和灼烧伤害 −") + percent(kUniqueStatusReduction);
+    case UniqueRole::Anchor:
+        return trEnZh("Defend without moving to reduce knockback by ", "原地防御时，受到的击退减少 ") + percent(kUniqueKnockbackReduction);
+    case UniqueRole::Orbit:
+        return trEnZh("On attack, ring rotation speed +", "攻击时，花环转速 +") + percent(kUniqueSpin);
+    case UniqueRole::Count: break;
+    }
+    return {};
+}
+
 /// One decimal, dropped when it is zero: a blueberry's 1.2 mana would read as
 /// 1 through abbreviate().
 std::string oneDecimal(double value) {
@@ -640,6 +678,14 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     }
     lines.push_back(title);
     lines.push_back({rarityTr(rarity), 14.0, rarityColor(rarity)});
+    if (rarity == Rarity::Zenith) {
+        const auto role = uniqueRole(config, stats);
+        std::string text = trEnZh("Unique · ", "唯一 · ") + uniqueRoleText(role);
+        if (role != UniqueRole::Copy) text += trEnZh(" (does not stack)", "（同类不叠加）");
+        TooltipLine effect{text, 12.0, kStatGeneric, 4.0};
+        effect.maxWidth = kTooltipWrapWidth;
+        lines.push_back(effect);
+    }
     if (rarity == Rarity::Zenith && (config.id == "air" || petalSharesFlowerDamage(config))) {
         const bool air = config.id == "air";
         const char* note = language() == Language::Zh
@@ -650,8 +696,7 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         lines.push_back(line);
     }
     if (rarity == Rarity::Ascendant && (petalCraftsToApex(content(), petalIndex) || config.id == "mjolnir") && !config.isAdminPetal) {
-        lines.push_back({(language() == Language::Zh ? "查看唯一锻造配方 " : "Unique forge recipe ") +
-                         std::string("/forge ") + config.id, 12.0, kPaper});
+        lines.push_back({language() == Language::Zh ? "前往泰坦查看唯一争夺价格" : "Visit a Titan for the Unique price", 12.0, kPaper});
     }
     if (!config.description.empty()) {
         // florr's descriptions, from its English table, colour markup and
@@ -666,17 +711,32 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
                 ? "孵化数量：" + std::to_string(count) + "（" + mobNameTr(mob.id, mob.name.c_str()) + "）。"
                 : "Hatch count: " + std::to_string(count) + " (" + mob.name + ").";
         }
-        if (config.id == "corruption") {
+        if (rarity == Rarity::Zenith && config.id == "magic_sponge") {
+            description = language() == Language::Zh
+                ? "花瓣耗魔先付一半，其余在 4 秒内偿还，最多暂存法力上限的 " + percentNumber(kUniqueManaDeferral) + "%。"
+                : "Defer half of each petal cost for 4 seconds, up to " + percentNumber(kUniqueManaDeferral) + "% of maximum mana.";
+        } else if (rarity == Rarity::Zenith && config.id == "magic_mysterious_relic") {
+            description += std::string(trEnZh(" When an ally shares your cost, the total drops by ", "有队友分担你的耗魔时，总消耗降低 ")) +
+                percentNumber(kUniqueManaShareDiscount) + "%";
+        } else if (rarity == Rarity::Zenith && config.id == "magic_antennae") {
+            description += std::string(trEnZh(" Mana per second: ", " 每秒耗魔 ")) + tooltipStatNumber(kUniqueAimUpkeep);
+        } else if (config.id == "corruption") {
             const bool cn = language() == Language::Zh;
             description = cn
                 ? "达到 20 级后，装备可主动参加腐化对战。对其他玩家造成的腐化伤害降低 20%。腐化对战倒地后，等待 15 秒可手动就近复活。"
                 : "Equip at level 20 or above to opt into Corruption PvP. Deals 20% less damage to players in Corruption combat. When downed in that combat, you can respawn nearby after 15 seconds.";
         } else if (config.id == "magic_corruption") {
+            if (rarity == Rarity::Zenith)
+                description += std::string(trEnZh(" Charge time: ", " 蓄力时间 ")) +
+                    tooltipStatNumber(kUniqueCorruptionChargeMillis / 1000.0) + "s";
             description += language() == Language::Zh
                 ? " 对其他玩家造成的腐化伤害降低 20%。"
                 : " Deals 20% less damage to players in Corruption combat.";
         }
-        if (config.id == "mjolnir" && petalGameplayRarity(rarity) == Rarity::Ascendant) {
+        if (config.id == "mjolnir" && rarity == Rarity::Zenith) {
+            description = trEnZh("Contact strikes one target with lightning. Check the Titan for the current price in Apex Fragments and protection time.",
+                                 "接触时对单个目标落雷。当前争夺所需的 Apex 碎片数量和保护时间可在泰坦处查看。");
+        } else if (config.id == "mjolnir" && rarity == Rarity::Ascendant) {
             const std::string cost = std::to_string(kApexHammerForgeCost);
             const std::string refund = std::to_string(hyperForgeRefund(kApexHammerForgeCost));
             description = language() == Language::Zh
@@ -772,22 +832,95 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         }
     }
 
-    if (technique && technique->technique != HyperTechnique::GhostSight) {
+    const bool magicStick = config.id == "magic_stick";
+    const bool summons = config.petMobIndex != kInvalidIndex || config.id == "pharaoh_s_crown" ||
+                         config.id == "magic_blood_sacrifice";
+    if (config.id == "corruption" && rarity == Rarity::Zenith) {
+        const auto delay = tooltipStatNumber(kCorruptionGamblerDelayMillis / 1000);
+        const auto recovery = tooltipStatNumber(kCorruptionGamblerRecoveryMillis / 1000);
+        TooltipLine escort{language() == Language::Zh
+            ? "生效 " + delay + " 秒后召唤 1 只 Apex 赌徒，仅用接触攻击野怪。占 1 个普通召唤名额，无法叠加。阵亡或收回后冷却 " + recovery + " 秒。"
+            : "After " + delay + "s, summon one Apex Gambler. It hits wild mobs by contact only. Uses one standard summon slot. Does not stack. Death or recall starts a " + recovery + "s cooldown.",
+            12.0, kStatHealth, 6.0};
+        escort.maxWidth = kTooltipWrapWidth;
+        lines.push_back(escort);
+    }
+    if (summons && rarity == Rarity::Zenith) {
+        const double healthBonus = ascendantSummonHealthScale(rarity) /
+                                   ascendantSummonHealthScale(Rarity::Ascendant) - 1.0;
+        const double damageBonus = configuredSummonDamageScale(config, rarity) /
+                                   configuredSummonDamageScale(config, Rarity::Ascendant) - 1.0;
+        std::string bonus = std::string(magicStick
+            ? trEnZh("Per storm vs Apex: HP +", "相比 Apex，沙暴生命 +")
+            : trEnZh("Per summon vs Apex: HP +", "相比 Apex，召唤物生命 +")) +
+            percentNumber(healthBonus) + "%";
+        if (config.petMobIndex == kInvalidIndex || content().mob(config.petMobIndex).damage > 0) {
+            bonus += std::string(trEnZh(", contact damage +", "，接触伤害 +")) +
+                     percentNumber(damageBonus) + "%";
+        }
+        TooltipLine comparison{bonus, 12.0, kStatHealth, 6.0};
+        comparison.maxWidth = kTooltipWrapWidth;
+        lines.push_back(comparison);
+    }
+    if (rarity == Rarity::Zenith && !summons) {
+        const auto& apex = content().petalStats(petalIndex, Rarity::Ascendant);
+        std::string gains;
+        const auto compare = [&](const char* label, double value, double baseline) {
+            if (!(baseline > 0 && value > baseline)) return;
+            if (!gains.empty()) gains += trEnZh(", ", "，");
+            gains += std::string(label) + " +" + percentNumber(value / baseline - 1.0) + "%";
+        };
+        compare(trEnZh("base contact damage", "基础接触伤害"), baseDamage,
+                petalContactDamage(config, apex, Rarity::Ascendant));
+        if (stats.breakable) compare(trEnZh("HP", "生命"), stats.health, apex.health);
+        compare(trEnZh("healing", "治疗量"), stats.heal, apex.heal);
+        compare(trEnZh("passive healing", "被动治疗"), stats.passiveHealPerSecond, apex.passiveHealPerSecond);
+        compare(trEnZh("conditional healing", "条件治疗"), stats.conditionalHealPerSecond, apex.conditionalHealPerSecond);
+        compare(trEnZh("shield", "护盾"), stats.shield, apex.shield);
+        compare(trEnZh("poison DPS", "每秒毒伤"), stats.poisonPerSecond, apex.poisonPerSecond);
+        if (config.id == "magic_eye")
+            compare(trEnZh("damage per mana", "每点法力伤害"), magicEyeDamagePerMana(rarity),
+                    magicEyeDamagePerMana(Rarity::Ascendant));
+        compare(trEnZh("heal bonus", "治疗加成"), stats.healBonus, apex.healBonus);
+        compare(trEnZh("poison blocked", "毒伤抵消"), stats.modifiers.poisonArmor, apex.modifiers.poisonArmor);
+        compare(trEnZh("spread duration", "分摊时长"), stats.spongeDamageDurationMillis, apex.spongeDamageDurationMillis);
+        compare(trEnZh("lightning", "单次雷击伤害"), stats.lightningDamagePerHit, apex.lightningDamagePerHit);
+        if (config.id == "capacitor") {
+            compare(trEnZh("discharge", "放电伤害"), petalDamageScale(rarity), petalDamageScale(Rarity::Ascendant));
+        }
+        if (stats.reloadMillis > 0 && stats.reloadMillis < apex.reloadMillis) {
+            if (!gains.empty()) gains += trEnZh(", ", "，");
+            gains += std::string(trEnZh("base reload", "基础装填时间")) + " -" +
+                     percentNumber(1.0 - stats.reloadMillis / apex.reloadMillis) + "%";
+        }
+        if (!gains.empty()) {
+            TooltipLine comparison{trEnZh("Compared with Apex: ", "相比 Apex，") + gains, 12.0, kStatHealth, 6.0};
+            comparison.maxWidth = kTooltipWrapWidth;
+            lines.push_back(comparison);
+        }
+    }
+    if (technique && technique->technique != HyperTechnique::GhostSight &&
+        !(rarity == Rarity::Zenith && (magicStick || config.id == "corruption"))) {
         const bool zh = language() == Language::Zh;
         const bool apexOverride = petalGameplayRarity(rarity) == Rarity::Ascendant &&
             technique != hyperTechniqueInfo(config.id, Rarity::Apex);
-        const char* title = apexOverride ? trEnZh("Apex technique · ", "Apex 机制 · ")
+        const bool uniqueOverride = rarity == Rarity::Zenith &&
+            technique != hyperTechniqueInfo(config.id, Rarity::Ascendant);
+        const char* title = uniqueOverride ? trEnZh("Unique technique · ", "唯一机制 · ")
+                              : apexOverride ? trEnZh("Apex technique · ", "Apex 机制 · ")
                                         : trEnZh("Hyper technique · ", "超凡机制 · ");
         TooltipLine special{std::string(title) +
                             (zh ? technique->chinese : technique->english), 12.0, kPaper};
         special.gapBefore = 6.0;
         special.maxWidth = kTooltipWrapWidth;
         lines.push_back(special);
-        TooltipLine hint{std::string(zh ? "神秘提示 · " : "Mysterious hint · ") +
-                         hyperMysteryHint(technique->technique, zh), 12.0, kPaper};
-        hint.alpha = 0.78;
-        hint.maxWidth = kTooltipWrapWidth;
-        lines.push_back(hint);
+        if (rarity != Rarity::Zenith) {
+            TooltipLine hint{std::string(zh ? "神秘提示 · " : "Mysterious hint · ") +
+                             hyperMysteryHint(technique->technique, zh), 12.0, kPaper};
+            hint.alpha = 0.78;
+            hint.maxWidth = kTooltipWrapWidth;
+            lines.push_back(hint);
+        }
     }
 
     // Dimmed to gardn's 0xffffff90 rather than a pre-mixed grey, and spaced
@@ -829,7 +962,9 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         hit.altText = label + " " + exactNumber(damage) + note;
         hit.markup = true;
     }
-    if (config.spill.kind != SpillKind::Latrine || damage > 0.0) lines.push_back(hit);
+    const bool omitZeroDamage = magicStick || config.spill.kind == SpillKind::Latrine ||
+                                (rarity == Rarity::Zenith && (summons || !stats.breakable));
+    if (!omitZeroDamage || damage != 0.0) lines.push_back(hit);
 
     // Wiki Laser: beam DPS is lightning, separate from emitter contact, 10×.
     if (petalIsLaser(config)) {
@@ -936,6 +1071,10 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         special("持续法力消耗：", "Mana upkeep: ", upkeep, "/s", "%.8g");
         lines.push_back({chinese ? "装备时持续生效，破碎期间也会耗蓝。蓝量不足时暂停效果。"
                                  : "Works while equipped, including during reload. Pauses when mana is too low.", 12.0});
+    }
+    if (config.id == "capacitor") {
+        special("满蓄力基础放电伤害：", "Base discharge at full charge: ",
+                kCapacitorChargeLimit * petalDamageScale(rarity));
     }
     if (config.id == "magic_arctic_splitter") {
         special("后续轨道内拉偏移：", "Inward offset for following orbit: ",
@@ -1070,7 +1209,8 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         special("回魔半径：", "Mana pulse radius: ", iodineHealRadius(rarity));
     }
     if(config.burrowDurationMillis>0){
-        special("潜地准备：", "Burrow charge: ",config.burrowChargeMillis/1000.0,"s");
+        special("潜地准备：", "Burrow charge: ",
+                config.burrowChargeMillis * hyperAmount(technique, HyperTechnique::QuickDig) / 1000.0, "s");
         special("潜地持续：", "Burrow duration: ",config.burrowDurationMillis/1000.0,"s");
         lines.push_back({chinese?"准备后按防御潜地。墙体依然阻挡移动。":"Defend after charging to burrow. Walls remain solid.",12.0});
     }
@@ -1359,12 +1499,22 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
                 }
             }
         }
-        special("召唤物生命：", "Summon health: ",summon.health*summonScale*summon.petHealthScale*kSummonedMobHealthScale*skills.healthScale(SkillId::Summoner)*eggSummonHealthScale(config)*ascendantSummonHealthScale(rarity));
+        const double summonHealth = summon.health * summonScale * summon.petHealthScale *
+            kSummonedMobHealthScale * skills.healthScale(SkillId::Summoner) *
+            eggSummonHealthScale(config) * ascendantSummonHealthScale(rarity);
         lines.push_back({std::string(chinese ? "召唤物稀有度：" : "Summon rarity: ") + rarityTr(summonRarity), 12.0});
         const double summonContactDamage = summon.damage * summonScale * summon.petDamageScale *
             summonDamageScale(config, rarity) * configuredSummonDamageScale(config, rarity) *
             skills.effectScale(SkillId::PetDamage);
-        special("召唤物接触伤害：", "Summon contact damage: ", summonContactDamage);
+        if (magicStick) {
+            lines.push_back({std::string(trEnZh("HP per storm: ", "单只沙暴生命：")) +
+                             tooltipStatNumber(summonHealth), 12.0, kStatHealth});
+            lines.push_back({std::string(trEnZh("Contact damage per storm: ", "单只沙暴接触伤害：")) +
+                             tooltipStatNumber(summonContactDamage), 12.0, kStatDamage});
+        } else {
+            special("召唤物生命：", "Summon health: ", summonHealth);
+            special("召唤物接触伤害：", "Summon contact damage: ", summonContactDamage);
+        }
         if (config.id == "arctic_nuke_egg") {
             special("每只核弹基础爆炸半径：", "Base blast radius per nuke: ", summon.deathBlastRadius);
             TooltipLine burst{chinese
@@ -1462,8 +1612,8 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         }
         if (petalGameplayRarity(rarity) == Rarity::Ascendant) {
             special("腐化光环半径：", "Corruption aura radius: ", kApexCorruptionAuraRadius);
-            lines.push_back({chinese ? "装备 Apex 腐化时，可与光环内达到 20 级的玩家互相攻击。"
-                                     : "While wearing Apex Corruption, you can fight level 20+ players inside the aura.", 12.0});
+            lines.push_back({chinese ? "可与光环内达到 20 级的玩家互相攻击。"
+                                     : "You can fight level 20+ players inside the aura.", 12.0});
         }
         lines.push_back({chinese ? "腐化会使绷带续命时间减半。" :
                                    "Corruption halves Bandage's Undead duration.",12.0});
@@ -1644,10 +1794,11 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
             special("基础锁定半径：", "Base targeting radius: ", config.projectile.seekRange);
     }
     if (config.id == "magic_eye") {
-        special("每次消耗当前魔力：", "Current mana spent per cast: ", 50.0, "%");
+        special("每次消耗当前魔力：", "Current mana spent per cast: ", kMagicEyeManaFraction * 100.0, "%");
         special("每点耗蓝转化闪电伤害：", "Lightning damage per mana spent: ",
                 magicEyeDamagePerMana(rarity));
-        special("闪电索敌距离：", "Lightning targeting range: ", 240.0);
+        special("闪电索敌距离：", "Lightning targeting range: ",
+                kChainSearchRange * hyperAmount(technique, HyperTechnique::WideMagicEye));
         special("最多连锁目标：", "Maximum lightning targets: ",
                 std::clamp(std::min(rarityIndex(rarity), rarityIndex(Rarity::Unique)) - 3, 1, 5));
     }
@@ -1727,7 +1878,7 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
             special("辐射增幅倍率：", "Radiation Power multiplier: ", radiationPower, "x");
         special("辐射间隔：", "Radiation interval: ", config.radiation.intervalMillis / 1000.0, "s");
         if (config.radiation.selfPoisonScale > 0)
-            special("自身中毒倍率：", "Self-poison multiplier: ", config.radiation.selfPoisonScale);
+            special("自身中毒倍率：", "Self-poison multiplier: ", config.radiation.selfPoisonScale * selfDamageRatio(rarity));
     }
     if (config.id == "magic_candlestick") {
         const double success = magicCandlestickSuccessChance(rarity) * 100.0;
@@ -2128,7 +2279,7 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         summon.altText = label + exactNumber(stats.petManaCost) + unit;
         lines.push_back(summon);
     }
-    if (config.petLifetimeMillis > 0.0) {
+    if (config.petLifetimeMillis > 0.0 && config.petMobIndex == kInvalidIndex) {
         TooltipLine span{std::string(chinese ? "召唤持续：" : "Summon Lifetime: ") + exactNumber(config.petLifetimeMillis / 1000.0) + "s",
                          12.0};
         span.alpha = 0.56;

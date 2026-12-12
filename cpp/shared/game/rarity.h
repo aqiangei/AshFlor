@@ -260,17 +260,21 @@ inline double strengthBoost(Rarity r) {
 inline constexpr double kAscendantPetalDamageScale = 2.0;
 inline constexpr double kAscendantPetalHealthScale = 2.0;
 
+// Applied once to Apex's flat combat values. Ratios, costs and timings use
+// their own curves. Internal Zenith is the player-facing Unique tier.
+inline constexpr double kZenithCombatScale = 3.0;
+
 /// Baseline strength for shared formulas, including mob missile damage and
 /// defensive effects. Playable petal damage and health use their own bonuses.
 inline double petalStrengthScale(Rarity r) {
-    if (r == Rarity::Zenith) return petalStrengthScale(Rarity::Ascendant) * 1.25;
+    if (r == Rarity::Zenith) return petalStrengthScale(Rarity::Ascendant) * kZenithCombatScale;
     if (r == Rarity::Ascendant) return petalStrengthScale(Rarity::PermanentHyper) * 1.25;
     return petalStatScale(r) * strengthBoost(r);
 }
 
 /// Offensive effects that calculate their own damage instead of using PetalStats.
 inline double petalDamageScale(Rarity r) {
-    if (r == Rarity::Zenith) return petalDamageScale(Rarity::Ascendant) * 1.25;
+    if (r == Rarity::Zenith) return petalDamageScale(Rarity::Ascendant) * kZenithCombatScale;
     return r == Rarity::Ascendant
         ? petalStrengthScale(Rarity::PermanentHyper) * kAscendantPetalDamageScale
         : petalStrengthScale(r);
@@ -288,6 +292,7 @@ inline constexpr double kPlayerHealMultiplier = 4.5;
 /// at the top tiers and make a maxed loadout unkillable; the softer tail keeps
 /// high-rarity healing strong without ending combat.
 inline double petalHealScale(Rarity r) {
+    if (r == Rarity::Zenith) return petalHealScale(Rarity::Ascendant) * kZenithCombatScale;
     constexpr int kMythic = static_cast<int>(Rarity::Mythic);
     const int i = ladderIndex(r);
     if (i <= kMythic) return std::pow(3.0, i);
@@ -320,7 +325,7 @@ inline constexpr double magicCottonDamagePerMana(Rarity rarity) {
         0.625, 0.9375, 1.40625, 2.109375, 3.1640625, 4.74609375, 7.119140625, 10.6787109375,
         16.01806640625, 16.01806640625
     };
-    return rates[ladderIndex(rarity)];
+    return rates[ladderIndex(rarity)] * (rarity == Rarity::Zenith ? 1.10 : 1.0);
 }
 
 /// Camera zoom: the authored figure's distance from 1 multiplies by 4/3 per

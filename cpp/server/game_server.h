@@ -1576,7 +1576,7 @@ private:
     std::unique_ptr<PendingLocalHyper> pendingLocalHyper_;
     void pollLocalHyper(bool shuttingDown = false);
     void notifyLocalHyper(const std::string& winner, std::uint16_t input,
-                          const std::vector<std::string>& affected, bool apexHammer = false);
+                          const std::vector<std::string>& affected, bool apexHammer = false, bool zenith = false);
     bool serviceHyperBarrier();
     bool beginSharedHyper(Session&,net::Connection&,Json,std::uint16_t,bool);
     void finishSharedHyper(const Json&);
