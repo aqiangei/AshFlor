@@ -116,19 +116,22 @@ TEST(shard_game_shutdown_reports_failure_when_release_is_not_confirmed) {
 }
 
 TEST(shard_game_direct_shutdown_never_claims_pending_delta_was_saved) {
+    // Commit initialization and the handshake before stalling registration.
+    auto outcome=Database::CommitOutcome::Committed;
     Harness h("shard-stop-pending",{},dataDir(),0,[&](ServerConfig& cfg){
         cfg.authoritySnapshot="{}";
         cfg.authorityCommit=[](const std::string&){return Database::CommitOutcome::Committed;};
-        cfg.authorityDeltaCommit=[](const Json&){return Database::CommitOutcome::Pending;};
+        cfg.authorityDeltaCommit=[&](const Json&){return outcome;};
     });
     CHECK(h.ready);if(!h.ready)return;
     NetClient client;CHECK(connectClient(h,client));
+    outcome=Database::CommitOutcome::Pending;
     client.requestRegister("pendingstop","test-password-123");h.step(6,{&client});
     h.server.shutdown();CHECK_EQ(h.server.exitCode(),1);
 }
 
 TEST(shard_game_async_commit_defers_auth_without_stopping_simulation) {
-    auto outcome=Database::CommitOutcome::Pending;Json submitted;int calls=0;
+    auto outcome=Database::CommitOutcome::Committed;Json submitted;int calls=0;
     Harness h("shard-async",{},dataDir(),0,[&](ServerConfig& cfg){
         cfg.authoritySnapshot="{}";
         cfg.authorityCommit=[](const std::string&){return Database::CommitOutcome::Committed;};
@@ -136,6 +139,7 @@ TEST(shard_game_async_commit_defers_auth_without_stopping_simulation) {
     });
     CHECK(h.ready);if(!h.ready)return;
     NetClient client;CHECK(connectClient(h,client));
+    calls=0;submitted=Json{};outcome=Database::CommitOutcome::Pending;
     client.requestRegister("asyncaccount","test-password-123");
     h.step(8,{&client});
     CHECK(calls>0);CHECK(client.status()!=NetClient::Status::LoggedIn);

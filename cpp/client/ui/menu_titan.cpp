@@ -6,6 +6,8 @@
 #include <string>
 
 #include "client/ui/item_tile.h"
+#include "client/ui/draw.h"
+#include "client/ui/touch_scroll.h"
 #include "client/ui/menu_theme.h"
 #include "client/ui/menus.h"
 #include "client/ui/text.h"
@@ -83,6 +85,10 @@ Vec2 TitanPanel::size(const Profile& profile) {
 }
 
 void TitanPanel::reset() {
+    choosingRecipe_ = true;
+    catalogueScroll_ = 0.0;
+    approvedCost_ = 0;
+    search_.clear();
     searchField_.blur();
     grid_.reset();
     motion_.clear();
@@ -180,7 +186,7 @@ bool TitanPanel::render(MenuContext& ctx) {
     // holds at universal -- but never while a forge is out: those five are the
     // server's, and a profile landing a frame ahead of the result would empty
     // the ring under its own animation.
-    if (!abandon_ && phase_ == Phase::Idle && knownPetal(stagedPetal_) &&
+    if (!uniqueForge_ && !abandon_ && phase_ == Phase::Idle && knownPetal(stagedPetal_) &&
         (forgeInputOwned(profile, stagedPetal_, inputTier) < static_cast<std::uint32_t>(costOf(stagedPetal_)) ||
          !canUse(stagedPetal_))) {
         stagedPetal_ = kNoPetal;
@@ -188,27 +194,167 @@ bool TitanPanel::render(MenuContext& ctx) {
         confirmBatch_ = false;
     }
 
-    const SlotCardLayout card = drawSlotCard(canvas, ctx.bounds, kTitanSkin,
-                                            apexHammer_ ? "Apex 雷神之锤争夺" : abandon_ ? "解除超凡花瓣" : permanentHyper_ ? "永久超凡兑换" :
+    Rect bounds = ctx.bounds;
+    if (choosingRecipe_)
+        bounds.w = std::min(bounds.w, std::max(0.0, canvas.width() - bounds.x - 8.0));
+    const SlotCardLayout card = drawSlotCard(canvas, bounds, kTitanSkin,
+                                            choosingRecipe_ ? "泰坦工坊" : uniqueForge_ ? (uniqueHammer_ ? "唯一雷神锤" : "唯一花瓣锻造") : apexHammer_ ? "Apex 雷神之锤争夺" : abandon_ ? "解除超凡花瓣" : permanentHyper_ ? "永久超凡兑换" :
                                             hyper_ ? "超凡争夺锻造" : eternalFragment_ ? "永久永恒锻造" : "限时永恒锤（1小时）",
                                             "Forge", mouse);
     const Rect panel = card.panel;
-    const char* modes[]={"永久永恒","限时锤（1h）","超凡争夺","解除超凡","永久超凡","Apex 雷神锤"};
-    const double tabW = (panel.w - 36.0) / 6.0;
-    const int activeTab = apexHammer_ ? 5 : permanentHyper_ ? 4 : abandon_ ? 3 : hyper_ ? 2 : eternalFragment_ ? 0 : 1;
-    for(int i=0;i<6;++i){
-        const Rect tab{panel.x+18+i*tabW,panel.y+62,tabW-6,32};
-        const bool selected = i == activeTab;
-        drawSlotButton(canvas,tab,modes[i],selected?std::optional<std::uint32_t>(rarityColor(outputTier)):std::nullopt,tab.contains(mouse),tab.contains(mouse)&&ctx.window.mouseDown(MouseButton::Left));
-        if(ctx.pressed()&&tab.contains(mouse)&&phase_!=Phase::Forging){
-            abandon_=i==3;hyper_=i==2;eternalFragment_=i!=1;permanentHyper_=i==4;apexHammer_=i==5;
-            reset();return true;
+    if (choosingRecipe_) {
+        struct Recipe { const char* title; const char* detail; const char* petal; Rarity tier; };
+        static constexpr Recipe recipes[] = {
+            {"永久永恒", "超级花瓣 → 永恒", "rose", Rarity::Unique},
+            {"永久超凡", "永恒花瓣 → 永久超凡", "rose", Rarity::PermanentHyper},
+            {"限时永恒锤", "超级碎片 · 使用 1 小时", "timed_mjolnir", Rarity::Unique},
+            {"Apex 雷神锤", "Apex 碎片 · 争夺持有权", "mjolnir", Rarity::Ascendant},
+            {"争夺超凡", "查看材料与当前持有者", "rock", Rarity::Apex},
+            {"解除持有", "查看可放弃的超凡", "rock", Rarity::Apex},
+            {"唯一花瓣", "同种 Apex → 唯一", "rose", Rarity::Zenith},
+            {"唯一雷神锤", "Apex 碎片强化持有的锤", "mjolnir", Rarity::Zenith}
+        };
+        static constexpr const char* groups[] = {"永久兑换", "雷神之锤", "持有权管理", "唯一锻造"};
+        const double gap = 12.0, margin = 20.0;
+        const bool single = panel.w < 460.0;
+        const double width = single ? panel.w - 2 * margin : (panel.w - 2 * margin - gap) * .5;
+        const Rect view{panel.x + 4, panel.y + 58, panel.w - 8, std::max(0.0, panel.h - 65)};
+        const double pitch = single ? 178.0 : std::clamp((panel.h - 70.0) / 4.0, 96.0, 130.0);
+        const double overflow = std::max(0.0, pitch * 4 - view.h);
+        if (view.contains(mouse)) catalogueScroll_ -= ctx.wheel() * 44;
+        catalogueScroll_ -= touchScroll(ctx.window, view, overflow > 0);
+        catalogueScroll_ = std::clamp(catalogueScroll_, 0.0, overflow);
+        canvas.save();
+        canvas.beginPath();
+        canvas.roundRect(view.x, view.y, view.w, view.h, 0.0);
+        canvas.clip();
+        TextStyle label;
+        label.baseline = Baseline::Middle;
+        label.strokeWidth = 0.0;
+        for (int i = 0; i < 8; ++i) {
+            const auto& recipe = recipes[i];
+            const double top = panel.y + 61 + (i / 2) * pitch - catalogueScroll_;
+            if (i % 2 == 0) {
+                label.size = 15; label.fill = 0xD6CBB9u;
+                text(canvas, groups[i / 2], panel.x + margin, top + 10, label);
+            }
+            const Rect tile{panel.x + margin + (single ? 0 : i % 2) * (width + gap),
+                            top + 29 + (single ? (i % 2) * 72 : 0),
+                            width, single ? 64.0 : std::min(80.0, pitch - 39)};
+            const bool hover = view.contains(mouse) && tile.contains(mouse);
+            plate(canvas, tile, hover ? 0x535452u : 0x414341u, 8.0,
+                  hover ? 0xC9B99Du : 0x565956u, hover ? 2.0 : 1.0);
+            const double side = std::min(46.0, tile.h - 12.0);
+            ItemTile icon;
+            icon.petalIndex = content().petalIndex(recipe.petal);
+            icon.rarity = recipe.tier; icon.showName = false;
+            drawItemTile(canvas, ctx.sprites, {tile.x + 10, tile.y + (tile.h-side)*0.5, side, side}, icon);
+            const double left = tile.x + side + 22;
+            label.size = 17; label.fill = kPaper;
+            text(canvas, recipe.title, left, tile.y + tile.h * .37, label);
+            label.size = 12; label.fill = 0xD2D7D2u;
+            text(canvas, recipe.detail, left, tile.y + tile.h * .69, label);
+            if (ctx.pressed() && hover) {
+                canvas.restore();
+                reset();
+                choosingRecipe_ = false;
+                uniqueForge_ = i >= 6; uniqueHammer_ = i == 7;
+                permanentHyper_ = i == 1; apexHammer_ = i == 3;
+                hyper_ = i == 4; abandon_ = i == 5; eternalFragment_ = i != 2;
+                return true;
+            }
         }
+        canvas.restore();
+        return !(ctx.pressed() && (card.close.contains(mouse) || !panel.contains(mouse)));
+    }
+    const Rect back{panel.x + 16, panel.y + 60, 118, 34};
+    drawSlotButton(canvas, back, "返回目录", 0x515651u, back.contains(mouse),
+                   back.contains(mouse) && ctx.window.mouseDown(MouseButton::Left));
+    if (ctx.pressed() && back.contains(mouse) && phase_ != Phase::Forging) {
+        reset();
+        return true;
     }
 
     const Rect searchRect{panel.x + 16.0, panel.y + kSearchTop, panel.w - 32.0, 28.0};
-    if (editSlotSearch(ctx, searchRect, search_, searchField_)) grid_.reset();
+    if (!(uniqueForge_ && uniqueHammer_) && editSlotSearch(ctx, searchRect, search_, searchField_)) grid_.reset();
 
+    if (uniqueForge_) {
+        const auto hammer = content().petalIndex("mjolnir");
+        if (uniqueHammer_) stagedPetal_ = hammer;
+        const bool staged = knownPetal(stagedPetal_);
+        const auto material = uniqueHammer_ ? content().petalIndex("fragment") : stagedPetal_;
+        const auto found = profile.uniqueForgeCounts.find(stagedPetal_);
+        const unsigned completed = found == profile.uniqueForgeCounts.end() ? 0 : found->second;
+        const unsigned cost = completed + 5;
+        const auto owned = profile.stackCount(material, Rarity::Ascendant);
+        if (approvedCost_ != cost) approvedCost_ = 0;
+        SlotCardLayout line = card;
+        line.lineY = panel.y + 125;
+        drawSlotLine(canvas, line, uniqueHammer_ ? "强化随账号保留，只有装备 Apex 雷神锤时生效。" :
+                     "首件消耗 5 个同种 Apex，每成功一次，下次增加 1 个。");
+        if (staged) {
+            std::uint64_t hammers = profile.stackCount(hammer, Rarity::Ascendant);
+            if (uniqueHammer_) {
+                for (const auto& slot : profile.loadout)
+                    if (slot.petalIndex == hammer &&
+                        (slot.rarity == Rarity::Ascendant || slot.rarity == Rarity::Zenith)) ++hammers;
+            }
+            const double mid = panel.x + panel.w * 0.5;
+            const Rect recipe{panel.x + 20, panel.y + 153, panel.w - 40, 133};
+            plate(canvas, recipe, 0x3E403Eu, 9, 0x555955u, 1);
+            TextStyle caption;
+            caption.align = Align::Centre; caption.baseline = Baseline::Middle;
+            caption.strokeWidth = 0; caption.size = 14;
+            const double fromX = mid - 100, toX = mid + 100;
+            text(canvas, "所需材料", fromX, recipe.y + 15, caption);
+            text(canvas, uniqueHammer_ ? "装备后生效" : "锻造结果", toX, recipe.y + 15, caption);
+            ItemTile item;
+            item.petalIndex = material; item.rarity = Rarity::Ascendant;
+            item.badge = "x" + std::to_string(cost); item.showName = true;
+            drawItemTile(canvas, ctx.sprites, {fromX - 32, recipe.y + 30, 64, 64}, item);
+            item.petalIndex = stagedPetal_; item.rarity = Rarity::Zenith; item.badge.clear();
+            drawItemTile(canvas, ctx.sprites, {toX - 32, recipe.y + 30, 64, 64}, item);
+            caption.size = 22;
+            text(canvas, "→", mid, recipe.y + 61, caption);
+            caption.size = 13;
+            text(canvas, "背包持有 " + stackCountText(owned), fromX, recipe.y + 112, caption);
+            text(canvas, "已锻造 " + std::to_string(completed) + " 次", toX, recipe.y + 112, caption);
+            const Rect action{mid - 115, recipe.bottom() + 15, 230, 42};
+            const bool room = uniqueHammer_ ? hammers > completed :
+                profile.stackCount(stagedPetal_, Rarity::Zenith) < static_cast<unsigned>(kMaxStackCount);
+            const bool canPay = room && owned >= cost;
+            const char* actionLabel = !room ? (uniqueHammer_ ? "需要可强化的 Apex 锤" : "产物堆叠已满") :
+                owned < cost ? "材料不足" : approvedCost_ ? "确认消耗材料" : "锻造唯一";
+            drawSlotButton(canvas, action, actionLabel,
+                           canPay ? std::optional<std::uint32_t>(0x68776Bu) : std::nullopt,
+                           canPay && action.contains(mouse), false);
+            if (ctx.pressed() && canPay && action.contains(mouse)) {
+                if (approvedCost_ == cost) {
+                    ctx.net.sendChat("/forge " + content().petal(stagedPetal_).id + " " + std::to_string(cost));
+                    approvedCost_ = 0;
+                } else approvedCost_ = cost;
+                return true;
+            }
+        } else {
+            line.lineY = panel.y + 198;
+            drawSlotLine(canvas, line, "从下方背包选择 Apex 花瓣");
+        }
+        if (!uniqueHammer_) {
+            const auto pick = grid_.render(ctx, card, kTitanSkin, Rarity::Ascendant, kColumns, kGridTop,
+                [&](std::uint16_t index, std::uint32_t count) {
+                    SlotCell cell;
+                    cell.count = count;
+                    cell.greyed = !petalCraftsToApex(content(), index) || content().petal(index).isAdminPetal;
+                    cell.badge = "x" + stackCountText(count);
+                    return cell;
+                }, search_);
+            if (ctx.pressed() && pick && !pick->greyed) {
+                stagedPetal_ = pick->petalIndex;
+                approvedCost_ = 0;
+            }
+        }
+        return !(ctx.pressed() && card.close.contains(mouse));
+    }
     if (abandon_) {
         if (knownPetal(stagedPetal_) && now - askedAt_ > 1) {
             ctx.net.requestTitanHolder(stagedPetal_);

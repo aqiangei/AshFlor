@@ -737,7 +737,7 @@ TEST(zorr_feedback_magic_sacrifice_uses_local_rosters_petal_tier_and_fission) {
         rig.petals.worldMaps = &maps;
         rig.petals.spawning = &spawning;
         rig.world.get<Transform>(rig.player) = {valid->centre(), 0.0, realm};
-        rig.equip(1, "magic_blood_sacrifice", tier);
+        rig.equip(1, "magic_blood_sacrifice", tier == Rarity::Apex ? Rarity::PermanentHyper : tier);
         if (split) {
             auto& skills = rig.world.add<PlayerSkillTree>(rig.player).skills;
             skills.set(SkillId::Summoner, 3);
@@ -762,6 +762,7 @@ TEST(zorr_feedback_magic_sacrifice_uses_local_rosters_petal_tier_and_fission) {
             ++heads;
             const auto& type = rig.world.get<MobType>(pet);
             CHECK_EQ(type.rarity, tier);
+            CHECK_EQ(rig.world.get<Replicated>(pet).rarity, tier);
             CHECK(local.count(type.configIndex) == 1u);
             CHECK_NEAR(rig.world.get<Pet>(pet).expiresAtMillis, 35000.0, 1e-8);
             const auto& species = rig.registry.mob(type.configIndex);
@@ -1961,6 +1962,41 @@ TEST(zorr_mechanic_dizzy_has_a_single_direct_contact_bonus) {
     CHECK(content.noPhysics);
 }
 
+TEST(apex_magic_support_scales_when_equipped) {
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        ArcticBlast rig("magic_void_mask", tier);
+        rig.equip(1, "magic_void_relativity", tier);
+        rig.equip(2, "magic_honey", tier);
+        rig.equip(3, "mana_orb", tier);
+        rig.tickPetals(8050);
+        auto& mana = rig.world.get<ManaPool>(rig.player);
+        mana.current = mana.max;
+        rig.tickPetals(8100);
+        const auto& mods = rig.world.get<PlayerModifiers>(rig.player);
+        const bool apex = tier == Rarity::Ascendant;
+        CHECK_NEAR(mods.blindRecovery, apex ? 1.0 : .92, 1e-8);
+        CHECK_NEAR(mods.secondaryMotionBonus, apex ? .80 : .73, 1e-8);
+        CHECK_NEAR(mods.honeySizeScale, apex ? .56 : .60, 1e-8);
+    }
+}
+
+TEST(apex_support_petals_improve_the_equipped_effect_over_permanent_hyper) {
+    for (const auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        const bool apex = tier == Rarity::Ascendant;
+        ArcticBlast rig("wound", tier);
+        rig.equip(1, "amber", tier);
+        rig.equip(2, "scales", tier);
+        rig.petals.foldModifiers(rig.world, rig.registry);
+        const auto& mods = rig.world.get<PlayerModifiers>(rig.player);
+        CHECK_NEAR(mods.jurassicDirectDamageScale, apex ? 1.25 : 1.22, 1e-8);
+        CHECK_NEAR(mods.amberPetalReduction, apex ? .105 : .097, 1e-8);
+        CHECK_NEAR(mods.scalesBodyReduction, apex ? .13 : .121, 1e-8);
+        rig.equip(3, "void_dizzy", tier);
+        rig.petals.foldModifiers(rig.world, rig.registry);
+        CHECK_NEAR(mods.jurassicDirectDamageScale, apex ? 1.30 : 1.25, 1e-8);
+    }
+}
+
 TEST(only_wound_drains_health_even_when_dizzy_gives_the_stronger_bonus) {
     ArcticBlast dizzy("void_dizzy", Rarity::Super);
     ArcticBlast wound("wound", Rarity::Super);
@@ -2561,7 +2597,7 @@ TEST(zorr_mechanic_horn_updates_an_existing_summon_and_restores_damage) {
     CHECK_NEAR(rig.world.get<ContactDamage>(pet).amount, before, 1e-6);
 }
 
-TEST(magic_bubble_bomb_contact_pushes_nearby_wild_mobs_once) {
+TEST(magic_bubble_bomb_pushes_nearby_wild_mobs_once_per_reload) {
     // A magic petal forms only by paying mana, so the bar carries an orb.
     ArcticBlast rig("magic_bubble_bomb", Rarity::Common, "mana_orb");
     const auto live = rig.liveIn(0);
@@ -2573,9 +2609,9 @@ TEST(magic_bubble_bomb_contact_pushes_nearby_wild_mobs_once) {
     rig.world.get<Faction>(allied).team = Team::Players;
     rig.tickPetals(4000);
     CHECK(!rig.world.has<Dead>(live.front()));
-    at = rig.world.get<Transform>(live.front()).position;
+    at = rig.world.get<Transform>(rig.player).position;
     const auto trigger = rig.mob(at + Vec2{1,0});
-    const auto near = rig.mob(at + Vec2{35,0});
+    const auto near = rig.mob(at + Vec2{135,0});
     const auto far = rig.mob(at + Vec2{200,0});
     for (const auto mob : {trigger,near,far}) rig.world.add<Motion>(mob);
     rig.tickPetals(4000);
@@ -2585,12 +2621,106 @@ TEST(magic_bubble_bomb_contact_pushes_nearby_wild_mobs_once) {
     CHECK(shove && shove->impulse.x > 0);
     CHECK(!rig.world.has<Knockback>(far));
     rig.combatTick(4050);
-    CHECK_NEAR(rig.world.get<Health>(near).current, 999.65, 1e-6);
+    CHECK_NEAR(rig.world.get<Health>(near).current, 965.0, 1e-6);
     CHECK_NEAR(rig.world.get<Health>(far).current, 1000, 1e-6);
     rig.tickPetals(4100);
     rig.combatTick(4100);
-    CHECK_NEAR(rig.world.get<Health>(near).current, 999.65, 1e-6);
+    CHECK_NEAR(rig.world.get<Health>(near).current, 965.0, 1e-6);
 }
+
+TEST(magic_bubble_bomb_holds_a_ten_blast_cadence_until_mana_runs_out) {
+    ArcticBlast rig("magic_bubble_bomb", Rarity::Common, "mana_orb");
+    const Vec2 centre = rig.world.get<Transform>(rig.player).position;
+    const Entity mob = rig.mob(centre + Vec2{0, -120});
+    // Keep a target inside the field for a full second, then deny the next reload.
+    for (int tick = 0; tick < 20; ++tick) {
+        const double now = 4050 + tick * 50;
+        rig.tickPetals(now);
+        rig.combatTick(now);
+        CHECK_NEAR(rig.world.get<Health>(mob).current, 1000.0 - 35.0 * (1 + tick / 2), 1e-6);
+    }
+    rig.world.get<ManaPool>(rig.player).current = 0;
+    rig.tickPetals(5050);
+    rig.combatTick(5050);
+    CHECK_NEAR(rig.world.get<Health>(mob).current, 650.0, 1e-6);
+    rig.world.get<ManaPool>(rig.player).current = 1.0;
+    rig.tickPetals(5100);
+    rig.combatTick(5100);
+    CHECK_NEAR(rig.world.get<Health>(mob).current, 615.0, 1e-6);
+}
+
+TEST(magic_bubble_bomb_repeatedly_repels_an_incoming_mob_and_spends_mana) {
+    ArcticBlast rig("magic_bubble_bomb", Rarity::Common, "mana_orb");
+    const Vec2 centre = rig.world.get<Transform>(rig.player).position;
+    const Entity mob = rig.mob(centre + Vec2{-140, 0});
+    rig.world.add<Motion>(mob, Motion{{320, 0}});
+    MovementSystem movement;
+    Terrain terrain;
+    const double initialMana = rig.world.get<ManaPool>(rig.player).current;
+    int blasts = 0;
+    for (int tick = 0; tick < 20; ++tick) {
+        const double now = 4050 + 50 * tick;
+        rig.tickPetals(now);
+        const auto* kick = rig.world.tryGet<Knockback>(mob);
+        if (kick && kick->impulse.x < 0) {
+            CHECK_NEAR(kick->impulse.x, -105.0, 1e-6);
+            ++blasts;
+        }
+        rig.combatTick(now);
+        movement.runWorldPhase(rig.world, terrain, now, 0.05);
+        CHECK(rig.world.get<Transform>(mob).position.x < centre.x - 80);
+    }
+    CHECK(blasts >= 3 && blasts <= 5);
+    CHECK_NEAR(rig.world.get<Health>(mob).current, 1000.0 - 35.0 * blasts, 1e-6);
+    CHECK(rig.world.get<ManaPool>(rig.player).current < initialMana);
+    CHECK_NEAR(bubbleBombBaseRadius(Rarity::Super, true), 1200, 1e-6);
+    CHECK_NEAR(magicBubbleBombBaseDamage(Rarity::Super), 76545, 1e-6);
+    CHECK_NEAR(bubbleBombKnockbackScale(Rarity::Super, true), 2.45, 1e-6);
+}
+
+TEST(bubble_bomb_matches_reference_ladder_and_shoves_at_super_range) {
+    const auto& registry = testsupport::shippedContent();
+    const auto index = registry.petalIndex("bubble_bomb");
+    const double damage[] = {1, 3, 9, 27, 81, 243, 729, 2187, 19683, 59049};
+    for (int i = 0; i < kLadderRarityCount; ++i) {
+        const auto tier = static_cast<Rarity>(i);
+        const auto stats = registry.petalStats(index, tier);
+        CHECK_NEAR(stats.health, damage[i], 1e-6);
+        CHECK_NEAR(stats.damage, 0.0, 1e-6);
+        CHECK_NEAR(stats.reloadMillis, 3000, 1e-6);
+        CHECK_NEAR(bubbleBombBaseDamage(tier), damage[i], 1e-6);
+        CHECK_NEAR(bubbleBombBaseRadius(tier, false), 50 + 75 * i, 1e-6);
+        CHECK_NEAR(bubbleBombKnockbackScale(tier), 1 + 0.12 * i, 1e-6);
+    }
+    ArcticBlast rig("bubble_bomb", Rarity::Super);
+    const auto live = rig.liveIn(0);
+    CHECK(!live.empty());
+    if (live.empty()) return;
+    const auto at = rig.world.get<Transform>(live.front()).position;
+    rig.mob(at + Vec2{1, 0});
+    const auto near = rig.mob(at + Vec2{574, 0});
+    const auto far = rig.mob(at + Vec2{581, 0});
+    rig.world.add<Motion>(near);
+    rig.world.add<Motion>(far);
+    rig.world.get<Health>(near) = Health{5000, 5000};
+    rig.petals.run(rig.world, rig.registry, 4050, 0.0, rig.commands);
+    rig.commands.flush();
+    const auto* shove = rig.world.tryGet<Knockback>(near);
+    CHECK(shove != nullptr);
+    if (shove) CHECK_NEAR(shove->impulse.length(), 184.0, 1e-6);
+    Query<GroundEffect, Transform> fields{rig.world};
+    CHECK_EQ(fields.count(), 1u);
+    fields.each([&](Entity, GroundEffect& field, Transform& centre) {
+        CHECK_NEAR(field.radius, 575.0, 1e-6);
+        CHECK_NEAR(field.damagePerHit, 2187.0, 1e-6);
+        CHECK(distance(centre.position, rig.world.get<Transform>(far).position) > field.radius + 5);
+    });
+    CHECK(!rig.world.has<Knockback>(far));
+    rig.combatTick(4050);
+    CHECK_NEAR(rig.world.get<Health>(near).current, 2813.0, 1e-6);
+    CHECK_NEAR(rig.world.get<Health>(far).current, 1000.0, 1e-6);
+}
+
 TEST(reference_recipe_bubble_bomb_checks_range_damage_and_single_impulse) {
     ArcticBlast rig("bubble_bomb", Rarity::Common);
     const auto live = rig.liveIn(0);
@@ -4746,7 +4876,7 @@ TEST(reference_recipe_petals_render_distinct_icons_and_localize_names) {
         const std::string description = ui::petalDescTr(id, config.description.c_str());
         const std::string_view petalId{id};
         if (petalId == "bubble_bomb") {
-            CHECK(description.find("Base radius starts at 32 and gains 6 per tier") != std::string::npos);
+            CHECK(description.find("Base radius starts at 50 and gains 75 per tier") != std::string::npos);
         } else if (petalId == "fractal") {
             CHECK(description.find("2 layers at Common, 4 at Super and 5 at Apex") != std::string::npos);
         } else {

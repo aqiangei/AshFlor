@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<path fill="#8588af" d="M0 0H256V256H0Z"/>
+<path fill="#7c7fa4" d="M121 119l7 -3l4 4l-6 5ZM147 200l7 -3l4 4l-6 5ZM99 30l7 -3l4 4l-6 5ZM82 191l4 -1l3 3l-7 2ZM201 227l4 -1l3 3l-7 2ZM119 161l7 -3l4 4l-6 5ZM41 145l7 -3l4 4l-6 5Z"/>
+<path fill="#9192b8" d="M145 158l4 -1l3 3l-7 2ZM155 46l5 -6l3 4l-2 4ZM105 187l5 -6l3 4l-2 4ZM195 204l7 -3l4 4l-6 5ZM67 219l7 -3l4 4l-6 5ZM77 232l5 -6l3 4l-2 4ZM180 51l7 -3l4 4l-6 5Z"/>
+<g transform="translate(194 161) rotate(94) scale(0.88)">
+<path fill="#7c7fa4" d="M-17 5L-9 -4L12 -9L19 4L2 12Z"/>
+</g>
+<g transform="translate(74 74) rotate(144) scale(0.93)">
+<path fill="#9192b8" d="M-17 5L-9 -4L12 -9L19 4L2 12Z"/>
+</g>
+<g transform="translate(187 104) rotate(131) scale(0.84)">
+<path fill="#7c7fa4" d="M-17 5L-9 -4L12 -9L19 4L2 12Z"/>
+</g>
+<g transform="translate(110 52) rotate(-83) scale(0.76)">
+<path fill="#9192b8" d="M-17 5L-9 -4L12 -9L19 4L2 12Z"/>
+</g>
+<g transform="translate(160 30) rotate(70) scale(0.59)">
+<path fill="#7c7fa4" d="M-17 5L-9 -4L12 -9L19 4L2 12Z"/>
+</g>
+</svg>

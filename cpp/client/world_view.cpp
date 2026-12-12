@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 #include "client/ease.h"
 #include "client/render/mob_art.h"
@@ -88,7 +89,42 @@ void HealthBarEase::step(double targetHealth, double targetShield, double nowMil
     }
 }
 
+const WorldView::DisplayLists& WorldView::displayLists() const {
+    auto& lists = displayCache_.lists;
+    if (displayCache_.valid) return lists;
+    lists.players.clear();
+    lists.npcs.clear();
+    lists.bosses.clear();
+    lists.drops.clear();
+    lists.shimmering.clear();
+    lists.mobCount = 0;
+    // Kind and rarity are spawn fields. A movement, health or appearance
+    // update changes the pointed-to data without changing membership.
+    for (const auto& entry : entities_) {
+        const auto& e = entry.second;
+        switch (e.kind) {
+        case net::EntityKind::Player: lists.players.push_back(&e); break;
+        case net::EntityKind::Npc: lists.npcs.push_back(&e); break;
+        case net::EntityKind::Mob:
+            ++lists.mobCount;
+            if (e.rarity == Rarity::Apex || e.rarity == Rarity::Ascendant)
+                lists.bosses.push_back(&e);
+            break;
+        case net::EntityKind::Drop:
+            lists.drops.push_back(&e);
+            [[fallthrough]];
+        case net::EntityKind::Petal:
+            if (e.rarity >= Rarity::Ultra) lists.shimmering.push_back(&e);
+            break;
+        default: break;
+        }
+    }
+    displayCache_.valid = true;
+    return lists;
+}
+
 RemoteEntity& WorldView::spawnSlot(std::uint32_t id, net::EntityKind kind) {
+    displayCache_.valid = false;
     auto& entity = entities_[id];
     if (entity.kind == net::EntityKind::Npc) --npcCount_;
     if (kind == net::EntityKind::Npc) ++npcCount_;
@@ -97,6 +133,7 @@ RemoteEntity& WorldView::spawnSlot(std::uint32_t id, net::EntityKind kind) {
 
 void WorldView::clear() {
     npcCount_ = 0;
+    displayCache_.valid = false;
     entities_.clear();
     events_.clear();
     practiceMeters_.clear();
@@ -415,7 +452,7 @@ bool WorldView::applySnapshot(ByteReader& reader, double receivedMillis, bool ke
     // Snapshots layout in protocol.h.
     std::uint32_t previousId = 0;
     for (std::uint16_t i = 0; i < spawnCount; ++i) {
-        Spawn s{};
+        Spawn& s = spawns.emplace_back();
         s.netId = previousId += reader.varU32();
         s.kind = static_cast<net::EntityKind>(reader.u8());
         s.typeIndex = reader.u16();
@@ -446,10 +483,22 @@ bool WorldView::applySnapshot(ByteReader& reader, double receivedMillis, bool ke
             s.npcRecipeRefreshAtMillis = reader.f64();
         }
         if (s.flags & net::SpawnHasName) s.name = reader.str();
-        spawns.push_back(std::move(s));
         if (!reader.ok()) return false;
     }
 
+    // Movement is common to entire volleys. Only player appearance changes
+    // need string storage. Keep both streams staged until the packet validates.
+    struct VisualUpdate {
+        std::uint8_t faceFlags;
+        std::uint16_t equipFlags;
+        std::uint32_t renderFlags;
+        std::uint16_t level;
+        Rarity bestRarity;
+        std::uint32_t arenaScore;
+        double shieldFraction;
+        std::string equippedSkinId;
+    };
+    std::vector<VisualUpdate> visuals;
     struct Update {
         std::uint32_t netId;
         std::uint16_t mask;
@@ -463,21 +512,14 @@ bool WorldView::applySnapshot(ByteReader& reader, double receivedMillis, bool ke
         double healthFraction;
         std::uint8_t state;
         double radius;
-        std::uint8_t faceFlags;
-        std::uint16_t equipFlags;
-        std::uint32_t renderFlags;
-        std::uint16_t level;
-        Rarity bestRarity;
-        std::uint32_t arenaScore;
-        double shieldFraction;
-        std::string equippedSkinId;
+        std::uint16_t visualIndex;
         std::uint8_t petalVariant;
     };
     std::vector<Update> updates;
     updates.reserve(updateCount);
     previousId = 0;
     for (std::uint16_t i = 0; i < updateCount; ++i) {
-        Update u{};
+        Update& u = updates.emplace_back();
         u.netId = previousId += reader.varU32();
         u.mask = static_cast<std::uint16_t>(reader.varU32());
         if ((u.mask & (net::FieldPosition | net::FieldPositionDelta)) ==
@@ -503,17 +545,18 @@ bool WorldView::applySnapshot(ByteReader& reader, double receivedMillis, bool ke
         if (u.mask & net::FieldState) u.state = reader.u8();
         if (u.mask & net::FieldSize) u.radius = reader.f32();
         if (u.mask & net::FieldPlayerVisuals) {
-            u.faceFlags = reader.u8();
-            u.equipFlags = reader.u16();
-            u.renderFlags = reader.u32();
-            u.level = reader.u16();
-            u.bestRarity = clampRarity(reader.u8());
-            u.arenaScore = reader.u32();
-            u.shieldFraction = reader.u8() / 255.0;
-            u.equippedSkinId = reader.str();
+            u.visualIndex = static_cast<std::uint16_t>(visuals.size());
+            auto& visual = visuals.emplace_back();
+            visual.faceFlags = reader.u8();
+            visual.equipFlags = reader.u16();
+            visual.renderFlags = reader.u32();
+            visual.level = reader.u16();
+            visual.bestRarity = clampRarity(reader.u8());
+            visual.arenaScore = reader.u32();
+            visual.shieldFraction = reader.u8() / 255.0;
+            visual.equippedSkinId = reader.str();
         }
         if (u.mask & net::FieldPetalVariant) u.petalVariant = reader.u8();
-        updates.push_back(std::move(u));
         if (!reader.ok()) return false;
     }
 
@@ -661,6 +704,7 @@ bool WorldView::applySnapshot(ByteReader& reader, double receivedMillis, bool ke
                 const auto old = entities_.find(self_.netId);
                 if (old != entities_.end()) {
                     if (old->second.kind == net::EntityKind::Npc) --npcCount_;
+                    displayCache_.valid = false;
                     entities_.erase(old);
                 }
             }
@@ -712,14 +756,15 @@ bool WorldView::applySnapshot(ByteReader& reader, double receivedMillis, bool ke
         if (u.mask & net::FieldState) e.state = u.state;
         if (u.mask & net::FieldSize) e.radius = u.radius;
         if (u.mask & net::FieldPlayerVisuals) {
-            e.faceFlags = u.faceFlags;
-            e.equipFlags = u.equipFlags;
-            e.renderFlags = u.renderFlags;
-            e.level = u.level;
-            e.bestRarity = u.bestRarity;
-            e.arenaScore = u.arenaScore;
-            e.shieldFraction = u.shieldFraction;
-            e.equippedSkinId = u.equippedSkinId;
+            const auto& visual = visuals[u.visualIndex];
+            e.faceFlags = visual.faceFlags;
+            e.equipFlags = visual.equipFlags;
+            e.renderFlags = visual.renderFlags;
+            e.level = visual.level;
+            e.bestRarity = visual.bestRarity;
+            e.arenaScore = visual.arenaScore;
+            e.shieldFraction = visual.shieldFraction;
+            e.equippedSkinId = visual.equippedSkinId;
         }
         // Revived can beat the snapshot that drops StateDead / FaceDeadEyes.
         // Keep the corpse pose off the viewer's flower until living state
@@ -749,6 +794,7 @@ bool WorldView::applySnapshot(ByteReader& reader, double receivedMillis, bool ke
             removedPetals_.push_back(std::move(it->second));
         }
         if (it->second.kind == net::EntityKind::Npc) --npcCount_;
+        displayCache_.valid = false;
         entities_.erase(it);
     }
 
@@ -775,7 +821,8 @@ bool WorldView::applySnapshot(ByteReader& reader, double receivedMillis, bool ke
         }
     }
 
-    events_.insert(events_.end(), events.begin(), events.end());
+    events_.insert(events_.end(), std::make_move_iterator(events.begin()),
+                   std::make_move_iterator(events.end()));
     practiceMeters_ = std::move(practiceMeters);
     return true;
 }
@@ -919,12 +966,32 @@ void WorldView::interpolate(double nowMillis, double dtSeconds) {
         selfPositionEase_.step(selfDrawnPosition_, self_.position, flowerFraction, flowerCarry);
     }
 
-    // --- everything that is not a petal -----------------------------------
+    // Resolve each petal's owner once. Loose petals and orphans move in
+    // world space, so they can advance alongside the other bodies. Attached
+    // petals wait for the owner and any moon to finish moving.
     framePetals_.clear();
+    ringAnchors_.clear();
     for (auto& entry : entities_) {
         RemoteEntity& e = entry.second;
         if (e.kind == net::EntityKind::Petal) {
-            framePetals_.push_back(&e);
+            e.petalAgeSeconds += simulationDelta;
+            if (!e.isLoosePetal()) {
+                const auto owner = entities_.find(e.ownerNetId);
+                if (owner != entities_.end()) {
+                    framePetals_.push_back({&e, &owner->second});
+                    continue;
+                }
+            } else if (content_ && !e.dead() && petalAnchorsRing(content_->petal(e.typeIndex))) {
+                ringAnchors_[e.ownerNetId] = &e;
+            }
+
+            if (e.needsSnap) {
+                e.position = e.targetPosition;
+                e.needsSnap = false;
+            } else {
+                e.position += (e.targetPosition - e.position) * t;
+            }
+            e.angle = e.targetAngle;
             continue;
         }
         const bool isFlower = e.kind == net::EntityKind::Player;
@@ -997,56 +1064,15 @@ void WorldView::interpolate(double nowMillis, double dtSeconds) {
         }
     }
 
-    // --- petals, after the flowers they hang off --------------------------
-    //
-    // Two passes. The loose ones first: they are smoothed in the world, and a
-    // moon among them is what its owner's ring is anchored to in the second,
-    // so it has to be where it is drawn this frame before the ring reads it.
-    ringAnchors_.clear();
-    for (RemoteEntity* petal : framePetals_) {
-        RemoteEntity& e = *petal;
-        e.petalAgeSeconds += simulationDelta;
-
-        const auto owner = entities_.find(e.ownerNetId);
-        if (owner != entities_.end() && !e.isLoosePetal()) continue;   // second pass
-        if (e.isLoosePetal() && content_ != nullptr && !e.dead() &&
-            petalAnchorsRing(content_->petal(e.typeIndex))) {
-            ringAnchors_[e.ownerNetId] = e.netId;
-        }
-
-        // No owner on screen: nothing to anchor to, so smooth the absolute
-        // position and let the ring fend for itself. Happens for the frame or
-        // two before an owner's spawn record arrives.
-        //
-        // A loose petal takes this branch always. It is on no ring: it stands
-        // where it was put while its flower walks off, and in the flower's
-        // frame that is an offset changing every snapshot, which eased there
-        // would drag the slab after the flower by the lag.
-        if (e.needsSnap) {
-            e.position = e.targetPosition;
-            e.needsSnap = false;
-        } else {
-            e.position += (e.targetPosition - e.position) * t;
-        }
-        e.angle = e.targetAngle;
-    }
-
-    for (RemoteEntity* petal : framePetals_) {
-        RemoteEntity& e = *petal;
-        if (e.isLoosePetal()) continue;
-        const auto owner = entities_.find(e.ownerNetId);
-        if (owner == entities_.end()) continue;   // first pass
-
-        // The frame the ring is laid out in: the owner's moon while one is
-        // out, the owner otherwise -- and the owner always for a petal worn
-        // on the flower, which the server keeps there whatever the ring does.
-        const RemoteEntity* frame = &owner->second;
-        const auto anchor = ringAnchors_.find(e.ownerNetId);
-        if (anchor != ringAnchors_.end()) {
-            const PetalConfig& config = content_->petal(e.typeIndex);
-            const auto moon = entities_.find(anchor->second);
-            if (!config.noPhysics && !config.hasFixedDirection && moon != entities_.end()) {
-                frame = &moon->second;
+    for (const auto& member : framePetals_) {
+        RemoteEntity& e = *member.petal;
+        const RemoteEntity* frame = member.owner;
+        // Worn and fixed-direction petals never transfer to a moon.
+        if (!ringAnchors_.empty()) {
+            const auto anchor = ringAnchors_.find(e.ownerNetId);
+            if (anchor != ringAnchors_.end()) {
+                const PetalConfig& config = content_->petal(e.typeIndex);
+                if (!config.noPhysics && !config.hasFixedDirection) frame = anchor->second;
             }
         }
         // The ring changed hands since last frame. Rebased from where the

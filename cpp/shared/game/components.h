@@ -716,6 +716,7 @@ struct JurassicSpeedBoost {
 };
 
 struct PlayerModifiers {
+    std::uint32_t grovePass = 0;
     bool magicAntennae = false;
     bool magicSponge = false;
     bool sharesMana = false;

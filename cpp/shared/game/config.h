@@ -933,6 +933,9 @@ struct PetalRarityOverrides {
 };
 
 struct PetalConfig {
+    // Four unique pieces per Canopy biome. Zero for all other equipment.
+    std::uint32_t canopyBit = 0;
+    std::uint32_t grovePass = 0;
     std::array<PetalRarityOverrides, kLadderRarityCount> rarityOverrides;
 
     std::string id;
@@ -1404,6 +1407,12 @@ inline double fireBombBaseBurnRate(const PetalConfig& config) {
     return config.blastRadiusPerTier > 0.0 ? 7.5 : 8.75;
 }
 
+// Continuous petal effects can grow one step past Hyper. Keep ladderIndex
+// for bounded lookup tables, activation costs, and the other rarity ladders.
+inline constexpr int petalEffectTier(Rarity rarity) {
+    return ladderIndex(rarity) + (petalGameplayRarity(rarity) == Rarity::Ascendant ? 1 : 0);
+}
+
 inline double fireBombRadius(const PetalConfig& config, Rarity rarity) {
     const auto tier = ladderIndex(rarity);
     return config.blastRadiusPerTier > 0.0 ? config.blastRadiusPerTier * (1 + tier)
@@ -1417,7 +1426,7 @@ inline double baseRadiationRadius(const PetalConfig& config, Rarity rarity) {
                                 config.id == "void_lithium" ? 250.0 : 0.0;
     const int tier = ladderIndex(rarity);
     const double stardustGrowth = config.id == "void_stardust" ? 12.5 * tier : 0.0;
-    const double apexRadiusScale = rarity == Rarity::Ascendant ? 1.20 : 1.0;
+    const double apexRadiusScale = petalGameplayRarity(rarity) == Rarity::Ascendant ? 1.20 : 1.0;
     return kRadiationRadiusScale * apexRadiusScale *
            (config.radiation.radius + stardustGrowth + highTierStep * std::max(0, tier - 7));
 }
@@ -1430,7 +1439,7 @@ inline constexpr double voidElementalSpeedBonus(Rarity rarity) {
     return (40.0 + tier * 7.5 + beyondSuper * 22.5) / kPlayerMaxSpeed;
 }
 inline constexpr double voidAntimatterBlastRadius(Rarity rarity) {
-    return 150.0 + 15.0 * ladderIndex(rarity);
+    return 150.0 + 15.0 * petalEffectTier(rarity);
 }
 inline constexpr double kVoidAntimatterBaseBlastDamage = 1200.0;
 inline constexpr double kMagicAntimatterBlastRadius = 85.0;
@@ -1442,10 +1451,10 @@ inline constexpr double voidLandmineBaseImpulse(Rarity rarity) {
     return (1.05 + .02 * ladderIndex(rarity)) * 100.0;
 }
 inline constexpr double voidLandmineBlastRadius(Rarity rarity) {
-    return 36.0 + 24.0 * ladderIndex(rarity);
+    return 36.0 + 24.0 * petalEffectTier(rarity);
 }
 inline constexpr double cryoBombFreezeMillis(Rarity rarity, bool magic) {
-    const int tier = ladderIndex(rarity);
+    const int tier = petalEffectTier(rarity);
     return magic ? 150.0 + tier * 75.0 : 75.0 + tier * 32.0;
 }
 inline constexpr int voidDarkMatterEmptySlots(Rarity rarity) {
@@ -1453,15 +1462,15 @@ inline constexpr int voidDarkMatterEmptySlots(Rarity rarity) {
     return 3 + tier + (2 * tier * tier) / 5;
 }
 inline constexpr double voidRelativityMaxReloadScale(Rarity rarity) {
-    const int tier = ladderIndex(rarity);
+    const int tier = petalEffectTier(rarity);
     return 1.08 + .05 * tier + .1 * std::max(0, tier - 7);
 }
 inline constexpr double arcticEarsAttackReach(Rarity rarity) {
-    const int tier = ladderIndex(rarity);
+    const int tier = petalEffectTier(rarity);
     return 100.0 + 50.0 * tier + 100.0 * std::max(0, tier - 7);
 }
 inline constexpr double magicGunpowderBlastScale(Rarity rarity) {
-    return 1.05 + .025 * ladderIndex(rarity);
+    return 1.05 + .025 * petalEffectTier(rarity);
 }
 inline constexpr double magicRubberKnockbackReduction(Rarity rarity) {
     return .08 * (1 + ladderIndex(rarity));
@@ -1480,7 +1489,7 @@ inline constexpr double kIceRoseSelfFrostFactor = .75;
 inline constexpr double kIceRoseSelfFrostMs = 500.0;
 
 inline constexpr double featherMoveSpeedBonus(Rarity rarity) {
-    return .05 + .007 * ladderIndex(rarity);
+    return .05 + .007 * petalEffectTier(rarity);
 }
 inline constexpr double featherHealthCostPerSecond(Rarity rarity) {
     return .006 + .001 * ladderIndex(rarity);
@@ -1503,7 +1512,7 @@ inline constexpr double magicTridentSpeedDamageMultiplier(double speed) {
     return 1.0 + 4.0 * std::clamp(speed / kMagicTridentSpeedForMaxDamage, 0.0, 1.0);
 }
 inline constexpr double magicBloomTravelFraction(Rarity rarity) {
-    return .10 + .06 * ladderIndex(rarity);
+    return .10 + .06 * petalEffectTier(rarity);
 }
 inline constexpr double magicPetalAndFlowerSizeReduction(Rarity rarity) {
     return .025 * (1 + ladderIndex(rarity));
@@ -1515,10 +1524,10 @@ inline constexpr unsigned magicNazarBlockedHits(Rarity rarity) {
     return 2u + ladderIndex(rarity) / 3;
 }
 inline constexpr double amberDamageReduction(Rarity rarity) {
-    return .025 + .008 * ladderIndex(rarity);
+    return .025 + .008 * petalEffectTier(rarity);
 }
 inline constexpr double scalesContactDamageReduction(Rarity rarity) {
-    return .04 + .009 * ladderIndex(rarity);
+    return .04 + .009 * petalEffectTier(rarity);
 }
 
 inline double balloonDriftSpeed(Rarity rarity) {
@@ -1541,7 +1550,8 @@ inline double referenceOffenseScale(const PetalConfig& config,Rarity rarity) {
         config.id.rfind("arctic_",0)==0 || config.id.rfind("bio_",0)==0 || config.id.rfind("jurassic_",0)==0;
     if(imported && isHyperPetal(rarity))
         return petalStrengthScale(Rarity::Unique) * 3.0 *
-               (rarity == Rarity::Ascendant ? kAscendantPetalDamageScale : 1.0);
+               (rarity == Rarity::Zenith ? kAscendantPetalDamageScale * 1.25 :
+                rarity == Rarity::Ascendant ? kAscendantPetalDamageScale : 1.0);
     return petalDamageScale(rarity);
 }
 
@@ -1842,8 +1852,8 @@ inline double dnaMutationChance(int eligibleSources, double totalLuck) {
 inline constexpr double kApexDnaStrengthPerSource = .05;
 inline constexpr int kApexDnaStrengthMaxSources = 4;
 inline constexpr double kAfflictionExtensionCapMillis = 6000.0;
-inline double oxygenBurnExtensionMillis(Rarity rarity) { return 100.0 * (1 + ladderIndex(rarity)); }
-inline double cyanidePoisonExtensionMillis(Rarity rarity) { return 150.0 * (1 + ladderIndex(rarity)); }
+inline double oxygenBurnExtensionMillis(Rarity rarity) { return 100.0 * (1 + petalEffectTier(rarity)); }
+inline double cyanidePoisonExtensionMillis(Rarity rarity) { return 150.0 * (1 + petalEffectTier(rarity)); }
 
 inline constexpr double kSupportShieldDurationMillis = 1500.0;
 inline constexpr double kCrystalLeafShieldCap = .15;
@@ -1852,7 +1862,7 @@ inline constexpr double kChromosomeShieldCap = .20;
 inline double crystalLeafShieldAmount(Rarity rarity) { return 4.0 * petalHealScale(rarity); }
 inline double crystalLeafShieldMana(Rarity rarity) { return petalManaScale(rarity); }
 inline double chromosomeShieldAmount(Rarity rarity) {
-    return 2.2 * petalHealScale(rarity) * (rarity == Rarity::Ascendant ? 2.0 : 1.0);
+    return 2.2 * petalHealScale(rarity) * (petalGameplayRarity(rarity) == Rarity::Ascendant ? 2.0 : 1.0);
 }
 inline double chromosomeShieldMana(Rarity rarity) { return .75 * petalManaScale(rarity); }
 
@@ -1870,7 +1880,7 @@ inline double petalBaseBurnRate(const PetalConfig& config, Rarity rarity) {
 /// Additive movement bonus for each equipped RNA, as a fraction of pet speed.
 inline double rnaPetSpeedBonus(Rarity rarity) {
     // Apex RNA has an extra petal tier beyond the natural mob ladder's Hyper.
-    const int tier = rarity == Rarity::Ascendant ? ladderIndex(rarity) + 1 : ladderIndex(rarity);
+    const int tier = petalGameplayRarity(rarity) == Rarity::Ascendant ? ladderIndex(rarity) + 1 : ladderIndex(rarity);
     return .04 + .0052 * tier * tier;
 }
 
@@ -1902,7 +1912,7 @@ inline double spillBaseRadius(const SpillSpec& spill, Rarity rarity) {
 
 // Local maximum coverage per equipped Soap, shared with the inventory panel.
 inline double soapCoverageBonus(Rarity rarity) {
-    const double base = rarity == Rarity::Ascendant ? 0.80 : (20 + 6 * ladderIndex(rarity)) / 100.0;
+    const double base = petalGameplayRarity(rarity) == Rarity::Ascendant ? 0.80 : (20 + 6 * ladderIndex(rarity)) / 100.0;
     return 1.5 * base;
 }
 
@@ -1934,7 +1944,7 @@ inline double magicBlueberryLightningBurnRate(const PetalConfig& config, Rarity 
 }
 
 inline constexpr double magicHemoglobinManaRegenScale(Rarity rarity) {
-    return 1.05 + .07 * ladderIndex(rarity);
+    return 1.05 + .07 * petalEffectTier(rarity);
 }
 
 inline double arcticIceBurnReductionPerSecond(Rarity rarity) {
@@ -1946,14 +1956,15 @@ inline double voidCopperLightningReduction(Rarity rarity) {
 }
 
 inline constexpr double magicQuartzSkipChance(Rarity rarity) {
-    return .1 + .025 * std::max(0, ladderIndex(rarity) - 5);
+    return .1 + .025 * std::max(0, petalEffectTier(rarity) - 5);
 }
 
 inline constexpr double magicHemoglobinHealBonus(Rarity rarity) {
-    return .025 + .025 * ladderIndex(rarity);
+    return .025 + .025 * petalEffectTier(rarity);
 }
 
 inline constexpr double voidDizzyDamageBonus(Rarity rarity) {
+    if (rarity == Rarity::Ascendant) return .30;
     constexpr std::array<double, kLadderRarityCount> bonuses{
         .04, .05, .06, .07, .09, .12, .15, .18, .22, .25
     };
@@ -1961,6 +1972,7 @@ inline constexpr double voidDizzyDamageBonus(Rarity rarity) {
 }
 
 inline constexpr double woundDirectDamageBonus(Rarity rarity) {
+    if (rarity == Rarity::Ascendant) return .25;
     constexpr std::array<double, kLadderRarityCount> bonuses{
         .03, .04, .05, .06, .08, .10, .13, .16, .20, .22
     };
@@ -1997,11 +2009,14 @@ inline int configuredSummonCount(const PetalConfig& config, Rarity rarity,
 }
 
 inline bool apexEggHatchesHyper(const PetalConfig& config, Rarity rarity) {
-    return rarity == Rarity::Ascendant &&
+    return petalGameplayRarity(rarity) == Rarity::Ascendant &&
            (config.id == "arctic_nuke_egg" || config.id == "arctic_spider_cave_egg");
 }
 
 inline Rarity configuredSummonRarity(const PetalConfig& config, Rarity rarity) {
+    if (config.id == "magic_blood_sacrifice")
+        return petalGameplayRarity(rarity) == Rarity::Ascendant ? Rarity::Ascendant : ladderRarity(petalGameplayRarity(rarity));
+    if (config.petMobIndex != kInvalidIndex && config.petLifetimeMillis > 0.0) return rarity;
     if (apexEggHatchesHyper(config, rarity)) return Rarity::Apex;
     if (config.id == "arctic_ice_dragon_egg" || !config.petSummonTiers)
         return petalGameplayRarity(rarity);
@@ -2069,15 +2084,17 @@ inline double configuredSummonStrength(const PetalConfig& config, Rarity rarity,
 /// (buildPetalStats). Its summons take the same step over Permanent Hyper's,
 /// which the Hyper rung of petalStatScale would otherwise flatten away.
 inline double ascendantSummonHealthScale(Rarity petalRarity) {
+    if (petalRarity == Rarity::Zenith) return kAscendantPetalHealthScale * 1.25;
     return petalRarity == Rarity::Ascendant ? kAscendantPetalHealthScale : 1.0;
 }
 inline double ascendantSummonDamageScale(Rarity petalRarity) {
+    if (petalRarity == Rarity::Zenith) return kAscendantPetalDamageScale * 1.25;
     return petalRarity == Rarity::Ascendant ? kAscendantPetalDamageScale : 1.0;
 }
 
 inline double configuredSummonDamageScale(const PetalConfig& config, Rarity rarity) {
     const double base = ascendantSummonDamageScale(rarity);
-    return rarity == Rarity::Ascendant && config.id == "arctic_centipede_egg"
+    return petalGameplayRarity(rarity) == Rarity::Ascendant && config.id == "arctic_centipede_egg"
         ? base * 1.5 : base;
 }
 
@@ -2139,7 +2156,7 @@ inline constexpr int kCrownMaxLoans = 25;
 /// player could otherwise reach it through has to leave out: the shop, the
 /// `random` drop rows, and the gallery's mirror of them.
 inline bool petalHasOwnSource(const PetalConfig& config) {
-    return config.biomeDropOnly || config.id.rfind("void_", 0) == 0 || petalIsSacrifice(config) || petalLendsBasic(config) || config.id == "timed_mjolnir" || config.id == "splitter" || config.id == "fission";
+    return config.canopyBit != 0 || config.id.rfind("grove_", 0) == 0 || (config.id.size() > 7 && config.id.compare(0,5,"realm") == 0 && config.id[5] >= '2' && config.id[5] <= '6' && config.id[6] == '_') || config.biomeDropOnly || config.id.rfind("void_", 0) == 0 || petalIsSacrifice(config) || petalLendsBasic(config) || config.id == "timed_mjolnir" || config.id == "splitter" || config.id == "fission";
 }
 
 /// For a mob's explicitly authored Apex reward row. Map-specific items are excluded
@@ -2154,7 +2171,7 @@ inline bool allowsAuthoredApexReward(const PetalConfig& petal) {
 /// `minRarity`. What a drop, a `random` row, the shop and the gallery's
 /// mirror of the drops all ask before they put one in front of a player.
 inline bool petalComesAt(const PetalConfig& config, Rarity rarity) {
-    if (rarity == Rarity::Ascendant && config.id == "mjolnir") return false;
+    if (petalGameplayRarity(rarity) == Rarity::Ascendant && config.id == "mjolnir") return false;
     return petalTier(rarity) >= rarityIndex(config.minRarity);
 }
 
@@ -2360,7 +2377,7 @@ bool traderAcceptsApexDrawIngredient(const ContentRegistry& registry, std::uint1
 double petalCameraZoom(const ContentRegistry& registry, std::uint16_t petalIndex, Rarity rarity);
 
 inline double importedManaRecoveryApexScale(std::string_view id, Rarity rarity) {
-    if (rarity != Rarity::Ascendant) return 1.0;
+    if (petalGameplayRarity(rarity) != Rarity::Ascendant) return 1.0;
     return (id == "magic_dahlia" || id == "magic_arctic_banana" ||
             id == "magic_arctic_ice_rose" || id == "magic_fries" ||
             id == "magic_sunflower" || id == "magic_starfish" ||
@@ -2491,7 +2508,7 @@ EquippedPetal resolveEquippedPetal(const ContentRegistry& registry, int slot, Sl
 
 inline bool fissionCanAffect(const ContentRegistry& registry, const EquippedPetal& modifier,
                             const EquippedPetal& equipped, const PetalStats& stats) {
-    if (equipped.empty() || petalTier(equipped.rarity) > petalTier(modifier.rarity) ||
+    if (equipped.empty() || petalRank(equipped.rarity) > petalRank(modifier.rarity) ||
         !petalComesAt(registry.petal(modifier.configIndex), modifier.rarity)) return false;
     const auto& target = registry.petal(equipped.configIndex);
     if (target.id == "magic_blood_sacrifice") return true;
@@ -2516,7 +2533,27 @@ inline bool fissionCanAffect(const ContentRegistry& registry, const EquippedPeta
 
 inline constexpr double bubbleBombBaseRadius(Rarity rarity, bool magic) {
     const int tier = ladderIndex(rarity);
-    return magic ? 64.0 + 8.0 * tier : 32.0 + 6.0 * tier;
+    return magic ? 150.0 * (1 + tier) : 50.0 + 75.0 * tier;
+}
+
+inline constexpr double bubbleBombKnockbackScale(Rarity rarity, bool magic = false) {
+    if (magic) return 1.05 + 0.2 * ladderIndex(rarity);
+    return 1.0 + 0.12 * ladderIndex(rarity);
+}
+
+// Zorr skips 3^8. The last two rows correspond to Eternal and Hyper here.
+// Permanent Hyper shares Hyper's row and Apex uses the local top-tier bonus.
+inline double bubbleBombBaseDamage(Rarity rarity) {
+    constexpr std::array<double, kLadderRarityCount> damage{
+        1, 3, 9, 27, 81, 243, 729, 2187, 19683, 59049
+    };
+    if (rarity == Rarity::Zenith) return damage.back() * kAscendantPetalDamageScale * 1.25;
+    if (rarity == Rarity::Ascendant) return damage.back() * kAscendantPetalDamageScale;
+    return damage[ladderIndex(rarity)] * strengthBoost(rarity);
+}
+
+inline double magicBubbleBombBaseDamage(Rarity rarity) {
+    return 35.0 * bubbleBombBaseDamage(rarity);
 }
 
 inline constexpr int magicFissionFragmentBudget(Rarity rarity) {
@@ -2526,14 +2563,14 @@ inline constexpr int magicFissionFragmentBudget(Rarity rarity) {
 
 inline bool magicFissionCanAffect(const ContentRegistry& registry,
                                   const EquippedPetal& modifier, const EquippedPetal& target) {
-    if (target.empty() || petalTier(target.rarity) > petalTier(modifier.rarity)) return false;
+    if (target.empty() || petalRank(target.rarity) > petalRank(modifier.rarity)) return false;
     const auto& config = registry.petal(target.configIndex);
     return config.petMobIndex == kInvalidIndex && config.id != "magic_arctic_fission";
 }
 
 inline bool arcticCombinationCanAffect(const ContentRegistry& registry,
                                        const EquippedPetal& modifier, const EquippedPetal& target) {
-    if (target.empty() || petalTier(target.rarity) > petalTier(modifier.rarity)) return false;
+    if (target.empty() || petalRank(target.rarity) > petalRank(modifier.rarity)) return false;
     const auto& config = registry.petal(target.configIndex);
     return !config.noPhysics && !config.hasFixedDirection && config.stackable &&
            !petalAnchorsRing(config) && !petalLendsBasic(config) &&

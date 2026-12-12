@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<path fill="#d8892e" d="M0 0H256V256H0Z"/>
+<path fill="#c57d2e" d="M152 150l5 -6l3 4l-2 4ZM159 84l4 -1l3 3l-7 2ZM96 195l5 -6l3 4l-2 4ZM176 77l5 -6l3 4l-2 4ZM233 68l4 -1l3 3l-7 2ZM43 216l5 -6l3 4l-2 4ZM110 234l7 -3l4 4l-6 5Z"/>
+<path fill="#e19e44" d="M158 147l5 -6l3 4l-2 4ZM226 133l5 -6l3 4l-2 4ZM58 85l4 -1l3 3l-7 2ZM71 46l7 -3l4 4l-6 5ZM33 85l4 -1l3 3l-7 2ZM10 46l4 -1l3 3l-7 2ZM161 217l4 -1l3 3l-7 2Z"/>
+<path fill="#bd6f2e" d="M6 48C62 9 69 87 152 41C242 3 253 64 224 93C198 134 145 81 135 109C123 144 43 125 6 48ZM62 182Q127 131 214 180Q247 219 174 216Q26 233 62 182Z"/>
+<g transform="translate(53 66) rotate(0) scale(1)">
+<path fill="#da8c32" d="M23 0L12 20L-11 20L-23 0L-12 -20L12 -20Z" stroke="#efb446" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g transform="translate(171 88) rotate(0) scale(1)">
+<path fill="#da8c32" d="M15 0L8 13L-7 13L-15 0L-8 -13L8 -13Z" stroke="#efb446" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g transform="translate(89 164) rotate(0) scale(1)">
+<path fill="#da8c32" d="M21 0L11 18L-10 18L-21 0L-11 -18L11 -18Z" stroke="#efb446" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</svg>

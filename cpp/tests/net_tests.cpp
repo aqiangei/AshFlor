@@ -55,6 +55,29 @@ TEST(bytebuffer_round_trips_every_scalar) {
     CHECK_EQ(r.remaining(), std::size_t(0));
 }
 
+TEST(position_matches_two_floats_even_at_unaligned_offsets_and_partial_reads) {
+    ByteWriter packed(1), scalar(1);
+    packed.u8(42);
+    scalar.u8(42);
+    const Vec2 p{-123.456, 59999.125};
+    packed.position(p);
+    scalar.f32(static_cast<float>(p.x));
+    scalar.f32(static_cast<float>(p.y));
+    CHECK(packed.buffer() == scalar.buffer());
+
+    for (std::size_t size = 1; size <= packed.size(); ++size) {
+        ByteReader r(packed.data(), size);
+        CHECK_EQ(r.u8(), 42);
+        const Vec2 result = r.position();
+        CHECK_EQ(result.x, size >= 5 ? static_cast<float>(p.x) : 0.f);
+        CHECK_EQ(result.y, size == 9 ? static_cast<float>(p.y) : 0.f);
+        CHECK_EQ(r.ok(), size == 9);
+        CHECK_EQ(r.remaining(), std::size_t(0));
+        CHECK_EQ(r.u8(), 0);
+        CHECK(!r.ok());
+    }
+}
+
 TEST(varint_round_trips_and_spends_bytes_by_magnitude) {
     const std::uint32_t values[] = {0, 1, 127, 128, 16383, 16384, 2097151, 2097152,
                                     268435455, 268435456, 0xFFFFFFFFu};

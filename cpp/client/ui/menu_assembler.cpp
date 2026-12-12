@@ -410,8 +410,7 @@ bool AssemblerPanel::render(MenuContext& ctx, std::uint16_t mobIndex, Rarity tie
         [&](const auto& stack) { return petalComesAt(content().petal(stack.petal), tier); }) &&
         std::all_of(recipe.outputs.begin(), recipe.outputs.end(),
         [&](const auto& stack) { return petalComesAt(content().petal(stack.petal), outputTier); });
-    const bool allowedTier = rarityIndex(tier) < rarityIndex(Rarity::Apex) ||
-                             (!hourly && tier == Rarity::Ascendant && outputTier == tier);
+    const bool allowedTier = assemblerAcceptsTier(tier, hourly) && outputTier == tier;
     const int most = !allowedTier || !tierAvailable
         ? 0 : affordable(profile, recipe, tier);
 

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<path fill="#cfa95a" d="M0 0H256V256H0Z"/>
+<path fill="#c39d55" d="M28 210l7 -3l4 4l-6 5ZM61 225l4 -1l3 3l-7 2ZM49 84l5 -6l3 4l-2 4ZM107 80l7 -3l4 4l-6 5ZM23 160l7 -3l4 4l-6 5ZM139 42l7 -3l4 4l-6 5ZM204 243l4 -1l3 3l-7 2Z"/>
+<path fill="#d5b060" d="M160 143l4 -1l3 3l-7 2ZM93 106l4 -1l3 3l-7 2ZM161 100l4 -1l3 3l-7 2ZM188 243l5 -6l3 4l-2 4ZM134 65l5 -6l3 4l-2 4ZM11 161l7 -3l4 4l-6 5ZM171 10l4 -1l3 3l-7 2Z"/>
+<g transform="translate(44 152) rotate(144) scale(0.67)">
+<path fill="#d5b060" d="M-14 0L-7 -12H7L14 0L7 12H-7Z"/>
+</g>
+<g transform="translate(105 86) rotate(135) scale(0.56)">
+<path fill="#d5b060" d="M-14 0L-7 -12H7L14 0L7 12H-7Z"/>
+<path fill="#cfa95a" d="M-9 0L-5 -8H5L9 0L5 8H-5Z"/>
+</g>
+<g transform="translate(104 118) rotate(59) scale(0.81)">
+<path fill="#d5b060" d="M-14 0L-7 -12H7L14 0L7 12H-7Z"/>
+<path fill="#cfa95a" d="M-9 0L-5 -8H5L9 0L5 8H-5Z"/>
+</g>
+</svg>

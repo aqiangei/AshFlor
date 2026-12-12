@@ -963,6 +963,12 @@ target_link_libraries(backup_search PRIVATE flix_server)
 target_compile_definitions(backup_search PRIVATE FLIX_TEST_DATA_DIR="${FLIX_DATA_DIR}")
 add_dependencies(backup_search flix_data)
 
+# CPU time and deterministic population check over the staged maps.
+add_executable(population_bench EXCLUDE_FROM_ALL tools/population_bench.cpp)
+target_link_libraries(population_bench PRIVATE flix_server)
+target_compile_definitions(population_bench PRIVATE FLIX_TEST_DATA_DIR="${FLIX_DATA_DIR}")
+add_dependencies(population_bench flix_data)
+
 # What a loadout full of projectile petals costs a server tick, in
 # milliseconds -- the figure behind "one flower on full gas lags everyone".
 # See the file's own header.
@@ -995,6 +1001,12 @@ target_compile_definitions(hitbox_fit PRIVATE
 add_dependencies(hitbox_fit flix_data)
 
 # --- tests -------------------------------------------------------------------
+if(NOT EMSCRIPTEN)
+  add_executable(canopy_probe EXCLUDE_FROM_ALL tools/canopy_probe.cpp)
+  target_link_libraries(canopy_probe PRIVATE flix_server flix_client)
+  target_compile_definitions(canopy_probe PRIVATE FLIX_TEST_DATA_DIR="${FLIX_DATA_DIR}")
+  add_dependencies(canopy_probe flix_data)
+endif()
 enable_testing()
 # Globbed deliberately: tests are added often and a stale list is a test that
 # silently stops running. CONFIGURE_DEPENDS re-globs when the directory changes.

@@ -453,7 +453,11 @@ private:
 
     // The next Super and Eternal start times for each item, indexed by petal.
     std::int64_t shopForecastRotation_ = -1;
-    std::vector<std::array<std::int64_t, 2>> shopForecast_;
+    struct ShopForecastListing {
+        std::int64_t at = -1; // Unix seconds, -1 if it does not appear in the forecast.
+        double price = 0;
+    };
+    std::vector<std::array<ShopForecastListing, 2>> shopForecast_;
 
     std::vector<HyperHoldingRow> leaderboardHoldings_;
     double leaderboardHoldingsRefreshAtMillis_ = -1.0;
@@ -1413,6 +1417,7 @@ private:
     void botEnter(Bot&, BotActivity, double nowMillis);
 
     /// Per-tick indexes, built once for the whole pass rather than per bot.
+    void recordBotBoss(Entity boss, double nowMillis, bool spawned);
     void rebuildBotBossIndex(double nowMillis);
     /// A coarse count of where the mobs are standing, one grid per realm.
     ///
@@ -1612,7 +1617,6 @@ private:
     /// realm an entity is in is the index into this.
     WorldMaps worldMaps_;
     SpatialGrid grid_;
-    SpatialGrid mobTargetGrid_;
     SpatialGrid playerTargetGrid_;
     std::vector<ContactBodyPlacement> contactBodies_;
     SpatialGrid pickupGrid_;
@@ -1776,11 +1780,21 @@ private:
     /// bots in from four thousand units away and asking the broadphase for that
     /// radius once per bot would query most of the map two dozen times a tick.
     std::vector<Entity> botBosses_;
+    // Preserve the same relative order for ties. Global calls and callouts
+    // use botBosses_, while individual bots only search the map they are on.
+    std::array<std::vector<Entity>, kMaxRealms> botBossesByRealm_;
     /// When each live boss was first seen, which is what "most recently
     /// spawned" means to a raid picker. The reference reads a spawn timestamp
     /// off the mob; nothing here carries one, and first sight is within a tick
     /// of the spawn because this pass runs every tick.
-    std::unordered_map<Entity, double> botBossFirstSeen_;
+    struct BotBossSighting {
+        Entity entity = NULL_ENTITY;
+        double firstSeenMillis = 0;
+    };
+    // Address by slot, validate the generation. Sweep only tracked handles,
+    // independent of the high-water mark of petals, projectiles and drops.
+    std::vector<BotBossSighting> botBossFirstSeen_;
+    std::vector<Entity> botTrackedBosses_;
     /// Bosses that have already been called out, so one is not announced twice.
     std::unordered_map<Entity, bool> botAnnouncedBosses_;
     /// Scratch for one callout pass: the alerts, then the standing index.

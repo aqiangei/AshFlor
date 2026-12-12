@@ -1,3 +1,4 @@
+#include "shared/game/canopy_catalog.h"
 #include "shared/game/terrain.h"
 
 #include <algorithm>
@@ -620,6 +621,18 @@ bool Terrain::loadTiledMap(const std::string& path, std::string& errorOut, Realm
 // The authored collision shapes
 // ---------------------------------------------------------------------------
 
+int Terrain::groveSurface(Vec2 p, Realm realm) const {
+    if (!isWorldRealm(realm)) return 0;
+    const auto& store = shapeGrid(realm);
+    if (store.groveSurfaces.empty()) return 0;
+    const double scale = mapScale(realm);
+    const int x = toTileCoord(p.x, scale);
+    const int y = toTileCoord(p.y, scale);
+    if (x < 0 || y < 0 || x >= store.cols || y >= store.rows) return 0;
+    const unsigned index = store.groveSurfaces[static_cast<std::size_t>(y) * store.cols + x];
+    return index ? 1 << (index - 1) : 0;
+}
+
 bool Terrain::hasCollisionShapes(Realm realm) const { return !shapeGrid(realm).empty(); }
 
 int Terrain::collisionShapeSetCount(Realm realm) const {
@@ -882,6 +895,20 @@ bool Terrain::setCollisionShapes(const TiledMap& map, Realm realm) {
         overhang = std::max(overhang, set.bounds.bottom() - kTileSize);
     }
     store.overhangUnits = std::max(0.0, overhang);
+
+    // Passable hazards live on the ground layer. A Tiled water shape would
+    // also block this tile, so bake the art lookup separately from collision.
+    if (canopy::region(map.properties()["biome"].asString()) && !map.layers().empty()) {
+        std::vector<std::uint8_t> byArt(map.artFiles().size(), 0);
+        for (std::size_t i = 0; i < byArt.size(); ++i)
+            byArt[i] = canopy::hazardIndex(map.artFiles()[i]);
+        store.groveSurfaces.resize(cellCount);
+        const auto& floor = map.layers().front().cells;
+        for (std::size_t i = 0; i < cellCount; ++i) {
+            const auto art = static_cast<std::size_t>(floor[i].art);
+            if (art < byArt.size()) store.groveSurfaces[i] = byArt[art];
+        }
+    }
 
     grid(realm).scale = map.worldScale();
     shapeGrid(realm) = std::move(store);

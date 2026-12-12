@@ -59,6 +59,7 @@ struct Profile {
     };
     std::vector<Stack> inventory;
     std::unordered_map<std::uint16_t, unsigned> titanForgeCounts;
+    std::unordered_map<std::uint16_t, unsigned> uniqueForgeCounts;
     unsigned titanForgeCount(std::uint16_t petal) const {
         const auto it = titanForgeCounts.find(petal);
         return it == titanForgeCounts.end() ? 0 : it->second;
@@ -306,6 +307,8 @@ struct OracleShopForecast {
     bool available = false;
     std::int64_t superAt = -1;
     std::int64_t eternalAt = -1;
+    double superPrice = 0;
+    double eternalPrice = 0;
 };
 
 /// The outcome of the last oracle craft, for the oracle panel's pulse.

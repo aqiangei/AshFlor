@@ -14,6 +14,7 @@
 // one map shows the row the browser build has, and a build with seven still
 // fits the frame.
 
+#include "shared/game/canopy_catalog.h"
 #include "client/app.h"
 #include "client/ui/touch_scroll.h"
 
@@ -90,6 +91,13 @@ std::uint32_t biomePickerColor(const std::string& biome) {
     if (biome == "zorr_void") return 0x342744u;
     if (biome == "zorr_arctic") return 0x4C8A9Fu;
     if (biome == "zorr_glacier") return 0x4F769Du;
+    if (biome == "canopy") return 0x46835Fu;
+    if (biome == "canopy_grove") return 0x478758u;
+    if (biome == "canopy_fen") return 0x33888Eu;
+    if (biome == "canopy_ridge") return 0xB95F38u;
+    if (biome == "canopy_reef") return 0x2885ADu;
+    if (biome == "canopy_hollow") return 0x695694u;
+    if (biome == "canopy_crown") return 0x977635u;
     if (biome == "zorr_polar") return 0x5D6996u;
     if (biome == "garden") return 0x1EA660u;
     if (biome == "desert") return 0xD4B86Bu;
@@ -113,7 +121,7 @@ std::uint32_t biomePickerColor(const std::string& biome) {
 /// (termite, worm, swarm, dps_test) are reached through
 /// pads, not as top-level buttons -- matching florrclone's lobby row.
 bool biomeOnPicker(const std::string& biome) {
-    return biome == "garden" || biome == "desert" || biome == "computer" ||
+    return biome.rfind("canopy_", 0) == 0 || biome == "garden" || biome == "desert" || biome == "computer" ||
            biome == "factory" || biome == "ocean" || biome == "jungle" ||
            biome == "hel" || biome == "ant_hell" || biome == "sewers" || biome == "super" ||
            biome == "pyramid" || biome == "cyberspace" || biome == "bio" || biome == "jurassic" ||
@@ -445,7 +453,8 @@ void App::updateLobby() {
                 // tab that is not there.
                 if (settings.prestige && (settings.spawnChoice == kArenaSpawnChoice ||
                                           settings.spawnChoice == kClassicArenaSpawnChoice ||
-                                          settings.spawnChoice == kMazeSpawnChoice)) {
+                                          settings.spawnChoice == kMazeSpawnChoice ||
+                                          settings.spawnChoice.rfind("canopy_", 0) == 0)) {
                     settings.spawnChoice.clear();
                 }
                 pickerTab_ = pickerTabOf(settings.spawnChoice);
@@ -606,6 +615,12 @@ const SvgDocument* App::titleBackground(const std::string& backdrop) {
         {"zorr_void", "zorr_void_ground_0_0.svg"},
         {"zorr_arctic", "zorr_arctic_ground_0.svg"},
         {"zorr_glacier", "zorr_arctic_ground_0.svg"},
+        {"canopy_grove", "grove_0_1.svg"},
+        {"canopy_fen", "realm2_0_0.svg"},
+        {"canopy_ridge", "realm3_0_0.svg"},
+        {"canopy_reef", "realm4_0_0.svg"},
+        {"canopy_hollow", "realm5_0_0.svg"},
+        {"canopy_crown", "realm6_0_0.svg"},
         {"zorr_polar", "zorr_arctic_ground_0.svg"},
     };
     const auto entry = kFiles.find(backdrop);
@@ -648,6 +663,12 @@ void App::drawTitleBackground(Canvas& canvas, double time) {
         titlePetals_.clear();
         titlePetalTypes_.clear();
         static const std::unordered_map<std::string, std::vector<const char*>> choices = {
+            {"canopy_grove", {"bud_1_1", "bud_1_2", "bud_1_3", "bud_1_4"}},
+            {"canopy_fen", {"bud_2_1", "bud_2_2", "bud_2_3", "bud_2_4"}},
+            {"canopy_ridge", {"bud_3_1", "bud_3_2", "bud_3_3", "bud_3_4"}},
+            {"canopy_reef", {"bud_4_1", "bud_4_2", "bud_4_3", "bud_4_4"}},
+            {"canopy_hollow", {"bud_5_1", "bud_5_2", "bud_5_3", "bud_5_4"}},
+            {"canopy_crown", {"bud_6_1", "bud_6_2", "bud_6_3", "bud_6_4"}},
             {"default", {"basic", "rose", "leaf", "clover", "pollen", "honey", "egg", "web"}},
             {"garden", {"basic", "rose", "leaf", "clover", "pollen", "honey", "egg", "web"}},
             {"desert", {"cactus", "sand", "rock", "yucca", "stinger", "pincer", "salt", "magic_cactus"}},
@@ -823,6 +844,7 @@ std::vector<App::PickerTab> App::pickerTabs() const {
     // lobby), no "Default" tab, and no dungeon/test maps -- those open
     // through pads in-world.
     std::vector<PickerTab> tabs;
+    const std::string canopyGroup = "canopy";
     const std::string arcticGroup = "zorr_arctic";
     PickerTab arena{kArenaSpawnChoice, tipPvpArena(), 0xDC3C3Cu, {}};
     PickerTab classicArena{kClassicArenaSpawnChoice,
@@ -842,8 +864,9 @@ std::vector<App::PickerTab> App::pickerTabs() const {
         if (choice.id == kMazeSpawnChoice) continue;
         const std::string& biome = choice.biome.empty() ? choice.id : choice.biome;
         if (!biomeOnPicker(biome)) continue;
+        if (biome.rfind("canopy_", 0) == 0 && prestigeOn()) continue;
         const std::string& group = (biome == "zorr_glacier" || biome == "zorr_polar")
-            ? arcticGroup : biome;
+            ? arcticGroup : biome.rfind("canopy_", 0) == 0 ? canopyGroup : biome;
         PickerTab* tab = nullptr;
         for (PickerTab& candidate : tabs) {
             if (candidate.id == group) tab = &candidate;
@@ -1076,6 +1099,12 @@ void App::drawLobby(Canvas& canvas, double time) {
         }
     } else if (skills.prestigeUnlocked()) {
         spawnLabel = trEnZh("Spawn At (Ordinary):", "出生点（普通）：");
+    }
+    if (!prestigeOn() && pickerTab_ == "canopy") {
+        label.size = canvas.width() < 520 ? 12.0 : 15.0;
+        const auto* region = canopy::region(menus_.settings().spawnChoice);
+        spawnLabel = trEnZh("Local petals restore speed on hazardous paths",
+                            region ? region->hint : "选择树海入口 · 地形与对应花瓣");
     }
     text(canvas, spawnLabel, centreX, centreY - 64.0, label);
 

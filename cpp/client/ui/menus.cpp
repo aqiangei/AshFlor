@@ -820,6 +820,7 @@ bool ClientSettings::load(const std::string& path) {
         else if (key == "screenShake") render.screenShake = number != 0;
         else if (key == "chat") showChat = number != 0;
         else if (key == "hudPanelsCollapsed") hudPanelsCollapsed = number != 0;
+        else if (key == "transparentMinimap") transparentMinimap = number != 0;
         else if (key == "chatTabs") {
             chatChannels = static_cast<std::uint8_t>(number & kChatChannelsAll);
             sawChatTabs = true;
@@ -940,6 +941,7 @@ bool ClientSettings::save(const std::string& path) const {
          << "screenShake " << (render.screenShake ? 1 : 0) << '\n'
          << "chat " << (showChat ? 1 : 0) << '\n'
          << "hudPanelsCollapsed " << (hudPanelsCollapsed ? 1 : 0) << '\n'
+         << "transparentMinimap " << (transparentMinimap ? 1 : 0) << '\n'
          << "chatTabs " << static_cast<int>(chatChannels) << '\n'
          << "stats " << (showStats ? 1 : 0) << '\n'
          << "detailedStats " << (showDetailedStats ? 1 : 0) << '\n'

@@ -3260,6 +3260,75 @@ TEST(fire_ant_burrow_cannot_be_one_shot_before_releasing_ants) {
     if (brood) CHECK_EQ(brood->brood.size(), std::size_t(30));
 }
 
+TEST(fire_ant_nests_can_spring_on_a_living_players_petal) {
+    for (const auto* id : {"fire_ant_hole", "fire_ant_burrow"}) {
+        Sim sim;
+        sim.terrain.fill(Tile::Open);
+        const auto type = shipped().mobIndex(id);
+        const auto& spec = shipped().mob(type).ambush;
+        const Entity nest = sim.spawner.spawnMob(sim.world, sim.terrain, shipped(), type,
+            Rarity::Legendary, kCentre, Realm::Overworld, 0.0, sim.rng);
+        CHECK(nest != NULL_ENTITY);
+        if (nest == NULL_ENTITY) continue;
+        const Vec2 mouth = sim.world.get<Transform>(nest).position;
+        const auto owner = makePlayer(sim.world, mouth + Vec2{1200.0, 0.0});
+        const Entity petal = sim.world.create();
+        sim.world.add<PetalInstance>(petal).owner = owner;
+        sim.world.add<Transform>(petal, Transform{mouth, 0.0});
+        sim.world.add<Body>(petal, Body{10.0, 1.0});
+        sim.world.add<Health>(petal, Health{10.0, 10.0});
+        SpatialGrid grid;
+        const auto tick = [&] {
+            grid.clearForDistinctEntities();
+            const auto& at = sim.world.get<Transform>(petal);
+            grid.insert(petal, at.realm, at.position, 10.0);
+            sim.spawner.run(sim.world, sim.terrain, shipped(), Sim::overworld({mouth}), sim.rng,
+                            sim.now, net::kTickSeconds, sim.commands, &grid);
+            sim.commands.flush();
+            sim.now += net::kTickMillis;
+        };
+        const auto released = [&] { return sim.world.get<AmbushNest>(nest).released; };
+        const double rim = sim.world.get<Body>(nest).radius * (1.0 + spec.triggerRadiusScale);
+        sim.world.get<Transform>(petal).position = mouth + Vec2{rim + 11.0, 0.0};
+        tick();
+        CHECK(!released());
+
+        const auto near = mouth + Vec2{rim + 9.0, 0.0};
+        sim.world.get<Transform>(petal).position = near;
+        sim.world.get<Transform>(petal).realm = Realm::Arena;
+        tick();
+        CHECK(!released());
+        sim.world.get<Transform>(petal).realm = Realm::Overworld;
+        sim.world.get<Transform>(owner).realm = Realm::Arena;
+        tick();
+        CHECK(!released());
+        sim.world.get<Transform>(owner).realm = Realm::Overworld;
+        sim.world.get<Health>(owner).current = 0.0;
+        tick();
+        CHECK(!released());
+        sim.world.get<Health>(owner).current = 100.0;
+        sim.world.get<Health>(petal).current = 0.0;
+        tick();
+        CHECK(!released());
+        sim.world.get<Health>(petal).current = 10.0;
+
+        const Vec2 middle = (mouth + near) * 0.5;
+        const double scale = sim.terrain.mapScale(Realm::Overworld);
+        const int tx = Terrain::toTileCoord(middle.x, scale);
+        const int ty = Terrain::toTileCoord(middle.y, scale);
+        sim.terrain.setTile(tx, ty, Tile::Solid);
+        CHECK(sim.terrain.segmentBlocked(near, mouth, Realm::Overworld));
+        tick();
+        CHECK(!released());
+        sim.terrain.setTile(tx, ty, Tile::Open);
+        tick();
+        CHECK(released());
+        CHECK_EQ(sim.world.get<AmbushNest>(nest).brood.size(), static_cast<std::size_t>(spec.count));
+        tick();
+        CHECK_EQ(sim.world.get<AmbushNest>(nest).brood.size(), static_cast<std::size_t>(spec.count));
+    }
+}
+
 TEST(a_bigger_fire_ant_hole_springs_from_further_off) {
     // The gap is in the hole's own radii: a flower standing where a common
     // hole would never notice it is already inside a mythic's reach.
@@ -6821,6 +6890,221 @@ TEST(shipped_biomes_are_checked_for_selective_farm_drift) {
         if (map.prestige()) CHECK(after.first - before.first <= std::max(0, after.second - before.second));
         CHECK(sim.spawner.census().mobs <= sim.spawner.mobCap);
     }
+}
+
+TEST(shared_capacity_serves_distant_natural_rooms_across_prestige_levels) {
+    // Keep all maps and background populations in one simulation. Testing
+    // each map alone cannot expose contention for the same live slots.
+    Terrain terrain;
+    WorldMaps maps;
+    std::string error;
+    CHECK(maps.load(testsupport::dataDir(), &terrain, error));
+    const auto& content = shipped();
+    World world;
+    CommandBuffer commands{world};
+    SpawnSystem spawner;
+    spawner.worldMaps = &maps;
+    spawner.mobCap = 800;
+    spawner.sizePlacementGrids(terrain);
+    spawner.setRiftSpawning(0.5, "rift_pyramid_alt");
+    std::vector<RealmPoint> viewers;
+    std::array<int, kMaxRealms> gap{}, longest{}, occupied{};
+    std::array<Vec2, kMaxRealms> positions{};
+    std::array<bool, kMaxRealms> tested{};
+    for (const auto& map : maps.maps()) {
+        const auto& id = map.id();
+        if (id == "dps_test" || id == "super" ||
+            (id.rfind("rift_pyramid", 0) == 0 && id != "rift_pyramid_alt")) continue;
+        const MapElement* deepest = nullptr;
+        Vec2 position{};
+        for (const auto& band : map.elements()) {
+            if (!band.isSpawnBand() || band.singular || band.forceRarity >= 0 ||
+                (deepest && deepest->difficulty >= band.difficulty)) continue;
+            const auto& b = band.bounds;
+            const Vec2 centre = terrain.resolveCircle({b.x + b.w * .5, b.y + b.h * .5},
+                                                       kPlayerBaseRadius, map.realm());
+            if (terrain.blocked(centre, map.realm()) ||
+                terrain.resolveWall(centre, kPlayerBaseRadius, map.realm()).unresolved) continue;
+            position = centre;
+            deepest = &band;
+        }
+        if (!deepest) continue;
+        const auto player = world.create();
+        world.add<PlayerTag>(player);
+        world.add<Transform>(player, Transform{position, 0, map.realm()});
+        world.add<Body>(player, Body{kPlayerBaseRadius, 1});
+        world.add<Health>(player, Health{100, 100});
+        world.add<PlayerLocation>(player, PlayerLocation{{1920, 1080}});
+        viewers.push_back({position, map.realm()});
+        tested[realmIndex(map.realm())] = true;
+        positions[realmIndex(map.realm())] = position;
+    }
+    CHECK(viewers.size() >= 100);
+    Rng rng{407};
+    std::set<Entity> cleared;
+    for (int step = 1; step <= 120; ++step) {
+        spawner.run(world, terrain, content, viewers, rng, step * 500.0, .5, commands);
+        commands.flush();
+        for (Entity e : cleared) if (world.isAlive(e)) world.destroy(e);
+        cleared.clear();
+        CHECK(spawner.census().mobs <= spawner.mobCap);
+        std::array<bool, kMaxRealms> visible{};
+        Query<MobTag, MobType, Transform, Body> mobs{world};
+        mobs.without<Dead, Pet>();
+        mobs.each([&](Entity e, MobTag&, MobType& type, Transform& at, Body& body) {
+            const auto idx = realmIndex(at.realm);
+            if (!tested[idx] || content.mob(type.configIndex).neverAmbient) return;
+            const auto& view = positions[idx];
+            const auto centre = boundedViewportCentre(view, {1920, 1080}, terrain.cameraExtent(at.realm));
+            const double x = std::max(0.0, std::abs(at.position.x - centre.x) - 960);
+            const double y = std::max(0.0, std::abs(at.position.y - centre.y) - 540);
+            if (x*x + y*y > body.radius*body.radius ||
+                terrain.segmentBlocked(view, at.position, at.realm)) return;
+            visible[idx] = true;
+            if (step % 10 != 0) return;
+            // Remove the whole chain, including segments outside the view.
+            Entity root = e;
+            while (const auto* segment = world.tryGet<BodySegment>(root)) {
+                if (segment->head || !world.isAlive(segment->ahead)) break;
+                root = segment->ahead;
+            }
+            while (world.isAlive(root) && cleared.insert(root).second) {
+                const auto* segment = world.tryGet<BodySegment>(root);
+                if (!segment) break;
+                root = segment->behind;
+            }
+        });
+        for (Entity e : cleared) world.add<Dead>(e);
+        for (const auto& viewer : viewers) {
+            const auto i = realmIndex(viewer.realm);
+            if (visible[i]) gap[i] = 0;
+            else longest[i] = std::max(longest[i], ++gap[i]);
+            if (step % 10 == 0 && visible[i]) ++occupied[i];
+        }
+    }
+    for (const auto& viewer : viewers) {
+        const auto i = realmIndex(viewer.realm);
+        if (longest[i] > 30 || occupied[i] < 4)
+            std::printf("Gap on %s: %.1fs, occupied %d/12\n",
+                        maps.forRealm(viewer.realm)->id().c_str(), longest[i] * .5, occupied[i]);
+        CHECK(longest[i] <= 30);
+        CHECK(occupied[i] >= 4);
+    }
+}
+
+TEST(separate_rooms_keep_receiving_natural_mobs_during_repeated_clears) {
+    Terrain terrain;
+    WorldMaps maps;
+    std::string error;
+    CHECK(maps.load(testsupport::dataDir(), &terrain, error));
+    const auto& content = shipped();
+    // Three non-overlapping views. An arrival in one must not lock the other
+    // two out of the shared reserve for another twelve seconds.
+    const std::array<Vec2, 3> rooms{{{30995, 5382}, {26170, 5382}, {17843, 6335}}};
+    for (const char* id : {"sewers", "prestige_sewers", "prestige_2_sewers", "prestige_3_sewers"}) {
+        bool found = false;
+        const Realm realm = maps.realmOfId(id, found);
+        CHECK(found);
+        if (!found) continue;
+        const auto slot = static_cast<std::size_t>(worldMapSlot(realm));
+        std::vector<MapData> selected(slot + 1);
+        for (std::size_t i = 0; i < slot; ++i) selected[i].setId("unused_" + std::to_string(i));
+        selected[slot] = *maps.forRealm(realm);
+        WorldMaps local;
+        local.adoptMaps(std::move(selected));
+        World world;
+        CommandBuffer commands{world};
+        SpawnSystem spawner;
+        spawner.worldMaps = &local;
+        spawner.mobCap = 450;
+        spawner.sizePlacementGrids(terrain);
+        for (int i = 0; i < spawner.mobCap - 128; ++i) {
+            const Entity e = world.create();
+            world.add<MobTag>(e);
+            world.add<Transform>(e, Transform{{2000, 2000}, 0, Realm::Overworld});
+            world.add<Body>(e, Body{10, 1});
+            world.add<MobType>(e, MobType{content.mobIndex("bee"), Rarity::Common, 1.0});
+            world.add<AmbientMob>(e);
+            world.add<KeepAwake>(e);
+        }
+        std::vector<RealmPoint> viewers;
+        for (Vec2 at : rooms) {
+            CHECK(!terrain.blocked(at, realm));
+            const Entity e = world.create();
+            world.add<PlayerTag>(e);
+            world.add<Transform>(e, Transform{at, 0, realm});
+            world.add<Body>(e, Body{25, 1});
+            world.add<Health>(e, Health{100, 100});
+            world.add<PlayerLocation>(e, PlayerLocation{{1920, 1080}});
+            viewers.push_back({at, realm});
+        }
+        Rng rng{407};
+        std::array<int, 3> gap{}, longest{}, rounds{};
+        std::vector<Entity> cleared;
+        for (int step = 1; step <= 240; ++step) {
+            spawner.run(world, terrain, content, viewers, rng, step * 500.0, 0.0, commands);
+            commands.flush();
+            for (Entity e : cleared) if (world.isAlive(e)) world.destroy(e);
+            cleared.clear();
+            CHECK(spawner.census().mobs <= spawner.mobCap);
+            std::array<bool, 3> visible{};
+            Query<MobTag, MobType, Transform, Body> mobs{world};
+            mobs.without<Dead, Pet>();
+            mobs.each([&](Entity e, MobTag&, MobType& type, Transform& at, Body& body) {
+                if (at.realm != realm || content.mob(type.configIndex).neverAmbient) return;
+                for (std::size_t i = 0; i < rooms.size(); ++i) {
+                    const Vec2 centre = boundedViewportCentre(rooms[i], {1920, 1080}, terrain.cameraExtent(realm));
+                    const double x = std::max(0.0, std::abs(at.position.x - centre.x) - 960);
+                    const double y = std::max(0.0, std::abs(at.position.y - centre.y) - 540);
+                    if (x*x + y*y > body.radius*body.radius ||
+                        terrain.segmentBlocked(rooms[i], at.position, realm)) continue;
+                    visible[i] = true;
+                    if (step % 10 == 0) cleared.push_back(e);
+                    break;
+                }
+            });
+            for (Entity e : cleared) world.add<Dead>(e);
+            for (std::size_t i = 0; i < rooms.size(); ++i) {
+                if (visible[i]) gap[i] = 0;
+                else longest[i] = std::max(longest[i], ++gap[i]);
+                if (step % 10 == 0 && visible[i]) ++rounds[i];
+            }
+        }
+        for (std::size_t i = 0; i < rooms.size(); ++i) {
+            std::printf("%s room %zu: longest empty %.1fs, occupied clears %d/24\n",
+                        id, i, longest[i] * .5, rounds[i]);
+            CHECK(longest[i] <= 20);
+            CHECK(rounds[i] >= 10);
+        }
+    }
+}
+
+TEST(continuous_travel_through_empty_ground_keeps_refill_time) {
+    WorldMaps maps;
+    makeBandedWorld(maps, {}, "bee 100%");
+    Sim sim;
+    sim.spawner.worldMaps = &maps;
+    Vec2 at{20000.0, 20000.0};
+    const auto flower = sim.world.create();
+    sim.world.add<PlayerTag>(flower);
+    sim.world.add<Transform>(flower, Transform{at, 0, Realm::Overworld});
+    sim.world.add<Body>(flower, Body{25.0, 1.0});
+    sim.world.add<Health>(flower, Health{100, 100});
+    sim.world.add<PlayerLocation>(flower, PlayerLocation{{1920, 1080}});
+
+    // A teleport starts a new gap. Walking 100 units per census after it
+    // must not keep restarting the timer as the flower crosses the map.
+    sim.jump(500, {at});
+    at.x += 3000;
+    sim.world.get<Transform>(flower).position = at;
+    sim.jump(20000, {at});
+    CHECK_EQ(sim.spawner.census().sparseProbeTotal, 0);
+    for (int tick = 0; tick < 42; ++tick) {
+        at.x += 100;
+        sim.world.get<Transform>(flower).position = at;
+        sim.jump(500, {at});
+    }
+    CHECK(sim.spawner.census().sparseProbeTotal > 0);
 }
 
 TEST(a_natural_target_at_the_standard_viewport_edge_prevents_empty_room_refill) {

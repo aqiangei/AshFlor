@@ -229,6 +229,9 @@ async function main(){
     const waitingFile=path.join(local,'maintenance.html');fs.writeFileSync(waitingFile,html);
     scp(waitingFile,host+':'+maintenance+'/maintenance.next.html');
     ssh('chmod 644 '+q(maintenance+'/maintenance.next.html')+' && mv '+q(maintenance+'/maintenance.next.html')+' '+q(maintenance+'/maintenance.html'));
+    // The storefront destination is maintained on each production host, outside Git and release archives.
+    const storefrontUrl=ssh('cat /etc/florrclone/storefront-url').trim();
+    ssh('grep -Fq FLIX_STOREFRONT_URL ' + q(release+'/index.html'));
     const frontendBefore=ssh('cat '+q(nginxConfig));
     const directFrontend=third && frontendBefore.includes(' root /opt/florrclone-third/current;');
     const frontendSha=crypto.createHash('sha256').update(frontendBefore).digest('hex');
@@ -240,7 +243,7 @@ async function main(){
       verifiedRetiringAliases[name]=asset.path;
     }
     fs.writeFileSync(path.join(local,'nginx-client-assets.conf'),
-        renderLiveFrontend(frontendBefore,{role,old,release,assetHashes,mirrorWasmSha256,verifiedRetiringAliases}));
+        renderLiveFrontend(frontendBefore,{role,old,release,assetHashes,mirrorWasmSha256,verifiedRetiringAliases,storefrontUrl}));
     // Announce while players are still connected, before the maintenance gate.
     // Only an echoed Admin-channel broadcast counts as delivery confirmation.
     assert(!bootstrap && preserveSave,'Coordinated maintenance requires standard announcements and save preservation');
@@ -601,6 +604,8 @@ async function main(){
       const guideRoute = third && directFrontend ? '/api/server-status' : '/server-guide-live.js';
       assert(html.includes('id=game-agreement') && html.includes(guideRoute),
         'Loaded homepage is missing the game agreement or server guide');
+      assert(html.includes('ashflor-shop-link') && html.includes(storefrontUrl) &&
+        !html.includes('FLIX_STOREFRONT_URL'), 'Loaded homepage is missing the configured storefront');
       const routing=JSON.parse(Buffer.from(meta[1],'base64url').toString());
       for(const file of clientAssets.assetNames)
         assert.equal(routing.assets[file],clientAssets.cacheAssetPath(file,assetHashes),'Loaded homepage references a different '+file);

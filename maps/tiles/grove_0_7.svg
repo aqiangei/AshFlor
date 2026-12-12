@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<path fill="#4e9f69" d="M0 0H256V256H0Z"/>
+<path fill="#499665" d="M42 137l4 -1l3 3l-7 2ZM241 166l4 -1l3 3l-7 2ZM13 209l7 -3l4 4l-6 5ZM203 20l4 -1l3 3l-7 2ZM40 84l7 -3l4 4l-6 5Z"/>
+<path fill="#63a66b" d="M199 9l7 -3l4 4l-6 5ZM195 130l7 -3l4 4l-6 5ZM147 192l7 -3l4 4l-6 5ZM102 100l4 -1l3 3l-7 2ZM112 161l7 -3l4 4l-6 5Z"/>
+<g transform="translate(72 96) rotate(-44) scale(0.56)">
+<path fill="#63a66b" d="M-15 2Q-9 -17 18 -9Q14 11 -5 10Q-11 9 -15 2Z" stroke="#499665" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path fill="none" d="M-16 4L7 -4" stroke="#499665" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g transform="translate(43 172) rotate(-106) scale(0.7)">
+<path fill="#63a66b" d="M-15 2Q-9 -17 18 -9Q14 11 -5 10Q-11 9 -15 2Z" stroke="#499665" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path fill="none" d="M-16 4L7 -4" stroke="#499665" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</svg>

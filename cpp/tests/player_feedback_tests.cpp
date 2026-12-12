@@ -197,36 +197,37 @@ TEST(feedback_corruption_and_pharaoh_are_worn_and_clear_on_unequip) {
     w.get<PlayerProgress>(other).level=20;
     CHECK(!CombatSystem::canDamage(w,p,other));
 }
+static Entity makeAuraPlayer(World& world, Vec2 position, int level, Realm realm = Realm::Overworld) {
+    const Entity player = world.create();
+    world.add<PlayerTag>(player);
+    world.add<Transform>(player, Transform{position, 0.0, realm});
+    world.add<Motion>(player);
+    world.add<Body>(player, Body{25, 1});
+    world.add<Health>(player, Health{1000, 1000});
+    world.add<Faction>(player, Faction{Team::Players, false});
+    world.add<PlayerProgress>(player).level = level;
+    world.add<PlayerInput>(player);
+    world.add<PlayerModifiers>(player);
+    world.add<Loadout>(player);
+    world.add<PetalRing>(player);
+    world.add<Afflictions>(player);
+    world.add<HitCooldowns>(player);
+    world.add<PlayerVisuals>(player);
+    return player;
+}
+
 TEST(apex_corruption_aura_is_local_and_does_not_relay) {
     CHECK(feedbackContent());
     World world;
     CommandBuffer commands{world};
     PetalSystem petals;
-    const auto makePlayer = [&](Vec2 position, int level, Realm realm = Realm::Overworld) {
-        const Entity player = world.create();
-        world.add<PlayerTag>(player);
-        world.add<Transform>(player, Transform{position, 0.0, realm});
-        world.add<Motion>(player);
-        world.add<Body>(player, Body{25, 1});
-        world.add<Health>(player, Health{1000, 1000});
-        world.add<Faction>(player, Faction{Team::Players, false});
-        world.add<PlayerProgress>(player).level = level;
-        world.add<PlayerInput>(player);
-        world.add<PlayerModifiers>(player);
-        world.add<Loadout>(player);
-        world.add<PetalRing>(player);
-        world.add<Afflictions>(player);
-        world.add<HitCooldowns>(player);
-        world.add<PlayerVisuals>(player);
-        return player;
-    };
     const Vec2 center{10000, 10000};
-    const Entity wearer = makePlayer(center, 25);
-    const Entity near = makePlayer(center + Vec2{599, 0}, 25);
-    const Entity alsoNear = makePlayer(center + Vec2{300, 0}, 25);
-    const Entity outside = makePlayer(center + Vec2{601, 0}, 25);
-    const Entity underleveled = makePlayer(center + Vec2{100, 0}, 19);
-    const Entity otherRealm = makePlayer(center, 25, Realm::Maze);
+    const Entity wearer = makeAuraPlayer(world, center, 25);
+    const Entity near = makeAuraPlayer(world, center + Vec2{599, 0}, 25);
+    const Entity alsoNear = makeAuraPlayer(world, center + Vec2{300, 0}, 25);
+    const Entity outside = makeAuraPlayer(world, center + Vec2{601, 0}, 25);
+    const Entity underleveled = makeAuraPlayer(world, center + Vec2{100, 0}, 19);
+    const Entity otherRealm = makeAuraPlayer(world, center, 25, Realm::Maze);
     const auto exposed = [&](Entity player) { return world.get<PlayerVisuals>(player).nearbyCorruption; };
     const auto step = [&](double now) {
         petals.run(world, content(), now, net::kTickSeconds, commands);
@@ -604,4 +605,76 @@ TEST(feedback_wild_mob_size_scales_all_tiers_to_the_previous_eternal_limit) {
         CHECK_NEAR(world.get<ContactDamage>(mob).amount, stats.damage * mobContactScale(rarity), 1e-7);
         previousRadius = body.radius;
     }
+}
+
+TEST(unique_forge_auras_require_living_wearers_and_restore_size_health_and_sharing) {
+    CHECK(feedbackContent());
+    World world;
+    CommandBuffer commands{world};
+    PetalSystem petals;
+    const auto source = makeAuraPlayer(world, {10000, 10000}, 25);
+    const auto peer = makeAuraPlayer(world, {10600, 10000}, 25);
+    const auto relay = makeAuraPlayer(world, {11199, 10000}, 25);
+    const auto remote = makeAuraPlayer(world, {10000, 10000}, 25, Realm::Maze);
+    double now = 1000;
+    const auto step = [&] {
+        petals.run(world, content(), now, net::kTickSeconds, commands);
+        commands.flush();
+        now += 50;
+    };
+    step();
+    const auto radius = world.get<Body>(peer).radius;
+    const auto hp = world.get<Health>(peer).max;
+    const auto equip = [&](Entity p, Rarity tier) {
+        auto& slots = world.get<Loadout>(p).slots;
+        slots[0] = {content().petalIndex("air"), tier};
+        slots[1] = {content().petalIndex("mysterious_relic"), tier};
+    };
+    equip(source, Rarity::Ascendant);
+    step();
+    CHECK_NEAR(world.get<Body>(peer).radius, radius, 1e-9);
+    CHECK(!world.get<PlayerModifiers>(peer).sharesDamage);
+    equip(source, Rarity::Zenith);
+    step();
+    const auto enlarged = world.get<Body>(peer).radius;
+    CHECK(enlarged > radius);
+    CHECK(world.get<Health>(peer).max > hp);
+    CHECK(world.get<PlayerModifiers>(peer).sharesDamage);
+    for (auto excluded : {relay, remote}) {
+        CHECK(!world.get<PlayerModifiers>(excluded).sharesDamage);
+        CHECK_NEAR(world.get<Body>(excluded).radius, radius, 1e-9);
+    }
+    SquadEntityIndex squad;
+    squad.groups.push_back({SquadBody{source, 1}, SquadBody{peer, 2}, SquadBody{relay, 3}});
+    for (Entity player : {source, peer, relay}) squad.group[player] = 0;
+    CombatSystem combat;
+    combat.squads = &squad;
+    const Entity hostile = world.create();
+    world.add<MobTag>(hostile);
+    world.add<Faction>(hostile, Faction{Team::Hostiles, false});
+    world.add<Health>(hostile, Health{100, 100});
+    const auto beforeSource = world.get<Health>(source).current;
+    const auto beforePeer = world.get<Health>(peer).current;
+    const auto beforeRelay = world.get<Health>(relay).current;
+    const auto hit = combat.applyDamage(world, peer, hostile, 30, now);
+    CHECK(!hit.refused);
+    CHECK_NEAR(beforePeer - world.get<Health>(peer).current, 15.0, 1e-9);
+    CHECK_NEAR(beforeSource - world.get<Health>(source).current, 15.0, 1e-9);
+    CHECK_NEAR(beforeRelay, world.get<Health>(relay).current, 1e-9);
+    equip(peer, Rarity::Zenith);
+    step();
+    CHECK_NEAR(world.get<Body>(peer).radius, enlarged, 1e-9);
+    CHECK_NEAR(world.get<Health>(source).max, world.get<Health>(peer).max, 1e-9);
+    auto& slots = world.get<Loadout>(peer).slots;
+    slots[0] = {}; slots[1] = {};
+    world.get<Transform>(peer).position.x += 1;
+    step();
+    CHECK_NEAR(world.get<Body>(peer).radius, radius, 1e-9);
+    CHECK_NEAR(world.get<Health>(peer).max, hp, 1e-9);
+    CHECK(!world.get<PlayerModifiers>(peer).sharesDamage);
+    world.get<Transform>(peer).position.x -= 1;
+    world.add<Dead>(source);
+    step();
+    CHECK(!world.get<PlayerModifiers>(peer).sharesDamage);
+    CHECK_NEAR(world.get<Body>(peer).radius, radius, 1e-9);
 }

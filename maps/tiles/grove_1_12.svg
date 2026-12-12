@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<g transform="translate(128 128) rotate(-8) scale(1.42)">
+<g transform="translate(0 0) rotate(0) scale(1)">
+<path fill="#ffe28a" d="M23 13L0 27L-23 14L-23 -13L0 -27L23 -13Z" stroke="#985732" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<path fill="#9d5126" d="M16 9L0 18L-16 9L-16 -9L0 -18L16 -9Z"/>
+</g>
+<g transform="translate(46 0) rotate(0) scale(1)">
+<path fill="#ffe28a" d="M23 13L0 27L-23 14L-23 -13L0 -27L23 -13Z" stroke="#985732" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<path fill="#f0ad39" d="M16 9L0 18L-16 9L-16 -9L0 -18L16 -9Z"/>
+</g>
+<g transform="translate(23 40) rotate(0) scale(1)">
+<path fill="#ffe28a" d="M23 13L0 27L-23 14L-23 -13L0 -27L23 -13Z" stroke="#985732" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<path fill="#ce7429" d="M16 9L0 18L-16 9L-16 -9L0 -18L16 -9Z"/>
+</g>
+<g transform="translate(-23 40) rotate(0) scale(1)">
+<path fill="#ffe28a" d="M23 13L0 27L-23 14L-23 -13L0 -27L23 -13Z" stroke="#985732" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<path fill="#9d5126" d="M16 9L0 18L-16 9L-16 -9L0 -18L16 -9Z"/>
+</g>
+<g transform="translate(-46 0) rotate(0) scale(1)">
+<path fill="#ffe28a" d="M23 13L0 27L-23 14L-23 -13L0 -27L23 -13Z" stroke="#985732" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<path fill="#f0ad39" d="M16 9L0 18L-16 9L-16 -9L0 -18L16 -9Z"/>
+</g>
+<g transform="translate(-23 -40) rotate(0) scale(1)">
+<path fill="#ffe28a" d="M23 13L0 27L-23 14L-23 -13L0 -27L23 -13Z" stroke="#985732" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<path fill="#ce7429" d="M16 9L0 18L-16 9L-16 -9L0 -18L16 -9Z"/>
+</g>
+<g transform="translate(23 -40) rotate(0) scale(1)">
+<path fill="#ffe28a" d="M23 13L0 27L-23 14L-23 -13L0 -27L23 -13Z" stroke="#985732" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<path fill="#9d5126" d="M16 9L0 18L-16 9L-16 -9L0 -18L16 -9Z"/>
+</g>
+<path fill="#f0ad39" d="M26 39C27 54 12 62 18 73C25 87 42 75 37 61Z" stroke="#995025" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</svg>

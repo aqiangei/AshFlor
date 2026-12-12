@@ -90,7 +90,9 @@ inline constexpr double lerp(double a, double b, double t) { return a + (b - a) 
 // angular difference is taken, so that turning from +179 to -179 degrees reads
 // as a 2 degree turn and not a 358 degree one.
 inline double wrapAngle(double a) {
-    a = std::fmod(a, kTau);
+    // Headings and differences of two wrapped headings usually need at
+    // most one correction. Keep fmod for full turns (including signed zero).
+    if (std::abs(a) >= kTau) a = std::fmod(a, kTau);
     if (a <= -kPi) a += kTau;
     else if (a > kPi) a -= kTau;
     return a;

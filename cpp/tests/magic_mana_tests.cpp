@@ -219,7 +219,7 @@ TEST(magic_bubble_pays_again_after_every_pop) {
 // a stick that ignores its full bar.
 TEST(magic_stick_storms_stop_at_the_summon_cap_and_cost_only_when_cast) {
     const auto& registry = shippedContent();
-    for (const Rarity tier : {Rarity::Common, Rarity::Apex}) {
+    for (const Rarity tier : {Rarity::Common, Rarity::PermanentHyper, Rarity::Ascendant}) {
         World world;
         PetalSystem petals;
         CommandBuffer commands{world};
@@ -259,7 +259,10 @@ TEST(magic_stick_storms_stop_at_the_summon_cap_and_cost_only_when_cast) {
             commands.flush();
             int born = 0;
             Query<Pet>{world}.each([&](Entity pet, Pet& tag) {
-                if (tag.owner == player && !world.has<Dead>(pet) && seen.insert(pet).second) ++born;
+                if (tag.owner == player && !world.has<Dead>(pet) && seen.insert(pet).second) {
+                    ++born;
+                    CHECK_EQ(world.get<Replicated>(pet).rarity, tier);
+                }
             });
             const int after = storms();
             most = std::max(most, after);

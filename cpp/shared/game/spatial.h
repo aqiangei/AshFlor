@@ -58,7 +58,7 @@ public:
     /// Re-sizes every layer to the realm it holds, once the maps are loaded.
     ///
     /// Cheap and idempotent: a layer whose cell count did not change keeps its
-    /// bucket vectors, and with them the capacity that makes the steady-state
+    /// cell indices, and with them the capacity that makes the steady-state
     /// rebuild allocation-free.
     void sizeToRealms(const Terrain& terrain);
 
@@ -66,7 +66,7 @@ public:
     /// scratch grid allocate map-sized storage only for realms it actually uses.
     void fitEmptyRealm(Realm realm, double span);
 
-    /// Retires every bucket in O(1) by bumping an epoch. The bucket vectors
+    /// Retires every bucket in O(1) by bumping an epoch. The bucket pages
     /// keep their capacity, which is what makes the steady-state rebuild
     /// allocation-free.
     void clear();
@@ -133,17 +133,29 @@ private:
     void queryBuckets(Realm realm, Vec2 min, Vec2 max, std::vector<Entity>& out,
                       QueryScratch* scratch) const;
 
-    /// One realm's buckets.
+    // A grid can span hundreds of thousands of cells across maps. Only
+    // touched cells need storage for entities. The index survives page
+    // vector growth, and readers follow each chain in insertion order.
+    struct Cell {
+        std::uint32_t epoch = 0;
+        std::uint32_t first = 0;
+    };
+    static constexpr unsigned kPageSize = 6;
+    struct Page {
+        Entity entries[kPageSize];
+        std::uint32_t count;
+        std::uint32_t last; // Used on the first page only, for constant-time append.
+        std::uint32_t next; // Zero terminates a chain. A successor always has a larger index.
+    };
+    std::uint32_t startPage(Entity first);
+
     struct Layer {
         int cols = 1;
         int rows = 1;
-        std::vector<std::vector<Entity>> buckets;
-        /// Which epoch each bucket was last written in. A bucket whose epoch
-        /// is stale still holds last tick's entities; readers skip it and the
-        /// next insert clears it. That is the whole trick behind an O(1)
-        /// clear().
-        std::vector<std::uint32_t> bucketEpoch;
+        std::uint32_t epoch = 0;
+        std::vector<Cell> cells;
 
+        void fit(double span, double invCellSize, int maxAxisCells);
         std::size_t bucketAt(int cx, int cy) const {
             return static_cast<std::size_t>(cy) * static_cast<std::size_t>(cols) +
                    static_cast<std::size_t>(cx);
@@ -156,6 +168,8 @@ private:
     double cellSize_ = kDefaultCellSize;
     double invCellSize_ = 1.0 / kDefaultCellSize;
     std::array<Layer, kMaxRealms> layers_;
+    std::vector<Page> pages_;
+    std::uint32_t usedPages_ = 0;
     std::uint32_t epoch_ = 1;
     bool distinctEntities_ = false;
     std::size_t inserted_ = 0;

@@ -62,7 +62,19 @@ function checkFrontendHtml(html) {
     'missing rendered startup background in index');
 }
 
-function renderDirectThird(conf, release, assetHashes) {
+function storefrontFilter(block, storefrontUrl) {
+  if (storefrontUrl === undefined) return block;
+  assert(/^https:\/\/[a-zA-Z0-9.-]+\/[a-zA-Z0-9/_-]+$/.test(storefrontUrl),
+    'Invalid storefront URL in server-local configuration');
+  assert.equal([...block.matchAll(tokenPattern)].length, 1, 'Missing storefront homepage routing filter');
+  const previous = /sub_filter 'FLIX_STOREFRONT_URL' '[^'\r\n]*';/g;
+  assert([...block.matchAll(previous)].length <= 1, 'Ambiguous storefront filter');
+  const directive = "sub_filter 'FLIX_STOREFRONT_URL' '" + storefrontUrl + "';";
+  if (previous.test(block)) return block.replace(previous, directive);
+  return block.replace(tokenPattern, match => match + ' ' + directive);
+}
+
+function renderDirectThird(conf, release, assetHashes, storefrontUrl) {
   const marker = markers.third;
   const entry = ' location = /index.html {';
   assert(releasePath.test(release), 'Unexpected release directory');
@@ -99,16 +111,18 @@ function renderDirectThird(conf, release, assetHashes) {
   } else {
     conf = replaceOnce(conf, entry, entry + '\n   ' + filter, 'Missing direct third homepage');
   }
+  const nextIndex = conf.match(/^ location = \/index\.html \{\n[\s\S]*?^ }$/m)[0];
+  conf = replaceOnce(conf, nextIndex, storefrontFilter(nextIndex, storefrontUrl), 'Ambiguous storefront homepage');
   return replaceOnce(conf, entry, aliases.join('') + entry, 'Ambiguous direct third homepage');
 }
 
 // Only stage generated config through the deployment barrier. This function never performs I/O.
-function renderLiveFrontend(before, {role, old, release, assetHashes, mirrorWasmSha256, verifiedRetiringAliases = {}}) {
+function renderLiveFrontend(before, {role, old, release, assetHashes, mirrorWasmSha256, verifiedRetiringAliases = {}, storefrontUrl}) {
   assert(Object.hasOwn(markers, role), 'Unknown role');
   const marker = markers[role];
   assert(before.includes('/api/server-status'), 'Missing server status route');
   if (role === 'third' && before.includes(' root /opt/florrclone-third/current;')) {
-    return renderDirectThird(before.replace(/\r\n/g, '\n'), release, assetHashes);
+    return renderDirectThird(before.replace(/\r\n/g, '\n'), release, assetHashes, storefrontUrl);
   }
   assert(before.includes('/server-guide-live.js'), 'Missing independent server guide script');
   assert(releasePath.test(old) && releasePath.test(release) && release !== old, 'Unexpected release directories');
@@ -148,7 +162,7 @@ function renderLiveFrontend(before, {role, old, release, assetHashes, mirrorWasm
     previousRoot = root[1];
     const replacement = block.replace(root[0], 'root ' + release + ';')
       .replace(tokenPattern, "sub_filter 'FLIX_CLIENT_ASSET_ROUTING' '" + encoded + "';");
-    rendered = replaceOnce(rendered, block, replacement, 'Ambiguous homepage block');
+    rendered = replaceOnce(rendered, block, storefrontFilter(replacement, storefrontUrl), 'Ambiguous homepage block');
   }
 
   for (const name of names) {

@@ -517,6 +517,8 @@ std::vector<TipRow> description(SkillId skill, int tier) {
                 row({{cn ? "解锁下一级，经验倍率可升至 " : "Unlocks the next tier, which raises XP to "},
                      {percent(scaleAt(kAbsorbTalentScale, tier + 1)), kStatHealth}});
             }
+            row({{cn ? "天赋只提高经验倍率。拾取时自动吸收来自生效的魔法祖母绿。"
+                     : "This talent only boosts XP. An active Magic Emerald can absorb drops on pickup."}});
             break;
         case SkillId::MovementSpeed:
             row({{cn ? "移动速度：" : "Movement speed: "},

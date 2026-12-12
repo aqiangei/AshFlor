@@ -76,3 +76,15 @@ test('a reused immutable asset can stay in its earlier release after verificatio
   assert.throws(() => readRetiringAssetAliases(before.replace(reused, '/var/lib/invalid/bundle.js'), 'first'),
     /Unexpected prior active alias/);
 });
+
+test('storefront URL is inserted only in the direct third homepage and replaced on later releases', () => {
+  const options = {role:'third', old:legacy, release:first, assetHashes:hashes};
+  const firstUrl = 'https://store.example/shop/first';
+  const nextUrl = 'https://store.example/shop/next';
+  const initial = renderLiveFrontend(thirdConfig, {...options, storefrontUrl:firstUrl});
+  const updated = renderLiveFrontend(initial, {...options, old:first, release:second, storefrontUrl:nextUrl});
+  assert.equal((updated.match(/sub_filter 'FLIX_STOREFRONT_URL'/g) || []).length, 1);
+  assert(updated.includes(nextUrl));
+  assert(!updated.includes(firstUrl));
+  assert.throws(() => renderLiveFrontend(thirdConfig, {...options, storefrontUrl:nextUrl + "';"}), /Invalid storefront URL/);
+});

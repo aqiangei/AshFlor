@@ -25,6 +25,7 @@
 //    told about, apologised for, or listed in /help.
 
 #include "server/game_server.h"
+#include "server/systems/loot.h"
 #include "server/account_limits.h"
 #include "server/chat_report.h"
 #include "server/systems/combat.h"
@@ -567,6 +568,60 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
     }
     if (session.inRift && !effectiveAdmin(session)) return true;
 
+    if (verb == "/forge") {
+        if (!session.authenticated() || session.inRift || session.arena || session.controlledBy || session.controlling) {
+            out("Forge is unavailable in your current state.");
+            return true;
+        }
+        std::istringstream args(argument);
+        std::string id, quote, trailing;
+        args >> id >> quote;
+        const auto index = content().petalIndex(id);
+        const bool hammer = id == "mjolnir";
+        if (index == kInvalidIndex || (!hammer && !petalCraftsToApex(content(), index)) ||
+            content().petal(index).isAdminPetal || args >> trailing) {
+            out("Use /forge <petal id> to see its Unique recipe.");
+            return true;
+        }
+        auto& record = liveRecord(session);
+        const auto& saved = static_cast<const Json&>(record.extra)["zenithForgeCounts"][id];
+        const int completed = PlayerRecord::stackCount(saved);
+        if (completed > kMaxStackCount - 5) {
+            out("The next recipe exceeds the maximum stack size.");
+            return true;
+        }
+        const int cost = completed + 5;
+        const std::string material = hammer ? "fragment" : id;
+        const auto key = "petal_" + material;
+        if (hammer) {
+            std::int64_t owned = record.itemCount(Rarity::Ascendant, "petal_mjolnir");
+            for (const auto& slot : record.loadout)
+                if (slot && slot->petalType == id && slot->rarity == Rarity::Ascendant) ++owned;
+            if (owned <= completed) {
+                out("Each hammer upgrade requires another owned Apex Mjolnir. It uses Apex Fragments.");
+                return true;
+            }
+        }
+        if (quote != std::to_string(cost)) {
+            out("Unique " + id + " costs " + std::to_string(cost) + " Apex " + material +
+                ". Forge one with /forge " + id + " " + std::to_string(cost));
+            return true;
+        }
+        if (record.itemCount(Rarity::Ascendant, key) < cost ||
+            (!hammer && record.itemCount(Rarity::Zenith, key) >= kMaxStackCount)) {
+            out("Insufficient Apex petals or full Unique stack.");
+            return true;
+        }
+        record.addItem(Rarity::Ascendant, key, -cost);
+        if (!hammer) record.addItem(Rarity::Zenith, key, 1);
+        record.extra["zenithForgeCounts"][id] = completed + 1;
+        database_.markDirty();
+        if (hammer && session.playing()) applyAccountToSession(session);
+        sendProfile(session, connection);
+        out("Forged 1 Unique " + id + " using " + quote + " Apex.");
+        return true;
+    }
+
     if (verb == "/server-status") {
         if (!effectiveAdmin(session) && !canModeratePublicSkins(session)) {
             out("Command does not exist.");
@@ -635,6 +690,26 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
             out("You cannot leave a dungeon in your current state.");
         else
             out("You left the termite mound.");
+        return true;
+    }
+
+    if (verb == "/magnetism") {
+        if (!argument.empty()) {
+            out("/magnetism");
+            return true;
+        }
+        if (!session.playing() || !isStanding(world_, session.entity)) {
+            out("请在存活时查看磁性范围。 / Join alive to view magnetism range.");
+            return true;
+        }
+        const auto* modifiers = world_.tryGet<PlayerModifiers>(session.entity);
+        const double pickup = lootPickupReach(world_.tryGet<Body>(session.entity),
+                                             modifiers ? modifiers->magnetism : 0.0);
+        const double pull = modifiers ? modifiers->ringMagnetism : 0.0;
+        std::ostringstream report;
+        report << std::fixed << std::setprecision(1)
+               << "拾取 / Pickup: " << pickup << " · 戒指牵引 / Ring pull: " << pull;
+        out(report.str());
         return true;
     }
 
@@ -1556,6 +1631,7 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
         help += "/hyper-abandon [编号] - 主动放弃1份超凡，不返还材料（需要确认）<br/>";
         help += "/wave start / resume / join 房号 / leave / rank [last] - 最多 " + std::to_string(kWaveMaxPlayers) +
                 " 人，按开房地图选怪，起始波取全队等级的一半的平均值<br/>";
+        help += "/magnetism - 查看拾取和戒指牵引范围。 / View pickup and ring pull ranges.<br/>";
         help += "/dps / /dps reset - \u67e5\u770b\u6216\u6e05\u7a7a\u4e2a\u4eba\u6728\u6869\u4f24\u5bb3\u7edf\u8ba1<br/>";
         help += "/biome - Show the most populated biome <br/>";
         help += "/boss-timers - Show each biome's unique/apex cooldown <br/>";

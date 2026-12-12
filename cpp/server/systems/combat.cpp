@@ -557,6 +557,57 @@ struct CombatSystem::Queries {
     // Target slots for hostile projectiles, in the original order within each cell.
     std::vector<std::uint32_t> nonHostileSlots;
     std::vector<std::size_t> nonHostileEnds;
+    // Cache only immutable config-derived fields. In particular, do not
+    // cache a body's current radius, faction, or its owner's modifiers.
+    struct ContactProfile {
+        double radiusScale = 1.0;
+        double poisonPerSecond = 0.0;
+        double poisonDurationMillis = 0.0;
+        double lightningReach = 0.0;
+        double lightningDamage = 0.0;
+        double lightningCooldownMillis = 0.0;
+        bool ready = false;
+        bool lightning = false;
+        bool glitchInfecting = false;
+        bool swallows = false;
+        bool suppressPlayerShove = false;
+        bool gardnMotion = false;
+        bool gardnChain = false;
+    };
+    std::vector<ContactProfile> contactProfiles;
+    std::uint32_t profilesHash = 0;
+
+    const ContactProfile& contactProfile(const ContentRegistry& registry, std::uint16_t index,
+                                         Rarity rarity, ContactProfile& fallback) {
+        // Do not size the cache from an unknown config or alias Ascendant
+        // to the ordinary ladder. Preserve mobStats' fallback semantics.
+        auto* profile = &fallback;
+        if (index < registry.mobCount() && rarityIndex(rarity) < kRarityCount) {
+            const auto key = static_cast<std::size_t>(index) * kRarityCount + rarityIndex(rarity);
+            if (key >= contactProfiles.size()) contactProfiles.resize(key + 1);
+            profile = &contactProfiles[key];
+            if (profile->ready) return *profile;
+        }
+        const auto& config = registry.mob(index);
+        const auto stats = registry.mobStats(index, rarity);
+        profile->radiusScale = mobBodyContactScale(config.id);
+        profile->poisonPerSecond = stats.poisonPerSecond;
+        profile->poisonDurationMillis = stats.poisonDurationMillis;
+        profile->glitchInfecting = config.glitchInfecting;
+        profile->swallows = (rarity == Rarity::Apex || rarity == Rarity::Ascendant) && config.id == "worm";
+        profile->suppressPlayerShove = config.id == "leech" || config.id == "leech_body";
+        profile->gardnMotion = stats.gardnMotion;
+        profile->gardnChain = config.gardnChain;
+        profile->lightning = config.lightning.present && config.lightning.onContact;
+        if (profile->lightning) {
+            profile->lightningReach = config.lightning.radius;
+            profile->lightningDamage = lightningDamageOf(config, stats);
+            profile->lightningCooldownMillis = lightningCooldownOf(config);
+        }
+        profile->ready = true;
+        return *profile;
+    }
+
     struct ContactPosition {
         Vec2 position{};
         std::size_t firstPossibleShove = SIZE_MAX;
@@ -2956,6 +3007,7 @@ void CombatSystem::beginTick(World& world, const ContentRegistry& content,
     events_ = &events;
     deaths_.clear();
     shotLandings_.clear();
+    tickSeconds_ = dt;
     ++tick_;
 
     // Standing damage first, so a mob that was already dying from poison is
@@ -2993,7 +3045,7 @@ void CombatSystem::runContactPhase(World& world, const SpatialGrid& grid,
     // matters: a mob the field finishes off is already Dead when the ring
     // swings, so the ring neither hits it again nor is credited for it.
     gatherAuras(world, content);
-    resolveAuras(world, grid, nowMillis);
+    resolveAuras(world, grid, nowMillis, tickSeconds_);
     if (timing) mark(timing->aurasMs);
     gatherMeleeTargets();
     gatherContact(world, content, nowMillis);
@@ -3857,7 +3909,8 @@ void CombatSystem::gatherAuras(World& world, const ContentRegistry& content) {
     // One name lookup for the whole pass. The registry is a hash map and every
     // flower would otherwise pay for it once per equipped slot.
     const std::uint16_t raindrop = content.petalIndex("raindrop");
-    if (raindrop == kNoPetal) return;
+    const auto attractor = content.petalIndex("void_attractor");
+    if (raindrop == kNoPetal && attractor == kNoPetal) return;
 
     queries_->auras.each([&](Entity e, PlayerTag&, Loadout& loadout, Transform& transform) {
         // Damage and radius are maximised INDEPENDENTLY, which is what the
@@ -3865,9 +3918,13 @@ void CombatSystem::gatherAuras(World& world, const ContentRegistry& content) {
         // number of each rather than the better petal's pair.
         double bestDamage = 0;
         double bestRadius = 0;
+        int attractorTier = -1;
         for (int i = 0; i < kLoadoutActiveSlots; ++i) {
             // Resolved, so a mimic beside a raindrop is one at the mimic's tier.
             const EquippedPetal slot = equippedPetal(content, loadout, i);
+            if (slot.configIndex == kNoPetal) continue;
+            if (slot.configIndex == attractor && !loadout.slots[static_cast<std::size_t>(i)].broken)
+                attractorTier = std::max(attractorTier, petalTier(slot.rarity));
             if (slot.configIndex != raindrop) continue;
             // A broken raindrop's field switches off until the slot reloads,
             // and raindrop reloads slowly, so this is a visible outage rather
@@ -3877,6 +3934,11 @@ void CombatSystem::gatherAuras(World& world, const ContentRegistry& content) {
             bestRadius = std::max(bestRadius,
                                   kRaindropAuraBaseRadius +
                                       ladderIndex(slot.rarity) * kRaindropAuraRadiusPerRarity);
+        }
+        if (attractorTier >= 0) {
+            const double radius = (4.0 + 0.2 * attractorTier) * kTileSize;
+            auras_.push_back({e, transform.position, radius, 0.0, transform.realm,
+                              36.0 + 4.0 * attractorTier});
         }
         if (bestRadius <= 0.0 || bestDamage <= 0.0) return;
 
@@ -3889,7 +3951,7 @@ void CombatSystem::gatherAuras(World& world, const ContentRegistry& content) {
     });
 }
 
-void CombatSystem::resolveAuras(World& world, const SpatialGrid& grid, double nowMillis) {
+void CombatSystem::resolveAuras(World& world, const SpatialGrid& grid, double nowMillis, double dt) {
     for (const AuraSource& aura : auras_) {
         if (!world.isAlive(aura.player) || world.has<Dead>(aura.player)) continue;
 
@@ -3914,6 +3976,12 @@ void CombatSystem::resolveAuras(World& world, const SpatialGrid& grid, double no
             const double reach = aura.radius + (body != nullptr ? body->radius : 0.0);
             if (distanceSq(transform->position, aura.position) >= reach * reach) continue;
 
+            if (aura.pullPerSecond > 0.0) {
+                if (world.has<MobTag>(victim) && canHit(world, victim, aura.player, nowMillis))
+                    applyKnockback(world, victim, aura.position - transform->position,
+                                   aura.pullPerSecond * dt);
+                continue;
+            }
             const AuraCooldowns* armed = world.tryGet<AuraCooldowns>(aura.player);
             if (armed != nullptr && !armed->hits.ready(victim, nowMillis)) continue;
             // Stamped before the hit and regardless of what the hit does, as
@@ -3955,103 +4023,121 @@ void CombatSystem::gatherMeleeTargets() {
 }
 
 void CombatSystem::gatherContact(World& world, const ContentRegistry& content, double nowMillis) {
-    queries_->contact.each([&](Entity e, ContactDamage& contact, Transform& transform, Body& body) {
-        MeleeSource source;
-        source.attacker = e;
-        source.position = transform.position;
-        source.realm = transform.realm;
-        source.radius = body.radius;
-        source.damage = contact.amount;
-        source.hitIntervalMillis = contact.intervalMillis;
-        auto& target = meleeTargets_[entityIndex(e)];
-        const auto* type = world.tryGet<MobType>(e);
-        source.isMobBody = target.mob;
-        if (source.isMobBody && type)
-            source.radius *= mobBodyContactScale(content.mob(type->configIndex).id);
-        if (target.squareHalf > 0) source.radius = target.squareHalf * 1.4142135623730951;
-        source.isNpcBody = target.npc;
-        source.isPet = target.pet;
-        source.isPlayerBody = target.player;
-        if (source.isMobBody && !source.isPet && !source.isPlayerBody && !world.has<ProjectileTag>(e)) {
-            const auto* side = world.tryGet<Faction>(e);
-            source.isHostileBody = !side || side->team == Team::Hostiles;
-            target.hostileBody = source.isHostileBody;
-        }
-        source.givesWay = source.isMobBody && !anchoredAgainstKnockback(world, content, e);
-        // A seed of a mob's ring is a piece of that mob's body, so it hits
-        // like one: the same bounce off the flower (bounceOffMob), and the
-        // one-contact-per-tick rule shared with the hull, so an animal wearing
-        // ten of them still only touches a flower once a tick. It brings the
-        // ring PETAL's own riders along, resolved at spawn -- a dandelion's
-        // seed head locks healing exactly as its loose seeds do.
-        if (const MobRingPetal* seed = world.tryGet<MobRingPetal>(e)) {
-            source.isMobRing = true;
-            source.noHealDurationMillis = seed->noHealDurationMillis;
-        }
-        // A mob's contact bounces a flower gardn's way (bounceOffMob), which
-        // resolveMelee applies itself; no knockback stat rides on it.
-        source.knockback = 0.0;
-
-        // The creature this body is, and at what tier: a mob's own, or the one
-        // an NPC wears -- whose touch carries everything its mob's does.
-        std::uint16_t configIndex = kInvalidIndex;
-        Rarity rarity = Rarity::Common;
-        if (type) {
-            configIndex = type->configIndex;
-            rarity = type->rarity;
-        } else if (const Npc* npc = world.tryGet<Npc>(e)) {
-            configIndex = npc->configIndex;
-            rarity = npc->rarity;
-        }
-        if (configIndex != kInvalidIndex) {
-            const MobConfig& config = content.mob(configIndex);
-            const MobStats stats = content.mobStats(configIndex, rarity);
-            source.poisonPerSecond = stats.poisonPerSecond;
-            source.poisonDurationMillis = stats.poisonDurationMillis;
-            source.rarity = rarity;
-            source.glitchInfecting = config.glitchInfecting;
-            source.swallows = source.isMobBody && !source.isPet &&
-                              rarity == Rarity::Apex && config.id == "worm";
-            source.suppressPlayerShove = config.id == "leech" || config.id == "leech_body";
-            // Wild only: a pet's velocity is published raw by its own pass,
-            // which would drop the recoil on the next tick anyway.
-            source.gardnRecoil = source.isMobBody && !source.isPet && stats.gardnMotion;
-            source.yieldsToFlower = source.givesWay && config.gardnChain;
-            if (config.lightning.present && config.lightning.onContact) {
-                // Past the BODY. A flower touching this mob has its centre a
-                // whole body radius away, so a reach measured from the centre
-                // stops reaching the very thing that triggered it as soon as
-                // the mob is bigger than the reach -- which an ultra firefly
-                // is. See LightningSpec::radius.
-                source.lightningRadius = body.radius + config.lightning.radius;
-                source.lightningDamage = lightningDamageOf(config, stats);
-                source.lightningCooldownMillis = lightningCooldownOf(config);
+    if (queries_->profilesHash != content.contentHash()) {
+        queries_->contactProfiles.clear();
+        queries_->profilesHash = content.contentHash();
+    }
+    // This pass only gathers data. No component can move between layouts
+    // until resolution, so resolve optional columns once per archetype.
+    queries_->contact.eachArchetype([&](Archetype& layout) {
+        const auto* entities = layout.entities();
+        const auto* transforms = layout.data<Transform>();
+        const auto* bodies = layout.data<Body>();
+        const auto* contacts = layout.data<ContactDamage>();
+        const auto* types = layout.data<MobType>();
+        const auto* sides = layout.data<Faction>();
+        const auto* seeds = layout.data<MobRingPetal>();
+        const auto* npcs = layout.data<Npc>();
+        const auto* modifiers = layout.data<PlayerModifiers>();
+        const auto* undead = layout.data<Undead>();
+        const auto* trees = layout.data<PlayerSkillTree>();
+        const bool projectile = layout.has(componentId<ProjectileTag>());
+        for (std::size_t i = 0; i < layout.count(); ++i) {
+            const Entity e = entities[i];
+            const auto& transform = transforms[i];
+            const auto& body = bodies[i];
+            const auto& contact = contacts[i];
+            MeleeSource source;
+            source.attacker = e;
+            source.position = transform.position;
+            source.realm = transform.realm;
+            source.radius = body.radius;
+            source.damage = contact.amount;
+            source.hitIntervalMillis = contact.intervalMillis;
+            auto& target = meleeTargets_[entityIndex(e)];
+            const auto* type = types ? &types[i] : nullptr;
+            source.isMobBody = target.mob;
+            source.isNpcBody = target.npc;
+            source.isPet = target.pet;
+            source.isPlayerBody = target.player;
+            if (source.isMobBody && !source.isPet && !source.isPlayerBody && !projectile) {
+                const auto* side = sides ? &sides[i] : nullptr;
+                source.isHostileBody = !side || side->team == Team::Hostiles;
+                target.hostileBody = source.isHostileBody;
             }
-        }
-        if (const PlayerModifiers* modifiers = world.tryGet<PlayerModifiers>(e)) {
-            source.damage *= modifiers->damageScale;
-        }
-        // An Undead flower's body hits for what its bandage leaves of it.
-        if (const Undead* undead = world.tryGet<Undead>(e)) {
-            source.damage *= undead->bodyDamageScale;
-        }
-        // recalculatePlayerStats() stores the flower's body damage ROUNDED and
-        // every contact hit deals exactly that integer, so a level-10 flower
-        // with the rare Damage talent hits for 44 rather than 44.4 and a mob
-        // sitting on an exact health boundary dies on the same hit it dies on
-        // in the reference. Mob contact damage is unrounded on both sides.
-        if (source.isPlayerBody) source.damage = std::round(source.damage);
-        if(source.isPlayerBody)if(const auto* tree=world.tryGet<PlayerSkillTree>(e))
-            if(tree->skills.bodyToxicity()){source.poisonPerSecond=source.damage*0.6;source.poisonDurationMillis=1000;}
+            source.givesWay = source.isMobBody && !anchoredAgainstKnockback(world, content, e);
+            // A seed of a mob's ring is a piece of that mob's body, so it hits
+            // like one: the same bounce off the flower (bounceOffMob), and the
+            // one-contact-per-tick rule shared with the hull, so an animal wearing
+            // ten of them still only touches a flower once a tick. It brings the
+            // ring PETAL's own riders along, resolved at spawn -- a dandelion's
+            // seed head locks healing exactly as its loose seeds do.
+            if (seeds) {
+                source.isMobRing = true;
+                source.noHealDurationMillis = seeds[i].noHealDurationMillis;
+            }
+            // A mob's contact bounces a flower gardn's way (bounceOffMob), which
+            // resolveMelee applies itself; no knockback stat rides on it.
+            source.knockback = 0.0;
 
-        // A body that does nothing on contact is not gathered -- but a shock IS
-        // something it does, so a mob whose whole weapon is the strike still
-        // reaches resolveMelee rather than being dropped for dealing no bump.
-        if (source.damage <= 0.0 && source.poisonPerSecond <= 0.0 &&
-            source.lightningRadius <= 0.0) {
-            return;
+            // The creature this body is, and at what tier: a mob's own, or the one
+            // an NPC wears -- whose touch carries everything its mob's does.
+            std::uint16_t configIndex = kInvalidIndex;
+            Rarity rarity = Rarity::Common;
+            if (type) {
+                configIndex = type->configIndex;
+                rarity = type->rarity;
+            } else if (npcs) {
+                configIndex = npcs[i].configIndex;
+                rarity = npcs[i].rarity;
+            }
+            if (configIndex != kInvalidIndex) {
+                Queries::ContactProfile fallback;
+                const auto& profile = queries_->contactProfile(content, configIndex, rarity, fallback);
+                if (source.isMobBody && type) source.radius *= profile.radiusScale;
+                source.poisonPerSecond = profile.poisonPerSecond;
+                source.poisonDurationMillis = profile.poisonDurationMillis;
+                source.rarity = rarity;
+                source.glitchInfecting = profile.glitchInfecting;
+                source.swallows = source.isMobBody && !source.isPet && profile.swallows;
+                source.suppressPlayerShove = profile.suppressPlayerShove;
+                source.gardnRecoil = source.isMobBody && !source.isPet && profile.gardnMotion;
+                source.yieldsToFlower = source.givesWay && profile.gardnChain;
+                if (profile.lightning) {
+                    // Lightning reaches past this individual body's hull.
+                    source.lightningRadius = body.radius + profile.lightningReach;
+                    source.lightningDamage = profile.lightningDamage;
+                    source.lightningCooldownMillis = profile.lightningCooldownMillis;
+                }
+            } else if (source.isMobBody && type) {
+                source.radius *= mobBodyContactScale(content.mob(type->configIndex).id);
+            }
+            if (target.squareHalf > 0) source.radius = target.squareHalf * 1.4142135623730951;
+            if (modifiers) source.damage *= modifiers[i].damageScale;
+            // An Undead flower's body hits for what its bandage leaves of it.
+            if (undead) source.damage *= undead[i].bodyDamageScale;
+            // recalculatePlayerStats() stores the flower's body damage ROUNDED and
+            // every contact hit deals exactly that integer, so a level-10 flower
+            // with the rare Damage talent hits for 44 rather than 44.4 and a mob
+            // sitting on an exact health boundary dies on the same hit it dies on
+            // in the reference. Mob contact damage is unrounded on both sides.
+            if (source.isPlayerBody) {
+                source.damage = std::round(source.damage);
+                if (trees && trees[i].skills.bodyToxicity()) {
+                    source.poisonPerSecond = source.damage * 0.6;
+                    source.poisonDurationMillis = 1000;
+                }
+            }
+
+            // A body that does nothing on contact is not gathered -- but a shock IS
+            // something it does, so a mob whose whole weapon is the strike still
+            // reaches resolveMelee rather than being dropped for dealing no bump.
+            if (source.damage <= 0.0 && source.poisonPerSecond <= 0.0 &&
+                source.lightningRadius <= 0.0) {
+                continue;
+            }
+            melee_.push_back(source);
         }
-        melee_.push_back(source);
     });
 }
 
@@ -4638,7 +4724,7 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
             const auto* contactPetal = practice ? world.tryGet<PetalInstance>(source.attacker) : nullptr;
             const std::string_view practicePetalId = contactPetal
                 ? std::string_view(registry.petal(contactPetal->configIndex).id) : std::string_view{};
-            const bool practiceSaw = source.rarity == Rarity::Ascendant && practicePetalId == "sawblade";
+            const bool practiceSaw = petalGameplayRarity(source.rarity) == Rarity::Ascendant && practicePetalId == "sawblade";
             const bool practiceHammer = practicePetalId == "mjolnir" || practicePetalId == "timed_mjolnir";
             const double baseDamage = (wild || practicePetalId == "magic_bone" || practiceSaw || practiceHammer)
                 ? source.damage * source.wildDamageScale : source.damage;
@@ -4916,7 +5002,7 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
                         const auto* mob = wild ? world.tryGet<MobType>(victim) : nullptr;
                         if (mob) {
                             const auto grade = [](Rarity rarity) {
-                                return rarity == Rarity::Ascendant ? kLadderRarityCount
+                                return petalGameplayRarity(rarity) == Rarity::Ascendant ? kLadderRarityCount
                                                                     : petalTier(rarity);
                             };
                             const int mobTier = grade(mob->rarity);

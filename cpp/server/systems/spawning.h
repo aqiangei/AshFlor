@@ -572,7 +572,7 @@ public:
     /// band.
     void run(World& world, const Terrain& terrain, const ContentRegistry& content,
              const std::vector<RealmPoint>& players, Rng& rng, double nowMillis, double dt,
-             CommandBuffer& commands);
+             CommandBuffer& commands, const SpatialGrid* combatGrid = nullptr);
 
     /// What this tick's dead mobs leave behind, read before the reaper takes
     /// them: a `death_spawn` mob, at the dead one's tier, rolled at its
@@ -856,7 +856,7 @@ private:
                     const std::vector<Viewer>& viewers, double nowMillis,
                     CommandBuffer& commands);
     void runNests(World& world, const Terrain& terrain, const ContentRegistry& content,
-                  Rng& rng, double nowMillis);
+                  Rng& rng, double nowMillis, const SpatialGrid* combatGrid);
     void expireEscorts(double dt, CommandBuffer& commands);
 
     /// Tops every spawn band up to the population its own area buys, wherever
@@ -1033,6 +1033,8 @@ private:
     struct WakeClearance {
         const std::vector<Viewer>& viewers;
         bool sparseRescue;
+        const Rect* requiredRoom = nullptr;
+        Vec2 observer{};
     };
 
     /// `facing` is the way the mob faces when it appears, and so the way a
@@ -1122,6 +1124,8 @@ private:
     /// once. Bands from EVERY staged map, each tagged with its realm, each
     /// holding its own share of the world's latent population.
     std::vector<SpawnZone> zones_;
+    std::vector<std::size_t> canopyZones_;
+    std::size_t canopyCursor_ = 0;
     struct RefillGate { double untilMillis=0.0; int admitted=0; };
     std::map<std::tuple<Realm,int,int>,RefillGate> refillAdmissions_;
     struct ManagedVacancy {
