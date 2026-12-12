@@ -7612,7 +7612,7 @@ TEST(cucumber_stacks_radius_reduction_without_changing_combat_stats) {
     }
 }
 
-TEST(feedback_3697_egg_hatches_on_open_ground_crowded_by_moving_mobs) {
+TEST(egg_hatches_in_contact_with_mobile_and_stationary_wild_mobs) {
     const auto& registry = testsupport::shippedContent();
     for (const bool mobile : {true, false}) {
         Rig rig(registry);
@@ -7624,7 +7624,7 @@ TEST(feedback_3697_egg_hatches_on_open_ground_crowded_by_moving_mobs) {
         if (mobile) rig.world.add<Motion>(blocker, Motion{Vec2{40, 0}});
 
         rig.equip(0, "beetle_egg", Rarity::Common);
-        CHECK_EQ(rig.tickUntil([&] { return rig.petCount() > 0; }, 1500), mobile);
+        CHECK(rig.tickUntil([&] { return rig.petCount() > 0; }, 1500));
         Query<Pet, Transform, Body>{rig.world}.each(
             [&](Entity, Pet& pet, Transform& at, Body& body) {
                 CHECK_EQ(pet.owner, rig.player);
@@ -10090,33 +10090,27 @@ TEST(feedback_3641_faster_keeps_attack_orbit_radius) {
     }
 }
 
-TEST(feedback_3442_ready_egg_checks_nearby_angles_before_hatching_farther_out) {
-    const auto& registry = fixture().registry;
-    CHECK(contentLoaded());
-    const double radius = registry.mobStats(registry.mobIndex("critter"), Rarity::Common).radius;
-    double largestGap = 0.0;
-    for (int i = 0; i < 8; ++i) {
-        Rig rig(registry);
+TEST(wild_mobs_do_not_change_the_hatch_position_or_time) {
+    const auto hatch = [](const char* id) {
+        Rig rig(testsupport::shippedContent());
         const Vec2 centre = rig.position(rig.player);
-        const double nominal = rig.world.get<Body>(rig.player).radius + radius + 8.0;
-        const double direction = kTau * i / 8.0;
-        const double offset = 110.0;
-        const Entity mob = addMob(rig, centre + Vec2::fromAngle(direction, offset), "brute");
-        // A nearby large mob leaves a narrow free arc at the normal hatch
-        // distance. The brood can also fit farther out in either direction.
-        const double blocker = nominal + offset - radius - 5.0;
-        rig.world.get<Body>(mob).radius = blocker;
+        if (id) {
+            const Entity mob = addMob(rig, centre, id);
+            rig.world.get<Body>(mob).radius = 500;
+            rig.world.add<Motion>(mob);
+        }
         rig.equip(0, "beetle_egg");
         CHECK(rig.tickUntil([&] { return rig.petCount() == 1; }, 1000));
-        Query<Pet, Transform, Body>{rig.world}.each([&](Entity, Pet& pet, Transform& at, Body& body) {
-            CHECK_EQ(pet.owner, rig.player);
-            const double distanceFromOwner = distance(centre, at.position);
-            largestGap = std::max(largestGap, distanceFromOwner - nominal);
-            CHECK(distance(rig.position(mob), at.position) >= body.radius + blocker);
-        });
+        Vec2 position{};
+        Query<Pet, Transform>{rig.world}.each([&](Entity, Pet&, Transform& at) { position = at.position; });
+        return std::make_pair(rig.now, position);
+    };
+    const auto baseline = hatch(nullptr);
+    for (const auto* id : {"crab", "void_white_hole"}) {
+        const auto result = hatch(id);
+        CHECK_EQ(result.first, baseline.first);
+        CHECK_NEAR(distance(result.second, baseline.second), 0.0, 1e-9);
     }
-    std::printf("Eight hatches, largest excess over normal hatch distance: %.2f units\n", largestGap);
-    CHECK(largestGap <= radius * 0.20 + 1e-6);
 }
 
 TEST(pharaoh_crown_does_not_block_the_last_regular_summon_slot) {
@@ -10271,7 +10265,7 @@ TEST(palm_leaf_retains_shield_cap_and_magic_mana) {
     CHECK(mana.current > 0.0);
 }
 
-TEST(egg_hatches_inside_a_ring_of_blockers_using_the_open_owner_pocket) {
+TEST(egg_hatches_at_normal_range_and_hits_stationary_wild_mobs) {
     Rig rig(testsupport::shippedContent());
     rig.useHatchTerrain = true;
     const Vec2 owner{10.5 * kTileSize, 10.5 * kTileSize};
@@ -10286,8 +10280,8 @@ TEST(egg_hatches_inside_a_ring_of_blockers_using_the_open_owner_pocket) {
     rig.equip(0, "beetle_egg", Rarity::Ascendant);
     CHECK(rig.tickUntil([&] { return rig.petCount() == 3; }, 1500));
     Query<Pet, Transform, Body>{rig.world}.each([&](Entity, Pet&, Transform& at, Body& body) {
-        std::printf("crowd-ring hatch distance=%.3f radius=%.3f\n", distance(owner, at.position), body.radius);
-        CHECK(distance(owner, at.position) < 54.0);
+        const double gap = distance(owner, at.position) - rig.world.get<Body>(rig.player).radius - body.radius;
+        CHECK(gap >= 8.0 - 1e-6 && gap <= 8.0 + 0.2 * body.radius + 1e-6);
         CHECK(!rig.terrain.resolveWall(at.position, kMobWallRadius, at.realm).collided);
     });
     CombatSystem combat;
@@ -10298,7 +10292,7 @@ TEST(egg_hatches_inside_a_ring_of_blockers_using_the_open_owner_pocket) {
     }));
 }
 
-TEST(egg_hatches_inside_a_ring_of_moving_mobs_and_hits_the_crowd) {
+TEST(egg_hatches_at_normal_range_and_hits_moving_wild_mobs) {
     Rig rig(testsupport::shippedContent());
     rig.useHatchTerrain = true;
     const Vec2 owner{10.5 * kTileSize, 10.5 * kTileSize};
@@ -10312,8 +10306,9 @@ TEST(egg_hatches_inside_a_ring_of_moving_mobs_and_hits_the_crowd) {
     }
     rig.equip(0, "beetle_egg", Rarity::Ascendant);
     CHECK(rig.tickUntil([&] { return rig.petCount() == 3; }, 1500));
-    Query<Pet, Transform>{rig.world}.each([&](Entity, Pet&, Transform& at) {
-        CHECK(distance(owner, at.position) < 54.0);
+    Query<Pet, Transform, Body>{rig.world}.each([&](Entity, Pet&, Transform& at, Body& body) {
+        const double gap = distance(owner, at.position) - rig.world.get<Body>(rig.player).radius - body.radius;
+        CHECK(gap >= 8.0 - 1e-6 && gap <= 8.0 + 0.2 * body.radius + 1e-6);
         CHECK(!rig.terrain.resolveWall(at.position, kMobWallRadius, at.realm).collided);
     });
     CombatSystem combat;

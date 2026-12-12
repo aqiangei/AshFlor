@@ -2792,7 +2792,8 @@ void WorldRenderer::drawPlayerPlate(Canvas& canvas, const RemoteEntity& entity,
         // pen sits on the alphabetic baseline.
         style.baseline = ui::Baseline::Alphabetic;
         if (!entity.name.empty()) {
-            ui::text(canvas, entity.name, left, barY - 4.0 * zoom, style);
+            ui::text(canvas, entity.name, left, barY - 4.0 * zoom,
+                     ui::playerLabelStyle(style, entity.bestRarity));
         }
     }
 
@@ -2826,7 +2827,7 @@ void WorldRenderer::drawPlayerPlate(Canvas& canvas, const RemoteEntity& entity,
         // is how a passing flower advertises what it is carrying.
         level.fill = rarityColor(entity.bestRarity);
         const std::string label = std::string(ui::trEnZh("Lv. ", "等级 ")) + std::to_string(entity.level);
-        ui::text(canvas, label, right, detailY, level);
+        ui::text(canvas, label, right, detailY, ui::playerLabelStyle(level, entity.bestRarity));
         if (!entity.guildName.empty())
             guildRoom -= ui::textWidth(canvas, label, level.size) + 4.0 * zoom;
     }

@@ -1482,8 +1482,9 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         const auto& summon=content().mob(config.petMobIndex);
         const bool apex=ladderRarity(rarity)==Rarity::Apex;
         const auto summonRarity = configuredSummonRarity(config, rarity);
-        const double summonScale = petalStatScale(summonRarity) * configuredSummonStrength(config, rarity, &skills, slot) *
-            eggSummonCombatScale(config) * hyperSummonPromotionScale(config, summonRarity);
+        const auto statsTier = configuredSummonStatsRarity(config, rarity);
+        const double summonScale = petalStatScale(statsTier) * configuredSummonStrength(config, rarity, &skills, slot) *
+            eggSummonCombatScale(config) * hyperSummonPromotionScale(config, statsTier);
         TooltipLine pet{std::string(chinese ? "召唤：" : "Summons: ") +
             mobNameTr(content().mob(config.petMobIndex).id, content().mob(config.petMobIndex).name.c_str()) +
             " x" + std::to_string(configuredSummonCount(config, rarity, &skills, slot)),12.0};lines.push_back(pet);
@@ -1564,7 +1565,7 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         const auto& summon = content().mob(config.projectile.summonMobIndex);
         const double scale = petalStatScale(rarity) * strengthBoost(rarity) * hyperSummonPromotionScale(config, rarity);
         lines.push_back({std::string(chinese ? "召唤物稀有度：" : "Summon rarity: ") +
-                         rarityTr(petalGameplayRarity(rarity)), 12.0});
+                         rarityTr(rarity == Rarity::Zenith ? rarity : petalGameplayRarity(rarity)), 12.0});
         special("每人召唤上限：", "Summon cap per player: ", config.projectile.summonMax);
         special("召唤物生命：", "Summon health: ", summon.health * scale * summon.petHealthScale * kSummonedMobHealthScale * skills.healthScale(SkillId::Summoner) * ascendantSummonHealthScale(rarity));
         special("召唤物伤害：", "Summon damage: ", summon.damage * scale * summon.petDamageScale * skills.effectScale(SkillId::PetDamage) * ascendantSummonDamageScale(rarity));
@@ -1591,9 +1592,14 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     if (config.id == "arctic_frozen_mark")
         special("印记蓄力：", "Mark delay: ", frozenMarkDelayMillis(rarity) / 1000.0, "s");
     if (darkMark || voidMark || config.id == "arctic_frozen_mark") {
-        if (markHoldsOnArrival(rarity)) {
-            lines.push_back({chinese ? "Apex：传送后目标在目的地滞留 2 分钟，之后可传送或使用 /mark-return。"
-                                     : "Apex: holds the target on the destination map for 2 minutes. Portals and /mark-return unlock afterward.", 12.0});
+        lines.push_back({chinese ? "主栏装备期间暂停靠近自动救援，移到备用栏可恢复。"
+                                 : "While equipped in an active slot, disables proximity rescue. Move to reserve to resume.", 12.0});
+        if (const int seconds = markHoldSeconds(rarity)) {
+            const auto duration = seconds % 60 == 0
+                ? std::to_string(seconds / 60) + (chinese ? " 分钟" : " minutes")
+                : std::to_string(seconds) + (chinese ? " 秒" : " seconds");
+            lines.push_back({chinese ? "传送后目标在目的地滞留 " + duration + "，之后可传送或使用 /mark-return。"
+                                     : "Holds the target on the destination map for " + duration + ". Portals and /mark-return unlock afterward.", 12.0});
         } else {
             lines.push_back({chinese ? "传送后可立即使用 /mark-return 返回原处。" : "Use /mark-return immediately after transport to go back.",12.0});
         }

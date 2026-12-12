@@ -4,7 +4,7 @@
 
 namespace flix {
 
-inline constexpr std::array<int, 5> kDailyStreakRewards{10000, 20000, 30000, 40000, 50000};
+inline constexpr std::array<int, 5> kDailyStreakRewards{1'000'000, 2'000'000, 3'000'000, 4'000'000, 5'000'000};
 
 constexpr int dailyStreakCycleDay(int streak) {
     return streak > 0 ? (streak - 1) % static_cast<int>(kDailyStreakRewards.size()) + 1 : 1;

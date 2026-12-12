@@ -95,6 +95,15 @@ TEST(magic_stick_and_sacrifice_report_the_displayed_summon_rarity) {
     for (const auto language : {ui::Language::En, ui::Language::Zh}) {
         ui::setLanguage(language);
         const std::string label = language == ui::Language::Zh ? "召唤物稀有度：" : "Summon rarity: ";
+        for (std::uint16_t i = 0; i < content().petalCount(); ++i) {
+            const auto& config = content().petal(i);
+            if (config.petMobIndex == kInvalidIndex && config.projectile.summonMobIndex == kInvalidIndex &&
+                config.id != "pharaoh_s_crown" && config.id != "magic_blood_sacrifice") continue;
+            const auto lines = ui::petalTooltipLines(i, Rarity::Zenith, {}, 1.0);
+            CHECK(std::any_of(lines.begin(), lines.end(), [&](const auto& line) {
+                return line.text == label + ui::rarityTr(Rarity::Zenith);
+            }));
+        }
         for (const auto rarity : {Rarity::Unique, Rarity::PermanentHyper, Rarity::Ascendant}) {
             for (const std::string_view id : {"magic_stick", "magic_blood_sacrifice"}) {
                 const auto summonRarity = id == "magic_blood_sacrifice" && rarity == Rarity::PermanentHyper

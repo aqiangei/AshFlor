@@ -3,12 +3,13 @@
 #include "shared/game/rarity.h"
 
 namespace flix {
-// Corpse transport and the post-arrival hold for Apex items.
+// Corpse transport and the post-arrival hold for Apex and Unique items.
 inline constexpr double kDarkMarkRange = 45.0;
 inline constexpr double kDarkMarkReloadMillis = 20000.0;
 inline constexpr double kDarkMarkProtectionMillis = 300000.0;
-inline constexpr double kApexMarkHoldMillis = 120000.0;
-inline constexpr bool markHoldsOnArrival(Rarity rarity) { return rarity == Rarity::Ascendant; }
+inline constexpr int markHoldSeconds(Rarity rarity) {
+    return rarity == Rarity::Zenith ? 360 : rarity == Rarity::Ascendant ? 30 : 0;
+}
 inline double frozenMarkDelayMillis(Rarity rarity) {
     constexpr std::array<double, kLadderRarityCount> delay{
         120000, 80000, 54000, 36000, 24000, 16000, 10000, 6000, 3000, 500};

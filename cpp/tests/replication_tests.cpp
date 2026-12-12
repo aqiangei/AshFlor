@@ -1,6 +1,7 @@
 #include "test.h"
 
 #include "client/interpolation.h"
+#include "client/ui/draw.h"
 #include "client/render/world_renderer.h"
 #include "client/ui/content_i18n.h"
 #include "client/ui/i18n.h"
@@ -149,6 +150,33 @@ TEST(invalid_ground_stack_never_reaches_pickup_accounting) {
     if (loot.pickups().size() == 1u) CHECK_EQ(loot.pickups().front().quantity, 7u);
     CHECK_EQ(f.events.events().size(), 1u);
     if (f.events.events().size() == 1u) CHECK_EQ(f.events.events().front().pickupQuantity, 7u);
+}
+
+TEST(remote_level_theme_unique_beats_apex_in_both_orders_and_reverts_on_removal) {
+    Fixture f;
+    const auto other = f.addPlayer("mixed", {1100, 1000});
+    auto& slots = f.world.add<Loadout>(other).slots;
+    slots[0] = {0, Rarity::Ascendant};
+    slots[1] = {0, Rarity::Zenith};
+    WorldView view;
+    const auto id = netIdOf(f.world, other);
+    const auto check = [&](int tick, Rarity expected) {
+        f.tick(view, tick, 950 + tick * 50);
+        const auto best = view.entities().at(id).bestRarity;
+        CHECK(best == expected);
+        const auto style = ui::playerLabelStyle({}, best);
+        CHECK_EQ(style.fill, expected == Rarity::Zenith ? rarityColor(Rarity::Zenith) : ui::kPaper);
+        CHECK_EQ(style.stroke, expected == Rarity::Zenith ? ui::kPaper : ui::kInk);
+    };
+    check(1, Rarity::Zenith);
+    slots[1] = {};
+    check(2, Rarity::Ascendant);
+    slots[1] = {0, Rarity::Zenith};
+    check(3, Rarity::Zenith);
+    std::swap(slots[0], slots[1]);
+    check(4, Rarity::Zenith);
+    slots[0] = {};
+    check(5, Rarity::Ascendant);
 }
 
 TEST(remote_level_theme_prefers_permanent_hyper_over_contested_at_the_same_rank) {

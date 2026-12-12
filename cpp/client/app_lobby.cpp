@@ -1370,8 +1370,13 @@ void App::drawDailyStreak(Canvas& canvas, double time) {
     text(canvas,
          claimed ? ((language() == Language::Zh ? "下次领取：" : "Next: ") + formatDuration(streak.nextClaimAtMillis - now)) : (language() == Language::Zh ? "现在可领取" : "Next: now"),
          card.x + 12.0, card.y + 100.0, countdown);
+    const auto rewardLabel = [zh](int stars) {
+        if (stars >= 1000000 && stars % 1000000 == 0)
+            return zh ? std::to_string(stars / 10000) + "万" : std::to_string(stars / 1000000) + "M";
+        return std::to_string(stars);
+    };
     const int todayReward = claimed && streak.todayReward > 0 ? streak.todayReward : dailyStreakReward(day);
-    text(canvas, (zh ? "今日 " : "Today ") + std::to_string(todayReward) +
+    text(canvas, (zh ? "今日 " : "Today ") + rewardLabel(todayReward) +
          (zh ? (streakDetailsOpen_ ? " 星 · 收起签到" : " 星 · 查看签到") :
                (streakDetailsOpen_ ? " stars · close" : " stars · view streak")),
          card.x + 12.0, card.y + 120.0, countdown);
@@ -1384,7 +1389,7 @@ void App::drawDailyStreak(Canvas& canvas, double time) {
     for (int i = 1; i <= static_cast<int>(kDailyStreakRewards.size()); ++i) {
         detail.fill = i == cycleDay ? 0xFFF28Au : kPaper;
         detail.size = i == cycleDay ? 14.0 : 12.0;
-        text(canvas, std::to_string(dailyStreakReward(i)), card.x + 30.0 + (i - 1) * 40.0, card.y + 165.0, detail);
+        text(canvas, rewardLabel(dailyStreakReward(i)), card.x + 30.0 + (i - 1) * 40.0, card.y + 165.0, detail);
     }
     detail = countdown;
     detail.align = Align::Centre;
@@ -1392,7 +1397,7 @@ void App::drawDailyStreak(Canvas& canvas, double time) {
          center, card.y + 190.0, detail);
     if (claimed) {
         const int next = dailyStreakReward(cycleDay + 1);
-        text(canvas, (zh ? "下次奖励 " : "Next reward: ") + std::to_string(next) +
+        text(canvas, (zh ? "下次奖励 " : "Next reward: ") + rewardLabel(next) +
              (zh ? " 星 · 北京时间 08:00 刷新" : " stars · resets 00:00 UTC"),
              center, card.y + 215.0, detail);
     } else {

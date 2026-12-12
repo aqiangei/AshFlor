@@ -779,8 +779,22 @@ Json GameServer::accountTransfer(const std::string& token, const Json& request) 
                 return transferError("source_credentials_required");
             if (transferBlocksLogin(id)) return transferError("transfer_unavailable");
             const auto forgeClaims = transferForgeClaims(database_, id);
-            if (forgeClaims.size() != 0 && !request["releaseForgeClaims"].asBool())
-                return transferError("transfer_forge_review");
+            if (forgeClaims.size() != 0 && !request["releaseForgeClaims"].asBool()) {
+                const auto* source = database_.findProgress(id);
+                if (!source) return transferError("no_character");
+                auto preview = *source;
+                int apexLoss = 0, eternalLoss = 0;
+                for (const auto& claim : forgeClaims.items()) {
+                    const auto slot = claim.asString();
+                    if (!discardForgeCopy(preview, slot, true)) continue;
+                    if (zenithClaim(slot) || slot.rfind("apex-hammer:", 0) == 0) ++apexLoss;
+                    else ++eternalLoss;
+                }
+                auto review = transferError("transfer_forge_review");
+                review["apexLoss"] = apexLoss;
+                review["eternalLoss"] = eternalLoss;
+                return review;
+            }
             const auto& journal = database_.storedTable("accountTransferOutgoing");
             // Keep completed and cancelled receipts for replay protection.
             if (std::count_if(journal.members().begin(), journal.members().end(),
@@ -4892,7 +4906,7 @@ void GameServer::sendDailyStreak(Session& session, net::Connection& connection) 
     w.u8(static_cast<std::uint8_t>(net::ServerMessage::DailyStreak));
     w.u16(static_cast<std::uint16_t>(std::max(0, streak.streak)));
     w.boolean(streak.newDay);
-    w.u16(static_cast<std::uint16_t>(std::max(0, streak.todayReward)));
+    w.u32(static_cast<std::uint32_t>(std::max(0, streak.todayReward)));
     w.i64(streak.nextClaimAtMillis);
     w.i64(streak.streakExpiresAtMillis);
     connection.send(w);
@@ -10309,13 +10323,15 @@ void GameServer::serviceNearbyRevives(double nowMillis) {
                 distanceSq(pos->position, at->position) > range * range ||
                 terrain_->segmentBlocked(pos->position, at->position, at->realm)) return false;
 
-            // A placed mark takes priority over its caster's passive rescue.
-            // Other helpers can still rescue the target.
-            if (const auto* loadout = world_.tryGet<Loadout>(helper)) {
-                for (const Entity petal : loadout->spawned) {
-                    const auto* mark = world_.tryGet<PetalInstance>(petal);
-                    if (!mark || mark->markTarget != victim || !isStanding(world_, petal)) continue;
-                    const auto& id = content().petal(mark->configIndex).id;
+            // An active mark replaces the wearer's proximity rescue, even
+            // during reload or when several corpses surround a single mark.
+            // Reserve slots and other players' rescue timers are independent.
+            const auto* loadout = world_.tryGet<Loadout>(helper);
+            if (loadout && !world_.has<WavePlayer>(helper) && !world_.has<WavePlayer>(victim)) {
+                for (int i = 0; i < loadout->activeSlots && i < kLoadoutActiveSlots; ++i) {
+                    const auto index = loadout->slots[i].configIndex;
+                    if (index >= content().petalCount()) continue;
+                    const auto& id = content().petal(index).id;
                     if (id == "dark_mark" || id == "void_mark" || id == "void_void_mark" ||
                         (id == "arctic_frozen_mark" && !worldMaps_.isPrestige(at->realm))) return false;
                 }
@@ -10532,7 +10548,8 @@ bool GameServer::transportMarkedPlayer(Entity target, Entity marker, Rarity rari
     onPlayerRevived(target, NULL_ENTITY);
     moveEntityToRealm(target, realm, spawn);
     auto& pads = world_.ensure<TeleporterState>(target);
-    const double holdUntil = markHoldsOnArrival(rarity) ? wallClockMillis_ + kApexMarkHoldMillis : 0.0;
+    const int holdSeconds = markHoldSeconds(rarity);
+    const double holdUntil = holdSeconds ? wallClockMillis_ + holdSeconds * 1000.0 : 0.0;
     pads.markHoldUntilMillis = holdUntil;
     pads.markOrigin = {origin.position, origin.realm};
     pads.markReturnAvailable = true;
@@ -10546,9 +10563,11 @@ bool GameServer::transportMarkedPlayer(Entity target, Entity marker, Rarity rari
             : "一名玩家的";
         if (holdUntil > 0.0) {
             const std::string destination = toVoid ? "虚空" : frozen ? "极地" : "地狱";
+            const auto duration = holdSeconds % 60 == 0
+                ? std::to_string(holdSeconds / 60) + " 分钟" : std::to_string(holdSeconds) + " 秒";
             sendNotice(*connection, net::NoticeSeverity::Info,
-                by + "Apex 印记已将你送到" + destination +
-                "，2 分钟内无法离开。时间结束后可正常传送或使用 /mark-return；5 分钟内免疫其他印记。");
+                by + (rarity == Rarity::Zenith ? "唯一印记" : "Apex 印记") + "已将你送到" + destination +
+                "，" + duration + "内无法离开。时间结束后可正常传送或使用 /mark-return；5 分钟内免疫其他印记。");
         } else if (toVoid) {
             sendSystem(*connection,
                 by + "虚空之印已将你送到虚空，可用 /mark-return 返回原处。5分钟内免疫其他印记。");

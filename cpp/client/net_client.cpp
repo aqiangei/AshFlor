@@ -2899,7 +2899,7 @@ void NetClient::handleDailyStreak(ByteReader& reader) {
     DailyStreak next;
     next.streak = reader.u16();
     next.newDay = reader.boolean();
-    next.todayReward = reader.u16();
+    next.todayReward = static_cast<int>(reader.u32());
     next.nextClaimAtMillis = reader.i64();
     next.streakExpiresAtMillis = reader.i64();
     if (!reader.ok()) return;

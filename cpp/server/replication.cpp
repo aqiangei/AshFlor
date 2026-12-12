@@ -319,7 +319,7 @@ PlayerVisualState computePlayerVisuals(World& world, Entity e, double nowMillis)
         // passing flower advertises what it is carrying.
         for (const LoadoutSlot& slot : loadout->slots) {
             if (slot.empty()) continue;
-            if (petalTier(slot.rarity) > petalTier(out.bestRarity) ||
+            if (petalRank(slot.rarity) > petalRank(out.bestRarity) ||
                 (slot.rarity == Rarity::PermanentHyper && out.bestRarity == Rarity::Apex)) {
                 out.bestRarity = slot.rarity;
             }

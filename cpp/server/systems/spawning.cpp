@@ -493,7 +493,7 @@ void SpawnSystem::bind(World& world) {
     spawners_->without<Dead>();
     waveNests_.emplace(world);
     allMobs_.emplace(world);
-    allMobs_->without<Dead>();
+    allMobs_->without<Dead, Pet>();
     playerBodies_.emplace(world);
     ambushNests_.emplace(world);
     ambushNests_->without<Dead, Pet>();

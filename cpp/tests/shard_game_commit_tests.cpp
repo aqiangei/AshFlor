@@ -279,7 +279,11 @@ TEST(account_transfer_refunds_only_recovered_items_once_and_cancel_preserves_sou
     req["username"]="RefundTarget";
     req["realm"]="2";
     const auto call=[&]{return GameServerPeer::transfer(h.server,token,req);};
-    CHECK_EQ(call()["error"].asString(),"transfer_forge_review");
+    const auto review=call();
+    CHECK_EQ(review["error"].asString(),"transfer_forge_review");
+    CHECK_EQ(review["apexLoss"].asInt(-1),1);
+    CHECK_EQ(review["eternalLoss"].asInt(-1),1); // Missing leaf has no refund or loss.
+    CHECK_EQ(player.itemCount(Rarity::Zenith,"petal_rose"),1);
     req["releaseForgeClaims"]=true;
     for(int i=0;i<2;++i){
         const auto result=call();

@@ -40,21 +40,53 @@
   const encode = new TextEncoder();
   const decode = new TextDecoder('utf-8',{fatal:true});
 
+  // Protocols 170 and 171 send the bag and both rows separately after authentication.
+  // This fallback cannot see the server's private ownership register.
+  let loginQ;
+  function countQ(profile) {
+    const zenith = 14;
+    let offset = 7 + profile.getUint16(5,true) + 1 + 8 + 2 + 8 + 4;
+    const stacks = profile.getUint16(offset,true);
+    offset += 2;
+    let count = 0;
+    for (let n=0; n<stacks; n++,offset+=11) {
+      if (profile.getUint8(offset+2)===zenith) count += profile.getUint32(offset+3,true);
+    }
+    const slots = profile.getUint8(offset++);
+    for (let n=0; n<slots; n++,offset+=3) {
+      if (profile.getUint8(offset+2)===zenith && profile.getUint16(offset,true)!==65535) count++;
+    }
+    return count;
+  }
+
   function signIn(version, username, password) {
+    loginQ = undefined;
     const values = [encode.encode(username),encode.encode(password)];
     if (values[0].length > 64 || values[1].length > 72) return Promise.reject(new Error('账号或密码过长。'));
     const socket = new WebSocket('wss://' + location.host + path + '/ws','binary');
     socket.binaryType = 'arraybuffer';
     return new Promise((resolve,reject) => {
       let finished = false;
+      let authToken, profileTimer;
+      // The transport splits its byte stream into 16 KiB WebSocket messages.
+      // Both the length prefix and the payload can straddle a message boundary.
+      const header = new Uint8Array(4);
+      let frame = header, used = 0;
+      function failOrFinish(error) {
+        // Only the server's successful AuthResult can establish a session.
+        // Profile is optional and used solely for the local loss estimate.
+        if (authToken) close(null,authToken);
+        else close(error);
+      }
       function close(error,value) {
         if (finished) return;
         finished = true;
         clearTimeout(timer);
+        clearTimeout(profileTimer);
         socket.close();
         if (error) reject(error); else resolve(value);
       }
-      const timer = setTimeout(() => close(new Error('登录超时，请重试。')),12000);
+      const timer = setTimeout(() => failOrFinish(new Error('登录超时，请重试。')),12000);
       function send(body) {
         const data = new Uint8Array(body.length+4);
         new DataView(data.buffer).setUint32(0,body.length,true);
@@ -71,14 +103,26 @@
       });
       socket.addEventListener('message',event => {
         try {
-          const buffer = new DataView(event.data);
-          for (let p=0; p+5<=buffer.byteLength;) {
-            const length = buffer.getUint32(p,true);
-            const i = p+4;
-            if (!length || i+length>buffer.byteLength) throw Error('服务器响应格式异常。');
-            const tag = buffer.getUint8(i);
+          const chunk = new Uint8Array(event.data);
+          for (let p=0; p<chunk.length && !finished;) {
+            const take = Math.min(frame.length-used,chunk.length-p);
+            frame.set(chunk.subarray(p,p+take),used);
+            used += take;
+            p += take;
+            if (used < frame.length) continue;
+            used = 0;
+            if (frame === header) {
+              const length = new DataView(header.buffer).getUint32(0,true);
+              if (!length || length > 1024*1024) throw Error('服务器响应格式异常。');
+              frame = new Uint8Array(length);
+              continue;
+            }
+            const buffer = new DataView(frame.buffer);
+            const length = buffer.byteLength;
+            frame = header;
+            const tag = buffer.getUint8(0);
             if (tag===1) {
-              if (length<4 || buffer.getUint8(i+3)!==1) throw Error('服务器版本正在切换，请刷新重试。');
+              if (length<4 || buffer.getUint8(3)!==1) throw Error('服务器版本正在切换，请刷新重试。');
               const auth = new Uint8Array(1+values.reduce((n,v)=>n+2+v.length,0));
               const view = new DataView(auth.buffer);
               let cursor = 1;
@@ -90,17 +134,22 @@
               }
               send(auth);
             } else if (tag===2) {
-              if (length<4 || buffer.getUint8(i+1)!==0) throw Error('登录失败。请检查原服账号、密码或转服状态。');
-              const size = buffer.getUint16(i+2,true);
+              if (length<4 || buffer.getUint8(1)!==0) throw Error('登录失败。请检查原服账号、密码或转服状态。');
+              const size = buffer.getUint16(2,true);
               if (!size || size>512 || size+4>length) throw Error('登录响应格式异常。');
-              return close(null,decode.decode(new Uint8Array(event.data,i+4,size)));
+              authToken = decode.decode(new Uint8Array(buffer.buffer,4,size));
+              if (!authToken) throw Error('登录响应格式异常。');
+              if (version.protocol!==170 && version.protocol!==171) return close(null,authToken);
+              profileTimer = setTimeout(() => close(null,authToken),1500);
+            } else if (tag===3 && authToken) {
+              loginQ = countQ(buffer);
+              return close(null,authToken);
             }
-            p = i+length;
           }
-        } catch (e) { close(e); }
+        } catch (e) { failOrFinish(e); }
       });
-      socket.addEventListener('error',()=>close(new Error('连接失败，请稍后重试。')));
-      socket.addEventListener('close',()=>close(new Error('连接中断，请重试。')));
+      socket.addEventListener('error',()=>failOrFinish(new Error('连接失败，请稍后重试。')));
+      socket.addEventListener('close',()=>failOrFinish(new Error('连接中断，请重试。')));
     });
   }
 
@@ -191,7 +240,16 @@
       })).json();
       let result = await requestTransfer();
       if (result.error === 'transfer_forge_review' && !pending.releaseForgeClaims) {
-        if (window.confirm('转服成功后将解除原服独占锻造名额。每收回一件实物，在目标服返还原锻造材料，数量为实付减 1。已兑换或不存在的实物不退料。确定继续转服吗？')) {
+        let summary = '';
+        if (Number.isSafeInteger(result.apexLoss) && Number.isSafeInteger(result.eternalLoss)) {
+          const losses = [];
+          if (result.apexLoss) losses.push(result.apexLoss+' 个 Apex 材料');
+          if (result.eternalLoss) losses.push(result.eternalLoss+' 个永恒材料');
+          summary = (losses.length ? '本次转服将损失 '+losses.join('、')+'。' : '当前没有可收回的锻造实物，材料损失为 0。')+'\n';
+        } else if (loginQ>0) {
+          summary = '登录时你有 '+loginQ+' 件唯一（Q），这部分预计损失 '+loginQ+' 个 Apex。\n仅估算唯一，按原服实际登记并收回的件数结算。\n\n';
+        }
+        if (window.confirm(summary+'转服成功后，原服独占锻造名额解除，对应成品不带走。普通花瓣照常随迁。\n\n每收回 1 件唯一（Q），只扣 1 个 Apex，其余实付材料退到目标服。\n举例：用 5 个 Apex 锻造的 1 件唯一，转服后该成品消失，目标服收到 4 个 Apex。\n\n其他独占锻造成品每件扣 1 个原材料。已兑换或不存在的成品不退料。请勿先手动放弃唯一，手动放弃不退材料。\n\n确定按此规则转服吗？')) {
           pending.releaseForgeClaims = true;
           localStorage.setItem(storageKey,JSON.stringify(pending));
           result = await requestTransfer();

@@ -1179,19 +1179,24 @@ TEST(dead_flower_egg_shell_and_summoned_meteor_leave_spawn_slot_free) {
     sim.world.add<PetalInstance>(shell).configIndex = shipped().petalIndex("egg");
     sim.world.add<Transform>(shell, Transform{kCentre, 0.0});
     sim.world.add<Body>(shell, Body{100, 1});
-    const Entity summon = sim.world.create();
-    sim.world.add<MobTag>(summon);
-    sim.world.add<Pet>(summon, Pet{player});
-    sim.world.add<Transform>(summon, Transform{kCentre, 0.0});
-    sim.world.add<Body>(summon, Body{500.0, 1.0});
-    sim.world.add<MobType>(summon, MobType{shipped().mobIndex("jurassic_meteor"), Rarity::Common});
-    AmbientMob ambient;
-    ambient.zone = 0;
-    sim.world.add<AmbientMob>(summon, ambient);
+    std::vector<Entity> summons;
+    for (int i = 0; i < 64; ++i) {
+        const Entity summon = sim.world.create();
+        summons.push_back(summon);
+        sim.world.add<MobTag>(summon);
+        sim.world.add<Pet>(summon, Pet{player});
+        sim.world.add<Transform>(summon, Transform{kCentre, 0.0});
+        sim.world.add<Body>(summon, Body{500.0, 1.0});
+        sim.world.add<MobType>(summon, MobType{shipped().mobIndex(i ? "bee" : "jurassic_meteor"), Rarity::Common});
+        AmbientMob ambient;
+        ambient.zone = 0;
+        sim.world.add<AmbientMob>(summon, ambient);
+    }
     sim.tick({kCentre + Vec2{700, 0}});
     Query<MobTag, Transform> wild{sim.world};
     wild.without<Pet>();
     CHECK_EQ(wild.count(), std::size_t(1));
+    for (const Entity pet : summons) CHECK(sim.world.isAlive(pet) && !sim.world.has<Dead>(pet));
 }
 
 TEST(every_egg_shell_is_unbreakable_across_rarities) {

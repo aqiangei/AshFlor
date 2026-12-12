@@ -6149,6 +6149,37 @@ TEST(unique_magic_eye_wins_over_apex_and_matches_cast_cost) {
     }
 }
 
+TEST(unique_direct_summons_keep_their_tier_and_one_combat_multiplier) {
+    for (const char* id : {"pharaoh_s_crown", "void_zatan_egg", "arctic_stick", "arctic_centipede_egg", "egg"}) {
+        double health = 0, damage = 0;
+        for (const auto tier : {Rarity::Ascendant, Rarity::Zenith}) {
+            ArcticBlast rig(id, tier);
+            int seen = 0;
+            for (int tick = 1; tick <= 100 && !seen; ++tick) {
+                rig.tickPetals(4000 + tick * 500);
+                Query<Pet>{rig.world}.each([&](Entity e, Pet& pet) {
+                    if (pet.owner != rig.player) return;
+                    if (tier == Rarity::Zenith) {
+                        CHECK(rig.world.get<MobType>(e).rarity == tier);
+                        CHECK(rig.world.get<Replicated>(e).rarity == tier);
+                    }
+                    if (seen++) return;
+                    const double hp = rig.world.get<Health>(e).max;
+                    const double hit = rig.world.get<ContactDamage>(e).amount;
+                    if (tier == Rarity::Ascendant) {
+                        health = hp;
+                        damage = hit;
+                    } else {
+                        CHECK_NEAR(hp / health, kZenithCombatScale, 1e-6);
+                        CHECK_NEAR(hit / damage, kZenithCombatScale, 1e-6);
+                    }
+                });
+            }
+            CHECK(seen > 0);
+        }
+    }
+}
+
 TEST(unique_crowns_take_priority_in_either_slot_order) {
     for (int slot : {0, 1}) {
         ArcticBlast rig("basic");
@@ -6158,8 +6189,10 @@ TEST(unique_crowns_take_priority_in_either_slot_order) {
         rig.tickPetals(20000);
         rig.tickPetals(22000);
         int count = 0;
-        Query<Pet>{rig.world}.each([&](Entity, Pet& pet) {
+        Query<Pet>{rig.world}.each([&](Entity e, Pet& pet) {
             if (!pet.crownSummon) return;
+            CHECK(rig.world.get<MobType>(e).rarity == Rarity::Zenith);
+            CHECK(rig.world.get<Replicated>(e).rarity == Rarity::Zenith);
             CHECK_EQ(pet.slot, slot);
             ++count;
         });
