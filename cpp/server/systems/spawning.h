@@ -1097,8 +1097,7 @@ private:
     /// Sacrifice rituals, whose boss counts as standing while its pentagram is
     /// still being drawn (noteStandingBosses).
     std::optional<Query<SacrificeRitual, Transform>> rituals_;
-    /// Every mob, ambient or not: the boss census counts what is alive in the
-    /// world, and a boss placed by a script is still a boss.
+    /// Wild and scripted fixtures reserve their slot. Player summons never do.
     std::optional<Query<MobTag, Transform, MobType>> allMobs_;
     /// The flowers themselves, for the viewport and the luck a position does
     /// not carry.

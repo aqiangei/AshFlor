@@ -4191,7 +4191,7 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
                 nowMillis < instance->spawnedAtMillis + 3500.0) continue;
             const auto owner = world.get<Transform>(player);
             const auto slot = instance->slot, sub = instance->subIndex;
-            const auto rarity = configuredSummonRarity(config, instance->rarity);
+            const auto rarity = configuredSummonStatsRarity(config, instance->rarity);
             const double strength = instance->combinationStrength *
                 configuredSummonStrength(config, instance->rarity, nullptr, slot);
             auto& state = world.get<PetalSlotState>(player);
@@ -6689,18 +6689,6 @@ void PetalSystem::carryLoosePetalsAcrossRealms(World& world, Entity player) {
     }
 }
 
-void PetalSystem::reloadHatcher(World& world, const ContentRegistry& registry, Entity pet,
-                                double nowMillis) {
-    const Pet* tag = world.tryGet<Pet>(pet);
-    const MobType* type = world.tryGet<MobType>(pet);
-    if (tag == nullptr || type == nullptr || !world.isAlive(tag->owner)) return;
-    PetalSlotState* state = world.tryGet<PetalSlotState>(tag->owner);
-    Loadout* loadout = world.tryGet<Loadout>(tag->owner);
-    if (state == nullptr || loadout == nullptr) return;
-    reloadEggForPet(world, registry, *state, *loadout, tag->slot, type->configIndex,
-                    reloadScaleOf(world, registry, tag->owner), nowMillis);
-}
-
 void PetalSystem::reloadEggForPet(World& world, const ContentRegistry& registry,
                                   PetalSlotState& state, Loadout& loadout, std::uint8_t hatchedBy,
                                   std::uint16_t mobIndex, double reloadScale, double nowMillis) {
@@ -6749,7 +6737,7 @@ bool PetalSystem::maintainPets(World& world, const ContentRegistry& registry, En
     const auto* tree = world.tryGet<PlayerSkillTree>(player);
     const int wanted = configuredSummonCount(config, rarity, tree ? &tree->skills : nullptr, slot);
     const Rarity petRarity = config.petSummonTiers || apexEggHatchesHyper(config, rarity)
-        ? configuredSummonRarity(config, rarity) : rarity;
+        ? configuredSummonStatsRarity(config, rarity) : rarity;
     if (wanted <= 0) return true;
 
     // Counted per SLOT: eggs of one type stack, so a second stick hatches a
@@ -6903,7 +6891,7 @@ void PetalSystem::summonTimedPets(World& world, const ContentRegistry& registry,
         return;
     }
 
-    const auto summonRarity = configuredSummonRarity(config, rarity);
+    const auto summonRarity = configuredSummonStatsRarity(config, rarity);
     const int spawned = summonPets(world, registry, player, slot, config.petMobIndex, summonRarity,
                                    count, ownerTransform->position, state,
                                    strengthBoost(rarity) * hyperSummonScale(config, rarity),
@@ -7034,7 +7022,7 @@ Entity PetalSystem::hatchPetBody(World& world, const ContentRegistry& registry, 
     world.add<Armor>(pet, Armor{mob.armor});
     if (mob.evasion > 0.0) world.add<Evasion>(pet, Evasion{mob.evasion});
     world.add<Faction>(pet, faction);
-    world.add<MobType>(pet, MobType{mobIndex, petalGameplayRarity(rarity), sizeJitter});
+    world.add<MobType>(pet, MobType{mobIndex, rarity == Rarity::Zenith ? rarity : petalGameplayRarity(rarity), sizeJitter});
     // A pet of an undead kind rises from its own killing blow too: florr's
     // pharaoh crown summons Undead beetles to fight at your side.
     if (const double undead = mobUndeadMillis(config, statsRarity); undead > 0.0) {
@@ -7116,6 +7104,12 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
     const bool closeHatch = config.ai == AiKind::Sandstorm;
     const PetalConfig* source = slotState.configIndex < registry.petalCount()
         ? &registry.petal(slotState.configIndex) : nullptr;
+    // Preserve the identity on every direct hatch (including chain segments).
+    // Recruits, the corruption escort and brood offspring keep their own tier.
+    if (source && slotState.rarity == Rarity::Zenith &&
+        (source->petMobIndex == mobIndex || source->projectile.summonMobIndex == mobIndex ||
+         source->id == "magic_blood_sacrifice"))
+        rarity = configuredSummonRarity(*source, slotState.rarity);
     const bool chain = config.segmentCount > 0 && config.segmentBodyIndex != kInvalidIndex;
 
     // Snapshot the relevant circles once per brood, not once per candidate.
@@ -7130,34 +7124,25 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
     const bool canHatchAtOwner = !chain && ownerSummon;
     const bool checkNearbyHatchSpace = !closeHatch && ownerSummon &&
         (mobileHatch || (expiresAtMillis == 0.0 && petalIsEgg(*source)));
-    enum class HatchOccupant { Shell, WildMobile, NewMobile, Fixed };
+    enum class HatchOccupant { Shell, NewMobile, Fixed };
     struct HatchCircle {
         Vec2 at;
         double radius;
         HatchOccupant kind;
-        bool anchoredOnOwner = false;
     };
     std::vector<HatchCircle> occupied;
-    const auto collect = [&](const Transform& pos, const Body& body, HatchOccupant kind,
-                             bool anchoredOnOwner = false) {
+    const auto collect = [&](const Transform& pos, const Body& body, HatchOccupant kind) {
         const double reach = searchReach + body.radius;
         if (pos.realm == realm && distanceSq(pos.position, at) < reach * reach)
-            occupied.push_back({pos.position, body.radius, kind, anchoredOnOwner});
+            occupied.push_back({pos.position, body.radius, kind});
     };
-    // A sandstorm fights through contact. A large enemy beside its owner
-    // should not force it to spawn outside the fight.
+    // Wild mobs and pets can overlap at hatch. Only NPC fixtures reserve
+    // space here, leaving contact to the normal movement and combat passes.
     if (!closeHatch) {
-        attractionGrid_.query(realm, at, searchReach, attractionCandidates_);
-        for (const Entity mobEntity : attractionCandidates_) {
-            const auto* pos = world.tryGet<Transform>(mobEntity);
-            const auto* body = world.tryGet<Body>(mobEntity);
-            if (!pos || !body || world.has<Dead>(mobEntity) || world.has<Pet>(mobEntity)) continue;
-            const bool wild = world.has<MobTag>(mobEntity);
-            const bool anchored = wild && anchoredAgainstKnockback(world, registry, mobEntity);
-            const bool mobile = wild && !anchored && world.has<Motion>(mobEntity);
-            collect(*pos, *body, mobile ? HatchOccupant::WildMobile : HatchOccupant::Fixed,
-                    anchored && distanceSq(pos->position, at) <= body->radius * body->radius);
-        }
+        npcs_->each([&](Entity e, NpcTag&, Transform& pos, Body& body, Faction& faction) {
+            if (faction.team != Team::Players && !world.has<Dead>(e) && !world.has<Pet>(e))
+                collect(pos, body, HatchOccupant::Fixed);
+        });
     }
     Query<PetalInstance,Transform,Body> eggs{world};
     eggs.each([&](Entity,PetalInstance& source,Transform& pos,Body& body){
@@ -7184,11 +7169,10 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
         const double sizeJitter = config.rollRandomSize(rng_) * petSizeScale * variantScale;
         const double radius = mob.radius * sizeJitter;
         // Hatch on the owner's connected side of a wall, clear of the flower,
-        // wild obstacles and egg shells. Random points alone could land
+        // NPCs and egg shells. Random points alone could land
         // across a one-tile wall or directly inside the incubating egg.
         Vec2 spawnAt;
         bool placed = false;
-        std::optional<Vec2> crowdedLanding;
         constexpr int kRingSeats = 16;
         bool blockedByCrowd = false;
         const auto crossesBlocker = [&](Vec2 candidate) {
@@ -7197,7 +7181,7 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
             const double lengthSq = step.lengthSq();
             if (lengthSq <= 1e-8) return false;
             return std::any_of(occupied.begin(), occupied.end(), [&](const HatchCircle& other) {
-                if (other.kind != HatchOccupant::Fixed && other.kind != HatchOccupant::WildMobile)
+                if (other.kind != HatchOccupant::Fixed)
                     return false;
                 const Vec2 offset = other.at - at;
                 const double projection = (offset.x * step.x + offset.y * step.y) / lengthSq;
@@ -7213,18 +7197,9 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
                 terrain_->segmentBlocked(at, candidate, realm) ||
                 terrain_->resolveWall(candidate, radius, realm).collided)) return false;
             if (crossesBlocker(candidate)) return false;
-            bool overlapsMobile = false;
             for (const auto& circle : occupied) {
                 const double clearance = radius + circle.radius + 2.0;
-                if ((circle.at - candidate).lengthSq() >= clearance * clearance) continue;
-                if (crowdedLanding || !checkNearbyHatchSpace || chain ||
-                    circle.kind != HatchOccupant::WildMobile)
-                    return false;
-                overlapsMobile = true;
-            }
-            if (overlapsMobile) {
-                if (!crowdedLanding) crowdedLanding = candidate;
-                return false;
+                if (distanceSq(circle.at, candidate) < clearance * clearance) return false;
             }
             spawnAt = candidate;
             return true;
@@ -7261,7 +7236,7 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
                 }
                 return std::none_of(occupied.begin(), occupied.end(), [&](const HatchCircle& other) {
                     if (other.kind == HatchOccupant::Shell) return false;
-                    const double otherHull = other.kind == HatchOccupant::Fixed || other.kind == HatchOccupant::WildMobile
+                    const double otherHull = other.kind == HatchOccupant::Fixed
                         ? other.radius : std::min(other.radius, kMobWallRadius);
                     const double clearance = hull + otherHull + 2.0;
                     return distanceSq(candidate, other.at) < clearance * clearance;
@@ -7281,12 +7256,6 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
                 placed = true;
             }
         }
-        if (!placed && crowdedLanding) {
-            // Prefer the checked nearby landing to an empty point beyond
-            // the crowd. The normal movement pass separates mobile bodies.
-            spawnAt = *crowdedLanding;
-            placed = true;
-        }
         const int attempts = closeHatch ? 4 * kRingSeats : 240;
         const double bearing = closeHatch ? rng_.angle() : 0.0;
         for (int attempt = 0; attempt < attempts && !placed; ++attempt) {
@@ -7300,7 +7269,6 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
             // cannot fit. Try its normal movement hull at a clear point
             // on the owner's side before giving up on the hatch.
             const double startAngle = rng_.angle();
-            std::optional<Vec2> crowdedHatchAt;
             // A duplicated Zatan brood needs more room along a straight corridor.
             const int fallbackRings = config.id == "void_zatan" ? 12 : 4;
             for (int seat = 0; seat < fallbackRings * kRingSeats && !placed; ++seat) {
@@ -7311,37 +7279,16 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
                 const auto wall = terrain_->resolveWall(candidate, kMobWallRadius, realm);
                 if (wall.collided || wall.unresolved || terrain_->blocked(candidate, realm) ||
                     terrain_->segmentBlocked(at, candidate, realm)) continue;
-                bool mobileOverlap = false;
-                bool blockedByOccupant = false;
-                for (const HatchCircle& other : occupied) {
+                if (std::any_of(occupied.begin(), occupied.end(), [&](const HatchCircle& other) {
                     const double hull = other.kind == HatchOccupant::Fixed ? radius : kMobWallRadius;
                     const double clearance = other.radius + hull + 2;
-                    if ((other.at - candidate).lengthSq() >= clearance * clearance) continue;
-                    if (other.kind == HatchOccupant::WildMobile) {
-                        mobileOverlap = true;
-                    } else {
-                        blockedByOccupant = true;
-                        break;
-                    }
-                }
-                if (blockedByOccupant) continue;
-                if (!mobileOverlap) {
-                    spawnAt = candidate;
-                    placed = true;
-                } else if (!chain && !crowdedHatchAt) {
-                    // In a narrow passage mobile bodies can yield to the hatchling.
-                    // Keep ordinary crowd avoidance where its full body fits and
-                    // for chains, whose body segments are laid behind the head.
-                    const auto fullWall = terrain_->resolveWall(candidate, radius, realm);
-                    if (fullWall.collided || fullWall.unresolved) crowdedHatchAt = candidate;
-                }
-            }
-            if (!placed && crowdedHatchAt) {
-                spawnAt = *crowdedHatchAt;
+                    return distanceSq(other.at, candidate) < clearance * clearance;
+                })) continue;
+                spawnAt = candidate;
                 placed = true;
             }
         }
-        if (!placed && !crowdedLanding && canHatchAtOwner) {
+        if (!placed && canHatchAtOwner) {
             // Mobile occupants and orbiting shells can yield after spawn.
             // A fixed summon still needs its footprint left clear.
             const bool clearOfWalls = [&] {
@@ -7352,21 +7299,12 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
             }();
             if (clearOfWalls && std::none_of(occupied.begin(), occupied.end(), [&](const HatchCircle& other) {
                 const double clearance = other.radius + radius + 2.0;
-                // A mobile hatchling can engage a stationary enemy already
-                // covering its wearer when every ordinary landing is blocked.
-                if (egg && mobileHatch && other.anchoredOnOwner) return false;
                 return other.kind == HatchOccupant::Fixed &&
                     (other.at - at).lengthSq() < clearance * clearance;
             })) {
                 spawnAt = at;
                 placed = true;
             }
-        }
-        if (!placed && crowdedLanding) {
-            // A crowded field can have no empty ring position. Mobile mobs
-            // move apart in the normal collision pass after the hatch.
-            spawnAt = *crowdedLanding;
-            placed = true;
         }
         if (!placed) {
             if (slotState.configIndex >= registry.petalCount() ||
@@ -7412,7 +7350,7 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
 
         // Laid straight back from the head, at the head's tier and the pet's
         // scale, as SpawnSystem::spawnBodyChain lays a wild one.
-        const MobStats bodyStats = registry.mobStats(config.segmentBodyIndex, rarity);
+        const MobStats bodyStats = registry.mobStats(config.segmentBodyIndex, statsRarity);
         const double bodyRadius = bodyStats.radius * petSizeScale;
         if (!(bodyRadius > 0.0)) continue;
         const Body* headBody = world.tryGet<Body>(pet);

@@ -351,7 +351,9 @@ void App::drawHud(Canvas& canvas, double time) {
             : (selfEntity != net_.view().entities().end() && !selfEntity->second.name.empty()
                    ? selfEntity->second.name
                    : std::string("Flower"));
-    text(canvas, plate, kHudBarX + kHudBarWidth * 0.5, kHudHealthY + kHudBarHeight * 0.5, label);
+    const auto nameStyle = !altHeld && selfEntity != net_.view().entities().end()
+        ? playerLabelStyle(label, selfEntity->second.bestRarity) : label;
+    text(canvas, plate, kHudBarX + kHudBarWidth * 0.5, kHudHealthY + kHudBarHeight * 0.5, nameStyle);
 
     const double manaOffset = self.maxMana > 0.0 ? 20.0 : 0.0;
     if (self.maxMana > 0.0) {
@@ -573,7 +575,7 @@ void App::drawSquadHud(Canvas& canvas, double time, double hudBottom) {
         flowerBar(canvas, barX, barY, barWidth, barHeight, body.healthBar,
                   invulnerable ? kInvulnerableHealth : kHealth, kScale);
         text(canvas, member.name.empty() ? std::string("Squadmate") : member.name,
-             barX + barWidth * 0.5, centreY, label);
+             barX + barWidth * 0.5, centreY, playerLabelStyle(label, body.bestRarity));
 
         const auto& self = net_.view().self();
         if (member.netId == self.splitNetId && self.splitMaxMana > 0.0) {

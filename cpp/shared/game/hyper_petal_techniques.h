@@ -9,11 +9,11 @@
 namespace flix {
 
 inline constexpr Rarity pharaohCrownSummonRarity(Rarity crown) {
+    if (crown == Rarity::Zenith) return crown;
     return isHyperPetal(crown) ? Rarity::Apex : Rarity::Super;
 }
 
 inline constexpr Rarity pharaohCrownSummonLabelRarity(Rarity crown) {
-    if (crown == Rarity::Zenith) return Rarity::Ascendant;
     return crown == Rarity::PermanentHyper || crown == Rarity::Ascendant ? crown : pharaohCrownSummonRarity(crown);
 }
 
@@ -24,7 +24,7 @@ inline constexpr int pharaohCrownSummonSeconds(Rarity crown) {
 
 // Permanent Hyper keeps the Eternal hull tier for armor and native mob stats.
 inline constexpr Rarity pharaohCrownSummonStatsRarity(Rarity crown) {
-    return crown == Rarity::PermanentHyper ? Rarity::Unique : pharaohCrownSummonRarity(crown);
+    return crown == Rarity::PermanentHyper ? Rarity::Unique : pharaohCrownSummonRarity(petalGameplayRarity(crown));
 }
 
 enum class HyperTechnique {

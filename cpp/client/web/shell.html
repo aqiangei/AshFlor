@@ -376,7 +376,9 @@
           <p><label>新账号 <input name="username" autocomplete="off" maxlength="32" required></label></p>
           <p><label>新密码 <input name="password" type="password" autocomplete="new-password" maxlength="72" required></label></p>
           <p><label><input type="checkbox" required> 我确认转服并注销原服账号</label></p>
-          <p><strong>解除原服锻造名额前会请你确认。成功转服后，每件收回的锻造花瓣返还实付材料数减 1。</strong></p>
+          <p><strong>要转服，请勿先手动放弃唯一（Q）。手动放弃不退材料。</strong></p>
+          <p>转服成功后，原服独占锻造名额解除，收回对应成品。每收回 1 件唯一，只扣 1 个 Apex，其余当时实付的材料退到目标服。</p>
+          <p><strong>举例：1 件唯一当初用了 5 个 Apex，转服后这件唯一不保留，在目标服收到 4 个 Apex。</strong>普通背包花瓣和装备照常随迁。其他独占锻造成品也按每件扣 1 个原材料计算。已兑换或不存在的成品不退料。</p>
           <button type="submit">确认转服</button>
           <p role="status" aria-live="polite"></p>
           <a id="transfer-destination" hidden>前往目标服登录</a>
@@ -877,7 +879,14 @@
           body:JSON.stringify({...pending,password:password.value})})).json();
         let result = await requestTransfer();
         if (result.error === 'transfer_forge_review' && !pending.releaseForgeClaims) {
-          if (window.confirm('转服成功后将解除原服独占锻造名额。每收回一件实物，在目标服返还原锻造材料，数量为实付减 1。已兑换或不存在的实物不退料。确定继续转服吗？')) {
+          let summary = '';
+          if (Number.isSafeInteger(result.apexLoss) && Number.isSafeInteger(result.eternalLoss)) {
+            const losses = [];
+            if (result.apexLoss) losses.push(result.apexLoss+' 个 Apex 材料');
+            if (result.eternalLoss) losses.push(result.eternalLoss+' 个永恒材料');
+            summary = (losses.length ? '本次转服将损失 '+losses.join('、')+'。' : '当前没有可收回的锻造实物，材料损失为 0。')+'\n';
+          }
+          if (window.confirm(summary+'转服成功后，原服独占锻造名额解除，对应成品不带走。普通花瓣照常随迁。\n\n每收回 1 件唯一（Q），只扣 1 个 Apex，其余实付材料退到目标服。\n举例：用 5 个 Apex 锻造的 1 件唯一，转服后该成品消失，目标服收到 4 个 Apex。\n\n其他独占锻造成品每件扣 1 个原材料。已兑换或不存在的成品不退料。请勿先手动放弃唯一，手动放弃不退材料。\n\n确定按此规则转服吗？')) {
             pending.releaseForgeClaims = true;
             localStorage.setItem(key,JSON.stringify(pending));
             result = await requestTransfer();

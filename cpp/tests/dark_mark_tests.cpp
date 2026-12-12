@@ -157,7 +157,7 @@ TEST(mark_transport_tells_only_the_victim_the_casters_public_name) {
         CHECK(victim.chat()[i].text.find("markerlogin") == std::string::npos);
 }
 
-TEST(apex_marks_hold_all_destinations_for_two_wall_clock_minutes) {
+TEST(apex_and_unique_marks_hold_all_destinations_for_their_wall_clock_duration) {
     struct Variant {
         const char* petal;
         const char* map;
@@ -169,7 +169,9 @@ TEST(apex_marks_hold_all_destinations_for_two_wall_clock_minutes) {
         {"void_void_mark", "zorr_void", 2000.0},
         {"arctic_frozen_mark", "zorr_arctic", 500.0},
     };
+    for (const auto rarity : {Rarity::Ascendant, Rarity::Zenith})
     for (const auto& variant : variants) {
+        const double deadline = rarity == Rarity::Zenith ? 2360000.0 : 2030000.0;
         MarkFixture f;
         if (!f.ready) return;
         auto& w = f.server.world();
@@ -178,7 +180,7 @@ TEST(apex_marks_hold_all_destinations_for_two_wall_clock_minutes) {
         const auto index = content().petalIndex(variant.petal);
         auto& slot = w.get<Loadout>(f.owner).slots[0];
         slot.configIndex = index;
-        slot.rarity = Rarity::Ascendant;
+        slot.rarity = rarity;
         petals.run(w, content(), 1000000, 0, commands);
         petals.run(w, content(), 1021000, 0, commands);
         Entity mark = NULL_ENTITY;
@@ -208,14 +210,23 @@ TEST(apex_marks_hold_all_destinations_for_two_wall_clock_minutes) {
         const auto* pads = w.tryGet<TeleporterState>(f.target);
         CHECK(pads != nullptr);
         if (!pads) continue;
-        CHECK_NEAR(pads->markHoldUntilMillis, 2120000, 0);
+        CHECK_NEAR(pads->markHoldUntilMillis, deadline, 0);
 
-        Peer::markWallClock(f.server, 2119999);
+        Peer::markClock(f.server, landingTime + (deadline - 2000000.0) - 1);
+        Peer::markWallClock(f.server, deadline - 1);
         f.returnCommand();
         Peer::markTeleport(f.server, f.target, dismissedFrom.realm, dismissedFrom.position);
         CHECK(w.get<Transform>(f.target).realm == destination);
 
         f.kill();
+        if (rarity == Rarity::Zenith) {
+            // Isolate the hold from map restrictions after the five-minute immunity.
+            auto& at = w.get<Transform>(f.target);
+            const auto saved = at;
+            at = dismissedFrom;
+            CHECK(!Peer::canMark(f.server, f.target, f.owner, Rarity::Ascendant));
+            at = saved;
+        }
         f.command(net::ClientMessage::Respawn);
         f.refreshTarget();
         CHECK(isStanding(w, f.target));
@@ -225,11 +236,11 @@ TEST(apex_marks_hold_all_destinations_for_two_wall_clock_minutes) {
         f.enterGarden(f.victim);
         f.refreshTarget();
         CHECK(w.get<Transform>(f.target).realm == destination);
-        CHECK_NEAR(w.get<TeleporterState>(f.target).markHoldUntilMillis, 2120000, 0);
+        CHECK_NEAR(w.get<TeleporterState>(f.target).markHoldUntilMillis, deadline, 0);
         f.returnCommand();
         CHECK(w.get<Transform>(f.target).realm == destination);
 
-        Peer::markWallClock(f.server, 2120000);
+        Peer::markWallClock(f.server, deadline);
         f.returnCommand();
         CHECK(w.get<Transform>(f.target).realm == dismissedFrom.realm);
         CHECK(distanceSq(w.get<Transform>(f.target).position, dismissedFrom.position) < 1);
@@ -416,7 +427,7 @@ TEST(placed_marks_take_priority_over_their_casters_nearby_rescue) {
     }
 }
 
-TEST(nearby_rescue_still_works_when_a_mark_is_held_broken_or_cast_by_someone_else) {
+TEST(active_mark_blocks_passive_rescue_even_on_reload_but_reserve_and_other_helpers_work) {
     for (int scenario = 0; scenario < 3; ++scenario) {
         MarkFixture f;
         if (!f.ready) return;
@@ -450,9 +461,45 @@ TEST(nearby_rescue_still_works_when_a_mark_is_held_broken_or_cast_by_someone_els
         Peer::rescueNearby(f.server, 1024999);
         CHECK(w.has<Dead>(f.target));
         Peer::rescueNearby(f.server, 1025000);
+        if (scenario != 2) {
+            CHECK(w.has<Dead>(f.target));
+            auto& slots = w.get<Loadout>(f.owner).slots;
+            std::swap(slots[0], slots[kLoadoutActiveSlots]);
+            Peer::rescueNearby(f.server, 1026000);
+            Peer::rescueNearby(f.server, 1028999);
+            CHECK(w.has<Dead>(f.target));
+            Peer::rescueNearby(f.server, 1029000);
+        }
         CHECK(isStanding(w, f.target));
         CHECK(w.get<Transform>(f.target).realm == origin);
     }
+}
+
+TEST(one_mark_does_not_passively_revive_other_nearby_corpses) {
+    MarkFixture f;
+    if (!f.ready) return;
+    auto& w = f.server.world();
+    net::Connection other{-1, 83, "127.0.0.3"};
+    f.join(other);
+    Entity bystander = NULL_ENTITY;
+    Query<PlayerAccount>{w}.each([&](Entity e, PlayerAccount& a) {
+        if (a.connection == other.id()) bystander = e;
+    });
+    CHECK(bystander != NULL_ENTITY);
+    if (!bystander) return;
+    CommandBuffer commands{w};
+    const Entity mark = equipRescueTestMark(f, "dark_mark", commands);
+    CHECK(mark != NULL_ENTITY);
+    if (!mark) return;
+    w.get<Health>(bystander).current = 0;
+    w.ensure<Dead>(bystander);
+    w.get<Transform>(bystander) = w.get<Transform>(f.owner);
+    startRescueBeforeMark(f, commands);
+    const auto marked = w.get<PetalInstance>(mark).markTarget;
+    CHECK(marked == f.target || marked == bystander);
+    Peer::rescueNearby(f.server, 1025000);
+    CHECK(w.has<Dead>(f.target));
+    CHECK(w.has<Dead>(bystander));
 }
 
 TEST(placed_frozen_mark_does_not_prevent_nearby_rescue_in_prestige) {

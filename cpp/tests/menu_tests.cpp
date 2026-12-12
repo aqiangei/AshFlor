@@ -25,8 +25,8 @@ namespace {
 
 /// What the first authentication of a UTC day pays. Every account these tests
 /// create or seed has never claimed, so its streak starts at one and the
-/// daily-login reward is one star -- on top of whatever the test put there.
-constexpr int kFirstLoginStars = 1;
+/// daily-login reward is one million stars -- on top of whatever the test put there.
+constexpr int kFirstLoginStars = 1000000;
 
 /// Writes an account with the given stars and kills straight into a database
 /// file, for the cases a test cannot reach by playing.

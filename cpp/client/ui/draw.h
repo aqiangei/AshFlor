@@ -14,6 +14,7 @@
 #include "client/ui/text_input.h"
 #include "client/ui/theme.h"
 #include "shared/core/types.h"
+#include "shared/game/rarity.h"
 
 namespace flix::ui {
 
@@ -40,6 +41,15 @@ struct TextStyle {
     /// is the one surface whose outlines visibly differ because of it.
     bool roundJoin = false;
 };
+
+// Unique's dark grey needs a light outline on both terrain and health bars.
+inline TextStyle playerLabelStyle(TextStyle base, Rarity best) {
+    if (best == Rarity::Zenith) {
+        base.fill = rarityColor(best);
+        base.stroke = kPaper;
+    }
+    return base;
+}
 
 /// Applies `rgb` at `alpha` to the canvas fill.
 void setFill(Canvas&, std::uint32_t rgb, double alpha = 1.0);

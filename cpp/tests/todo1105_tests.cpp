@@ -366,7 +366,7 @@ TEST(todo1105_egg_replaces_missing_pet_without_recalling_survivors) {
  CHECK(w.isAlive(survivor));CHECK(!w.has<Dead>(survivor));
 }
 
-TEST(egg_pet_hatches_outside_the_nearby_wild_mob) {
+TEST(egg_pet_can_hatch_in_contact_with_the_nearby_wild_mob) {
     const auto& content = testsupport::shippedContent();
     World world;
     PetalSystem petals;
@@ -388,16 +388,18 @@ TEST(egg_pet_hatches_outside_the_nearby_wild_mob) {
     world.add<Transform>(mob, Transform{centre, 0});
     world.add<Body>(mob, Body{230, 1});
     int hatched = 0;
+    int touching = 0;
     for (int tick = 0; tick < 400 && !hatched; ++tick) {
         petals.run(world, content, tick * net::kTickMillis, net::kTickSeconds, commands);
         commands.flush();
         Query<Pet, Transform, Body>{world}.each([&](Entity, Pet& pet, Transform& at, Body& body) {
             if (pet.owner != player) return;
             ++hatched;
-            CHECK(distance(at.position, centre) >= 230.0 + body.radius);
+            if (distance(at.position, centre) < world.get<Body>(mob).radius + body.radius) ++touching;
         });
     }
     CHECK(hatched > 0);
+    CHECK(touching > 0);
 }
 
 TEST(todo1105_mecha_antennae_outreaches_ordinary_same_tier) {

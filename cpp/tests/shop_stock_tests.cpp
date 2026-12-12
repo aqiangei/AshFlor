@@ -243,6 +243,10 @@ TEST(eternal_shop_charges_exact_quote_for_multiple_copies_across_cards_and_relog
         std::string error;
         CHECK(db.load(path, error));
         db.progress(db.findUser("buyer")->id).stars = 100'000'000;
+        // Isolate the insufficient-funds case from the new daily grant.
+        const auto poorId = db.findUser("poor")->id;
+        db.processDailyStreak(poorId);
+        db.progress(poorId).stars = 0;
         db.markDirty();
         CHECK(db.save());
     }, dataDir(), 0);
@@ -254,6 +258,7 @@ TEST(eternal_shop_charges_exact_quote_for_multiple_copies_across_cards_and_relog
         return;
     }
     const auto initial = buyer.profile().stars;
+    CHECK_EQ(initial, 101'000'000);  // Seed plus the first daily grant, exactly once.
     const int slot = kShopTierOfferCount;
     const auto first = buyer.currentShopOffers[slot];
     const auto second = buyer.currentShopOffers[slot + 1];
@@ -265,6 +270,7 @@ TEST(eternal_shop_charges_exact_quote_for_multiple_copies_across_cards_and_relog
     };
     NetClient poor;
     CHECK(loginAs(h, poor, "poor", "password"));
+    CHECK_EQ(poor.profile().stars, 0);
     buy(poor, first, slot, 1, false);
     CHECK_EQ(poor.profile().stackCount(first.petalIndex, Rarity::Unique), 0);
     buy(buyer, first, net::kNoShopOffer, 1, false);

@@ -2018,7 +2018,9 @@ inline bool apexEggHatchesHyper(const PetalConfig& config, Rarity rarity) {
            (config.id == "arctic_nuke_egg" || config.id == "arctic_spider_cave_egg");
 }
 
-inline Rarity configuredSummonRarity(const PetalConfig& config, Rarity rarity) {
+// Native stat tables stay on the original hatch tier. The source petal
+// applies its Unique combat multiplier exactly once, after those tables.
+inline Rarity configuredSummonStatsRarity(const PetalConfig& config, Rarity rarity) {
     if (config.id == "magic_blood_sacrifice")
         return petalGameplayRarity(rarity) == Rarity::Ascendant ? Rarity::Ascendant : ladderRarity(petalGameplayRarity(rarity));
     if (config.petMobIndex != kInvalidIndex && config.petLifetimeMillis > 0.0) return rarity;
@@ -2026,6 +2028,10 @@ inline Rarity configuredSummonRarity(const PetalConfig& config, Rarity rarity) {
     if (config.id == "arctic_ice_dragon_egg" || !config.petSummonTiers)
         return petalGameplayRarity(rarity);
     return (*config.petSummonTiers)[ladderIndex(rarity)];
+}
+
+inline Rarity configuredSummonRarity(const PetalConfig& config, Rarity rarity) {
+    return rarity == Rarity::Zenith ? rarity : configuredSummonStatsRarity(config, rarity);
 }
 
 /// The shell itself is a one-hit body with no contact damage; the summons are
@@ -2077,7 +2083,7 @@ inline double configuredSummonStrength(const PetalConfig& config, Rarity rarity,
     if (config.id == "void_momy_egg") {
         const int localCount = summonSquadSize(petalCopies(1, skills, slot, petalTier(rarity), config.stackable), rarity);
         const int brood = configuredSummonCount(config, rarity, skills, slot);
-        const Rarity hatch = configuredSummonRarity(config, rarity);
+        const Rarity hatch = configuredSummonStatsRarity(config, rarity);
         const double slotBudget = localCount * petalStatScale(rarity) * hyperSummonPromotionScale(config, rarity);
         const double highTierBonus = ladderRarity(rarity) == Rarity::Apex ? 2.0 : 1.0;
         return highTierBonus * strength * slotBudget / (brood * petalStatScale(hatch) * hyperSummonPromotionScale(config, hatch));

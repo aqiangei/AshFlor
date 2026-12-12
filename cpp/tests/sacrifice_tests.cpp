@@ -492,7 +492,7 @@ TEST(the_sacrifice_star_is_the_grey_star_not_its_circle) {
     CHECK(!insideSacrificeStar(centre, facing, r, along(0.0, r * 1.01)));
 }
 
-TEST(a_sacrifice_star_kills_the_summons_in_it_and_reloads_the_eggs_in_it) {
+TEST(a_sacrifice_star_leaves_summons_and_eggs_intact) {
     Harness h("sacrifice-star", {}, flix::testsupport::dataDir(), 0);
     if (!h.ready) { CHECK(false); return; }
     const std::uint16_t egg = content().petalIndex("egg");
@@ -529,8 +529,7 @@ TEST(a_sacrifice_star_kills_the_summons_in_it_and_reloads_the_eggs_in_it) {
     // Bob, his ring and his summons are kept out of harm's way while the test
     // waits: a wild mob at the door can break an egg or kill a common soldier
     // ant, and whether one is about depends on everything else the world's
-    // dice were spent on. The star kills by fell() and reloads by spending the
-    // slot, which no invulnerability stops.
+    // dice were spent on.
     const auto shield = [&] {
         const double until = h.clock + 1000.0;
         world.get<Health>(body).invulnerableUntilMillis = until;
@@ -577,30 +576,32 @@ TEST(a_sacrifice_star_kills_the_summons_in_it_and_reloads_the_eggs_in_it) {
         return at.position + Vec2{reach, 0.0};
     };
 
-    // A summon carried into a star away from its flower dies there, and its
-    // egg goes back on its reload.
-    Entity pet = firstPet();
-    Vec2 away = inSight(600.0);
+    const Entity pet = firstPet();
+    const int count = eggsOut();
+    const auto reload = world.get<Loadout>(body).slots[0].reloadReadyAtMillis;
+    const Vec2 away = inSight(600.0);
     world.get<Transform>(pet).position = away;
-    Entity star = layStar(away, 100.0);
+    const Entity star = layStar(away, 100.0);
+    const auto checkUnchanged = [&] {
+        CHECK(world.isAlive(pet) && !world.has<Dead>(pet));
+        CHECK(!world.get<Loadout>(body).slots[0].broken);
+        CHECK_EQ(world.get<Loadout>(body).slots[0].reloadReadyAtMillis, reload);
+        CHECK_EQ(eggsOut(), count);
+    };
     h.step(1, {&bob});
-    CHECK(!world.isAlive(pet) || world.has<Dead>(pet));
-    CHECK(world.get<Loadout>(body).slots[0].broken);
-    CHECK(world.get<Loadout>(body).slots[0].reloadReadyAtMillis > h.clock);
-    CHECK_EQ(eggsOut(), 0);
-    world.destroy(star);
-
-    // An egg in a star reloads, and the summon it hatched, standing outside
-    // the star, is left alone.
-    CHECK(h.stepUntil({&bob}, ready, 600));
-    if (!ready()) return;
-    pet = firstPet();
-    away = inSight(600.0);
-    world.get<Transform>(pet).position = away;
-    star = layStar(world.get<Transform>(body).position, 300.0);
+    checkUnchanged();
+    // Cover both the ring and its summon, including the tick the mob arrives.
+    world.get<Transform>(star).position = world.get<Transform>(body).position;
+    auto& ritual = world.get<SacrificeRitual>(star);
+    ritual.radius = 1600.0;
+    ritual.mobIndex = content().mobIndex("bee");
+    ritual.summonAtMillis = h.clock;
+    shield();
     h.step(1, {&bob});
-    CHECK(world.get<Loadout>(body).slots[0].broken);
-    CHECK_EQ(eggsOut(), 0);
-    CHECK(world.isAlive(pet) && !world.has<Dead>(pet));
-    world.destroy(star);
+    checkUnchanged();
+    CHECK(world.isAlive(star));
+    if (!world.isAlive(star)) return;
+    CHECK(world.get<SacrificeRitual>(star).mob != NULL_ENTITY);
+    h.step(1, {&bob});
+    checkUnchanged();
 }

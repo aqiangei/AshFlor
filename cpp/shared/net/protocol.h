@@ -32,7 +32,7 @@ using ConnectionId = std::uint32_t;
 inline constexpr std::uint8_t kLevelLeaderboardRows = 100;
 inline constexpr std::uint8_t kGuildDirectoryPageSize = 8;
 inline constexpr std::uint8_t kClearLoadoutSlot = 255;
-inline constexpr std::uint16_t kProtocolVersion = 170; // Expanded absorption requests require matching clients.
+inline constexpr std::uint16_t kProtocolVersion = 171; // DailyStreak carries the full reward in a u32.
 inline constexpr std::size_t kBossDamageRows = 3;
 inline constexpr std::size_t kBossDamageTargets = 6;
 inline constexpr std::uint32_t kBossDamageOwnUnavailable = UINT32_MAX;
@@ -317,7 +317,7 @@ enum class ServerMessage : std::uint8_t {
                         ///< for a revoked session. The client still handles
                         ///< it, and the id keeps its place so that the ones
                         ///< after it keep theirs.
-    DailyStreak,        ///< u16 streak, u8 newDay, u16 todayReward,
+    DailyStreak,        ///< u16 streak, u8 newDay, u32 todayReward,
                         ///< i64 nextClaimAtMillis, i64 streakExpiresAtMillis.
                         ///< Sent once per authentication, after Profile, so the
                         ///< stars it awarded are already in the profile beside it.

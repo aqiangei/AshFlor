@@ -88,7 +88,9 @@ def export_snapshot(role):
             raw = stream.read(MAX_BYTES + 1)
         if len(raw) != info.st_size:
             raise ValueError("snapshot size changed during read")
-        summary = inventory_summary(raw)
+        from ashflor_inventory_stream import scan
+        with io.TextIOWrapper(io.BytesIO(raw), encoding='utf-8') as stream:
+            summary = scan(stream)
         packed = lzma.compress(raw, preset=1)
         if snapshot_guard(service, state, gate, source) != before:
             raise ValueError("game service changed during snapshot")
