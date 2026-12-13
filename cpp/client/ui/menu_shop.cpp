@@ -26,10 +26,6 @@
 #include <unordered_map>
 #include <vector>
 
-#ifdef __EMSCRIPTEN__
-#include <emscripten.h>
-#endif
-
 #include "svg.h"
 
 #include "client/interpolation.h"
@@ -636,27 +632,6 @@ bool ShopPanel::render(MenuContext& ctx) {
     struct RestoreCanvas { Canvas& canvas; ~RestoreCanvas() { canvas.restore(); } } restore{canvas};
     canvas.translate(static_cast<float>(offset.x), static_cast<float>(offset.y));
     canvas.scale(static_cast<float>(fit), static_cast<float>(fit));
-    const auto placeLink = [&](const char* id, Rect rect, int visibleBit) {
-#ifdef __EMSCRIPTEN__
-        EM_ASM(({
-            const link = document.getElementById(UTF8ToString($0));
-            const canvas = Module.canvas;
-            if (!link || !canvas) return;
-            const box = canvas.getBoundingClientRect();
-            const scale = box.width / $5;
-            const geometry = [box.left + $1 * scale, box.top + $2 * scale, $3 * scale, $4 * scale];
-            const key = geometry.join(',');
-            if (link.ashflorPlacement !== key) {
-                link.ashflorPlacement = key;
-                [link.style.left, link.style.top, link.style.width, link.style.height] =
-                    geometry.map(value => value + 'px');
-            }
-            if (link.hidden) link.hidden = false;
-            Module.ashflorShopVisible |= $6;
-        }), id, offset.x + rect.x * fit, offset.y + rect.y * fit,
-           rect.w * fit, rect.h * fit, ctx.window.width(), visibleBit);
-#endif
-    };
     const auto trackShopText = [&](Window& window, TextFieldState& field, Rect box,
                                    TextRun run, const std::string& value, double seconds) {
         box = {offset.x + box.x * fit, offset.y + box.y * fit, box.w * fit, box.h * fit};
@@ -800,21 +775,6 @@ bool ShopPanel::render(MenuContext& ctx) {
                      kBalanceStar);
         text(canvas, balance, plate.x + kBalanceInset + kBalanceStar + textPad(kBalanceSize) * 0.5,
              plate.y + plate.h * 0.5, shopText(kBalanceSize, Align::Left));
-#ifdef __EMSCRIPTEN__
-        if (live && EM_ASM_INT({ return window.ashflorStoreConfigured ? 1 : 0; })) {
-            Rect ldxpButton{};
-            const char* label = trEnZh("Get Petals on LDXP", "前往链动小铺获取花瓣");
-            const double buttonWidth = measure(label, kFooterSize) + 24.0;
-            ldxpButton = {plate.x - 10.0 - buttonWidth, plate.y, buttonWidth, plate.h};
-            if (live && !modalUp) placeLink("ashflor-shop-link", ldxpButton, 1);
-            const bool hovered = ldxpButton.contains(under);
-            if (hovered) cursor = CursorShape::Hand;
-            drawFlorrButton(canvas, ldxpButton, kWindowRim, kButtonBorder, kButtonRadius,
-                            hovered, !modalUp && pressing(ldxpButton));
-            text(canvas, label, ldxpButton.x + ldxpButton.w * 0.5, plate.y + plate.h * 0.5,
-                 shopText(kFooterSize));
-        }
-#endif
     }
 
     // --- tab contents -------------------------------------------------------
@@ -824,7 +784,6 @@ bool ShopPanel::render(MenuContext& ctx) {
     std::array<Rect, kShopOfferCount> priceButtons{};
     Rect codeField{};
     Rect redeemButton{};
-    Rect petalRedeemButton{};
     Rect bonusButton{};
     Rect bonusToggle{};
     std::array<Rect, 3> lockButtons{};
@@ -981,18 +940,7 @@ bool ShopPanel::render(MenuContext& ctx) {
             std::max<std::int64_t>(0, reportedRemaining - elapsed);
         bonusCanClaim = live && canClaim;
         bonusCanToggle = live && hasBonusTime;
-        const char* petalLinkLabel = trEnZh("Petal Redemption Website", "花瓣兑换网站");
-        const double petalLinkWidth = measure(petalLinkLabel, kTabSize) + 32.0;
-        petalRedeemButton = {panel.x + (panel.w - petalLinkWidth) * 0.5,
-                             box.bottom() + 10.0, petalLinkWidth, 36.0};
-        if (live && !modalUp) placeLink("ashflor-petal-redeem-link", petalRedeemButton, 2);
-        const bool petalLinkHover = petalRedeemButton.contains(under);
-        if (petalLinkHover) cursor = CursorShape::Hand;
-        drawFlorrButton(canvas, petalRedeemButton, kWindowRim, kButtonBorder, kButtonRadius,
-                        petalLinkHover, !modalUp && pressing(petalRedeemButton));
-        text(canvas, petalLinkLabel, petalRedeemButton.x + petalRedeemButton.w * 0.5,
-             petalRedeemButton.y + petalRedeemButton.h * 0.5, shopText(kTabSize));
-        const double y = petalRedeemButton.bottom() + 20.0;
+        const double y = box.bottom() + 20.0;
         text(canvas,trEnZh("Daily Drop Bonus","每日掉落加成"),panel.x+panel.w*.5,y,shopText(20));
         text(canvas,trEnZh("Days 1–3: 2x for 3 hours. Day 4: 3x for 4 hours. Ultra and below.",
                     "第 1–3 天 2 倍（3 小时），第 4 天 3 倍（4 小时），究极及以下怪物。"),
@@ -1241,12 +1189,6 @@ bool ShopPanel::render(MenuContext& ctx) {
     // The tooltip is an overlay: in particular the shop rim must not paint
     // through the text when the card straddles the panel's edge.
     const bool showOfferTooltip = state.shown == ShopState::Modal::None && (touchTooltip || mouseTooltip);
-#ifdef __EMSCRIPTEN__
-    EM_ASM({
-        const notice = document.getElementById('ashflor-server-renewal');
-        if (notice) notice.classList.toggle('shop-tooltip-visible', !!$0);
-    }, showOfferTooltip);
-#endif
     if (showOfferTooltip) {
         const auto index = static_cast<std::size_t>(touchTooltip ? state.touchOfferTooltip.target : hoveredOffer);
         const ShopOffer& offer = state.offers[index];
@@ -1394,10 +1336,6 @@ bool ShopPanel::render(MenuContext& ctx) {
     }
     if (bonusCanToggle && clicked(bonusToggle)) {
         ctx.net.setDropBonusEnabled(ctx.net.dropBonusPaused);
-        return true;
-    }
-    if (clicked(petalRedeemButton)) {
-        openExternalLink("https://154.8.157.208/redeem/");
         return true;
     }
     if (!trimmed(state.code).empty() && clicked(redeemButton)) {

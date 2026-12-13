@@ -1,5 +1,6 @@
 """Bake the independent Grove drops, preserving the other biome records."""
 from pathlib import Path
+from canopy_balance import balanced_petals
 import json
 from xml.etree import ElementTree as ET
 
@@ -103,6 +104,8 @@ add('crown','万叶冠','Canopy Bloom','四枚叶刃独立装填，扩大攻击�
     'M20 35Q6 32 4 11L14 16L20 4L26 16L36 11Q33 33 20 35Z','M20 34V18M11 21L20 30L29 21',
     3.3,5,2380,count=4,independentHealth=True,size=.72,playerModifiers={'attackRange':24},price=52)
 
+entries = balanced_petals(entries)
+
 def write():
     dest=ROOT/'data/petals.json'
     raw=dest.read_bytes()
@@ -111,9 +114,10 @@ def write():
     assert len(entries)==24 and len(set(x['image'] for x in entries.values()))==24
     marker=b','+eol+b'  "grove_dew":'
     prefix=raw.partition(marker)[0] if marker in raw else raw.rstrip()[:-1].rstrip()
-    entries.update({k:old[k] for k in list(old)[list(old).index('grove_dew'):] if k not in entries} if 'grove_dew' in old else {})
-    payload=prefix+b','+json.dumps(entries,ensure_ascii=False,indent=2)[1:].encode().replace(b'\n',eol)+eol
-    assert json.loads(payload)=={**old,**entries}
+    combined = entries.copy()
+    combined.update({k:old[k] for k in list(old)[list(old).index('grove_dew'):] if k not in entries} if 'grove_dew' in old else {})
+    payload=prefix+b','+json.dumps(combined,ensure_ascii=False,indent=2)[1:].encode().replace(b'\n',eol)+eol
+    assert json.loads(payload)=={**old,**combined}
     dest.write_bytes(payload)
     (ROOT/'scripts/grove_petals.json').write_bytes((json.dumps(names,ensure_ascii=False,indent=2)+'\n').encode())
 if __name__=='__main__':

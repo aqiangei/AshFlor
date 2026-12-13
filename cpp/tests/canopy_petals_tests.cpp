@@ -81,6 +81,32 @@ TEST(canopy_petals_all_twenty_four_have_own_drops_and_grow) {
     CHECK_EQ(seen, 0xffffffu);
 }
 
+TEST(tree_sea_boost_precedes_rarity_scaling_and_preserves_set_rules) {
+    const auto& catalog = testsupport::shippedContent();
+    int count = 0;
+    for (std::uint16_t i = 0; i < catalog.petalCount(); ++i) {
+        const auto& config = catalog.petal(i);
+        if (!petalIsCanopyReward(config)) continue;
+        ++count;
+        const auto& common = catalog.petalStats(i, Rarity::Common);
+        CHECK_NEAR(common.damage, config.damage, 1e-8);
+        CHECK_NEAR(common.health, config.health, 1e-8);
+        const auto& apex = catalog.petalStats(i, Rarity::Ascendant);
+        const auto& unique = catalog.petalStats(i, Rarity::Zenith);
+        CHECK_NEAR(unique.damage, apex.damage * kZenithCombatScale, 1e-6);
+        CHECK_NEAR(unique.health, apex.health * kZenithCombatScale, 1e-6);
+        CHECK_NEAR(unique.reloadMillis, apex.reloadMillis, 1e-8);
+    }
+    CHECK_EQ(count, 142);
+    const auto& needle = catalog.petalStats(catalog.petalIndex("bud_1_1"), Rarity::Common);
+    CHECK_NEAR(needle.damage, 15, 1e-8);
+    CHECK_NEAR(needle.health, 9.45, 1e-8);
+    CHECK_NEAR(needle.poisonPerSecond, 7.8, 1e-8);
+    const auto& sun = catalog.petalStats(catalog.petalIndex("bud_6_4"), Rarity::Common);
+    CHECK_NEAR(sun.heal, 10, 1e-8);
+    CHECK_NEAR(sun.shield, 13.75, 1e-8);
+}
+
 TEST(canopy_petals_resonance_counts_only_distinct_active_species) {
     CanopyBar bar;
     bar.wear(0,1,1);

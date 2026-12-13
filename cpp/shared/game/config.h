@@ -2163,11 +2163,18 @@ inline constexpr double kCrownLendRadius = 600.0;
 /// person and share the one allowance.
 inline constexpr int kCrownMaxLoans = 25;
 
+/// Tree Sea rewards use their habitat drops. Other special sources have separate rules.
+inline bool petalIsCanopyReward(const PetalConfig& p) {
+    return p.canopyBit != 0 || p.id.rfind("grove_", 0) == 0 ||
+           (p.id.size() > 7 && p.id.compare(0, 5, "realm") == 0 &&
+            p.id[5] >= '2' && p.id[5] <= '6' && p.id[6] == '_');
+}
+
 /// A petal the world hands out by a rule of its own, which every catalogue a
 /// player could otherwise reach it through has to leave out: the shop, the
 /// `random` drop rows, and the gallery's mirror of them.
 inline bool petalHasOwnSource(const PetalConfig& config) {
-    return config.canopyBit != 0 || config.id.rfind("grove_", 0) == 0 || (config.id.size() > 7 && config.id.compare(0,5,"realm") == 0 && config.id[5] >= '2' && config.id[5] <= '6' && config.id[6] == '_') || config.biomeDropOnly || config.id.rfind("void_", 0) == 0 || petalIsSacrifice(config) || petalLendsBasic(config) || config.id == "timed_mjolnir" || config.id == "splitter" || config.id == "fission";
+    return petalIsCanopyReward(config) || config.biomeDropOnly || config.id.rfind("void_", 0) == 0 || petalIsSacrifice(config) || petalLendsBasic(config) || config.id == "timed_mjolnir" || config.id == "splitter" || config.id == "fission";
 }
 
 /// For a mob's explicitly authored Apex reward row. Map-specific items are excluded

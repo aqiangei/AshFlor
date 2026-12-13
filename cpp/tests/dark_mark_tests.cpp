@@ -371,13 +371,13 @@ TEST(arctic_frozen_mark_charges_and_transports_through_the_live_petal) {
 }
 
 namespace {
-Entity equipRescueTestMark(MarkFixture& f, const char* id, CommandBuffer& commands) {
+Entity equipRescueTestMark(MarkFixture& f, const char* id, CommandBuffer& commands, Rarity rarity = Rarity::Rare) {
     auto& w = f.server.world();
     auto& petals = Peer::markPetals(f.server);
     const auto index = content().petalIndex(id);
     auto& slot = w.get<Loadout>(f.owner).slots[0];
     slot.configIndex = index;
-    slot.rarity = Rarity::Rare;
+    slot.rarity = rarity;
     petals.run(w, content(), 1000000, 0, commands);
     petals.run(w, content(), 1021000, 0, commands);
     for (const Entity e : w.get<Loadout>(f.owner).spawned) {
@@ -502,13 +502,22 @@ TEST(one_mark_does_not_passively_revive_other_nearby_corpses) {
     CHECK(w.has<Dead>(bystander));
 }
 
-TEST(placed_frozen_mark_does_not_prevent_nearby_rescue_in_prestige) {
-    for (const int level : {1, 2}) {
+TEST(marks_transport_from_prestige_and_return_to_the_same_tier) {
+    const struct { const char* id; const char* destination; Rarity rarity; } cases[] = {
+        {"arctic_frozen_mark", "zorr_arctic", Rarity::Rare},
+        {"arctic_frozen_mark", "zorr_arctic", Rarity::Ascendant},
+        {"arctic_frozen_mark", "zorr_arctic", Rarity::Zenith},
+        {"dark_mark", "hel", Rarity::Rare},
+        {"void_mark", "hel", Rarity::Ascendant},
+        {"void_void_mark", "zorr_void", Rarity::Zenith},
+    };
+    for (const auto& [id, expected, rarity] : cases)
+    for (const int level : {1, 2, 3}) {
         MarkFixture f;
         if (!f.ready) return;
         auto& w = f.server.world();
         CommandBuffer commands{w};
-        const Entity mark = equipRescueTestMark(f, "arctic_frozen_mark", commands);
+        const Entity mark = equipRescueTestMark(f, id, commands, rarity);
         CHECK(mark != NULL_ENTITY);
         if (!mark) return;
 
@@ -523,10 +532,31 @@ TEST(placed_frozen_mark_does_not_prevent_nearby_rescue_in_prestige) {
 
         startRescueBeforeMark(f, commands);
         CHECK_EQ(w.get<PetalInstance>(mark).markTarget, f.target);
-        Peer::rescueNearby(f.server, 1023999);
-        CHECK(w.has<Dead>(f.target));
-        Peer::rescueNearby(f.server, 1024000);
+        const double ready = 1021500 + (std::string_view(id) == "arctic_frozen_mark"
+            ? frozenMarkDelayMillis(rarity) : darkMarkDelayMillis(rarity));
+        CHECK_NEAR(w.get<PetalInstance>(mark).markReadyAtMillis, ready, 0);
+        if (ready > 1024500) {
+            Peer::rescueNearby(f.server, 1024500);
+            CHECK(w.has<Dead>(f.target));
+        }
+        w.get<PlayerInput>(f.owner).current.flags = 0;
+        Peer::markClock(f.server, ready);
+        Peer::markWallClock(f.server, 2000000);
+        Peer::markPetals(f.server).run(w, content(), ready, 0, commands);
         CHECK(isStanding(w, f.target));
+        const Realm landed = w.get<Transform>(f.target).realm;
+        const auto* destination = f.server.worldMaps().forRealm(landed);
+        const bool hel = std::string_view(expected) == "hel";
+        CHECK(destination && (hel ? destination->biome() : destination->id()) == expected);
+        CHECK(destination && destination->prestigeLevel() == (hel ? level : 0));
+        const int hold = rarity == Rarity::Zenith ? 360 : rarity == Rarity::Ascendant ? 30 : 0;
+        if (hold) {
+            Peer::markWallClock(f.server, 2000000 + hold * 1000 - 1);
+            f.returnCommand();
+            CHECK(w.get<Transform>(f.target).realm == landed);
+            Peer::markWallClock(f.server, 2000000 + hold * 1000);
+        }
+        f.returnCommand();
         CHECK(w.get<Transform>(f.target).realm == realm);
     }
 }

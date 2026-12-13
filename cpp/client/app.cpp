@@ -606,20 +606,6 @@ void App::markPhaseOps(OpPhase phase) {
 }
 
 void App::frame(double dt) {
-#ifdef __EMSCRIPTEN__
-    // The real DOM anchor receives the browser gesture for a new-tab link.
-    EM_ASM({ Module.ashflorShopVisible = 0; });
-    struct HideInactiveShopLink {
-        ~HideInactiveShopLink() {
-            EM_ASM({
-                const anchor = document.getElementById('ashflor-shop-link');
-                if (anchor && !anchor.hidden && !(Module.ashflorShopVisible & 1)) anchor.hidden = true;
-                const redeem = document.getElementById('ashflor-petal-redeem-link');
-                if (redeem && !redeem.hidden && !(Module.ashflorShopVisible & 2)) redeem.hidden = true;
-            });
-        }
-    } hideInactiveShopLink;
-#endif
     chatNameHits_.clear();
     // Every ease this frame steps by the smoothed frame period, not by `dt`:
     // see client/ease.h. Advanced first so nothing eases on last frame's.

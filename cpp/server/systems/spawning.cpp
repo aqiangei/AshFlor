@@ -88,6 +88,13 @@ int backgroundWakeLimit(int mobCap, std::size_t viewers) {
     return mobCap < 128 ? mobCap : std::min(roomReserveWakeLimit(mobCap, viewers), mobCap - headroom);
 }
 
+// A scheduled Hyper (including its natural Apex roll) can use headroom
+// reserved from background fills. Keep slots for actual empty rooms with
+// the usual minimum reserve, even when the selected mob has body segments.
+int hyperWakeLimit(int mobCap, std::size_t viewers, std::size_t gaps) {
+    return viewers ? roomReserveWakeLimit(mobCap, std::min(viewers, gaps)) : mobCap;
+}
+
 bool isPrestigeJungle(const MapData& map) {
     return map.prestige() && map.templateId() == "jungle";
 }
@@ -3260,7 +3267,12 @@ void SpawnSystem::stockHypers(World& world, const Terrain& terrain,
             chargeBossClock(Rarity::Apex, state.realm, nowMillis);
         state.previousLiving = standing;
     }
+    // Account for deaths even when no body fits. A refused spawn must not
+    // spend a cooldown or start another round of placement attempts at cap.
+    const int limit = hyperWakeLimit(mobCap, viewers.size(), lowTierGaps_.size());
+    const int background = viewers.empty() ? mobCap : backgroundWakeLimit(mobCap, viewers.size());
     for (const auto* candidate : candidatesByMap) {
+        if (census_.mobs >= limit) break;
         const auto& map = *candidate;
         auto state=std::find_if(hyperPopulations_.begin(),hyperPopulations_.end(),
                                [&](const EternalMapState& v){return v.realm==map.realm();});
@@ -3292,6 +3304,8 @@ void SpawnSystem::stockHypers(World& world, const Terrain& terrain,
                 state->previousLiving = living;
                 // Apply the existing shared cooldown after one admitted spawn.
                 chargeBossClock(Rarity::Apex, map.realm(), nowMillis);
+                // At background saturation, admit just one per population pass.
+                if (census_.mobs >= background) return;
                 break;
             }
         }
@@ -3685,8 +3699,11 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
     }
     const bool routineSuper = fixedSuper && rarity == Rarity::Super && !zone.prestige &&
         !zone.singular && forcedTier < 0 && !mob.dungeon.present && mob.id != "ghost";
-    const int available = !zone.singular && forcedTier < 0 && !viewers.empty()
-        ? backgroundWakeLimit(mobCap, viewers.size()) : mobCap;
+    int available = mobCap;
+    if (fixedSuper && managedTier == Rarity::Apex)
+        available = hyperWakeLimit(mobCap, viewers.size(), lowTierGaps_.size());
+    else if (!zone.singular && forcedTier < 0 && !viewers.empty())
+        available = backgroundWakeLimit(mobCap, viewers.size());
     if (1 + mob.segmentCount > available - census_.mobs) return false;
 
     const Entity spawned = spawnMobAt(world, terrain, content, type, rarity, at, zone.realm,

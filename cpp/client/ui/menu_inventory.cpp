@@ -1580,18 +1580,14 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     }
     const bool darkMark = config.id == "dark_mark";
     const bool voidMark = config.id == "void_mark" || config.id == "void_void_mark";
-    if (darkMark || voidMark) {
-        special("印记蓄力：", "Mark delay: ", darkMarkDelayMillis(rarity) / 1000.0, "s");
+    const bool frozenMark = config.id == "arctic_frozen_mark";
+    if (darkMark || voidMark || frozenMark) {
+        special("印记蓄力：", "Mark delay: ", (frozenMark ? frozenMarkDelayMillis(rarity) : darkMarkDelayMillis(rarity)) / 1000.0, "s");
         if (darkMark) {
-            lines.push_back({chinese ? "靠近倒下的玩家并按攻击放置印记，蓄力后将其送往地狱。被救起或印记被打破则取消。" : "Attack near a fallen flower to place a mark. After charging, sends them to Hel. Revival or breaking the mark cancels it.",12.0});
-        } else {
-            lines.push_back({chinese ? "靠近倒下的玩家并按攻击放置印记。目标提前复活或印记被打破时取消。" : "Attack near a fallen flower to place a mark. Revival or breaking the mark during the charge cancels it.",12.0});
+            lines.push_back({chinese ? "靠近倒下的玩家并按攻击放置印记，蓄力后将其送往地狱。" : "Attack near a fallen flower to place a mark. After charging, sends them to Hel.", 12.0});
         }
-        lines.push_back({chinese ? "双方需20级；不作用于分身、副本或已在地狱的玩家。成功后目标5分钟免疫印记。" : "Both flowers must be level 20+. Cannot target split flowers, dungeon runs or flowers in Hel. Target gains 5 minutes of Mark immunity.",12.0});
-    }
-    if (config.id == "arctic_frozen_mark")
-        special("印记蓄力：", "Mark delay: ", frozenMarkDelayMillis(rarity) / 1000.0, "s");
-    if (darkMark || voidMark || config.id == "arctic_frozen_mark") {
+        lines.push_back({chinese ? "目标提前复活或印记被打破时取消传送。" : "Revival or breaking the mark during the charge cancels transport.", 12.0});
+        lines.push_back({chinese ? "双方需达到20级。分身、副本和地狱内无法使用。传送成功后目标5分钟内免疫印记。" : "Both flowers must be level 20+. Cannot target split flowers, dungeon runs or flowers in Hel. Target gains 5 minutes of Mark immunity.",12.0});
         lines.push_back({chinese ? "主栏装备期间暂停靠近自动救援，移到备用栏可恢复。"
                                  : "While equipped in an active slot, disables proximity rescue. Move to reserve to resume.", 12.0});
         if (const int seconds = markHoldSeconds(rarity)) {

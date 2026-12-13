@@ -2530,14 +2530,18 @@ TEST(a_crowd_of_players_cannot_exceed_the_global_cap) {
     makeBandedWorld(maps, bands, "garden 100%");
     Sim sim;
     sim.spawner.worldMaps = &maps;
-    // Between them the bands want several times what the server will allow.
-    CHECK(static_cast<int>(bands.size()) * bandTarget(bands.front()) > kMaxLiveMobs);
-
-    for (int i = 0; i < 600; ++i) sim.tick(players);
-
-    CHECK(sim.mobCount() <= kMaxLiveMobs + kMaxNestChildren);
-    // And the cap is what stopped it, not an empty world.
-    CHECK(sim.spawner.census().mobs > kMaxLiveMobs / 2);
+    // This fixture has fewer slots than the production cap. Exercise the
+    // same ceiling at a size that these 64 occupied rooms can saturate.
+    sim.spawner.mobCap = 1024;
+    CHECK(static_cast<int>(bands.size()) * bandTarget(bands.front()) > sim.spawner.mobCap);
+    int peak = 0;
+    for (int i = 0; i < 600; ++i) {
+        sim.tick(players);
+        peak = std::max(peak, sim.spawner.census().mobs);
+    }
+    CHECK(peak <= sim.spawner.mobCap);
+    CHECK(sim.mobCount() <= sim.spawner.mobCap + kMaxNestChildren);
+    CHECK(peak >= sim.spawner.mobCap - 128);
 }
 
 TEST(mobs_nobody_has_been_near_stop_being_entities) {

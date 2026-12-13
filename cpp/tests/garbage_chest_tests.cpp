@@ -2,6 +2,7 @@
 #include "test_data.h"
 #include "server/systems/loot.h"
 #include "shared/game/garbage_contents.h"
+#include <cmath>
 #include <map>
 #include <set>
 #include <filesystem>
@@ -23,6 +24,22 @@ GarbageKill openBag(const ContentRegistry& c,Rarity rarity,std::uint32_t seed,in
     return result;
 }
 }
+TEST(garbage_excludes_tree_sea_rewards_at_every_tier) {
+    const auto& c = garbageRegistry();
+    for (int tier = 0; tier < kRarityCount; ++tier) {
+        const auto pool = garbageEligiblePetals(c, static_cast<Rarity>(tier));
+        for (const auto index : pool) CHECK(!petalIsCanopyReward(c.petal(index)));
+    }
+    const auto pool = garbageEligiblePetals(c, Rarity::Ascendant);
+    for (const auto* id : {"bud_1_1", "grove_dew", "realm2_float", "realm6_kite"}) {
+        const auto index = c.petalIndex(id);
+        CHECK(index != kInvalidIndex);
+        CHECK(std::find(pool.begin(), pool.end(), index) == pool.end());
+    }
+    for (const auto* id : {"leaf", "mana_orb", "splitter", "c++"})
+        CHECK(std::find(pool.begin(), pool.end(), c.petalIndex(id)) != pool.end());
+}
+
 TEST(garbage_preview_is_stable_unique_and_covers_playable_types){
     const auto& c=garbageRegistry();std::set<std::uint16_t> seen;
     const auto pool=garbageEligiblePetals(c,Rarity::Super);CHECK(pool.size()>50);
@@ -50,10 +67,14 @@ TEST(garbage_cpp_is_rarer_but_visible_cpp_still_really_drops) {
     }
     for(auto tier:{Rarity::Ultra,Rarity::Super,Rarity::Unique,Rarity::Apex}) {
         const auto a=c.petalStats(cpp,tier), b=c.petalStats(c.petalIndex("sawblade"),tier);
-        CHECK_NEAR(a.damage / b.damage, 42.0 / (tier >= Rarity::Unique ? 54.0 : 40.0), 1e-9);
+        // Sawblade rounds its boosted Eternal damage before scaling to Hyper.
+        const double expectedSaw = tier == Rarity::Apex ? 1328604.0 :
+                                   tier == Rarity::Unique ? 442868.0 : 40.0 * std::pow(3.0, rarityIndex(tier));
+        CHECK_NEAR(b.damage, expectedSaw, 1e-9);
+        CHECK_NEAR(a.damage, 42.0 * std::pow(3.0, rarityIndex(tier)), 1e-9);
         CHECK(a.health>=b.health && a.health<=b.health*1.13);
         CHECK_NEAR(a.reloadMillis,2500.0,1e-9);
-        CHECK_NEAR(b.reloadMillis,2000.0,1e-9);
+        CHECK_NEAR(b.reloadMillis,1400.0,1e-9);
     }
 }
 TEST(todo1107_garbage_rare_items_remain_visible_but_less_frequent) {
