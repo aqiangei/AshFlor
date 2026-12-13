@@ -390,6 +390,65 @@ TEST(entrance_tile_objects_survive_map_loading_with_their_authored_size) {
  }
 }
 
+TEST(due_hyper_can_use_headroom_without_stealing_the_last_room_slots) {
+    WorldMaps maps;
+    Terrain terrain;
+    std::string error;
+    if (!maps.load(testsupport::dataDir(), &terrain, error)) { CHECK(false); return; }
+    World world;
+    CommandBuffer commands{world};
+    SpawnSystem spawn;
+    spawn.worldMaps = &maps;
+    Rng rng{88113};
+    const auto bee = data().mobIndex("bee");
+    CHECK(bee != kInvalidIndex);
+    // Scaled-down version of a busy realm. At 256 the background ceiling
+    // is 231. Keep 240 wild bodies standing while the boss clock is ready.
+    constexpr int standing = 240;
+    for (int i = 0; i < standing; ++i) {
+        const auto e = world.create();
+        world.add<MobTag>(e);
+        world.add<MobType>(e, MobType{bee, Rarity::Common});
+        world.add<Transform>(e, Transform{{1000.0 + i, 1000.0}, 0.0});
+        world.add<Body>(e, Body{1.0, 1.0});
+        world.add<AmbientMob>(e);
+        world.add<KeepAwake>(e);
+    }
+    const std::vector<RealmPoint> players(16, RealmPoint{{1000,1000}, Realm::Overworld});
+    const auto step = [&](double now) {
+        spawn.run(world, terrain, data(), players, rng, now, net::kTickSeconds, commands);
+        commands.flush();
+    };
+    spawn.mobCap = standing;
+    step(1000);
+    for (auto& clock : spawn.bossClocks()) clock.apexReadyMillis = 0;
+    step(1500);
+    CHECK_EQ(spawn.census().mobs, standing);
+    CHECK_EQ(hyperSlot(world, Realm::Overworld), 0);
+    CHECK_EQ(spawn.bossCooldownLeft(Rarity::Apex, Realm::Overworld, 1500), 0.0);
+    spawn.mobCap = standing + 8;
+    step(2000);
+    CHECK_EQ(hyperSlot(world, Realm::Overworld), 0);
+    CHECK_EQ(spawn.bossCooldownLeft(Rarity::Apex, Realm::Overworld, 2000), 0.0);
+    const auto charged = [&](double now) {
+        int count = 0;
+        for (const auto& clock : spawn.bossClocks())
+            if (clock.apexReadyMillis == now + kApexSpawnCooldownMillis) ++count;
+        return count;
+    };
+    spawn.mobCap = 256;
+    step(2500);
+    CHECK_EQ(charged(2500), 1);
+    CHECK_EQ(hyperSlot(world, Realm::Overworld), 1);
+    CHECK_NEAR(spawn.bossCooldownLeft(Rarity::Apex, Realm::Overworld, 2500), kApexSpawnCooldownMillis, 1e-6);
+    CHECK(spawn.census().mobs <= spawn.mobCap);
+    step(3000);
+    CHECK_EQ(charged(3000), 1);
+    CHECK(spawn.census().mobs <= spawn.mobCap);
+    CHECK_EQ(hyperSlot(world, Realm::Overworld), 1);
+    CHECK_NEAR(spawn.bossCooldownLeft(Rarity::Apex, Realm::Overworld, 3000), kApexSpawnCooldownMillis - 500, 1e-6);
+}
+
 TEST(restored_hyper_clocks_spread_overdue_biomes_without_shortening_cooldowns) {
     WorldMaps maps;
     Terrain terrain;

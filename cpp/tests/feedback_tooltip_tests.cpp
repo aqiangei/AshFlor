@@ -151,6 +151,27 @@ TEST(fusion_radiation_tooltip_matches_fused_plutonium_and_marks_absorbed_mimics)
     ui::setLanguage(oldLanguage);
 }
 
+TEST(frozen_mark_explains_activation_and_all_marks_show_target_restrictions) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto saved = ui::language();
+    for (const auto language : {ui::Language::Zh, ui::Language::En}) {
+        ui::setLanguage(language);
+        const bool zh = language == ui::Language::Zh;
+        const std::string desc = ui::petalDescTr("arctic_frozen_mark", "");
+        CHECK(desc.find(zh ? "按攻击" : "Attack") != std::string::npos);
+        CHECK(desc.find(zh ? "极地" : "Arctic") != std::string::npos);
+        for (const auto id : {"dark_mark", "void_mark", "void_void_mark", "arctic_frozen_mark"}) {
+            std::string card;
+            for (const auto& line : ui::petalTooltipLines(content().petalIndex(id), Rarity::Zenith, {}, 1.0))
+                card += line.text;
+            CHECK(card.find(zh ? "20级" : "level 20") != std::string::npos);
+            CHECK(card.find(zh ? "免疫" : "immunity") != std::string::npos);
+        }
+    }
+    ui::setLanguage(saved);
+}
+
 TEST(laser_and_void_tooltips_explain_the_available_effects) {
     std::string error;
     CHECK(loadContent(testsupport::dataDir(), error));

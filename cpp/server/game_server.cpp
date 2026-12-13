@@ -495,14 +495,6 @@ WornSlot wornSlot(const PlayerRecord& record, std::size_t slot, Realm realm) {
     return worn;
 }
 
-// These rewards are earned in their habitats. Keep the legacy lottery
-// rules for other special-source petals and leave trading untouched.
-bool canopyReward(const PetalConfig& p) {
-    return p.canopyBit != 0 || p.id.rfind("grove_", 0) == 0 ||
-           (p.id.size() > 7 && p.id.compare(0, 5, "realm") == 0 &&
-            p.id[5] >= '2' && p.id[5] <= '6' && p.id[6] == '_');
-}
-
 /// What a brand-new account starts with.
 ///
 /// Keep five Common Basic petals equipped so the first minute is playable
@@ -532,7 +524,7 @@ void grantStarterKit(PlayerRecord& record, const std::string& accountId) {
         const PetalConfig& petal = content().petal(i);
         if (petal.isAdminPetal) continue;
         if (!petal.tradable) continue;
-        if (canopyReward(petal) || !petalComesAt(petal, Rarity::Super)) continue;
+        if (petalIsCanopyReward(petal) || !petalComesAt(petal, Rarity::Super)) continue;
         pool.push_back(i);
     }
     if (pool.empty()) return;
@@ -6346,7 +6338,7 @@ void GameServer::handleTrade(Session& session, net::Connection& connection, Byte
         std::vector<std::uint16_t> candidates;
         for (std::uint16_t i = 0; i < content().petalCount(); ++i) {
             const auto& petal = content().petal(i);
-            if (!canopyReward(petal) && i != coin && petal.id != kPlinkoChipPetal && !excludedRewards.count(petal.id) && !petal.isAdminPetal && petalComesAt(petal, rarity) &&
+            if (!petalIsCanopyReward(petal) && i != coin && petal.id != kPlinkoChipPetal && !excludedRewards.count(petal.id) && !petal.isAdminPetal && petalComesAt(petal, rarity) &&
                 petalCraftsToApex(content(), i)) candidates.push_back(i);
         }
         if (candidates.empty()) { refuse("No Apex petals available."); return; }
@@ -10333,7 +10325,7 @@ void GameServer::serviceNearbyRevives(double nowMillis) {
                     if (index >= content().petalCount()) continue;
                     const auto& id = content().petal(index).id;
                     if (id == "dark_mark" || id == "void_mark" || id == "void_void_mark" ||
-                        (id == "arctic_frozen_mark" && !worldMaps_.isPrestige(at->realm))) return false;
+                        id == "arctic_frozen_mark") return false;
                 }
             }
             return true;
@@ -10510,7 +10502,9 @@ bool GameServer::transportMarkedPlayer(Entity target, Entity marker, Rarity rari
     const Transform origin = world_.get<Transform>(target);
     bool found = false;
     Realm realm = worldMaps_.realmOfId(toVoid ? "zorr_void" : frozen ? "zorr_arctic" : "hel", found);
-    if (!found || (frozen && worldMaps_.isPrestige(origin.realm))) return false;
+    if (!found) return false;
+    // Arctic and Void use a shared destination across prestige tiers.
+    // Keep the exact origin for /mark-return. Only Hel has tier-specific routing.
     if (!toVoid && !frozen && worldMaps_.isPrestige(origin.realm)) {
         realm = worldMaps_.prestigeRealm(realm, found, worldMaps_.forRealm(origin.realm)->prestigeLevel());
         if (!found) return false;

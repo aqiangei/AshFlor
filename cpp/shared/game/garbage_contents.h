@@ -19,9 +19,10 @@ inline std::vector<std::uint16_t> garbageEligiblePetals(const ContentRegistry& c
     std::vector<std::uint16_t> out;
     for (std::uint16_t i = 0; i < content.petalCount(); ++i) {
         const auto& petal = content.petal(i);
-        // All playable types, including magic/special-source petals. A lease
-        // token is not an ordinary item, and operator-only petals never enter.
-        if (petal.isAdminPetal || petal.id == "timed_mjolnir" || rarityIndex(petal.minRarity) > highest) continue;
+        // Filter before the shared draw so the bag, gallery and payout agree.
+        // Other special-source petals (e.g. Splitter) remain eligible.
+        if (petal.isAdminPetal || petal.id == "timed_mjolnir" || petalIsCanopyReward(petal) ||
+            rarityIndex(petal.minRarity) > highest) continue;
         const auto& id = petal.id;
         if (id.size() > 4 && id.compare(id.size()-4,4,"_egg") == 0) {
             const auto mob = content.mobIndex(id.substr(0,id.size()-4));

@@ -68,17 +68,16 @@ class Reader:
         self.take('}')
 
 
-def scan(stream, lookup=None):
+def scan(stream):
     reader = Reader(stream)
     seen = set()
     counts = {}
     catalog, equipped = {}, {}
-    result = 0
     for table in reader.keys():
         if table in seen:
             raise ValueError('duplicate table')
         seen.add(table)
-        if table == 'customSkins' and lookup is None:
+        if table == 'customSkins':
             catalog = reader.value()
             if not isinstance(catalog, dict):
                 raise ValueError('invalid skin catalog')
@@ -89,22 +88,13 @@ def scan(stream, lookup=None):
                 count += 1
                 if table != 'players':
                     continue
-                if lookup is not None:
-                    account, tier, item = lookup
-                    if key == account:
-                        result = row.get('inventory', {}).get(tier, {}).get(item, 0)
-                        if type(result) is not int or not 0 <= result <= 2147483647:
-                            raise ValueError('invalid stored count')
-                        return result
-                elif isinstance(row, dict) and row.get('equippedSkinId'):
+                if isinstance(row, dict) and row.get('equippedSkinId'):
                     equipped[key] = row['equippedSkinId']
             counts[table] = count
         else:
             reader.value()
     if reader.peek() or not {'users', 'players'} <= counts.keys():
         raise ValueError('invalid snapshot')
-    if lookup is not None:
-        return result
     data = json.dumps([catalog, equipped], sort_keys=True, separators=(',', ':')).encode()
     return dict(users=counts['users'], players=counts['players'],
                 skins=dict(custom=len(catalog), equipped=len(equipped),

@@ -3,6 +3,7 @@ Run from any directory with python -X utf8 scripts/canopy_compile.py [--refresh]
 """
 import sys,json,re,subprocess
 from pathlib import Path
+from canopy_balance import balanced_petals
 from xml.etree import ElementTree
 from canopy_maps import IDS,integrate
 ROOT=Path(__file__).resolve().parents[1]
@@ -43,7 +44,7 @@ def compile_all():
             prefix='grove_'
         else:
             pack=load(f'scripts/realm{n}.json')
-            mobs.update(pack['mobs']);petals.update(pack['petals']);drops.update(pack['drops'])
+            mobs.update(pack['mobs']);petals.update(balanced_petals(pack['petals']));drops.update(pack['drops'])
             prefix=f'realm{n}_'
             zones,names,obstacles=pack['zones'],pack['names'],pack['hazards']
             en=['Zone '+str(j+1) for j in range(len(zones))]

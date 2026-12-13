@@ -1,5 +1,6 @@
 """Regenerate only the authored Canopy entries while preserving unrelated JSON bytes."""
 from pathlib import Path
+from canopy_balance import balanced_petals
 import json
 import xml.etree.ElementTree as ET
 
@@ -100,6 +101,8 @@ petal('Briar Knot','棘藤','Armored poisonous vine. Immune to poison itself.','
 petal('Sun Canopy','天冠','Guard to restore both health and shield.','防御蓄力后同时恢复生命和护盾。','ebbf4d',
       path('M7 32L3 9L13 17L20 4L27 17L37 9L33 32Z')+line('M7 25H33'),
       10,17,3850,burstHeal=8,burstShield=11,burstHealChargeMs=1150,defendOnly=True,size=1.15)
+
+entries = balanced_petals(entries)
 
 def write():
     dest=ROOT/'data/petals.json'
