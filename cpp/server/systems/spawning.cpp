@@ -43,7 +43,7 @@ constexpr double kPrestigeJungleDensityScale = 1.25;
 constexpr double kPrestigeEternalChance = 0.05;
 
 bool hasDeepArcticEternalSlot(const MapData& map) {
-    return map.prestigeLevel() == 2 && map.templateId() == "zorr_arctic";
+    return map.prestigeLevel() == 2 && map.templateId() == "veil_arctic";
 }
 constexpr double kDeepHelDifficulty = 50.0;
 constexpr double kDeepHelDensityScale = 1.20;
@@ -59,8 +59,8 @@ constexpr double kDeepHabitatRespawnMaxMillis = 7000.0;
 
 bool hasFrontierSpawnBands(const MapData& map) {
     const std::string& biome = map.biome();
-    return biome == "bio" || biome == "jurassic" || biome == "zorr_void" ||
-           biome == "zorr_arctic" || biome == "zorr_glacier" || biome == "zorr_polar";
+    return biome == "bio" || biome == "jurassic" || biome == "veil_void" ||
+           biome == "veil_arctic" || biome == "veil_glacier" || biome == "veil_polar";
 }
 constexpr double kDeepJungleDensityScale = 1.20;
 constexpr double kDeepJungleDifficulty = 65.0;
@@ -2185,7 +2185,7 @@ void SpawnSystem::runNests(World& world, const Terrain& terrain, const ContentRe
         const Entity attacker = freshestAttacker(world, world.tryGet<Bounty>(nest),
                                                  transform->realm, waves->ledgerSeen);
         const MobConfig& config = content.mob(waves->mobIndex);
-        // A zorr nest's spawnOnHurt has no authored waves: every band of its
+        // A veil nest's spawnOnHurt has no authored waves: every band of its
         // health lets out the one rung of its table for the nest's tier.
         const bool brood = config.spawnWaves.empty();
         if (brood && config.hurtSpawn.empty()) continue;
@@ -3197,8 +3197,8 @@ void SpawnSystem::stockHypers(World& world, const Terrain& terrain,
     for (const auto& map : worldMaps->maps()) {
         if (map.prestige() || inactiveLayoutRealms_[realmIndex(map.realm())]) continue;
         const auto& biome = map.biome();
-        if (biome == "bio" || biome == "jurassic" || biome == "zorr_void" || biome == "zorr_arctic" ||
-            biome == "zorr_glacier" || biome == "zorr_polar") {
+        if (biome == "bio" || biome == "jurassic" || biome == "veil_void" || biome == "veil_arctic" ||
+            biome == "veil_glacier" || biome == "veil_polar") {
             expansionMaps.push_back(&map);
         } else if (canopySpawns(map.id())) {
             if (realmOccupied_[realmIndex(map.realm())]) candidatesByMap.push_back(&map);

@@ -169,21 +169,21 @@ static void checkBioMap(const char* mapId, int expectedWalls, std::uint32_t sour
     }
 }
 
-TEST(zorr_bio_loads_shipped_grid_and_local_drops) {
-    checkBioMap("bio", 5095, 622386924u, 7169u);
-    checkBioMap("bio_micro", 5251, 2220919440u, 7152u);
-    checkBioMap("bio_lab", 4616, 3851817087u, 7237u);
+TEST(veil_bio_loads_shipped_grid_and_local_drops) {
+    checkBioMap("bio", 3745, 800674106u, 7171u);
+    checkBioMap("bio_micro", 4205, 1456266836u, 7152u);
+    checkBioMap("bio_lab", 4367, 2132423418u, 7237u);
 }
 
-TEST(zorr_bio_and_jurassic_spawn_announcements_use_the_client_language) {
+TEST(veil_bio_and_jurassic_spawn_announcements_use_the_client_language) {
     std::string error;
     CHECK(loadContent(dataDir(), error));
     const auto saved = ui::language();
-    const std::string virus = "<b style=\"color: #112233;\">A Super Virus has spawned somewhere!</b>";
-    const std::string raptor = "<b style=\"color: #112233;\">A Super Velociraptor has spawned!</b>";
+    const std::string virus = "<b style=\"color: #112233;\">A Super Thorn Crown Virus has spawned somewhere!</b>";
+    const std::string raptor = "<b style=\"color: #112233;\">A Super Riftclaw Raptor has spawned!</b>";
     ui::setLanguage(ui::Language::Zh);
-    CHECK_EQ(ui::localizeChatText(virus), "<b style=\"color: #112233;\">超级 病毒 已在某处生成！</b>");
-    CHECK_EQ(ui::localizeChatText(raptor), "<b style=\"color: #112233;\">超级 迅猛龙 已生成！</b>");
+    CHECK_EQ(ui::localizeChatText(virus), "<b style=\"color: #112233;\">超级 荆冠病毒 已在某处生成！</b>");
+    CHECK_EQ(ui::localizeChatText(raptor), "<b style=\"color: #112233;\">超级 裂爪迅猛龙 已生成！</b>");
     ui::setLanguage(ui::Language::En);
     CHECK_EQ(ui::localizeChatText(virus), virus);
     CHECK_EQ(ui::localizeChatText(raptor), raptor);
@@ -259,7 +259,7 @@ TEST(coordinate_routes_a_connected_clients_directional_frame_to_a_hatched_pet) {
     CHECK_NEAR(end.x, start.x, 2.0);
 }
 
-TEST(zorr_bio_rna_stacks_and_dna_checks_the_hatchling_tier) {
+TEST(veil_bio_rna_stacks_and_dna_checks_the_hatchling_tier) {
     const auto& content = shippedContent();
     World world;
     CommandBuffer commands{world};
@@ -289,7 +289,7 @@ TEST(zorr_bio_rna_stacks_and_dna_checks_the_hatchling_tier) {
     CHECK_NEAR(world.get<PlayerModifiers>(flower).petMoveSpeedScale, 1.04, 1e-12);
 }
 
-TEST(zorr_bio_biologist_retains_stem_cell_eligibility_without_damage_credit) {
+TEST(veil_bio_biologist_retains_stem_cell_eligibility_without_damage_credit) {
     const auto& content = shippedContent();
     const auto stemType = content.mobIndex("bio_stem_cell");
     const auto scientistType = content.mobIndex("bio_biologist");
@@ -326,7 +326,7 @@ TEST(zorr_bio_biologist_retains_stem_cell_eligibility_without_damage_credit) {
     if (claims && !claims->recipients.empty()) CHECK_EQ(claims->recipients.front().player, qualified);
 }
 
-TEST(zorr_bio_acid_spills_and_diamond_shatters_only_on_break) {
+TEST(veil_bio_acid_spills_and_diamond_shatters_only_on_break) {
     const auto& content = shippedContent();
     World world;
     CommandBuffer commands{world};
@@ -386,7 +386,7 @@ TEST(zorr_bio_acid_spills_and_diamond_shatters_only_on_break) {
     CHECK_EQ(shards, 6);
 }
 
-TEST(zorr_bio_cancer_uses_one_subdivision_without_additional_rewards) {
+TEST(veil_bio_cancer_uses_one_subdivision_without_additional_rewards) {
     const auto& content = shippedContent();
     World world;
     Terrain terrain;
@@ -436,7 +436,7 @@ TEST(zorr_bio_cancer_uses_one_subdivision_without_additional_rewards) {
     CHECK_EQ(copies, 1);
 }
 
-TEST(zorr_bio_cancer_is_consumed_and_pill_treats_it_at_full_health) {
+TEST(veil_bio_cancer_is_consumed_and_pill_treats_it_at_full_health) {
     const auto& content = shippedContent();
     World world;
     CommandBuffer commands{world};
@@ -468,7 +468,7 @@ TEST(zorr_bio_cancer_is_consumed_and_pill_treats_it_at_full_health) {
     CHECK(world.get<Health>(flower).max > reduced);
 }
 
-TEST(zorr_bio_blood_patches_strip_wild_mob_armor_and_chloroplast_scales_shields) {
+TEST(veil_bio_blood_patches_strip_wild_mob_armor_and_chloroplast_scales_shields) {
     const auto& content = shippedContent();
     World world;
     CommandBuffer commands{world};
@@ -517,7 +517,7 @@ TEST(zorr_bio_blood_patches_strip_wild_mob_armor_and_chloroplast_scales_shields)
     CHECK_EQ(world.get<Health>(mob).current, 100.0);
 }
 
-TEST(zorr_bio_job_application_suppresses_the_chasing_head_on_first_tail_contact) {
+TEST(veil_bio_job_application_suppresses_the_chasing_head_on_first_tail_contact) {
     std::string error;
     CHECK(loadContent(dataDir(), error));
     if (!error.empty()) return;
@@ -602,7 +602,7 @@ TEST(zorr_bio_job_application_suppresses_the_chasing_head_on_first_tail_contact)
     }
 }
 
-TEST(zorr_bio_oxygen_extends_burning_without_creating_a_second_damage_source) {
+TEST(veil_bio_oxygen_extends_burning_without_creating_a_second_damage_source) {
     const auto& content = shippedContent();
     World world;
     CombatSystem combat;
@@ -671,7 +671,7 @@ TEST(zorr_bio_oxygen_extends_burning_without_creating_a_second_damage_source) {
     CHECK_NEAR(world.get<Health>(mob).current, 99.8, 1e-8);
 }
 
-TEST(zorr_bio_fire_and_fire_bomb_use_the_shared_burn_field) {
+TEST(veil_bio_fire_and_fire_bomb_use_the_shared_burn_field) {
     const auto& content = shippedContent();
     const auto fire = content.petalIndex("fire");
     const auto bomb = content.petalIndex("fire_bomb");
@@ -728,7 +728,7 @@ TEST(zorr_bio_fire_and_fire_bomb_use_the_shared_burn_field) {
 }
 
 #ifndef __EMSCRIPTEN__
-TEST(zorr_bio_micro_and_lab_centre_pads_round_trip_without_bounce) {
+TEST(veil_bio_micro_and_lab_centre_pads_round_trip_without_bounce) {
     Harness h("bio-centre", [](const std::string& path) {
         seedUser(path, "biocentre", "password7");
     }, dataDir(), 0);
@@ -790,7 +790,7 @@ TEST(zorr_bio_micro_and_lab_centre_pads_round_trip_without_bounce) {
     }
 }
 
-TEST(zorr_bio_fire_burns_a_mob_through_a_connected_client_loadout) {
+TEST(veil_bio_fire_burns_a_mob_through_a_connected_client_loadout) {
     Harness h("bio-fire", [](const std::string& path) {
         seedUser(path, "biofire", "password7");
         seedStack(path, "biofire", "petal_fire", Rarity::Common, 1);
@@ -882,7 +882,7 @@ TEST(assembler_output_capacity_handles_full_partial_and_reused_stacks) {
     CHECK_EQ(assemblerOutputCapacity(0, kMaxStackCount + 1LL, 0), 0);
 }
 
-TEST(zorr_bio_assembler_rotates_at_the_hour_and_enforces_atomic_account_cooldown) {
+TEST(veil_bio_assembler_rotates_at_the_hour_and_enforces_atomic_account_cooldown) {
     static double epoch = 24.0 * kBioAssemblerRotationMillis + 10.0;
     epoch = 24.0 * kBioAssemblerRotationMillis + 10.0;
     Harness h("bio-assembler", [](const std::string& path) {
@@ -949,7 +949,7 @@ TEST(zorr_bio_assembler_rotates_at_the_hour_and_enforces_atomic_account_cooldown
     }));
     const auto refused = assemble(1);
     CHECK(!refused.success);
-    CHECK_EQ(refused.reason, std::string("The Bio assembler is cooling down."));
+    CHECK_EQ(refused.reason, std::string("The Sporeheart assembler is cooling down."));
     CHECK_EQ(client.profile().stackCount(rna, Rarity::Common), 4u);
     epoch += kBioAssemblerCooldownMillis;
     CHECK(assemble(1).success);
@@ -982,7 +982,7 @@ TEST(zorr_bio_assembler_rotates_at_the_hour_and_enforces_atomic_account_cooldown
     }));
 }
 
-TEST(zorr_bio_new_assembler_slots_trade_real_inventory) {
+TEST(veil_bio_new_assembler_slots_trade_real_inventory) {
     static double epoch;
     epoch = 4 * kBioAssemblerRotationMillis + 50.0;
     Harness h("bio-new-slots", [](const std::string& path) {
@@ -1040,7 +1040,7 @@ TEST(zorr_bio_new_assembler_slots_trade_real_inventory) {
 }
 
 
-TEST(zorr_all_imported_petals_equip_and_run_through_a_connected_client) {
+TEST(veil_all_imported_petals_equip_and_run_through_a_connected_client) {
     const auto& registry = shippedContent();
     static const std::vector<std::string> variants{
         "magic_agarbatti", "magic_air", "magic_antennae", "magic_arctic_banana",
@@ -1090,7 +1090,7 @@ TEST(zorr_all_imported_petals_equip_and_run_through_a_connected_client) {
             item.id.rfind("arctic_", 0) == 0 || item.id.rfind("bio_", 0) == 0 ||
             item.id.rfind("jurassic_", 0) == 0;
     };
-    Harness h("zorr-all-equip", [&](const std::string& path) {
+    Harness h("veil-all-equip", [&](const std::string& path) {
         seedUser(path, "allpetals", "password7");
         for (std::uint16_t i = 0; i < registry.petalCount(); ++i)
             if (imported(registry.petal(i)))
@@ -1144,10 +1144,10 @@ TEST(zorr_all_imported_petals_equip_and_run_through_a_connected_client) {
     std::printf("  %d imported petals: real client equip acknowledgement and attack/defend ticks\n", checked);
 }
 
-TEST(zorr_all_bio_slots_and_native_base_routes_settle_real_inventory) {
+TEST(veil_all_bio_slots_and_native_base_routes_settle_real_inventory) {
  static double epoch=0;
  const auto& registry=shippedContent();
- Harness h("all-zorr-recipes",[&](const std::string& path){
+ Harness h("all-veil-recipes",[&](const std::string& path){
   seedUser(path,"allrecipebuilder","password7");
   for(std::size_t i=0;i<registry.petalCount();++i)
    seedStack(path,"allrecipebuilder",("petal_"+registry.petal(static_cast<std::uint16_t>(i)).id).c_str(),Rarity::Super,10000);
@@ -1229,9 +1229,9 @@ TEST(jurassic_links_both_jungles_and_stocks_all_fifteen_species) {
         std::uint32_t centreCollisionHash;
     };
     for (const auto& [id, expectedWalls, tileHash, centreHash] : {
-             Layout{"jurassic", 5083, 1962760074u, 793317559u},
-             Layout{"jurassic_pangea", 6175, 3646136026u, 3094947141u},
-             Layout{"jurassic_tectonics", 5661, 2681293992u, 3282578394u}}) {
+             Layout{"jurassic", 5126, 890161679u, 800654733u},
+             Layout{"jurassic_pangea", 5857, 3984955418u, 1885300386u},
+             Layout{"jurassic_tectonics", 5270, 3833592569u, 2157667116u}}) {
         const Realm realm = maps.realmOfId(id, found);
         CHECK(found);
         if (!found) continue;
@@ -1347,13 +1347,13 @@ TEST(feedback_3620_void_astral_and_null_pads_keep_the_prestige_tier_both_ways) {
     Rng rng{42};
     for (int level : {0, 1, 2}) {
         bool found = false;
-        const Realm plain = maps.realmOfId("zorr_void", found);
+        const Realm plain = maps.realmOfId("veil_void", found);
         CHECK(found);
         Realm originRealm = level == 0 ? plain : maps.prestigeRealm(plain, found, level);
         CHECK(found);
         const auto* origin = maps.forRealm(originRealm);
         if (!origin) continue;
-        for (const char* id : {"zorr_astral", "zorr_null"}) {
+        for (const char* id : {"veil_astral", "veil_null"}) {
             const Realm target = maps.realmOfId(id, found);
             CHECK(found);
             const Realm expected = level == 0 ? target : maps.prestigeRealm(target, found, level);
@@ -1454,7 +1454,7 @@ TEST(jurassic_original_ground_and_rock_wall_render_in_game) {
     for (const char* material : {"ground", "wall"}) {
         for (int y = 0; y < 4; ++y) {
             for (int x = 0; x < 4; ++x) {
-                const std::string tile = std::string("jurassic_zorr_") + material + "_" +
+                const std::string tile = std::string("jurassic_veil_") + material + "_" +
                     std::to_string(x) + "_" + std::to_string(y) + ".svg";
                 CHECK(sprites.tileArt(tile) != nullptr);
             }
@@ -2211,7 +2211,7 @@ TEST(late_biomes_have_both_prestige_twins_after_existing_realms) {
     std::string error;
     CHECK(maps.load(dataDir(), nullptr, error));
     const std::array<const char*, 7> biomes{
-        "zorr_void", "bio", "bio_micro", "bio_lab", "zorr_arctic", "zorr_glacier", "zorr_polar"
+        "veil_void", "bio", "bio_micro", "bio_lab", "veil_arctic", "veil_glacier", "veil_polar"
     };
     for (std::size_t i = 0; i < biomes.size(); ++i) {
         bool found = false;
@@ -4926,7 +4926,7 @@ TEST(practice_history_round_trips_real_timed_trial_and_publication) {
     CHECK(viewer.practiceBoard().published.empty());
 }
 
-TEST(zorr_dna_hatches_bio_and_other_eggs_at_the_actual_tier) {
+TEST(veil_dna_hatches_bio_and_other_eggs_at_the_actual_tier) {
     const auto& registry = shippedContent();
     const auto trial = [&](const char* id, Rarity eggTier, Rarity dnaTier,
                            Rarity normal, int dnaCopies, Rarity promoted, int minUpgrades, int maxUpgrades) {
@@ -4997,7 +4997,7 @@ TEST(zorr_dna_hatches_bio_and_other_eggs_at_the_actual_tier) {
     }
 }
 
-TEST(zorr_bio_blood_cells_fire_their_own_ammo) {
+TEST(veil_bio_blood_cells_fire_their_own_ammo) {
     std::string error;
     CHECK(loadContent(dataDir(), error));
     if (!error.empty()) return;
@@ -5047,7 +5047,7 @@ TEST(deep_imported_bands_offer_eternals_only_after_prestige_two_promotion) {
     std::string error;
     CHECK(maps.load(dataDir(), nullptr, error));
     for (const std::string stem : {"jurassic", "jurassic_pangea", "jurassic_tectonics",
-                                   "bio", "bio_micro", "bio_lab", "zorr_void", "zorr_arctic"}) {
+                                   "bio", "bio_micro", "bio_lab", "veil_void", "veil_arctic"}) {
         for (const std::string prefix : {"", "prestige_", "prestige_2_"}) {
             bool found = false;
             const auto realm = maps.realmOfId(prefix + stem, found);
@@ -5083,9 +5083,9 @@ TEST(feedback273_jungle_void_pad_transfers_a_connected_player) {
     const auto& maps=h.server.worldMaps(); bool jungleFound=false; const Realm jungle=maps.realmOfId("jungle",jungleFound); CHECK(jungleFound); if(!jungleFound)return; world.get<Transform>(player).realm=jungle; const auto* map=maps.forRealm(jungle);
     CHECK(map && map->id()=="jungle"); if(!map)return;
     const MapElement* pad=nullptr;
-    for(const auto& e:map->elements())if(e.kind==MapElementKind::Teleporter && e.targetMap=="zorr_void")pad=&e;
+    for(const auto& e:map->elements())if(e.kind==MapElementKind::Teleporter && e.targetMap=="veil_void")pad=&e;
     CHECK(pad);if(!pad)return;
-    bool found=false;const Realm destination=maps.realmOfId("zorr_void",found);CHECK(found);
+    bool found=false;const Realm destination=maps.realmOfId("veil_void",found);CHECK(found);
     CHECK(!h.server.terrain().resolveWall(pad->centre(),kPlayerBaseRadius,jungle).collided);
     for(int tick=0;tick<100 && realmOf(world,player)==jungle;++tick){world.get<Transform>(player).position=pad->centre();h.step(1,{&client});}
     CHECK_EQ(realmOf(world,player),destination);

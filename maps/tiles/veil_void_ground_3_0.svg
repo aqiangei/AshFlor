@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<path fill="#493d67" d="M0 0H256V256H0Z"/>
+<path fill="#40365d" d="M22 75l-7 5l-4 -4l6 -4ZM63 37l-7 5l-4 -4l6 -4ZM173 80l-7 5l-4 -4l6 -4ZM146 115l8 -3l4 6l-9 3ZM118 135l-7 5l-4 -4l6 -4Z"/>
+<path fill="#564672" d="M225 36l4 -4l6 2l-3 5ZM149 153l-7 5l-4 -4l6 -4ZM22 166l8 -3l4 6l-9 3ZM191 114l8 -3l4 6l-9 3ZM140 88l8 -3l4 6l-9 3Z"/>
+<g transform="translate(159 125) rotate(30) scale(0.45)">
+<path fill="#564672" stroke="#40365d" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" d="M0-40L10-10L31 0L10 10L0 40L-10 10L-31 0L-10-10Z"/>
+<path fill="#40365d" d="M0-16L7 0L0 16L-7 0Z"/>
+</g>
+</svg>

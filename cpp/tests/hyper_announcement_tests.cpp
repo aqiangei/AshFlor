@@ -22,9 +22,9 @@ TEST(a_hyper_spawn_on_another_map_names_the_map_in_chinese) {
     ui::setLanguage(ui::Language::Zh);const auto result=ui::localizeChatText(line);
     CHECK(result.find("超凡")!=std::string::npos);CHECK(result.find("已在白蚁丘生成！")!=std::string::npos);
     CHECK(result.find("Termite")==std::string::npos);CHECK(result.find("</b>")!=std::string::npos);
-    // A map the table has no name for keeps the one the server sent.
-    const std::string astral="<b data-mob='bee' data-map='zorr_astral' style=\"color: #ff0000;\">A Hyper Bee has spawned in Astral!</b>";
-    CHECK(ui::localizeChatText(astral).find("已在Astral生成！")!=std::string::npos);
+    // The renamed map uses its localized label even with an older display name.
+    const std::string astral="<b data-mob='bee' data-map='veil_astral' style=\"color: #ff0000;\">A Hyper Bee has spawned in Astral!</b>";
+    CHECK(ui::localizeChatText(astral).find("已在星潮渡生成！")!=std::string::npos);
     ui::setLanguage(ui::Language::En);CHECK_EQ(ui::localizeChatText(line),line);
     ui::setLanguage(before);
 }

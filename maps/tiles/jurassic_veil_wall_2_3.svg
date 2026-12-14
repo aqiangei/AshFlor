@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<path fill="#503f35" d="M0 0H256V256H0Z"/>
+<g transform="translate(0 0) scale(2.0 1)">
+<g transform="translate(64 64) rotate(180) scale(1)">
+<g transform="translate(-64 -64) rotate(0) scale(1)">
+<path fill="#745443" d="M5 24L23 7L98 5L122 26L119 94L94 120L28 122L5 104Z"/>
+<g transform="translate(3 1) rotate(0) scale(0.935)">
+<path fill="#a37650" d="M5 24L23 7L98 5L122 26L119 94L94 120L28 122L5 104Z"/>
+</g>
+</g>
+</g>
+</g>
+<g transform="translate(128 64) rotate(0) scale(1)">
+</g>
+<g transform="translate(0 128) scale(1.296875 1)">
+<g transform="translate(64 64) rotate(180) scale(1)">
+<g transform="translate(-64 -64) rotate(0) scale(1)">
+<path fill="#745443" d="M5 24L23 7L98 5L122 26L119 94L94 120L28 122L5 104Z"/>
+<g transform="translate(3 1) rotate(0) scale(0.935)">
+<path fill="#a37650" d="M5 24L23 7L98 5L122 26L119 94L94 120L28 122L5 104Z"/>
+</g>
+</g>
+</g>
+</g>
+<g transform="translate(83 192) rotate(0) scale(1)">
+</g>
+<g transform="translate(166 128) scale(0.703125 1)">
+<g transform="translate(64 64) rotate(180) scale(1)">
+<g transform="translate(-64 -64) rotate(0) scale(1)">
+<path fill="#745443" d="M5 24L23 7L98 5L122 26L119 94L94 120L28 122L5 104Z"/>
+<g transform="translate(3 1) rotate(0) scale(0.935)">
+<path fill="#a37650" d="M5 24L23 7L98 5L122 26L119 94L94 120L28 122L5 104Z"/>
+</g>
+</g>
+</g>
+</g>
+<g transform="translate(211 192) rotate(0) scale(1)">
+</g>
+</svg>

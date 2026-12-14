@@ -6,7 +6,7 @@
 #include "server_harness.h"
 #include "server/systems/petals.h"
 #include "test_data.h"
-#include "shared/game/zorr_mana.h"
+#include "shared/game/veil_mana.h"
 
 #include <cstdio>
 

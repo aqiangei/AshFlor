@@ -1,6 +1,6 @@
 #include "test.h"
 #include "shared/game/terrain.h"
-#include "shared/game/zorr_mana.h"
+#include "shared/game/veil_mana.h"
 #include <set>
 #include "test_data.h"
 #include "client/ui/chat_i18n.h"
@@ -387,7 +387,7 @@ TEST(chromosome_repair_tooltip_identifies_the_budget_and_durability_cap) {
     ui::setLanguage(language);
 }
 
-TEST(zorr_feedback_mana_restorers_form_with_an_empty_innate_pool) {
+TEST(veil_feedback_mana_restorers_form_with_an_empty_innate_pool) {
     for (const char* id : {"magic_dahlia", "magic_arctic_banana", "magic_arctic_ice_rose",
                           "magic_fries", "magic_sunflower", "magic_starfish",
                           "magic_lily_pad", "magic_vampire_fang"}) {
@@ -417,7 +417,7 @@ TEST(zorr_feedback_mana_restorers_form_with_an_empty_innate_pool) {
     CHECK(registry.petalStats(registry.petalIndex("magic_arctic_emerald"), Rarity::Common).requiredMana > 0);
 }
 
-TEST(zorr_feedback_worn_magic_is_paid_once_per_tick_even_while_broken) {
+TEST(veil_feedback_worn_magic_is_paid_once_per_tick_even_while_broken) {
     for (const char* id : {"magic_void_opal", "magic_void_relativity", "magic_void_singularity",
                           "magic_topaz", "magic_citron", "magic_cutter", "magic_ruby",
                           "magic_arctic_sapphire", "magic_void_antimatter", "magic_void_mask",
@@ -504,7 +504,7 @@ TEST(magic_opal_preserves_direct_damage_on_a_missed_roll) {
     }
 }
 
-TEST(zorr_feedback_mana_balance_uses_leaf_rate_and_strongest_hemoglobin) {
+TEST(veil_feedback_mana_balance_uses_leaf_rate_and_strongest_hemoglobin) {
     const auto& registry = testsupport::shippedContent();
     for (Rarity tier : {Rarity::Common, Rarity::Mythic, Rarity::Unique, Rarity::Ascendant}) {
         const auto stats = [&](const char* id) { return registry.petalStats(registry.petalIndex(id), tier); };
@@ -531,7 +531,7 @@ TEST(zorr_feedback_mana_balance_uses_leaf_rate_and_strongest_hemoglobin) {
     CHECK_NEAR(blood.world.get<PlayerModifiers>(blood.player).hemoglobinHealBonus, 0.24, 1e-8);
 }
 
-TEST(zorr_feedback_magical_bomb_fields_stack_after_separate_shells_break) {
+TEST(veil_feedback_magical_bomb_fields_stack_after_separate_shells_break) {
     for (const char* id : {"magic_void_fire_bomb", "magic_gas_bomb"}) {
         ArcticBlast rig(id, Rarity::Common, "mana_orb");
         for (int slot = 1; slot < 4; ++slot) rig.equip(slot, id);
@@ -562,7 +562,7 @@ TEST(zorr_feedback_magical_bomb_fields_stack_after_separate_shells_break) {
     }
 }
 
-TEST(zorr_feedback_separate_missiles_and_berry_arcs_keep_their_damage) {
+TEST(veil_feedback_separate_missiles_and_berry_arcs_keep_their_damage) {
     for (const char* id : {"magic_hel_missile", "magic_viper", "magic_arctic_blueberries", "magic_rocket"}) {
         const std::string_view name(id);
         ArcticBlast rig(id, Rarity::Common, "mana_orb");
@@ -598,7 +598,7 @@ TEST(zorr_feedback_separate_missiles_and_berry_arcs_keep_their_damage) {
     }
 }
 
-TEST(zorr_feedback_lightning_riders_stack_from_separate_petals) {
+TEST(veil_feedback_lightning_riders_stack_from_separate_petals) {
     for (const char* id : {"magic_lightning", "magic_hel_lightning", "magic_usain_bolt"}) {
         const std::string_view name(id);
         ArcticBlast rig(id, Rarity::Common, "mana_orb");
@@ -625,7 +625,7 @@ TEST(zorr_feedback_lightning_riders_stack_from_separate_petals) {
     }
 }
 
-TEST(zorr_feedback_contact_and_radiation_sources_stack_without_refreshing_other_copies) {
+TEST(veil_feedback_contact_and_radiation_sources_stack_without_refreshing_other_copies) {
     const Vec2 at{5300, 5300};
     for (const char* id : {"magic_gas", "magic_bubonic_plague"}) {
         ArcticBlast rig(id, Rarity::Common, "mana_orb");
@@ -677,7 +677,7 @@ TEST(zorr_feedback_contact_and_radiation_sources_stack_without_refreshing_other_
     for (const auto& burn : refreshed.burns) CHECK_NEAR(burn.untilMillis, 8500.0, 1e-8);
 }
 
-TEST(zorr_feedback_spills_keep_the_soap_bonus_after_swap_and_expire_at_the_new_limit) {
+TEST(veil_feedback_spills_keep_the_soap_bonus_after_swap_and_expire_at_the_new_limit) {
     ArcticBlast rig("void_soap");
     const auto& spill = rig.registry.petal(rig.registry.petalIndex("latrine")).spill;
     const Vec2 at{5300, 5300};
@@ -704,7 +704,7 @@ TEST(zorr_feedback_spills_keep_the_soap_bonus_after_swap_and_expire_at_the_new_l
     CHECK_EQ((Query<GroundEffect, Lifetime>{rig.world}.without<Dead>().count()), kFluidPoolLimit);
 }
 
-TEST(zorr_feedback_magic_sacrifice_uses_local_rosters_petal_tier_and_fission) {
+TEST(veil_feedback_magic_sacrifice_uses_local_rosters_petal_tier_and_fission) {
     WorldMaps maps;
     Terrain terrain;
     std::string error;
@@ -712,9 +712,9 @@ TEST(zorr_feedback_magic_sacrifice_uses_local_rosters_petal_tier_and_fission) {
     if (!error.empty()) return;
     SpawnSystem spawning;
     spawning.worldMaps = &maps;
-    for (const char* mapId : {"garden", "ocean", "zorr_void"}) {
+    for (const char* mapId : {"garden", "ocean", "veil_void"}) {
         const bool split = std::string_view(mapId) == "ocean";
-        const Rarity tier = std::string_view(mapId) == "zorr_void" ? Rarity::Apex : Rarity::Ascendant;
+        const Rarity tier = std::string_view(mapId) == "veil_void" ? Rarity::Apex : Rarity::Ascendant;
         ArcticBlast rig(split ? "fission" : "basic", tier);
         bool found = false;
         const Realm realm = maps.realmOfId(mapId, found);
@@ -1600,7 +1600,7 @@ TEST(arctic_nuke_kill_and_pickup_use_the_arctic_splitter_drop) {
 TEST(arctic_names_descriptions_and_notice_follow_the_language_setting) {
     const auto& content = testsupport::shippedContent();
     const auto oldLanguage = ui::language();
-    const std::string notice = "Frozen Mark: sent to Arctic. Use /mark-return to go back.";
+    const std::string notice = "Frozen Mark: sent to Frostridge. Use /mark-return to go back.";
     ui::setLanguage(ui::Language::Zh);
     int petals = 0;
     for (std::uint16_t i = 0; i < content.petalCount(); ++i) {
@@ -1621,19 +1621,19 @@ TEST(arctic_names_descriptions_and_notice_follow_the_language_setting) {
     }
     CHECK_EQ(mobs, 17);
     CHECK(ui::localizeChatText(notice) != notice);
-    CHECK(std::string(ui::biomeTr("zorr_arctic", "Arctic")) != "Arctic");
+    CHECK(std::string(ui::biomeTr("veil_arctic", "Arctic")) != "Arctic");
     ui::setLanguage(ui::Language::En);
     CHECK_EQ(ui::localizeChatText(notice), notice);
-    CHECK_EQ(std::string(ui::biomeTr("zorr_arctic", "Arctic")), "Arctic");
+    CHECK_EQ(std::string(ui::biomeTr("veil_arctic", "Arctic")), "Arctic");
     const auto& nuke = content.petal(content.petalIndex("arctic_nuke"));
-    CHECK_EQ(std::string(ui::petalNameTr(nuke.id, nuke.name.c_str())), "Nuke");
+    CHECK_EQ(std::string(ui::petalNameTr(nuke.id, nuke.name.c_str())), "Blizzard Core");
     CHECK_EQ(std::string(ui::petalDescTr(nuke.id, nuke.description.c_str())),
              "Detonates on contact or break, then triggers several blasts around the first.");
     ui::setLanguage(oldLanguage);
 }
 
 TEST(arctic_eggs_match_original_species_count_tier_and_hatch_delay) {
-    // Zorr's public client egg definitions. Omega and Unique occupy AshFlor's
+    // Veil's public client egg definitions. Omega and Unique occupy AshFlor's
     // Eternal and Hyper rungs in the same order.
     struct Egg {
         const char* id;
@@ -1769,7 +1769,7 @@ TEST(ready_igloo_egg_hatches_when_other_summons_free_a_slot) {
     for (std::size_t i = 1; i < otherSummons.size(); ++i) CHECK(rig.world.isAlive(otherSummons[i]));
 }
 
-TEST(zorr_soap_expands_liquid_fields_without_scaling_damage) {
+TEST(veil_soap_expands_liquid_fields_without_scaling_damage) {
     ArcticBlast rig("basic");
     const auto& acid = rig.registry.petal(rig.registry.petalIndex("acid")).spill;
     double now = 4050;
@@ -1931,7 +1931,7 @@ TEST(arctic_wild_nuke_blast_targets_enemy_faction) {
     CHECK_NEAR(rig.world.get<Health>(ally).current, 1000, 1e-6);
 }
 
-TEST(zorr_mechanic_cyanide_extends_live_poison_and_keeps_credit) {
+TEST(veil_mechanic_cyanide_extends_live_poison_and_keeps_credit) {
     ArcticBlast rig("void_cyanide");
     const auto live = rig.liveIn(0);
     CHECK(!live.empty());
@@ -1952,7 +1952,7 @@ TEST(zorr_mechanic_cyanide_extends_live_poison_and_keeps_credit) {
     CHECK(!rig.world.has<Afflictions>(clean));
 }
 
-TEST(zorr_mechanic_dizzy_has_a_single_direct_contact_bonus) {
+TEST(veil_mechanic_dizzy_has_a_single_direct_contact_bonus) {
     ArcticBlast rig("void_dizzy", Rarity::Super);
     rig.equip(1, "void_dizzy", Rarity::Common);
     rig.equip(2, "wound", Rarity::Super);
@@ -2012,7 +2012,7 @@ TEST(only_wound_drains_health_even_when_dizzy_gives_the_stronger_bonus) {
     }
 }
 
-TEST(zorr_mechanic_void_fire_lights_without_contact_damage) {
+TEST(veil_mechanic_void_fire_lights_without_contact_damage) {
     ArcticBlast rig("void_fire");
     const auto live = rig.liveIn(0);
     CHECK(!live.empty());
@@ -2029,7 +2029,7 @@ TEST(zorr_mechanic_void_fire_lights_without_contact_damage) {
     CHECK(rig.world.get<Health>(mob).current < 1000);
 }
 
-TEST(zorr_mechanic_cryo_freezes_near_and_not_far) {
+TEST(veil_mechanic_cryo_freezes_near_and_not_far) {
     ArcticBlast rig("void_cryo_bomb");
     const Vec2 at = rig.armBomb();
     const auto near = rig.mob(at + Vec2{30,0});
@@ -2042,7 +2042,7 @@ TEST(zorr_mechanic_cryo_freezes_near_and_not_far) {
     CHECK(!rig.world.has<Afflictions>(far));
 }
 
-TEST(zorr_mechanic_fire_bomb_keeps_blast_and_burns_per_bomb) {
+TEST(veil_mechanic_fire_bomb_keeps_blast_and_burns_per_bomb) {
     ArcticBlast rig("void_fire_bomb");
     const Vec2 at = rig.armBomb();
     const auto near = rig.mob(at + Vec2{30,0});
@@ -2416,7 +2416,7 @@ TEST(soap_and_acid_tooltips_display_original_rate_units_in_both_languages) {
     ui::setLanguage(previous);
 }
 
-TEST(zorr_mechanic_soap_widens_a_single_lava_pool) {
+TEST(veil_mechanic_soap_widens_a_single_lava_pool) {
     for(bool soap : {false,true}) {
         ArcticBlast rig("basic");
         if(soap) rig.equip(1,"void_soap",Rarity::Super);
@@ -2436,7 +2436,7 @@ TEST(zorr_mechanic_soap_widens_a_single_lava_pool) {
     }
 }
 
-TEST(zorr_mechanic_soap_expands_blood_without_changing_shred) {
+TEST(veil_mechanic_soap_expands_blood_without_changing_shred) {
     for (bool soap : {false, true}) for (bool talent : {false, true}) {
         ArcticBlast rig("blood");
         if (soap) rig.equip(1, "void_soap");
@@ -2474,7 +2474,7 @@ TEST(acid_spill_hits_the_new_radius_with_the_tuned_damage) {
     CHECK_EQ(rig.world.get<Health>(far).current, 1000.0);
 }
 
-TEST(zorr_mechanic_soap_applies_to_all_configured_liquid_fields) {
+TEST(veil_mechanic_soap_applies_to_all_configured_liquid_fields) {
     ArcticBlast rig("basic");
     struct Rates { const char* id; double common; double super; double hyper; };
     for (const Rates row : {Rates{"acid", 11, 46, 56}, {"lava", 11, 46, 56},
@@ -2509,7 +2509,7 @@ TEST(zorr_mechanic_soap_applies_to_all_configured_liquid_fields) {
     }
 }
 
-TEST(zorr_mechanic_void_opal_enables_each_eligible_tier) {
+TEST(veil_mechanic_void_opal_enables_each_eligible_tier) {
     ArcticBlast rig("void_opal", Rarity::Rare);
     rig.petals.foldModifiers(rig.world, rig.registry);
     auto tiers = rig.world.get<PlayerModifiers>(rig.player).opalTiers;
@@ -2520,7 +2520,7 @@ TEST(zorr_mechanic_void_opal_enables_each_eligible_tier) {
     CHECK(!tiers[0] && !tiers[1] && !tiers[2]);
 }
 
-TEST(zorr_mechanic_comb_applies_poison_and_burn_on_contact) {
+TEST(veil_mechanic_comb_applies_poison_and_burn_on_contact) {
     ArcticBlast rig("void_comb");
     rig.tickPetals(4600);
     const auto live = rig.liveIn(0);
@@ -2537,7 +2537,7 @@ TEST(zorr_mechanic_comb_applies_poison_and_burn_on_contact) {
     CHECK(status->burns.front().owner == rig.player);
 }
 
-TEST(zorr_mechanic_mirror_and_dvd_spawn_armored) {
+TEST(veil_mechanic_mirror_and_dvd_spawn_armored) {
     for (const char* id : {"void_mirror", "void_dvd"}) {
         ArcticBlast rig(id);
         const auto live = rig.liveIn(0);
@@ -2558,7 +2558,7 @@ TEST(zorr_mechanic_mirror_and_dvd_spawn_armored) {
     if (status && !status->burns.empty()) CHECK_NEAR(status->burns.front().perSecond, 3, 1e-6);
 }
 
-TEST(zorr_mechanic_horn_and_fan_use_the_strongest_worn_bonus) {
+TEST(veil_mechanic_horn_and_fan_use_the_strongest_worn_bonus) {
     ArcticBlast rig("void_horn", Rarity::Super);
     rig.equip(1, "void_horn");
     rig.equip(2, "void_fan", Rarity::Rare);
@@ -2577,7 +2577,7 @@ TEST(zorr_mechanic_horn_and_fan_use_the_strongest_worn_bonus) {
     CHECK_NEAR(mods.summonDamageScale, 1, 1e-6);
     CHECK_NEAR(mods.fireResistance, 0, 1e-6);
 }
-TEST(zorr_mechanic_horn_updates_an_existing_summon_and_restores_damage) {
+TEST(veil_mechanic_horn_updates_an_existing_summon_and_restores_damage) {
     ArcticBlast rig("egg");
     for (double now : {10000.0, 20000.0, 30000.0}) rig.tickPetals(now);
     std::vector<Entity> pets;
@@ -2823,7 +2823,7 @@ TEST(feedback_728_802_eggs_hatch_real_duplicates_and_replicate_ice_dragon_rarity
     }
 }
 
-TEST(zorr_reference_eyeball_homes_same_or_lower_tiers_and_gunpowder_speeds_missiles) {
+TEST(veil_reference_eyeball_homes_same_or_lower_tiers_and_gunpowder_speeds_missiles) {
     for (auto rarity : {Rarity::Common, Rarity::Rare, Rarity::Epic}) {
         for (bool supports : {false, true}) {
             ArcticBlast rig("missile", rarity);
@@ -2893,7 +2893,7 @@ TEST(eyeball_aims_charged_magic_missiles_through_their_effective_range) {
     checkLaunch("void_gamma_ray", Rarity::Unique, Rarity::Unique, 200, false);
 }
 
-TEST(zorr_reference_gunpowder_fivefold_contact_damage_requires_live_burn) {
+TEST(veil_reference_gunpowder_fivefold_contact_damage_requires_live_burn) {
     double plain=0;
     for (int burn : {0,1,2,3,4}) {
         ArcticBlast rig("void_gunpowder");
@@ -2915,7 +2915,7 @@ TEST(zorr_reference_gunpowder_fivefold_contact_damage_requires_live_burn) {
     }
 }
 
-TEST(zorr_reference_mask_powder_and_slime_use_the_standard_combat_stats) {
+TEST(veil_reference_mask_powder_and_slime_use_the_standard_combat_stats) {
     ArcticBlast rig("void_slime", Rarity::Rare);
     rig.equip(1,"void_mask");
     rig.equip(2,"void_powder");
@@ -3967,7 +3967,7 @@ TEST(magic_marble_survives_light_hits_and_shatters_when_durability_runs_out) {
     }
 }
 
-TEST(zorr_catalog_magic_blood_stinger_charges_health_only_when_it_forms) {
+TEST(veil_catalog_magic_blood_stinger_charges_health_only_when_it_forms) {
     ArcticBlast rig("basic");
     const auto step = [&](double now) {
         rig.petals.run(rig.world, rig.registry, now, 0.0, rig.commands);
@@ -4027,7 +4027,7 @@ TEST(arctic_emerald_rewards_only_the_player_whose_emerald_landed_a_hit) {
     }
 }
 
-TEST(zorr_catalog_magic_emerald_requires_a_paid_intact_copy) {
+TEST(veil_catalog_magic_emerald_requires_a_paid_intact_copy) {
     ArcticBlast rig("basic");
     rig.equip(0, "magic_arctic_emerald", Rarity::Rare);
     rig.world.get<ManaPool>(rig.player).current = 0.0;
@@ -4052,7 +4052,7 @@ TEST(zorr_catalog_magic_emerald_requires_a_paid_intact_copy) {
     CHECK_EQ(rig.world.get<PlayerModifiers>(rig.player).autoAbsorbTier, -1);
 }
 
-TEST(zorr_catalog_conditional_petals_activate_with_their_required_setup) {
+TEST(veil_catalog_conditional_petals_activate_with_their_required_setup) {
     std::string error;
     CHECK(loadContent(testsupport::dataDir(), error));
     if (!error.empty()) return;

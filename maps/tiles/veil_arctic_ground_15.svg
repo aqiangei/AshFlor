@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<path fill="#a3d7e2" d="M0 0H256V256H0Z"/>
+<path fill="#91c8db" d="M25 175l4 -4l6 2l-3 5ZM39 234l4 -4l6 2l-3 5ZM74 35l-7 5l-4 -4l6 -4ZM24 153l4 -4l6 2l-3 5ZM89 186l8 -3l4 6l-9 3Z"/>
+<path fill="#b6e2e9" d="M221 43l-7 5l-4 -4l6 -4ZM199 225l8 -3l4 6l-9 3ZM80 176l8 -3l4 6l-9 3ZM142 217l4 -4l6 2l-3 5ZM224 223l4 -4l6 2l-3 5Z"/>
+<g transform="translate(187 93) rotate(26) scale(0.55)">
+<g transform="translate(0 0) rotate(0) scale(1)">
+<path fill="none" stroke="#91c8db" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" d="M0-32V32M-10-26L0-17L10-26M-10 26L0 17L10 26"/>
+</g>
+<g transform="translate(0 0) rotate(60) scale(1)">
+<path fill="none" stroke="#91c8db" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" d="M0-32V32M-10-26L0-17L10-26M-10 26L0 17L10 26"/>
+</g>
+<g transform="translate(0 0) rotate(120) scale(1)">
+<path fill="none" stroke="#91c8db" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" d="M0-32V32M-10-26L0-17L10-26M-10 26L0 17L10 26"/>
+</g>
+<path fill="#b6e2e9" stroke="#91c8db" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M0-11L10-5V5L0 11L-10 5V-5Z"/>
+</g>
+</svg>

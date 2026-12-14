@@ -106,8 +106,8 @@ TEST(expansion_biomes_stock_natural_hypers_and_share_the_bio_slot) {
     step(1000.0);
     for (auto& clock : spawn.bossClocks()) clock.apexReadyMillis = 0.0;
     step(2000.0);
-    for (const std::string_view biome : {"bio", "jurassic", "zorr_void", "zorr_arctic",
-                                          "zorr_glacier", "zorr_polar"}) {
+    for (const std::string_view biome : {"bio", "jurassic", "veil_void", "veil_arctic",
+                                          "veil_glacier", "veil_polar"}) {
         int found = 0;
         for (const auto& map : maps.maps()) {
             if (map.biome() == biome && !map.prestige())
@@ -462,7 +462,7 @@ TEST(restored_hyper_clocks_spread_overdue_biomes_without_shortening_cooldowns) {
     constexpr double start = 1000.0;
     const std::vector<std::string> biomes = {
         "garden","desert","computer","ocean","jungle","hel","ant_hell","sewers",
-        "pyramid","cyberspace","jurassic","bio","zorr_void","zorr_arctic","zorr_glacier","zorr_polar"
+        "pyramid","cyberspace","jurassic","bio","veil_void","veil_arctic","veil_glacier","veil_polar"
     };
     // Some bosses were still alive at shutdown. Others died together, or
     // have a separate deadline that must stay where it was.
@@ -492,8 +492,8 @@ TEST(restored_hyper_clocks_spread_overdue_biomes_without_shortening_cooldowns) {
     }
     CHECK_EQ(times.size(),biomes.size());
     CHECK_EQ(spawned,1);
-    CHECK_NEAR(deadlines.at("zorr_arctic"),60000,1e-6);
-    CHECK_NEAR(deadlines.at("zorr_glacier"),600000,1e-6);
+    CHECK_NEAR(deadlines.at("veil_arctic"),60000,1e-6);
+    CHECK_NEAR(deadlines.at("veil_glacier"),600000,1e-6);
     double previous=-30000;
     for (double time : times) {
         CHECK(time-previous>=30000);

@@ -132,8 +132,8 @@ TEST(silverfish_antennae_point_along_the_in_game_facing) {
     }
 }
 
-TEST(zorr_drawn_dinosaurs_face_the_in_game_heading) {
-    // These are zorr's own drawings, which put the head at +x, the same way the
+TEST(veil_drawn_dinosaurs_face_the_in_game_heading) {
+    // These are veil's own drawings, which put the head at +x, the same way the
     // simulation's heading zero points, so they turn by the heading alone.
     const auto& content = testsupport::shippedContent();
     SpriteCache sprites;
@@ -209,7 +209,7 @@ int pixelsChangedIn(const std::vector<std::uint8_t>& a, const std::vector<std::u
     return changed;
 }
 
-/// Art recorded from zorr's walk cycles carries `data-motion="walk"` on its
+/// Art recorded from veil's walk cycles carries `data-motion="walk"` on its
 /// root, which plays the timeline by distance walked: mob `name` keeps the
 /// pose it stopped in however long it stands, and walking changes its picture
 /// inside every box of `moving` and nowhere inside `still`.
@@ -270,7 +270,7 @@ TEST(arctic_tick_feelers_walk_with_distance_and_nothing_behind_them_moves) {
 }
 
 TEST(arctic_ice_hornet_sways_as_a_whole_with_distance) {
-    // zorr's ice hornet has no walk cycle of its own; it sways about its
+    // veil's ice hornet has no walk cycle of its own; it sways about its
     // body's centre instead, which moves both of its ends.
     SpriteCache sprites;
     CHECK(sprites.build(testsupport::shippedContent(), testsupport::dataDir()));
@@ -533,9 +533,9 @@ bool endsWith(const std::string& text, const std::string& tail) {
 } // namespace
 
 TEST(egg_petals_are_vector_ellipses_and_no_two_share_their_colours) {
-    // An egg is zorr's egg drawing -- a fill, and a band of outline just inside
+    // An egg is veil's egg drawing -- a fill, and a band of outline just inside
     // its edge -- written as svg ellipses: sharp at any size, a few hundred
-    // bytes. Players tell eggs apart by those two colours, and zorr paints
+    // bytes. Players tell eggs apart by those two colours, and veil paints
     // three pairs alike (alien/angel, igloo/snowman, ghost/white hole: #2223
     // #1293 #2232), so no two eggs may share both.
     const ContentRegistry& content = shippedContent();

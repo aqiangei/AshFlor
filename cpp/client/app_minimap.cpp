@@ -702,8 +702,8 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
                     continue;
                 }
                 const auto& fallback = dest->displayName().empty() ? dest->id() : dest->displayName();
-                const bool arcane = element.targetMap == "zorr_void" ||
-                                    element.targetMap == "zorr_astral" || element.targetMap == "zorr_null";
+                const bool arcane = element.targetMap == "veil_void" ||
+                                    element.targetMap == "veil_astral" || element.targetMap == "veil_null";
                 minimapPortals_.push_back({element.centre(), ui::biomeTr(dest->templateId(), fallback.c_str()),
                                            false, arcane});
             }
@@ -970,12 +970,15 @@ void App::drawOnlineRoster(Canvas& canvas) {
                 prefix = "prestige_";
                 name.remove_prefix(9);
             }
-            const char* biome = (name == "Jurassic" || name == "jurassic") ? "jurassic" :
-                name == "Pangea" ? "jurassic_pangea" :
-                name == "Tectonics" ? "jurassic_tectonics" :
-                name == "Bio" ? "bio" :
-                name == "Micro" ? "bio_micro" :
-                name == "Lab" ? "bio_lab" : nullptr;
+            const char* biome = (name == "Fern Age" || name == "jurassic") ? "jurassic" :
+                name == "Amberwild" ? "jurassic_pangea" :
+                name == "Riftbed" ? "jurassic_tectonics" :
+                name == "Sporeheart" ? "bio" :
+                name == "Veinmaze" ? "bio_micro" :
+                name == "Seedvault" ? "bio_lab" :
+                name == "Mirrordeep" ? "veil_void" : name == "Starwake" ? "veil_astral" :
+                name == "Stillwell" ? "veil_null" : name == "Frostridge" ? "veil_arctic" :
+                name == "Icefall" ? "veil_glacier" : name == "Aurora" ? "veil_polar" : nullptr;
             locationLabel = location == "Rift" && zh ? "裂隙" :
                 biome ? ui::biomeTr(std::string(prefix) + biome, location.c_str()) : location;
         } else {

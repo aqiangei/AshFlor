@@ -342,8 +342,8 @@ bool AssemblerPanel::render(MenuContext& ctx, std::uint16_t mobIndex, Rarity tie
             // Nothing left the bag: the seats grow back and the reason takes
             // the line's place.
             if (phase_ == Phase::Assembling) phase_ = Phase::Idle;
-            if (outcome.reason == "The Bio assembler is cooling down.") {
-                refusal_ = trEnZh("The Bio assembler is cooling down.", "生化合成机冷却中。");
+            if (outcome.reason == "The Sporeheart assembler is cooling down.") {
+                refusal_ = trEnZh("The Sporeheart assembler is cooling down.", "孢心合成机冷却中。");
             } else {
                 refusal_ = outcome.reason.empty() ?
                     trEnZh("The assembler refused.", "合成失败。") : outcome.reason;

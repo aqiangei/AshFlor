@@ -127,17 +127,17 @@
       "prestige": true
     },
     {
-      "file": "zorr_void.tmj",
+      "file": "veil_void.tmj",
       "appendPrestige": true,
       "appendAfterPrestige": true
     },
     {
-      "file": "zorr_astral.tmj",
+      "file": "veil_astral.tmj",
       "appendPrestige": true,
       "appendAfterPrestige": true
     },
     {
-      "file": "zorr_null.tmj",
+      "file": "veil_null.tmj",
       "appendPrestige": true,
       "appendAfterPrestige": true
     },
@@ -206,17 +206,17 @@
       "appendAfterPrestige": true
     },
     {
-      "file": "zorr_arctic.tmj",
+      "file": "veil_arctic.tmj",
       "appendPrestige": true,
       "appendAfterPrestige": true
     },
     {
-      "file": "zorr_glacier.tmj",
+      "file": "veil_glacier.tmj",
       "appendPrestige": true,
       "appendAfterPrestige": true
     },
     {
-      "file": "zorr_polar.tmj",
+      "file": "veil_polar.tmj",
       "appendPrestige": true,
       "appendAfterPrestige": true
     },

@@ -64,7 +64,7 @@ TEST(assembler_rotation_visits_every_available_recipe_without_random_starvation)
     CHECK_EQ(seen.size(),17u);
 }
 
-TEST(zorr_base_material_routes_rotate_at_each_native_factory_tier_without_starvation){
+TEST(veil_base_material_routes_rotate_at_each_native_factory_tier_without_starvation){
     for(const char* type:{"assembler","cyber_assembler"})for(int tier=0;tier<=ladderIndex(Rarity::Unique);++tier){
         World w;Terrain terrain;NpcSystem npcs;
         Entity e=npcs.spawnNpc(w,terrain,data(),data().mobIndex(type),clampRarity(tier),{1000,1000},Realm::Overworld,0);
