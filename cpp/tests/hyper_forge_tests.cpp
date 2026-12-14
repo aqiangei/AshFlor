@@ -563,7 +563,7 @@ TEST(zenith_each_titan_has_one_owner_and_reclaims_equipment_at_the_quoted_price)
     CHECK(take(f.b,6,until));
     CHECK(!f.db.progress(f.a).loadout[0]);
     CHECK(!f.db.progress(f.a).loadoutPresets["K1"][0]);
-    CHECK_EQ(f.db.progress(f.a).itemCount(Rarity::Ascendant,"petal_rose"),19);
+    CHECK_EQ(f.db.progress(f.a).itemCount(Rarity::Ascendant,"petal_rose"),20);
     CHECK_EQ(f.db.progress(f.b).itemCount(Rarity::Ascendant,"petal_rose"),14);
     const auto state=hyperForgeState(f.db,"rose","zenith-garden");
     CHECK_EQ(state.protectedUntil,until+14LL*3600000);
@@ -571,7 +571,7 @@ TEST(zenith_each_titan_has_one_owner_and_reclaims_equipment_at_the_quoted_price)
     CHECK_EQ(hyperForgeState(f.db,"rose","zenith-jungle").owner,c);
     CHECK(!take(f.a,6,state.protectedUntil));
     CHECK(take(f.a,7,state.protectedUntil));
-    CHECK_EQ(f.db.progress(f.b).itemCount(Rarity::Ascendant,"petal_rose"),19);
+    CHECK_EQ(f.db.progress(f.b).itemCount(Rarity::Ascendant,"petal_rose"),20);
     CHECK_EQ(f.db.progress(f.b).itemCount(Rarity::Zenith,"petal_rose"),0);
     CHECK_EQ(zenithPrice(20),25);
 }
@@ -583,7 +583,7 @@ TEST(zenith_hammer_is_a_single_claim_from_apex_fragments) {
     CHECK_EQ(f.db.progress(f.a).itemCount(Rarity::Zenith,"petal_mjolnir"),1);
     CHECK(forgeHyper(f.db,f.b,"fragment",15LL*3600000,{},"zenith-garden",false,6).ok);
     CHECK_EQ(f.db.progress(f.a).itemCount(Rarity::Zenith,"petal_mjolnir"),0);
-    CHECK_EQ(f.db.progress(f.a).itemCount(Rarity::Ascendant,"petal_fragment"),5);
+    CHECK_EQ(f.db.progress(f.a).itemCount(Rarity::Ascendant,"petal_fragment"),6);
 }
 
 TEST(zenith_failed_save_rolls_back_both_accounts_and_owner) {

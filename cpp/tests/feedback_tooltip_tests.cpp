@@ -8,6 +8,27 @@
 #include "shared/game/config.h"
 using namespace flix;
 
+TEST(void_horn_tooltip_tracks_grades_beyond_hyper) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto index = content().petalIndex("void_horn");
+    const auto previous = ui::language();
+    for (auto language : {ui::Language::En, ui::Language::Zh}) {
+        ui::setLanguage(language);
+        auto check = [&](Rarity tier, const char* bonus) {
+            const auto lines = ui::petalTooltipLines(index, tier, {}, 1.0);
+            CHECK(std::any_of(lines.begin(), lines.end(), [&](const auto& line) {
+                return line.text.find(bonus) != std::string::npos;
+            }));
+        };
+        check(Rarity::Apex, "+14.8%");
+        check(Rarity::PermanentHyper, "+14.8%");
+        check(Rarity::Ascendant, "+16.0%");
+        check(Rarity::Zenith, "+17.2%");
+    }
+    ui::setLanguage(previous);
+}
+
 TEST(meteor_tooltip_shows_base_reload_beside_the_scaled_header) {
     std::string error;
     CHECK(loadContent(testsupport::dataDir(), error));

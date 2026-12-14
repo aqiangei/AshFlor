@@ -418,6 +418,15 @@ inline double craftSuccessChance(Rarity from) {
     return 0.64 / std::pow(2.0, rarityIndex(from));
 }
 
+// Only matching primary slots affect ordinary crafting. Drop rates and
+// guaranteed recipes use the unmodified base curve.
+inline double equippedCraftChance(Rarity from, int clovers) {
+    const double base = craftSuccessChance(from);
+    if (from == Rarity::PermanentHyper || clovers <= 0) return base;
+    const double chance = base + 0.0001 * clovers;
+    return chance > 1.0 ? 1.0 : chance;
+}
+
 /// Whether anything -- the forge or the oracle -- crafts out of this tier.
 /// Ordinary crafting stops at Super; Eternal and Hyper use their dedicated recipes.
 inline constexpr bool craftsOutOf(Rarity from) {

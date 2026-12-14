@@ -241,15 +241,10 @@
       let result = await requestTransfer();
       if (result.error === 'transfer_forge_review' && !pending.releaseForgeClaims) {
         let summary = '';
-        if (Number.isSafeInteger(result.apexLoss) && Number.isSafeInteger(result.eternalLoss)) {
-          const losses = [];
-          if (result.apexLoss) losses.push(result.apexLoss+' 个 Apex 材料');
-          if (result.eternalLoss) losses.push(result.eternalLoss+' 个永恒材料');
-          summary = (losses.length ? '本次转服将损失 '+losses.join('、')+'。' : '当前没有可收回的锻造实物，材料损失为 0。')+'\n';
-        } else if (loginQ>0) {
-          summary = '登录时你有 '+loginQ+' 件唯一（Q），这部分预计损失 '+loginQ+' 个 Apex。\n仅估算唯一，按原服实际登记并收回的件数结算。\n\n';
+        if (Number.isSafeInteger(result.apexRefund) && Number.isSafeInteger(result.eternalRefund)) {
+          summary = '预计退到目标服的材料数量\nApex 材料 '+result.apexRefund+' 个，永恒材料 '+result.eternalRefund+' 个。\n\n';
         }
-        if (window.confirm(summary+'转服成功后，原服独占锻造名额解除，对应成品不带走。普通花瓣照常随迁。\n\n每收回 1 件唯一（Q），只扣 1 个 Apex，其余实付材料退到目标服。\n举例：用 5 个 Apex 锻造的 1 件唯一，转服后该成品消失，目标服收到 4 个 Apex。\n\n其他独占锻造成品每件扣 1 个原材料。已兑换或不存在的成品不退料。请勿先手动放弃唯一，手动放弃不退材料。\n\n确定按此规则转服吗？')) {
+        if (window.confirm(summary+'转服成功后，原服独占锻造名额解除，收回对应成品，按锻造时实付材料全额退到目标服。普通花瓣照常随迁。\n\n例如，用 5 个 Apex 锻造的唯一，转服后不保留这件唯一，目标服收到 5 个 Apex。\n\n已兑换或不存在的成品不退料。请勿提前手动放弃，主动放弃不退材料。\n\n确定转服吗？')) {
           pending.releaseForgeClaims = true;
           localStorage.setItem(storageKey,JSON.stringify(pending));
           result = await requestTransfer();

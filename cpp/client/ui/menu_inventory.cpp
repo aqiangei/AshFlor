@@ -679,6 +679,8 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     lines.push_back(title);
     lines.push_back({rarityTr(rarity), 14.0, rarityColor(rarity)});
     if (rarity == Rarity::Zenith) {
+        lines.push_back({ui::language() == ui::Language::Zh ? "被夺全额退还实付材料，主动放弃不退。" :
+            "Taken by another player: full refund. Giving up: no refund.", 12.0});
         const auto role = uniqueRole(config, stats);
         std::string text = trEnZh("Unique · ", "唯一 · ") + uniqueRoleText(role);
         if (role != UniqueRole::Copy) text += trEnZh(" (does not stack)", "（同类不叠加）");
@@ -1099,7 +1101,7 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     }
     if (config.id == "void_horn") {
         special("当前召唤物伤害：+", "Summon damage at this rarity: +",
-                4.0 + 1.2 * ladderIndex(rarity), "%", "%.1f");
+                voidHornBonusPercent(rarity), "%", "%.1f");
     }
     if (stats.flowerHealthBonus > 0) special("增加花朵生命：+", "Flower health: +", stats.flowerHealthBonus);
     if (magicTomato) {

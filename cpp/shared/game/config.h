@@ -1364,6 +1364,13 @@ struct PetalStats {
 /// mechanic lives in code and a flag would only be a second place to forget.
 inline constexpr const char* kSplitterPetalId = "splitter";
 
+// Horn progresses one step per playable grade beyond Hyper. Permanent
+// Hyper shares Hyper's bonus, and unrelated enum values add no steps.
+inline constexpr double voidHornBonusPercent(Rarity rarity) {
+    const int extra = rarity == Rarity::Zenith ? 2 : rarity == Rarity::Ascendant ? 1 : 0;
+    return 4.0 + 1.2 * (ladderIndex(rarity) + extra);
+}
+
 inline double arcticOrbitSeparation(Rarity rarity) {
     return 30.0 + 500.0 * std::pow((ladderIndex(rarity) + 1) / 9.0, 5);
 }
