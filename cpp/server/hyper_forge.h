@@ -232,7 +232,8 @@ inline HyperForgePlan planHyperForge(const Database& db,const std::string& userI
     const auto previousInput=oldTable[forgeKey]["input"].asString(
         petal=="mjolnir"?"fragment":petal);
     const std::string refundMaterial="petal_"+previousInput;
-    const int refundPerCopy=hyperForgeRefund(std::max(1,oldTable[forgeKey]["paid"].asInt(5)));
+    const int paid = std::max(1, oldTable[forgeKey]["paid"].asInt(5));
+    const int refundPerCopy = q ? paid : hyperForgeRefund(paid);
     if(previous){
         auto& changed=plan.players.emplace(state.owner,*previous).first->second;int lost=0;
         rememberHyperHoldings(changed,static_cast<double>(now));

@@ -138,10 +138,6 @@ double unitRandom() {
     return static_cast<double>(state % 1000000u) / 1000000.0;
 }
 
-/// Each clover equipped in the primary loadout slots at the tier being
-/// crafted adds this many percentage points. Storage slots do not count.
-constexpr double kCloverBonus = 0.05;
-
 /// The shortest string that round-trips a percentage rounded to two decimals:
 /// "64%", "8%", "0.5%", "0.25%". The top tiers are fractions of a percent and
 /// rounding those to "0%" would say the craft is impossible, which it is not.
@@ -172,18 +168,18 @@ bool craftingMaterialGreyed(const ContentRegistry& registry, std::uint16_t petal
 
 /// Clovers raise the roll, so they have to raise the number the panel prints
 /// or the two disagree in front of the player.
-double cloverBonus(const Profile& profile, Rarity rarity) {
+int equippedClovers(const Profile& profile, Rarity rarity) {
     const std::uint16_t clover = content().petalIndex("clover");
-    if (clover == kInvalidIndex) return 0.0;
-    double bonus = 0.0;
+    if (clover == kInvalidIndex) return 0;
+    int count = 0;
     const std::size_t slots = std::min(profile.loadout.size(), static_cast<std::size_t>(kLoadoutActiveSlots));
     for (std::size_t i = 0; i < slots; ++i) {
         const Profile::Slot& slot = profile.loadout[i];
         if (!slot.empty() && slot.petalIndex == clover && slot.rarity == rarity) {
-            bonus += kCloverBonus;
+            ++count;
         }
     }
-    return bonus;
+    return count;
 }
 
 
@@ -577,8 +573,7 @@ bool CraftingPanel::render(MenuContext& ctx) {
     // a percent; a zero means nothing is staged, which reads as "?%".
     std::string odds = language() == Language::Zh ? "成功率：?%" : "?% success chance";
     if (stagedPetal_ != kNoPetal) {
-        const double percent = std::min(100.0, craftSuccessChance(stagedRarity_) * 100.0 +
-                                                   (stagedRarity_ == Rarity::PermanentHyper ? 0.0 : cloverBonus(profile, stagedRarity_)));
+        const double percent = 100.0 * equippedCraftChance(stagedRarity_, equippedClovers(profile, stagedRarity_));
         odds = language() == Language::Zh ? "成功率：" + percentText(percent) : percentText(percent) + " success chance";
     }
     drawSlotChance(canvas, card, odds);

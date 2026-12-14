@@ -2709,7 +2709,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                     aggregate.modifiers.summonRadiusScale *= radiusScale;
                 }
                 if (worn.id == "void_horn") {
-                    const double bonus = .04 + .012 * ladderIndex(equipped.rarity);
+                    const double bonus = voidHornBonusPercent(equipped.rarity) / 100.0;
                     aggregate.modifiers.summonDamageScale =
                         std::max(aggregate.modifiers.summonDamageScale, 1.0 + bonus);
                 }

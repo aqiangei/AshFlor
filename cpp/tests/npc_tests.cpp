@@ -4032,7 +4032,7 @@ TEST(zenith_online_takeover_rechecks_titan_price_and_protection_before_saving) {
     CHECK_EQ(beta.profile().stackCount(rose,Rarity::Ascendant),12u);
     CHECK(request(beta,6,garden));
     CHECK(h.stepUntil(both,[&]{return alpha.profile().stackCount(rose,Rarity::Zenith)==0 &&
-        alpha.profile().stackCount(rose,Rarity::Ascendant)==11 &&
+        alpha.profile().stackCount(rose,Rarity::Ascendant)==12 &&
         beta.profile().stackCount(rose,Rarity::Zenith)==1 &&
         beta.profile().stackCount(rose,Rarity::Ascendant)==6;},120));
     removeDataDir(dir);

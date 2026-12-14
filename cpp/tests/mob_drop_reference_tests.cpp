@@ -206,6 +206,11 @@ TEST(apex_rarity_preserves_legacy_names_and_sets_craft_terms) {
     CHECK_EQ(upgradeRarity(Rarity::PermanentHyper), Rarity::Ascendant);
     CHECK(!craftsOutOf(Rarity::Ascendant));
     CHECK_NEAR(craftSuccessChance(Rarity::PermanentHyper), 0.025, 1e-12);
+    CHECK_NEAR(equippedCraftChance(Rarity::PermanentHyper, 13), 0.025, 1e-12);
+    CHECK_NEAR(equippedCraftChance(Rarity::Ultra, 0), 0.01, 1e-12);
+    CHECK_NEAR(equippedCraftChance(Rarity::Ultra, 1), 0.0101, 1e-12);
+    CHECK_NEAR(equippedCraftChance(Rarity::Ultra, 13), 0.0113, 1e-12);
+    CHECK_NEAR(equippedCraftChance(Rarity::Mythic, 13), 0.0213, 1e-12);
     CHECK_EQ(oracleCraftCost(Rarity::PermanentHyper), 120);
     const auto& c = registry();
     const auto index = c.petalIndex("missile");

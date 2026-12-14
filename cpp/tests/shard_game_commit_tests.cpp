@@ -281,16 +281,18 @@ TEST(account_transfer_refunds_only_recovered_items_once_and_cancel_preserves_sou
     const auto call=[&]{return GameServerPeer::transfer(h.server,token,req);};
     const auto review=call();
     CHECK_EQ(review["error"].asString(),"transfer_forge_review");
-    CHECK_EQ(review["apexLoss"].asInt(-1),1);
-    CHECK_EQ(review["eternalLoss"].asInt(-1),1); // Missing leaf has no refund or loss.
+    CHECK_EQ(review["apexLoss"].asInt(-1),0);
+    CHECK_EQ(review["eternalLoss"].asInt(-1),0); // Missing leaf has no refund or loss.
+    CHECK_EQ(review["apexRefund"].asInt(-1),7);
+    CHECK_EQ(review["eternalRefund"].asInt(-1),10);
     CHECK_EQ(player.itemCount(Rarity::Zenith,"petal_rose"),1);
     req["releaseForgeClaims"]=true;
     for(int i=0;i<2;++i){
         const auto result=call();
         CHECK_EQ(result["state"].asString(),"frozen");
         const auto& bag=result["progress"]["inventory"];
-        CHECK_EQ(bag["ascendant"]["petal_rose"].asInt(),15);
-        CHECK_EQ(bag["unique"]["petal_fragment"].asInt(),9);
+        CHECK_EQ(bag["ascendant"]["petal_rose"].asInt(),16);
+        CHECK_EQ(bag["unique"]["petal_fragment"].asInt(),10);
         CHECK_EQ(bag["unique"]["petal_leaf"].asInt(),0);
         CHECK_EQ(bag["zenith"]["petal_rose"].asInt(),0);
     }

@@ -775,16 +775,19 @@ Json GameServer::accountTransfer(const std::string& token, const Json& request) 
                 const auto* source = database_.findProgress(id);
                 if (!source) return transferError("no_character");
                 auto preview = *source;
-                int apexLoss = 0, eternalLoss = 0;
+                std::int64_t apexRefund = 0, eternalRefund = 0;
                 for (const auto& claim : forgeClaims.items()) {
                     const auto slot = claim.asString();
                     if (!discardForgeCopy(preview, slot, true)) continue;
-                    if (zenithClaim(slot) || slot.rfind("apex-hammer:", 0) == 0) ++apexLoss;
-                    else ++eternalLoss;
+                    const int paid = std::max(1, database_.storedTable("hyperForges")[slot]["paid"].asInt(5));
+                    if (zenithClaim(slot) || slot.rfind("apex-hammer:", 0) == 0) apexRefund += paid;
+                    else eternalRefund += paid;
                 }
                 auto review = transferError("transfer_forge_review");
-                review["apexLoss"] = apexLoss;
-                review["eternalLoss"] = eternalLoss;
+                review["apexLoss"] = 0;
+                review["eternalLoss"] = 0;
+                review["apexRefund"] = static_cast<double>(apexRefund);
+                review["eternalRefund"] = static_cast<double>(eternalRefund);
                 return review;
             }
             const auto& journal = database_.storedTable("accountTransferOutgoing");
@@ -820,7 +823,7 @@ Json GameServer::accountTransfer(const std::string& token, const Json& request) 
                     const auto input = entry["input"].asString(petal == "mjolnir" ? "fragment" : petal);
                     const auto tier = zenithClaim(slot) || slot.rfind("apex-hammer:", 0) == 0
                         ? Rarity::Ascendant : Rarity::Unique;
-                    const auto refund = hyperForgeRefund(std::max(1, entry["paid"].asInt(5)));
+                    const auto refund = std::max(1, entry["paid"].asInt(5));
                     const auto material = "petal_" + input;
                     if (snapshot.itemCount(tier, material) > kMaxStackCount - refund)
                         return transferError("transfer_refund_full");
@@ -5815,12 +5818,6 @@ void GameServer::handleCraft(Session& session, net::Connection& connection, Byte
     // piling up in the inventory, and it is why the client plays one spin for
     // a staged xN. Bounded: an attempt removes five and returns at most four,
     // so the pool strictly shrinks.
-    // Every equipped clover of the tier being crafted nudges the odds up. The
-    // reference counts the PRIMARY ten slots only -- the storage row behind
-    // them is not equipped and does not help -- and the bonus is stated in
-    // percentage points against a 0..100 roll, which is five ten-thousandths
-    // of the fraction this ladder is expressed in.
-    constexpr double kCloverCraftBonus = 0.0005;
     const std::uint16_t clover = content().petalIndex("clover");
     int clovers = 0;
     if (clover != kInvalidIndex && rarity != Rarity::PermanentHyper) {
@@ -5834,7 +5831,7 @@ void GameServer::handleCraft(Session& session, net::Connection& connection, Byte
         }
     }
     const double chance =
-        std::min(1.0, craftSuccessChance(rarity) + kCloverCraftBonus * clovers);
+        equippedCraftChance(rarity, clovers);
 
     // Rolled a ROUND at a time rather than an attempt at a time. Every attempt
     // costs at most five, so pool/5 attempts in a row are all affordable
@@ -6927,7 +6924,7 @@ void GameServer::notifyLocalHyper(const std::string& winner, std::uint16_t input
             sendProfile(other, *peer);
             if (other.userId != winner)
                 sendNotice(*peer, net::NoticeSeverity::Warning, std::string(zenith ? "你的唯一" : apexHammer ? "你的Apex" : "你的超凡") + content().petal(input).name +
-                           (zenith ? "已被夺取，已返还原投入的 Apex 材料，扣除 1 个。" : apexHammer ? "已被夺取，已返还4个Apex碎片。" : "已被其他玩家夺取，已返还原投入材料，净损失1个永恒材料。"));
+                           (zenith ? "已被夺取，已全额返还你锻造时实付的 Apex 材料。" : apexHammer ? "已被夺取，已返还4个Apex碎片。" : "已被其他玩家夺取，已返还原投入材料，净损失1个永恒材料。"));
         }
     }
 }
