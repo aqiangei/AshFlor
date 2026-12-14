@@ -5,7 +5,7 @@
 #include "shared/game/difficulty.h"
 
 #include "shared/game/berry_projectile.h"
-#include "shared/game/zorr_mana.h"
+#include "shared/game/veil_mana.h"
 #include "shared/game/chromosome.h"
 #include "shared/game/monstera.h"
 
@@ -264,7 +264,7 @@ double reloadScaleOf(World& world, const ContentRegistry& registry, Entity playe
         for (int i = 0; i < std::min(loadout->activeSlots, kLoadoutActiveSlots); ++i) {
             const auto item = equippedPetal(registry, *loadout, i);
             if (!item.empty() && registry.petal(item.configIndex).id == "dead_leaf") {
-                deadLeafPenalty = 1.05;  // Zorr: +5% reload time while worn
+                deadLeafPenalty = 1.05;  // Veil: +5% reload time while worn
                 break;
             }
         }

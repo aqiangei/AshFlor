@@ -384,7 +384,7 @@ struct PeriodicSpawnSpec {
 };
 
 /// One rung of a nest's brood table: `count` of `mobIndex`, at the nest's own
-/// tier. zorr writes spawnOnHurt and spawnOnDeath with one entry per mob
+/// tier. veil writes spawnOnHurt and spawnOnDeath with one entry per mob
 /// rarity, Common first; a table shorter than the ladder repeats its last rung.
 struct NestBroodRung {
     std::uint16_t mobIndex = kInvalidIndex;
@@ -846,7 +846,7 @@ struct MobConfig {
     /// afterwards. Both are already resolved to mob indices.
     std::vector<std::uint16_t> initialSpawns;
     std::vector<std::vector<std::uint16_t>> spawnWaves;
-    /// zorr's spawnOnHurt (`hurt_spawn`): what the nest lets out as it is hurt,
+    /// veil's spawnOnHurt (`hurt_spawn`): what the nest lets out as it is hurt,
     /// by tier, one rung for each of `hurtSpawnBands` equal bands of its health
     /// -- answered as a hole's waves are, never on a clock.
     std::vector<NestBroodRung> hurtSpawn;
@@ -856,7 +856,7 @@ struct MobConfig {
     PetalRingSpec petalRing;
     PeriodicSpawnSpec periodicSpawn;
     DeathSpawnSpec deathSpawn;
-    /// zorr's Spawn Ally (`ally_spawn`): the digger a nest may leave behind
+    /// veil's Spawn Ally (`ally_spawn`): the digger a nest may leave behind
     /// when it falls, on top of its brood -- the same one-in-ten the
     /// gravestone's and the UFO's diggers were ported with.
     DeathSpawnSpec allySpawn;
@@ -2566,7 +2566,7 @@ inline constexpr double bubbleBombKnockbackScale(Rarity rarity, bool magic = fal
     return 1.0 + 0.12 * ladderIndex(rarity);
 }
 
-// Zorr skips 3^8. The last two rows correspond to Eternal and Hyper here.
+// Veil skips 3^8. The last two rows correspond to Eternal and Hyper here.
 // Permanent Hyper shares Hyper's row and Apex uses the local top-tier bonus.
 inline double bubbleBombBaseDamage(Rarity rarity) {
     constexpr std::array<double, kLadderRarityCount> damage{

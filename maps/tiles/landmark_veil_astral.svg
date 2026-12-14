@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="384" height="208" viewBox="0 0 384 208">
+<path fill="#40365d" d="M15 101Q38 49 112 52Q157 9 239 39Q304 29 348 78Q382 123 331 144Q300 187 219 171Q140 201 76 162Q8 152 15 101Z"/>
+<path fill="#564672" d="M60 106Q90 72 152 75Q224 41 305 85Q347 125 283 135Q244 167 167 142Q67 162 60 106Z"/>
+<path fill="#9764ac" stroke="#30254c" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" d="M76 100C76 22 299 22 299 100C299 179 76 179 76 100ZM105 100C105 147 270 147 270 100C270 54 105 54 105 100Z"/>
+<g transform="translate(187 100) rotate(17) scale(1.1)">
+<path fill="#ca96ab" stroke="#30254c" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" d="M0-40L10-10L31 0L10 10L0 40L-10 10L-31 0L-10-10Z"/>
+<path fill="#30254c" d="M0-16L7 0L0 16L-7 0Z"/>
+</g>
+<g transform="translate(273 143) rotate(17) scale(0.65)">
+<path fill="#ca96ab" stroke="#30254c" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" d="M0-40L10-10L31 0L10 10L0 40L-10 10L-31 0L-10-10Z"/>
+<path fill="#30254c" d="M0-16L7 0L0 16L-7 0Z"/>
+</g>
+<g transform="translate(94 66) rotate(17) scale(0.47)">
+<path fill="#ca96ab" stroke="#30254c" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" d="M0-40L10-10L31 0L10 10L0 40L-10 10L-31 0L-10-10Z"/>
+<path fill="#30254c" d="M0-16L7 0L0 16L-7 0Z"/>
+</g>
+</svg>

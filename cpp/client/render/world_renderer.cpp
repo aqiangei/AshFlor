@@ -15,6 +15,7 @@
 
 #include "client/ease.h"
 #include "client/render/art_cache.h"
+#include "client/render/biome_shots.h"
 #include "client/render/skin_render.h"
 #include "client/ui/content_i18n.h"
 #include "client/ui/i18n.h"
@@ -1732,8 +1733,8 @@ std::uint32_t naturalWallRim(const MapData& map) {
     const auto& biome = map.biome();
     if (biome == "bio") return 0xFFE0A8u;
     if (biome == "jurassic") return 0xD0DF88u;
-    if (biome == "zorr_void") return 0x807699u;
-    if (biome == "zorr_arctic" || biome == "zorr_glacier" || biome == "zorr_polar") return 0xE9FFF9u;
+    if (biome == "veil_void") return 0x807699u;
+    if (biome == "veil_arctic" || biome == "veil_glacier" || biome == "veil_polar") return 0xE9FFF9u;
     return 0;
 }
 
@@ -3114,7 +3115,6 @@ void WorldRenderer::drawPetalSprite(Canvas& canvas, const RemoteEntity& entity,
     // and only an inward-facing clump reads it.
     const bool playerPetal = entity.ownerNetId != 0 && !entity.isRingPetal() && !entity.isLoosePetal();
     const bool equippedMissile = playerPetal && config && config->id == "mecha_missile";
-    const bool equippedElemental = playerPetal && config && config->id == "void_elemental";
     double rotation = 0;
     const bool uprightWeapon = playerPetal && config && uprightVoidWeapon(config->id);
     if (uprightWeapon) {
@@ -3182,7 +3182,7 @@ void WorldRenderer::drawPetalSprite(Canvas& canvas, const RemoteEntity& entity,
     const ScopedColorTint flash(canvas, hitTint(entity.netId));
     const bool rollingDice = config && config->id == "dice" && diameter >= 8.0 &&
         entity.ownerNetId != 0 && !entity.isRingPetal() && !entity.isLoosePetal();
-    if (!rollingDice && !equippedElemental) canvas.rotate(static_cast<float>(rotation));
+    if (!rollingDice) canvas.rotate(static_cast<float>(rotation));
     // Both axes: a petal that declares an X offset is drawn off it in the
     // browser build too, and dropping one of the two silently moves it.
     if (config && (config->visualOffsetX != 0 || config->visualOffsetY != 0)) {
@@ -3201,19 +3201,15 @@ void WorldRenderer::drawPetalSprite(Canvas& canvas, const RemoteEntity& entity,
         const int face = entity.petalVariant >= 1 && entity.petalVariant <= 6
             ? entity.petalVariant : 1;
         ui::drawRollingDice(canvas, face, entity.petalAgeSeconds, diameter);
-    } else if (equippedElemental) {
-        Rng layout(entity.netId);
-        const double phase = timeSeconds * 10.0;
-        const double scale = diameter / 160.0;
-        ui::setFill(canvas, 0x333333u);
-        for (int i = 0; i < 10; ++i) {
-            const double x = (layout.unit() * 2.0 - 1.0) * 30.0 +
-                std::cos(i * 1.45 + phase) * std::sin(i * 0.45 + phase * 0.2) * 20.0;
-            const double y = (layout.unit() * 2.0 - 1.0) * 30.0 +
-                std::sin(i * 0.58 + phase * 0.5) * 15.0;
-            canvas.fillCircle(static_cast<float>(x * scale), static_cast<float>(y * scale),
-                              static_cast<float>(13.0 * scale));
-        }
+    } else if (entity.isRingPetal() && config && config->id == "rock") {
+        canvas.scale(diameter / 20, diameter / 20);
+        canvas.setLineJoin("round");
+        biome_art::stone(canvas, true);
+    } else if (entity.isRingPetal() && config && config->id == "bone") {
+        canvas.scale(diameter / 20, diameter / 20);
+        canvas.setLineJoin("round");
+        biome_art::shape(canvas, 0xf0d7a6, 0xb08b68, {{-9,-4},{-6,-6},{-3,-3},{3,-3},
+            {6,-6},{9,-4},{8,0},{9,4},{6,6},{3,3},{-3,3},{-6,6},{-9,4},{-8,0}});
     } else if (config && config->id == "domino" && entity.petalVariant < 49) {
         SpriteCache::drawDomino(canvas, diameter, entity.petalVariant);
     } else if (config && config->id == "card" && entity.petalVariant >= 1 && entity.petalVariant <= 4) {
@@ -3222,7 +3218,7 @@ void WorldRenderer::drawPetalSprite(Canvas& canvas, const RemoteEntity& entity,
         SpriteCache::drawDustGrain(canvas, diameter);
     } else if (sprites_) {
         const double spriteDiameter = uprightWeapon ? entity.radius * 2.0 * zoom : diameter;
-        // The blade extends to the right of its shaft in Zorr's upright pose.
+        // The blade extends to the right of its shaft in Veil's upright pose.
         if (uprightWeapon && config->id.find("scythe") != std::string::npos)
             canvas.translate(static_cast<float>(spriteDiameter * 0.2575), 0);
         // The sprite cache falls back to a disc in the petal's own colour when
@@ -4153,9 +4149,9 @@ void WorldRenderer::drawMobBody(Canvas& canvas, const Camera& camera, const MobD
             const double distance = stingerMuzzleDistance(mob.radius, radius) * diameter /
                                     (mob.radius * 2.0);
             const Vec2 muzzle = art + Vec2::fromAngle(heading, distance);
-            sprites_->drawPetal(canvas, ammo, mob.rarity, muzzle.x, muzzle.y,
-                                radius * kProjectileArtPerRadius * petalArtScale(&petal) * zoom,
-                                heading, timeSeconds);
+            const double side = radius * kProjectileArtPerRadius * petalArtScale(&petal) * zoom;
+            if (!biome_art::drawShot(canvas, petal.id, mob.rarity, muzzle, side, heading))
+                sprites_->drawPetal(canvas, ammo, mob.rarity, muzzle.x, muzzle.y, side, heading, timeSeconds);
         }
     }
     if (id == "arctic_centipede" && config->segmentCount == 0) {
@@ -4645,10 +4641,10 @@ void WorldRenderer::drawTeleporters(Canvas& canvas, const Camera& camera, Realm 
             canvas.stroke();
         }
         canvas.restore();
-        if (element.targetMap == "zorr_void" || element.targetMap == "zorr_astral" ||
-            element.targetMap == "zorr_null") {
-            const std::string fallback = element.targetMap == "zorr_void" ? "Void" :
-                                         element.targetMap == "zorr_astral" ? "Astral" : "Null";
+        if (element.targetMap == "veil_void" || element.targetMap == "veil_astral" ||
+            element.targetMap == "veil_null") {
+            const std::string fallback = element.targetMap == "veil_void" ? "Mirrordeep" :
+                                         element.targetMap == "veil_astral" ? "Starwake" : "Stillwell";
             ui::TextStyle label;
             label.size = 18.0;
             label.align = ui::Align::Centre;
@@ -4814,11 +4810,10 @@ void WorldRenderer::drawEntity(Canvas& canvas, const RemoteEntity& entity, const
             if (meteor) drawMeteorGround(canvas, screen, entity.radius * zoom, entity.rarity);
             if (gilded && !meteor && tint.a == 0) tint = Color{78, 64, 32, 90};
             const ScopedColorTint flash(canvas, tint);
-            if(config && config->id=="spikeball") {
-                canvas.save();canvas.translate(screen.x,screen.y);canvas.rotate(entity.angle);
-                ui::setFill(canvas,0x242424u);canvas.beginPath();canvas.moveTo(diameter,0);
-                canvas.lineTo(-diameter*.5,-diameter*.25);canvas.lineTo(-diameter*.5,diameter*.25);
-                canvas.closePath();canvas.fill();canvas.restore();break;
+            if (config && biome_art::drawShot(canvas, config->id, entity.rarity, screen,
+                                               diameter, entity.angle)) {
+                if (hyperMeteor) drawHyperMeteorVeins(canvas, screen, diameter, timeSeconds, gilded);
+                break;
             }
             if (sprites_ && sprites_->petalDrawable(entity.typeIndex)) {
                 // Imported missile art points down-right (747 x 1124 source),
@@ -5007,33 +5002,8 @@ void WorldRenderer::drawEntity(Canvas& canvas, const RemoteEntity& entity, const
                 case GroundEffectKind::NitrogenSpill:
                 case GroundEffectKind::LatrineSpill:
                 case GroundEffectKind::ElixirSpill: {
-                    constexpr std::uint32_t colors[] = {0x83CC35, 0xFF6B27, 0x5F4A3B, 0xC7273D, 0xC9ED62};
-                    const bool blood = entity.typeIndex == static_cast<std::uint16_t>(GroundEffectKind::Blood);
-                    const auto color = blood ? colors[3] : entity.typeIndex==static_cast<std::uint16_t>(GroundEffectKind::NitrogenSpill) ? 0xa7e4f2u : entity.typeIndex==static_cast<std::uint16_t>(GroundEffectKind::LatrineSpill) ? 0x705531u : colors[entity.typeIndex -
-                        static_cast<std::uint16_t>(GroundEffectKind::AcidSpill)];
-                    const double age = entity.effectAgeSeconds;
-                    const double spread = 1.0; // Radius grows on the server and arrives in FieldSize.
-                    const double liquidRadius = radius * spread;
-                    // Keep the server's hit boundary visible as the liquid spreads inside it.
-                    ui::setFill(canvas, color, 0.14);
-                    canvas.fillCircle(screen.x, screen.y, radius);
-                    ui::setFill(canvas, color, 0.36);
-                    canvas.fillCircle(screen.x, screen.y, liquidRadius);
-                    ui::setStroke(canvas, color, 0.72);
-                    canvas.setLineWidth(static_cast<float>(std::clamp(2.0 * zoom, 1.0, 3.0)));
-                    canvas.strokeCircle(screen.x, screen.y, radius);
-                    if (!options.simplifyCombatEffects && radius >= 8.0) {
-                        const double phase = std::fmod(age * 1.45, 1.0);
-                        ui::setStroke(canvas, color, 0.68 * (1.0 - phase));
-                        canvas.strokeCircle(screen.x, screen.y, liquidRadius * (0.25 + 0.69 * phase));
-                        const double seed = (entity.netId % 17) * 0.37;
-                        ui::setFill(canvas, color, 0.42);
-                        for (int i = 0; i < 4; ++i) {
-                            const Vec2 lobe = screen + Vec2::fromAngle(seed + i * kTau / 4.0,
-                                liquidRadius * (0.58 + 0.12 * std::sin(age * 6.0 + i)));
-                            canvas.fillCircle(lobe.x, lobe.y, liquidRadius * (0.12 + 0.02 * i));
-                        }
-                    }
+                    biome_art::drawSpill(canvas, static_cast<GroundEffectKind>(entity.typeIndex),
+                                         screen, radius, zoom, options.simplifyCombatEffects);
                     break;
                 }
                 case GroundEffectKind::Cryo:

@@ -626,7 +626,7 @@ TEST(ordinary_and_void_ghosts_drop_splitter_with_the_existing_high_tier_rates) {
     }
 }
 
-TEST(zorr_magic_sacrifice_keeps_low_rolls_at_their_original_rarity) {
+TEST(veil_magic_sacrifice_keeps_low_rolls_at_their_original_rarity) {
     const auto ordinary=kills("void_grave_digger",Rarity::Rare,100);
     const auto magic=kills("void_grave_digger",Rarity::Rare,100,true,1,nullptr,false,100.0,nullptr,false,Rarity::Apex);
     CHECK(total(ordinary,"void_cross")>0);
@@ -634,7 +634,7 @@ TEST(zorr_magic_sacrifice_keeps_low_rolls_at_their_original_rarity) {
     CHECK_EQ(total(magic,"magic_blood_sacrifice"),0);
 }
 
-TEST(zorr_magic_catalog_has_obtainable_orb_drops) {
+TEST(veil_magic_catalog_has_obtainable_orb_drops) {
     CHECK(total(kills("magic_firefly",Rarity::Common,4,false),"mana_orb")>0);
     const std::map<std::string,std::vector<std::string>> routes{
         {"ant_hole", {"magic_soil", "magic_shovel"}},

@@ -30,10 +30,10 @@ constexpr Pair kNameTr[] = {
     {"Fragment", "碎片"},
     {"Mecha Missile", "机甲导弹"},
     {"Mark", "暗黑印记"},
-    {"Frozen Mark", "冰封印记"},
-    {"Arctic Centipede", "极地蜈蚣"},
-    {"Arctic Spider Cave", "极地蜘蛛洞"},
-    {"Arctic Spider", "极地蜘蛛"},
+    {"Frozen Mark", "封冬印"},
+    {"Frostridge Centipede", "霜脊蜈蚣"},
+    {"Frostridge Spider Cave", "霜脊蜘蛛洞"},
+    {"Frostridge Spider", "霜脊蜘蛛"},
     {"Frost Digger", "霜冻掘地者"},
     {"Alien", "外星人"},
     {"Alien Digger", "外星掘地者"},
@@ -459,10 +459,10 @@ std::string localizePlain(std::string text) {
         {"You were revived.", "你已复活。"},
         {"Rift is entered through the portals in Garden, Desert or Jungle. /rift shows the schedule.",
          "请从花园、沙漠或丛林的裂隙传送门进入。输入 /rift 查看开放时间。"},
-        {"Void Mark: sent to Void. Use /mark-return to go back.",
-         "虚空印记已将你送到虚空。输入 /mark-return 返回原处。"},
-        {"Frozen Mark: sent to Arctic. Use /mark-return to go back.",
-         "冰封印记已将你送到极地。输入 /mark-return 返回原处。"},
+        {"Mirrordeep Mark: sent to Mirrordeep. Use /mark-return to go back.",
+         "空蚀印已将你送到镜渊。输入 /mark-return 返回原处。"},
+        {"Frozen Mark: sent to Frostridge. Use /mark-return to go back.",
+         "封冬印已将你送到霜脊。输入 /mark-return 返回原处。"},
         {"Blood Sacrifice kept. The monsters in this area are too low in rarity.",
          "血祭已保留。死亡位置的怪物稀有度太低，无法召唤。"},
         {"Blood Sacrifice kept. This Prestige map does not allow a ritual of this tier.",
@@ -562,9 +562,9 @@ std::string mapNameTr(std::string id, const std::string& english) {
     const bool prestigeOne = !prestigeTwo && startsWith(id, "prestige_");
     const auto base = std::string_view(id).substr(prestigeTwo ? sizeof("prestige_2_") - 1 : prestigeOne ? sizeof("prestige_") - 1 : 0);
     if (base == "jurassic" || base == "jurassic_pangea" || base == "jurassic_tectonics")
-        return prestigeTwo ? "声望 II 侏罗纪" : prestigeOne ? "声望 I 侏罗纪" : "侏罗纪";
-    if (id.empty() && (english == "Jurassic" || english == "Pangea" || english == "Tectonics"))
-        return "侏罗纪";
+        return prestigeTwo ? "声望 II 古蕨纪" : prestigeOne ? "声望 I 古蕨纪" : "古蕨纪";
+    if (id.empty() && (english == "Fern Age" || english == "Amberwild" || english == "Riftbed"))
+        return "古蕨纪";
     while (!id.empty()) {
         if (const char* name = biomeTr(id, nullptr)) return name;
         const std::size_t cut = id.rfind('_');

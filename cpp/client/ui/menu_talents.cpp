@@ -557,8 +557,8 @@ std::vector<TipRow> description(SkillId skill, int tier) {
             row({{cn ? "提高附近部分自然刷怪刷出较高品质的机会。"
                      : "Can improve the rarity of nearby naturally spawned mobs."}});
             row({{cn ? "骰子暴击概率随幸运提升：基础 5%，满级 7%。" : "Dice critical chance grows with Luck: 5% base, 7% at maximum."}});
-            row({{cn ? "幸运不提高普通蛋白石和虚空蛋白石赋予的暴击率。"
-                     : "Luck does not raise the critical chance granted by Opal or Void Opal."}});
+            row({{cn ? "幸运不提高普通蛋白石和虹星欧泊赋予的暴击率。"
+                     : "Luck does not raise the critical chance granted by Opal or Prismatic Opal."}});
             break;
         case SkillId::Reload: {
             const double before = tier > 0 ? scaleAt(kReloadReduce, tier - 1) : 0.0;

@@ -251,50 +251,20 @@ struct ClusterShape {
     bool keepFanPose = false;
 };
 
-struct ZorrCardPose {
-    std::string_view id;
-    double diameter, x, y;
-};
-
-// Original 80-unit Zorr card frame, adjusted for the transparent trim of each image.
-const ZorrCardPose* zorrCardPose(std::string_view id) {
-    static constexpr ZorrCardPose poses[] = {
-        {"magic_quartz", 42.50000, 0.00000, -6.00000},
-        {"magic_topaz", 42.50000, 0.00000, -6.00000},
-        {"magic_lightning", 32.00000, 0.00000, -6.00000},
-        {"magic_lily_pad", 41.00000, -1.25000, -6.00000},
-        {"magic_sunflower", 65.10000, 1.22500, -6.35000},
-        {"magic_hel_lightning", 32.00000, 0.00000, -6.00000},
-        {"magic_neurotoxin", 30.50000, 0.00000, -4.75000},
-        {"void_scythe", 104.85000, 6.75000, 21.22500},
-        {"magic_void_scythe", 104.85000, 6.75000, 21.22500},
-        {"void_blood_scythe", 89.21250, 2.75625, 22.51875},
-        {"magic_void_blood_scythe", 89.21250, 2.75625, 22.51875},
-        {"void_trident", 98.55000, 0.00000, 21.00000},
-        {"magic_void_trident", 98.55000, 0.00000, 21.00000},
-    };
-    for (const auto& pose : poses) if (pose.id == id) return &pose;
-    return nullptr;
+// Veil's new art is already centred and upright on a 40-unit square.
+// The generator marks this collection explicitly. Layout must not depend
+// on a particular stroke width or on other artists using the same viewBox.
+bool veilCard(std::uint16_t index) {
+    if (index >= content().petalCount()) return false;
+    const auto root = std::string_view(content().petal(index).image).substr(0, 160);
+    return root.find(R"(data-card="veil")") != std::string_view::npos;
 }
 
-double zorrIconTilt(std::string_view id) {
-    struct Pose { std::string_view id; int degrees; };
-    // Zorr's iconAngle is independent of its in-world rotation. The angles
-    // below use the source pose, adjusted where the local art starts from a
-    // different baseline (carrot).
-    constexpr Pose poses[] = {
-        {"arctic_ears", 18}, {"arctic_frost", -20}, {"arctic_icicle", -20},
-        {"arctic_lightsaber", -20}, {"arctic_nitro", -20}, {"arctic_visaber", -20},
-        {"carrot", 45}, {"coffee", -9}, {"compass", -60}, {"fire", -20},
-        {"gas", -20}, {"laser", -20}, {"oxygen", -20}, {"pumpkin_seed", -90},
-        {"vampire_fang", -20}, {"void_attractor", -20},
-        {"void_cyanide", -20}, {"void_knife", 60}, {"void_pipe_bomb", 60},
-        {"wind", -20},
-    };
-    if (id.substr(0, 6) == "magic_") id.remove_prefix(6);
-    for (const auto& pose : poses) {
-        if (pose.id == id) return pose.degrees * kPi / 180.0;
-    }
+double fallbackIconTilt(std::string_view id) {
+    if (id == "carrot") return kPi * .25;
+    if (id == "compass") return -kPi / 3.0;
+    if (id == "laser") return -kPi / 9.0;
+    if (id == "pumpkin_seed") return -kPi * .5;
     return 0.0;
 }
 
@@ -319,6 +289,15 @@ double zorrIconTilt(std::string_view id) {
 /// art is taken to fill its box.
 ClusterShape clusterShape(const SpriteCache* sprites, std::uint16_t petalIndex, double sizeStat,
                           int count) {
+    if (veilCard(petalIndex)) {
+        // World-only magic enlargement and legacy sprite angles must not
+        // push the new silhouettes onto the rim or the name below them.
+        ClusterShape card;
+        card.diameter = 34.0;
+        card.ring = count > 1 ? kClusterRing : 0.0;
+        card.keepFanPose = true;
+        return card;
+    }
     static const std::vector<const GardnIcon*> byIndex = [] {
         std::vector<const GardnIcon*> out(content().petalCount(), nullptr);
         for (std::uint16_t i = 0; i < content().petalCount(); ++i) {
@@ -346,9 +325,7 @@ ClusterShape clusterShape(const SpriteCache* sprites, std::uint16_t petalIndex, 
     // single-petal card. Some magic sprites are already drawn in card pose.
     struct SpritePose { std::string_view id; double degrees; };
     static constexpr SpritePose spritePoses[] = {
-        {"magic_battery", 27}, {"magic_bone", 0}, {"magic_fang", -180},
-        {"magic_missile", -54}, {"magic_rocket", -54}, {"magic_rubber", 42},
-        {"magic_starfish", 0}, {"rubber", 27}, {"triangle", -65},
+        {"magic_missile", -54}, {"rubber", 27}, {"triangle", -65},
     };
     static const auto byArtwork = [] {
         std::vector<const SpritePose*> poses(content().petalCount(), nullptr);
@@ -359,14 +336,6 @@ ClusterShape clusterShape(const SpriteCache* sprites, std::uint16_t petalIndex, 
         }
         return poses;
     }();
-    if (petalIndex < content().petalCount()) {
-        if (const auto* pose = zorrCardPose(content().petal(petalIndex).id)) {
-            out.keepFanPose = true;
-            out.diameter = pose->diameter * kPlateSide / (80.0 * kItemTileIconScale);
-            out.ring = count > 1 ? kClusterRing : 0.0;
-            return out;
-        }
-    }
     if (gardn != nullptr) {
         out.diameter = gardn->drawn / (gardn->box > 0 ? gardn->box : 1.0);
         out.ring = count > 1 ? (gardn->clump > 0 ? gardn->clump : kClusterRing) : 0.0;
@@ -403,14 +372,14 @@ ClusterShape clusterShape(const SpriteCache* sprites, std::uint16_t petalIndex, 
     // ring: a ring grown with it set the oranges -- whose fruit covers barely
     // three fifths of its box -- so far apart they fell off the plate.
     out.ring = count > 1 ? radius * kClusterRingPerRadius : 0.0;
-    static const std::vector<double> zorrTilts = [] {
+    static const std::vector<double> fallbackTilts = [] {
         std::vector<double> poses(content().petalCount());
         for (std::uint16_t i = 0; i < content().petalCount(); ++i) {
-            poses[i] = zorrIconTilt(content().petal(i).id);
+            poses[i] = fallbackIconTilt(content().petal(i).id);
         }
         return poses;
     }();
-    if (petalIndex < zorrTilts.size()) out.tilt = zorrTilts[petalIndex];
+    if (petalIndex < fallbackTilts.size()) out.tilt = fallbackTilts[petalIndex];
     if (petalIndex < byArtwork.size() && byArtwork[petalIndex]) {
         out.tilt = byArtwork[petalIndex]->degrees * kPi / 180.0;
         out.keepFanPose = true;
@@ -522,7 +491,7 @@ void drawPetalCluster(Canvas& canvas, const SpriteCache& sprites, std::uint16_t 
     const auto& iconId = content().petal(petalIndex).id;
     // Air has no world sprite because it does not orbit. The tile still
     // needs a mark so it can be spotted in inventory and equipment.
-    if (iconId == "air" || iconId == "magic_air") {
+    if (iconId == "air") {
         const double diameter = maxDiameter > 0.0 ? std::min(maxDiameter, 30.0) : 30.0;
         canvas.save();
         canvas.translate(cx, cy);
@@ -539,7 +508,7 @@ void drawPetalCluster(Canvas& canvas, const SpriteCache& sprites, std::uint16_t 
         setStroke(canvas, 0x354C61u);
         canvas.stroke();
         canvas.setLineWidth(2.5f);
-        setStroke(canvas, iconId == "magic_air" ? 0x95BFEFu : 0xDDECEFu);
+        setStroke(canvas, 0xDDECEFu);
         canvas.stroke();
         canvas.restore();
         return;
@@ -867,7 +836,9 @@ void drawItemTile(Canvas& canvas, const SpriteCache& sprites, Rect rect, const I
             // tint keeps the bubble translucent and the powder silhouette intact.
             canvas.setColorTint(Color{18, 24, 27, 115});
         }
-        const double faceRoom = uprightVoidWeapon(config.id) || config.id.compare(0, 6, "magic_") == 0
+        const bool inset = veilCard(tile.petalIndex) || uprightVoidWeapon(config.id) ||
+                           config.id.compare(0, 6, "magic_") == 0;
+        const double faceRoom = inset
             ? kFaceSide - 2.0 * (kItemTileIconRise + 1.0) : kFaceSide;
         const double iconCap = faceRoom / kItemTileIconScale;
         if(tile.diceFace>=1&&tile.diceFace<=6){
@@ -884,11 +855,6 @@ void drawItemTile(Canvas& canvas, const SpriteCache& sprites, Rect rect, const I
                 drawRollingDice(canvas,tile.diceFace,tile.timeSeconds,iconCap*(diceCount>1?.42:.72));
                 canvas.restore();
             }
-        } else if (const auto* pose = zorrCardPose(config.id); pose && copies <= 1) {
-            constexpr double unit = kPlateSide / (80.0 * kItemTileIconScale);
-            sprites.drawPetal(canvas, tile.petalIndex, tile.rarity, pose->x * unit,
-                              pose->y * unit + kItemTileIconRise / kItemTileIconScale,
-                              pose->diameter * unit, 0, tile.timeSeconds);
         } else drawPetalCluster(canvas, sprites, tile.petalIndex, tile.rarity, stats.size, copies,
                          0.0, 0.0, iconCap, tile.timeSeconds, facesInward, tile.loadoutSlot >= 0);
         canvas.setColorTint(outerTint);

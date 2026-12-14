@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<path fill="#36597e" d="M0 0H256V256H0Z"/>
+<g transform="translate(0 0) scale(0.84375 1)">
+<g transform="translate(64 64) rotate(180) scale(1)">
+<g transform="translate(-64 -64) rotate(0) scale(1)">
+<path fill="#48779e" d="M6 38L39 5L113 5L122 21L122 80L87 121L15 121L6 110Z"/>
+<g transform="translate(3 1) rotate(0) scale(0.935)">
+<path fill="#74afcc" d="M6 38L39 5L113 5L122 21L122 80L87 121L15 121L6 110Z"/>
+</g>
+</g>
+</g>
+</g>
+<g transform="translate(54 64) rotate(0) scale(1)">
+</g>
+<g transform="translate(108 0) scale(1.15625 1)">
+<g transform="translate(64 64) rotate(0) scale(1)">
+<g transform="translate(-64 -64) rotate(0) scale(1)">
+<path fill="#48779e" d="M6 38L39 5L113 5L122 21L122 80L87 121L15 121L6 110Z"/>
+<g transform="translate(3 1) rotate(0) scale(0.935)">
+<path fill="#74afcc" d="M6 38L39 5L113 5L122 21L122 80L87 121L15 121L6 110Z"/>
+</g>
+</g>
+</g>
+</g>
+<g transform="translate(182 64) rotate(0) scale(1)">
+<g transform="translate(0 0) rotate(14) scale(0.72)">
+<g transform="translate(0 0) rotate(0) scale(1)">
+<path fill="none" stroke="#48779e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" d="M0-32V32M-10-26L0-17L10-26M-10 26L0 17L10 26"/>
+</g>
+<g transform="translate(0 0) rotate(60) scale(1)">
+<path fill="none" stroke="#48779e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" d="M0-32V32M-10-26L0-17L10-26M-10 26L0 17L10 26"/>
+</g>
+<g transform="translate(0 0) rotate(120) scale(1)">
+<path fill="none" stroke="#48779e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" d="M0-32V32M-10-26L0-17L10-26M-10 26L0 17L10 26"/>
+</g>
+<path fill="#98cfdf" stroke="#48779e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M0-11L10-5V5L0 11L-10 5V-5Z"/>
+</g>
+</g>
+<g transform="translate(0 128) scale(1.296875 1)">
+<g transform="translate(64 64) rotate(180) scale(1)">
+<g transform="translate(-64 -64) rotate(0) scale(1)">
+<path fill="#48779e" d="M6 38L39 5L113 5L122 21L122 80L87 121L15 121L6 110Z"/>
+<g transform="translate(3 1) rotate(0) scale(0.935)">
+<path fill="#74afcc" d="M6 38L39 5L113 5L122 21L122 80L87 121L15 121L6 110Z"/>
+</g>
+</g>
+</g>
+</g>
+<g transform="translate(83 192) rotate(0) scale(1)">
+</g>
+<g transform="translate(166 128) scale(0.703125 1)">
+<g transform="translate(64 64) rotate(0) scale(1)">
+<g transform="translate(-64 -64) rotate(0) scale(1)">
+<path fill="#48779e" d="M6 38L39 5L113 5L122 21L122 80L87 121L15 121L6 110Z"/>
+<g transform="translate(3 1) rotate(0) scale(0.935)">
+<path fill="#609cbd" d="M6 38L39 5L113 5L122 21L122 80L87 121L15 121L6 110Z"/>
+</g>
+</g>
+</g>
+</g>
+<g transform="translate(211 192) rotate(0) scale(1)">
+</g>
+</svg>

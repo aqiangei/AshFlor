@@ -183,7 +183,7 @@ TEST(imported_wall_rims_are_stable_when_terrain_chunks_finish_baking) {
     TerrainScene scene;
     CHECK(scene.load());
     bool found = false;
-    const Realm arctic = scene.maps.realmOfId("zorr_arctic", found);
+    const Realm arctic = scene.maps.realmOfId("veil_arctic", found);
     CHECK(found);
     if (!found) return;
     scene.view.setRealm(arctic);
@@ -211,7 +211,7 @@ TEST(imported_wall_rims_do_not_jump_when_loadout_zoom_settles) {
     TerrainScene scene;
     CHECK(scene.load());
     scene.renderer.setTerrainCache(true);
-    for (const char* map : {"zorr_arctic", "jurassic_tectonics"}) {
+    for (const char* map : {"veil_arctic", "jurassic_tectonics"}) {
         bool found = false;
         const Realm realm = scene.maps.realmOfId(map, found);
         CHECK(found);

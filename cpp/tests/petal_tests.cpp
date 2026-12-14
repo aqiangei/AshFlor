@@ -1,6 +1,6 @@
 #include "test.h"
 #include "shared/game/berry_projectile.h"
-#include "shared/game/zorr_mana.h"
+#include "shared/game/veil_mana.h"
 
 #include "server/replication.h"
 #include "server/hyper_petal_loadout.h"
@@ -5519,7 +5519,7 @@ TEST(arctic_stick_matches_mysterious_stick_in_the_ring_at_every_rarity) {
     }
 }
 
-TEST(zorr_momy_egg_hatches_the_reference_brood_at_each_tier) {
+TEST(veil_momy_egg_hatches_the_reference_brood_at_each_tier) {
     if (!contentLoaded()) return;
     const auto& registry = testsupport::shippedContent();
     const auto momy = registry.mobIndex("void_momy");

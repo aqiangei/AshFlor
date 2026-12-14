@@ -88,9 +88,9 @@ std::vector<std::string> titleControlHints(const ClientSettings& settings, bool 
 /// row wore that grey too.
 std::uint32_t biomePickerColor(const std::string& biome) {
     if (biome == "cyberspace") return 0x246B48u;
-    if (biome == "zorr_void") return 0x342744u;
-    if (biome == "zorr_arctic") return 0x4C8A9Fu;
-    if (biome == "zorr_glacier") return 0x4F769Du;
+    if (biome == "veil_void") return 0x342744u;
+    if (biome == "veil_arctic") return 0x4C8A9Fu;
+    if (biome == "veil_glacier") return 0x4F769Du;
     if (biome == "canopy") return 0x46835Fu;
     if (biome == "canopy_grove") return 0x478758u;
     if (biome == "canopy_fen") return 0x33888Eu;
@@ -98,7 +98,7 @@ std::uint32_t biomePickerColor(const std::string& biome) {
     if (biome == "canopy_reef") return 0x2885ADu;
     if (biome == "canopy_hollow") return 0x695694u;
     if (biome == "canopy_crown") return 0x977635u;
-    if (biome == "zorr_polar") return 0x5D6996u;
+    if (biome == "veil_polar") return 0x5D6996u;
     if (biome == "garden") return 0x1EA660u;
     if (biome == "desert") return 0xD4B86Bu;
     if (biome == "ocean") return 0x459DB4u;
@@ -125,7 +125,7 @@ bool biomeOnPicker(const std::string& biome) {
            biome == "factory" || biome == "ocean" || biome == "jungle" ||
            biome == "hel" || biome == "ant_hell" || biome == "sewers" || biome == "super" ||
            biome == "pyramid" || biome == "cyberspace" || biome == "bio" || biome == "jurassic" ||
-           biome == "zorr_void" || biome == "zorr_arctic" || biome == "zorr_glacier" || biome == "zorr_polar";
+           biome == "veil_void" || biome == "veil_arctic" || biome == "veil_glacier" || biome == "veil_polar";
 }
 
 /// The spawn picker's two rows. A row is sized so all of its buttons fit the
@@ -611,17 +611,17 @@ const SvgDocument* App::titleBackground(const std::string& backdrop) {
         // floor tile, which is staged beside these. (A `pyramid.svg` here
         // would collide with the tile of that name -- everything stages flat.)
         {"pyramid", "pyramid_floor_c_0.svg"}, {"bio", "bio_ground_0_0.svg"},
-        {"super", "super_ground_c_0.svg"}, {"jurassic", "jurassic_zorr_ground_0_0.svg"},
-        {"zorr_void", "zorr_void_ground_0_0.svg"},
-        {"zorr_arctic", "zorr_arctic_ground_0.svg"},
-        {"zorr_glacier", "zorr_arctic_ground_0.svg"},
+        {"super", "super_ground_c_0.svg"}, {"jurassic", "jurassic_veil_ground_0_0.svg"},
+        {"veil_void", "veil_void_ground_0_0.svg"},
+        {"veil_arctic", "veil_arctic_ground_0.svg"},
+        {"veil_glacier", "veil_arctic_ground_0.svg"},
         {"canopy_grove", "grove_0_1.svg"},
         {"canopy_fen", "realm2_0_0.svg"},
         {"canopy_ridge", "realm3_0_0.svg"},
         {"canopy_reef", "realm4_0_0.svg"},
         {"canopy_hollow", "realm5_0_0.svg"},
         {"canopy_crown", "realm6_0_0.svg"},
-        {"zorr_polar", "zorr_arctic_ground_0.svg"},
+        {"veil_polar", "veil_arctic_ground_0.svg"},
     };
     const auto entry = kFiles.find(backdrop);
     if (entry == kFiles.end()) return nullptr;
@@ -654,8 +654,8 @@ void App::drawTitleBackground(Canvas& canvas, double time) {
         petalBiome = choice.biome;
         break;
     }
-    if (petalBiome != "bio" && petalBiome != "zorr_arctic" &&
-        petalBiome != "zorr_glacier" && petalBiome != "zorr_polar") {
+    if (petalBiome != "bio" && petalBiome != "veil_arctic" &&
+        petalBiome != "veil_glacier" && petalBiome != "veil_polar") {
         petalBiome = backdrop == "factory" ? "computer" : backdrop;
     }
     if (petalBiome != titlePetalBiome_) {
@@ -681,7 +681,7 @@ void App::drawTitleBackground(Canvas& canvas, double time) {
             {"cyberspace", {"computer_chip", "ram", "battery", "magnet", "lightning", "electric_web", "mecha_missile", "cogwheel"}},
             {"super", {"rock", "stinger", "rose", "egg", "cactus", "shell", "grapes", "uranium"}},
             {"pvp", {"claw", "stinger", "fang", "rock", "bone", "pincer", "sawblade", "lightning"}},
-            {"zorr_void", {"void_singularity", "void_attractor", "void_stardust", "void_soap", "void_angel_egg"}},
+            {"veil_void", {"void_singularity", "void_attractor", "void_stardust", "void_soap", "void_angel_egg"}},
             {"bio", {"dna", "rna", "chloroplast", "hemoglobin", "antibody", "stem_cell"}},
             {"pyramid", {"ankh", "pharaoh_s_crown", "sand", "nazar_amulet", "bone", "third_eye", "mysterious_powder", "poker_chip"}},
         };
@@ -692,8 +692,8 @@ void App::drawTitleBackground(Canvas& canvas, double time) {
         };
         auto selected = choices.find(petalBiome);
         if (selected == choices.end()) selected = choices.find("default");
-        const bool arctic = petalBiome == "zorr_arctic" || petalBiome == "zorr_glacier" ||
-                            petalBiome == "zorr_polar";
+        const bool arctic = petalBiome == "veil_arctic" || petalBiome == "veil_glacier" ||
+                            petalBiome == "veil_polar";
         for (const auto* id : arctic ? arcticPetals : selected->second) {
             const auto index = content().petalIndex(id);
             if (index != kNoPetal) titlePetalTypes_.push_back(index);
@@ -728,8 +728,8 @@ void App::drawTitleBackground(Canvas& canvas, double time) {
         // These individual map tiles are crops of a larger painting. Mirror
         // adjacent copies so that both sides of a seam use the same painted edge.
         const bool mirror = backdrop == "jurassic" || backdrop == "bio" ||
-                            backdrop == "zorr_void" || backdrop == "zorr_arctic" ||
-                            backdrop == "zorr_glacier" || backdrop == "zorr_polar";
+                            backdrop == "veil_void" || backdrop == "veil_arctic" ||
+                            backdrop == "veil_glacier" || backdrop == "veil_polar";
         const double overlap = mirror ? 0.0 : 1.0;
         const double width = tileW + 2.0 * overlap;
         const double height = tileH + 2.0 * overlap;
@@ -845,7 +845,7 @@ std::vector<App::PickerTab> App::pickerTabs() const {
     // through pads in-world.
     std::vector<PickerTab> tabs;
     const std::string canopyGroup = "canopy";
-    const std::string arcticGroup = "zorr_arctic";
+    const std::string arcticGroup = "veil_arctic";
     PickerTab arena{kArenaSpawnChoice, tipPvpArena(), 0xDC3C3Cu, {}};
     PickerTab classicArena{kClassicArenaSpawnChoice,
                            trEnZh("Classic PvP", "经典对战"), 0xB44363u, {}};
@@ -865,7 +865,7 @@ std::vector<App::PickerTab> App::pickerTabs() const {
         const std::string& biome = choice.biome.empty() ? choice.id : choice.biome;
         if (!biomeOnPicker(biome)) continue;
         if (biome.rfind("canopy_", 0) == 0 && prestigeOn()) continue;
-        const std::string& group = (biome == "zorr_glacier" || biome == "zorr_polar")
+        const std::string& group = (biome == "veil_glacier" || biome == "veil_polar")
             ? arcticGroup : biome.rfind("canopy_", 0) == 0 ? canopyGroup : biome;
         PickerTab* tab = nullptr;
         for (PickerTab& candidate : tabs) {
@@ -876,9 +876,9 @@ std::vector<App::PickerTab> App::pickerTabs() const {
             const std::string en = (group == "computer" || group == "factory")
                                        ? "Factory"
                                        : group == "cyberspace" ? "Computer"
-                                       : group == "zorr_void" ? "Void"
-                                       : group == "zorr_arctic" ? "Arctic"
-                                       : titleCaseId(group);
+                                       : group == "veil_void" ? "Mirrordeep"
+                                       : group == "veil_arctic" ? "Frostridge"
+                                       : group == "bio" ? "Sporeheart" : group == "jurassic" ? "Fern Age" : titleCaseId(group);
             tabs.push_back(PickerTab{group, biomeTr(group, en.c_str()),
                                      biomePickerColor(group), {}});
             tab = &tabs.back();

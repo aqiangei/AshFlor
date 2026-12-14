@@ -1600,7 +1600,16 @@ void GameServer::restoreBossClocks(double nowMillis) {
                                        nowMillis + kUniqueSpawnCooldownMillis);
         const double apex = std::min(entry["apexReadyAt"].asDouble() + offset,
                                      nowMillis + kApexSpawnCooldownMillis);
-        spawning_->restoreBossClock(biome, unique, apex);
+        // Older saves used a four-letter namespace on the outer realms.
+        // Prefer an already migrated clock when a save contains both keys.
+        auto key = biome;
+        for (const char* suffix : {"_void", "_arctic", "_glacier", "_polar"}) {
+            const auto pos = key.rfind(suffix);
+            if (pos == std::string::npos || pos < 4 || key.compare(pos, std::string::npos, suffix) != 0) continue;
+            if (pos == 4 || key[pos-5] == '_') key.replace(pos-4, 4, "veil");
+        }
+        if (key != biome && table.contains(key)) continue;
+        spawning_->restoreBossClock(key, unique, apex);
         savedBossClocks_.push_back(SavedBossClock{biome, unique, apex});
     }
 }
@@ -2943,7 +2952,7 @@ void GameServer::announceMob(std::uint16_t mobIndex, Rarity rarity,
     std::string mapName = map ? map->displayName() : std::string();
     if (jurassic) {
         mapId = std::string(prestigeMapPrefix(prestigeLevel)) + "jurassic";
-        mapName = prestigeLevel ? std::string(tier) + " Jurassic" : "Jurassic";
+        mapName = prestigeLevel ? std::string(tier) + " Fern Age" : "Fern Age";
     }
     const auto opening = [&](bool showMap) {
         const char* article = rarity == Rarity::Ascendant ? "An " : "A ";
@@ -6479,7 +6488,7 @@ void GameServer::handleAssemble(Session& session, net::Connection& connection,
     }
     PlayerRecord& record = liveRecord(session);
     if (hourly && epoch < record.extra["bioAssemblerReadyAt"].asDouble()) {
-        reply(0, "The Bio assembler is cooling down.");
+        reply(0, "The Sporeheart assembler is cooling down.");
         return;
     }
     std::map<std::uint16_t,std::int64_t> produced;
@@ -10498,7 +10507,7 @@ bool GameServer::transportMarkedPlayer(Entity target, Entity marker, Rarity rari
     if (!canMarkPlayer(target, marker, rarity)) return false;
     const Transform origin = world_.get<Transform>(target);
     bool found = false;
-    Realm realm = worldMaps_.realmOfId(toVoid ? "zorr_void" : frozen ? "zorr_arctic" : "hel", found);
+    Realm realm = worldMaps_.realmOfId(toVoid ? "veil_void" : frozen ? "veil_arctic" : "hel", found);
     if (!found) return false;
     // Arctic and Void use a shared destination across prestige tiers.
     // Keep the exact origin for /mark-return. Only Hel has tier-specific routing.
@@ -10553,7 +10562,7 @@ bool GameServer::transportMarkedPlayer(Entity target, Entity marker, Rarity rari
             ? "「" + escapedMarkup(caster->displayName) + "」的"
             : "一名玩家的";
         if (holdUntil > 0.0) {
-            const std::string destination = toVoid ? "虚空" : frozen ? "极地" : "地狱";
+            const std::string destination = toVoid ? "镜渊" : frozen ? "霜脊" : "地狱";
             const auto duration = holdSeconds % 60 == 0
                 ? std::to_string(holdSeconds / 60) + " 分钟" : std::to_string(holdSeconds) + " 秒";
             sendNotice(*connection, net::NoticeSeverity::Info,
@@ -10561,10 +10570,10 @@ bool GameServer::transportMarkedPlayer(Entity target, Entity marker, Rarity rari
                 "，" + duration + "内无法离开。时间结束后可正常传送或使用 /mark-return；5 分钟内免疫其他印记。");
         } else if (toVoid) {
             sendSystem(*connection,
-                by + "虚空之印已将你送到虚空，可用 /mark-return 返回原处。5分钟内免疫其他印记。");
+                by + "空蚀印已将你送到镜渊，可用 /mark-return 返回原处。5分钟内免疫其他印记。");
         } else if (frozen) {
             sendSystem(*connection,
-                by + "冰封印记已将你送到极地，可用 /mark-return 返回。5分钟内免疫其他印记。");
+                by + "封冬印已将你送到霜脊，可用 /mark-return 返回。5分钟内免疫其他印记。");
         } else {
             sendNotice(*connection, net::NoticeSeverity::Info,
                 by + "印记已将你送到地狱，可用 /mark-return 返回原处。5 分钟内免疫其他印记。");

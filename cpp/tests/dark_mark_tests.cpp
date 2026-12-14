@@ -166,8 +166,8 @@ TEST(apex_and_unique_marks_hold_all_destinations_for_their_wall_clock_duration) 
     const Variant variants[] = {
         {"dark_mark", "hel", 2000.0},
         {"void_mark", "hel", 2000.0},
-        {"void_void_mark", "zorr_void", 2000.0},
-        {"arctic_frozen_mark", "zorr_arctic", 500.0},
+        {"void_void_mark", "veil_void", 2000.0},
+        {"arctic_frozen_mark", "veil_arctic", 500.0},
     };
     for (const auto rarity : {Rarity::Ascendant, Rarity::Zenith})
     for (const auto& variant : variants) {
@@ -365,7 +365,7 @@ TEST(arctic_frozen_mark_charges_and_transports_through_the_live_petal) {
     petals.run(w, content(), 1141000, 0, commands);
     CHECK(isStanding(w, f.target));
     const auto* destination = f.server.worldMaps().forRealm(w.get<Transform>(f.target).realm);
-    CHECK(destination && destination->id() == "zorr_arctic");
+    CHECK(destination && destination->id() == "veil_arctic");
     f.returnCommand();
     CHECK(w.get<Transform>(f.target).realm == originalRealm);
 }
@@ -401,7 +401,7 @@ void startRescueBeforeMark(MarkFixture& f, CommandBuffer& commands) {
 TEST(placed_marks_take_priority_over_their_casters_nearby_rescue) {
     const std::pair<const char*, const char*> variants[] = {
         {"dark_mark", "hel"}, {"void_mark", "hel"},
-        {"void_void_mark", "zorr_void"}, {"arctic_frozen_mark", "zorr_arctic"}
+        {"void_void_mark", "veil_void"}, {"arctic_frozen_mark", "veil_arctic"}
     };
     for (const auto& [id, destination] : variants) {
         MarkFixture f;
@@ -504,12 +504,12 @@ TEST(one_mark_does_not_passively_revive_other_nearby_corpses) {
 
 TEST(marks_transport_from_prestige_and_return_to_the_same_tier) {
     const struct { const char* id; const char* destination; Rarity rarity; } cases[] = {
-        {"arctic_frozen_mark", "zorr_arctic", Rarity::Rare},
-        {"arctic_frozen_mark", "zorr_arctic", Rarity::Ascendant},
-        {"arctic_frozen_mark", "zorr_arctic", Rarity::Zenith},
+        {"arctic_frozen_mark", "veil_arctic", Rarity::Rare},
+        {"arctic_frozen_mark", "veil_arctic", Rarity::Ascendant},
+        {"arctic_frozen_mark", "veil_arctic", Rarity::Zenith},
         {"dark_mark", "hel", Rarity::Rare},
         {"void_mark", "hel", Rarity::Ascendant},
-        {"void_void_mark", "zorr_void", Rarity::Zenith},
+        {"void_void_mark", "veil_void", Rarity::Zenith},
     };
     for (const auto& [id, expected, rarity] : cases)
     for (const int level : {1, 2, 3}) {

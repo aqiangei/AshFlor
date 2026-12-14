@@ -181,7 +181,7 @@ TEST(frozen_mark_explains_activation_and_all_marks_show_target_restrictions) {
         const bool zh = language == ui::Language::Zh;
         const std::string desc = ui::petalDescTr("arctic_frozen_mark", "");
         CHECK(desc.find(zh ? "按攻击" : "Attack") != std::string::npos);
-        CHECK(desc.find(zh ? "极地" : "Arctic") != std::string::npos);
+        CHECK(desc.find(zh ? "霜脊" : "Frostridge") != std::string::npos);
         for (const auto id : {"dark_mark", "void_mark", "void_void_mark", "arctic_frozen_mark"}) {
             std::string card;
             for (const auto& line : ui::petalTooltipLines(content().petalIndex(id), Rarity::Zenith, {}, 1.0))

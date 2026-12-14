@@ -3008,7 +3008,7 @@ TEST(a_nest_sends_its_waves_as_it_is_worn_down_and_holds_at_the_last) {
 }
 
 TEST(an_igloo_and_a_spider_cave_answer_hurt_and_death_by_their_tier) {
-    // zorr's tables, one column per mob rarity from Common, the last column
+    // veil's tables, one column per mob rarity from Common, the last column
     // holding for every tier above it:
     //   Igloo              hurt: ice cube | snowman     death: 2 snowmen | 2 ice cubes | ice dragon
     //   Arctic Spider Cave hurt: arctic spider          death: 2 arctic spiders | spider yoba
@@ -6433,7 +6433,7 @@ TEST(feedback293_void_ghost_air_uses_the_base_trials_for_each_tier) {
         return;
     }
     bool found = false;
-    const Realm voidRealm = maps.realmOfId("zorr_void", found);
+    const Realm voidRealm = maps.realmOfId("veil_void", found);
     CHECK(found);
     if (!found) return;
     const auto& registry = shipped();
@@ -7151,9 +7151,9 @@ TEST(natural_rooms_share_existing_ambient_reserve_at_capacity) {
     const auto& content = shipped();
     const auto bee = content.mobIndex("bee");
     const std::pair<const char*, Vec2> rooms[] = {
-        {"zorr_astral", {35264, 3904}},
-        {"prestige_zorr_astral", {35264, 3904}},
-        {"prestige_2_zorr_astral", {35264, 3904}},
+        {"veil_astral", {35264, 3904}},
+        {"prestige_veil_astral", {35264, 3904}},
+        {"prestige_2_veil_astral", {35264, 3904}},
         {"prestige_3_sewers", {16741, 16753}}, // Middle natural band.
         {"prestige_3_sewers", {29407, 9960}},  // Deep natural band.
         {"prestige_desert", {3765, 44285}},

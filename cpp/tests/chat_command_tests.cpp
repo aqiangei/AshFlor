@@ -4144,7 +4144,7 @@ TEST(nearby_mob_damage_command_reports_private_rank_and_current_rewards) {
 TEST(feedback265_ice_dragon_notice_reaches_lobby_other_map_and_late_login) {
  const ScopedChatLanguage english(ui::Language::En);
  Harness h("feedback265-ice-notice",{},testsupport::dataDir(),0);if(!h.ready){CHECK(false);return;}
- bool found=false;const auto arctic=h.server.worldMaps().realmOfId("zorr_arctic",found);CHECK(found);if(!found)return;
+ bool found=false;const auto arctic=h.server.worldMaps().realmOfId("veil_arctic",found);CHECK(found);if(!found)return;
  const auto dragon=content().mobIndex("arctic_ice_dragon");CHECK(dragon!=kInvalidIndex);
  NetClient playing,lobby,late;CHECK(loginNew(h,playing,"playing","hunter2!"));CHECK(loginNew(h,lobby,"lobby","hunter2!"));playing.joinGame(1280,720,{},"playing");CHECK(h.stepUntil({&playing,&lobby},[&]{return playing.status()==NetClient::Status::Playing;}));
  GameServerPeer::announceMob(h.server,dragon,Rarity::Ascendant,arctic,false);

@@ -25,7 +25,7 @@ namespace flix {
 /// The names the reference draws from. Two are deliberately empty: an unnamed
 /// flower is a real sight in the live game.
 inline constexpr const char* const kBotNames[] = {
-    "m28", "M28", "uwu", "67", "Play Zorr.pro", "", "", "petal",
+    "m28", "M28", "uwu", "67", "Sporekeeper", "", "", "petal",
     "super hunter", "mark m28", "dev", "fake dev", "admin", "pytorch", "urmom",
     "skibidi", "florrio", "CraftApexPetal", "developer", "hi", "hello", "4167",
     "florrrrr", "bro", "bruh", "You suck", "pls loot super", "powder",

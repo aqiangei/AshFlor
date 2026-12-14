@@ -38,7 +38,7 @@
 #include "shared/game/rarity.h"
 #include "shared/game/summon_combat_stats.h"
 #include "shared/game/unique_petal_techniques.h"
-#include "shared/game/zorr_mana.h"
+#include "shared/game/veil_mana.h"
 
 namespace flix {
 
@@ -1311,8 +1311,8 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
             trigger.maxWidth = kTooltipWrapWidth;
             lines.push_back(trigger);
             TooltipLine reach{chinese
-                ? "虚空肥皂加快液池向外扩散。流体范围天赋扩大覆盖。"
-                : "Void Soap speeds up spreading. Fluid Reach scales the pool coverage.",
+                ? "泡沫皂加快液池向外扩散。流体范围天赋扩大覆盖。"
+                : "Foam Soap speeds up spreading. Fluid Reach scales the pool coverage.",
                 12.0};
             reach.maxWidth = kTooltipWrapWidth;
             lines.push_back(reach);
@@ -1626,8 +1626,8 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         lines.push_back({chinese ? "腐化使续命时长减半。若在续命期间陷入腐化，剩余时间减半，每次续命最多一次。" :
                                    "Corruption halves Undead duration. Becoming corrupted during Undead halves the remaining time once per Undead window.",12.0});
         if (isHyperPetal(rarity)) {
-            lines.push_back({chinese ? "同档或更高档的虚空伤疤命中时，剩余续命时间缩短 25%，每次续命最多一次。"
-                                     : "A Void Scar of the same tier or higher cuts the remaining Undead time by 25% once per Undead window.", 12.0});
+            lines.push_back({chinese ? "同档或更高档的蚀痕命中时，剩余续命时间缩短 25%，每次续命最多一次。"
+                                     : "An Eclipse Scar of the same tier or higher cuts the remaining Undead time by 25% once per Undead window.", 12.0});
         }
     }
     if ((config.id == "sawblade" && ladderRarity(rarity) >= Rarity::Unique) ||

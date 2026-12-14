@@ -659,7 +659,11 @@ bool SpriteCache::build(const ContentRegistry& content, const std::string& dataD
         compile(art, config.colorRgba, "mob " + config.id, mobs_[i]);
         if (silverfish) mobs_[i].smallDocumentFrames = 16;
         mobs_[i].largeStaticSheet = config.id.rfind("canopy_", 0) == 0 || config.id.rfind("grove_", 0) == 0 || (config.id.size() > 7 && config.id.compare(0,5,"realm") == 0 && config.id[5] >= '2' && config.id[5] <= '6' && config.id[6] == '_');
-        if ((mobs_[i].largeStaticSheet || config.id == "garbage") &&
+        // Small static Veil vectors reuse a single 128px sheet. Animated
+        // legs and drills continue to use the live distance-driven timeline.
+        const bool veilArt = config.id.rfind("void_", 0) == 0 || config.id.rfind("bio_", 0) == 0 ||
+                             config.id.rfind("arctic_", 0) == 0 || config.id.rfind("jurassic_", 0) == 0;
+        if ((mobs_[i].largeStaticSheet || veilArt || config.id == "garbage") &&
             mobs_[i].document && !mobs_[i].document->animated())
             mobs_[i].smallDocumentFrames = 1;
         mobs_[i].distanceAnimated = walkingLegs || walksWithDistance(config.image);

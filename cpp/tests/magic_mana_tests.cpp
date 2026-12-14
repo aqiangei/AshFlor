@@ -6,7 +6,7 @@
 #include "server_harness.h"
 #include "server/systems/petals.h"
 #include "test_data.h"
-#include "shared/game/zorr_mana.h"
+#include "shared/game/veil_mana.h"
 
 #include <set>
 #include <string>
@@ -47,7 +47,7 @@ TEST(magic_petals_with_a_body_have_their_intended_mana_rules) {
     CHECK_NEAR(registry.petalStats(rock, Rarity::Uncommon).requiredMana, 2.8, 1e-9);
 }
 
-TEST(zorr_magic_variants_have_distinct_stats_and_costs) {
+TEST(veil_magic_variants_have_distinct_stats_and_costs) {
     const auto& registry = shippedContent();
     const auto stats = [&](const char* id, Rarity tier = Rarity::Common) {
         return registry.petalStats(registry.petalIndex(id), tier);
