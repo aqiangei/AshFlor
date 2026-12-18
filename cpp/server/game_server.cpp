@@ -1,3 +1,6 @@
+#ifdef __EMSCRIPTEN__
+#include <malloc.h>
+#endif
 #include "server/hyper_board.h"
 #include "server/council.h"
 #include "shared/net/web_channel.h"
@@ -2023,6 +2026,10 @@ void GameServer::recordTickCadence(double nowMillis, double lagMillis, double wo
     lastMeasuredTps_ = tickCadenceSamples_ * 1000.0 / elapsedMillis;
 
     const auto players = playerCount();
+#ifdef __EMSCRIPTEN__
+    const auto mi = mallinfo();
+    std::printf("[memory-sample] active=%zu used=%zu free=%zu\n", players, (size_t)mi.uordblks, (size_t)mi.fordblks);
+#endif
     if (players > 0 || tickCadenceOverBudget_ > 0) {
         std::printf("[tick] cadence %.2f/%d TPS over %.1f s, players=%zu, over budget=%u/%u, "
                     "max work=%.1f ms, max start lag=%.1f ms\n",
@@ -8347,10 +8354,11 @@ void GameServer::servicePracticeTrials(double nowMillis) {
         if (trial.player == NULL_ENTITY) continue;
         const auto* player = world_.tryGet<Transform>(trial.player);
         const auto* dummy = world_.tryGet<Transform>(trial.dummy);
+        const auto* body = world_.tryGet<Body>(trial.dummy);
         const auto* equipped = world_.tryGet<Loadout>(trial.player);
         const bool valid = session.playing() && session.entity == trial.player && !session.split() &&
             player && dummy && equipped && isStanding(world_, trial.player) && player->realm == dummy->realm &&
-            distanceSq(player->position, dummy->position) <= 800.0 * 800.0 &&
+            body && distanceSq(player->position, dummy->position) <= (body->radius + 800.0) * (body->radius + 800.0) &&
             practiceLoadoutKey(*equipped) == trial.loadout;
         if (valid && nowMillis < trial.endsAt) continue;
         if (valid) {
@@ -8388,13 +8396,14 @@ void GameServer::handlePracticeBoard(Session& session, net::Connection& connecti
             const auto* at = world_.tryGet<Transform>(session.entity);
             const auto* equipped = world_.tryGet<Loadout>(session.entity);
             Entity target = NULL_ENTITY;
-            double closest = 500.0 * 500.0;
+            // The Apex dummy's collision radius exceeds the old centre-based range.
+            double closest = 500.0;
             const auto type = content().mobIndex("target_dummy");
             if (at && equipped && session.playing() && !session.split() &&
                 isStanding(world_, session.entity)) {
-                Query<Npc, Transform>{world_}.each([&](Entity e, Npc& npc, Transform& pos) {
-                    if (npc.configIndex != type || npc.rarity != Rarity::Super || pos.realm != at->realm) return;
-                    const double gap = distanceSq(at->position, pos.position);
+                Query<Npc, Transform, Body>{world_}.each([&](Entity e, Npc& npc, Transform& pos, Body& body) {
+                    if (npc.configIndex != type || npc.rarity != kPracticeBoardTier || pos.realm != at->realm) return;
+                    const double gap = std::sqrt(distanceSq(at->position, pos.position)) - body.radius;
                     if (gap < closest && !terrain_->segmentBlocked(at->position, pos.position, at->realm)) {
                         target = e;
                         closest = gap;
@@ -8404,11 +8413,11 @@ void GameServer::handlePracticeBoard(Session& session, net::Connection& connecti
             if (session.practiceTrial.player != NULL_ENTITY) {
                 sendNotice(connection, net::NoticeSeverity::Info, "已有一场木桩测试正在进行。");
             } else if (target == NULL_ENTITY) {
-                sendNotice(connection, net::NoticeSeverity::Info, "请靠近丛林训练区的超级木桩，以单个角色开始测试。");
+                sendNotice(connection, net::NoticeSeverity::Info, "请靠近丛林训练区的 Apex 木桩，以单个角色开始测试。");
             } else {
                 session.practiceTrial = {session.entity, target, clockMillis_ + net::kPracticeWindowSeconds * 1000.0,
                                          0.0, practiceLoadoutKey(*equipped), {}};
-                sendNotice(connection, net::NoticeSeverity::Good, "10 秒木桩测试开始。保持配装并攻击超级木桩。");
+                sendNotice(connection, net::NoticeSeverity::Good, "10 秒木桩测试开始。保持配装并攻击 Apex 木桩。");
             }
             break;
         }

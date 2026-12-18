@@ -12,15 +12,21 @@
 
 namespace flix {
 
+Json::Json(const Json& other)
+    : type_(other.type_), bool_(other.bool_),
+      children_(other.children_ ? std::make_unique<Children>(*other.children_) : nullptr), scalar_(other.scalar_) {}
+
 const Json& Json::nullValue() {
     static const Json kNull;
     return kNull;
 }
 
 void Json::erase(const std::string& key) {
-    if (fields_.erase(key) == 0) return;
-    for (auto it = order_.begin(); it != order_.end(); ++it) {
-        if (*it == key) { order_.erase(it); break; }
+    if (!children_) return;
+    auto& order = children_->order;
+    if (children_->fields.erase(key) == 0) return;
+    for (auto it = order.begin(); it != order.end(); ++it) {
+        if (*it == key) { order.erase(it); break; }
     }
 }
 
@@ -100,16 +106,16 @@ void Json::dumpTo(std::string& out, int indent, int depth) const {
     switch (type_) {
         case Type::Null: out += "null"; return;
         case Type::Bool: out += bool_ ? "true" : "false"; return;
-        case Type::Number: out += formatNumber(number_); return;
-        case Type::String: out += jsonEscape(string_); return;
+        case Type::Number: out += formatNumber(asDouble()); return;
+        case Type::String: out += jsonEscape(stringRef()); return;
 
         case Type::Array: {
-            if (array_.empty()) { out += "[]"; return; }
+            if (items().empty()) { out += "[]"; return; }
             out += '[';
-            for (std::size_t i = 0; i < array_.size(); ++i) {
+            for (std::size_t i = 0; i < items().size(); ++i) {
                 if (i) out += ',';
                 writeIndent(out, indent, depth + 1);
-                array_[i].dumpTo(out, indent, depth + 1);
+                items()[i].dumpTo(out, indent, depth + 1);
             }
             writeIndent(out, indent, depth);
             out += ']';
@@ -117,12 +123,12 @@ void Json::dumpTo(std::string& out, int indent, int depth) const {
         }
 
         case Type::Object: {
-            if (order_.empty()) { out += "{}"; return; }
+            if (keys().empty()) { out += "{}"; return; }
             out += '{';
             bool first = true;
-            for (const std::string& key : order_) {
-                auto it = fields_.find(key);
-                if (it == fields_.end()) continue;
+            for (const std::string& key : keys()) {
+                auto it = members().find(key);
+                if (it == members().end()) continue;
                 if (!first) out += ',';
                 first = false;
                 writeIndent(out, indent, depth + 1);

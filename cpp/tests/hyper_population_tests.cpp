@@ -59,7 +59,7 @@ TEST(hyper_petal_combat_caps_preserve_the_authored_hammer_exception){
     CHECK_NEAR(petalStatScale(Rarity::Unique),6561,1e-9);
     CHECK_NEAR(petalStrengthScale(Rarity::Apex),9841.5,1e-9);
 }
-TEST(hyper_one_per_regular_map_preserves_supers_eternals_and_waits_thirty_minutes){
+TEST(hyper_regular_biomes_preserve_supers_eternals_and_refill_on_spawn_clock){
     WorldMaps maps;Terrain terrain;std::string error;CHECK(maps.load(testsupport::dataDir(),&terrain,error));
     World w;CommandBuffer commands{w};SpawnSystem spawn;spawn.worldMaps=&maps;Rng rng{5832};
     auto step=[&](double now){spawn.run(w,terrain,data(),std::vector<RealmPoint>{},rng,now,net::kTickSeconds,commands);commands.flush();};
@@ -69,21 +69,26 @@ TEST(hyper_one_per_regular_map_preserves_supers_eternals_and_waits_thirty_minute
     // Alternate layouts share their biome's slots; a rift fields no natural boss.
     std::map<std::string,std::pair<int,int>> bosses;
     for(const auto& map:maps.maps())if(!maps.isPrestige(map.realm())&&map.usesReferenceSpawnCurve()){
-        CHECK_EQ(population(w,map.realm(),Rarity::Super),10);
+        CHECK_EQ(population(w,map.realm(),Rarity::Super),2 * SuperPopulation::target);
         if(map.id().rfind("rift_",0)==0)continue;
         auto& biome=bosses[map.biome()];
         biome.first+=hyperSlot(w,map.realm());biome.second+=population(w,map.realm(),Rarity::Unique);
     }
-    for(const auto& [biome,count]:bosses){CHECK_EQ(count.first,1);CHECK_EQ(count.second,3);}
+    for(const auto& [biome,count]:bosses){CHECK_EQ(count.first,1);CHECK_EQ(count.second,kEternalPopulationTarget);}
     CHECK_EQ(bosses.size(),std::size_t(10));Query<MobTag,MobType,Transform,AmbientMob> q{w};q.without<Dead>();
     q.each([&](Entity e,MobTag&,MobType&t,Transform&at,AmbientMob& ambient){const auto* b=w.tryGet<BodySegment>(e);
         const bool hyper=t.rarity==Rarity::Apex||(t.rarity==Rarity::Ascendant&&ambient.zone!=kInvalidIndex);
         if(hyper&&at.realm==garden&&(!b||b->chainHead==e))boss=e;});
     CHECK(boss!=NULL_ENTITY);if(boss==NULL_ENTITY)return;
     w.get<Health>(boss).current*=.5;step(7200000);CHECK(w.isAlive(boss));CHECK(!w.has<Dead>(boss));
-    w.add<Dead>(boss);step(7201000);CHECK_NEAR(spawn.bossCooldownLeft(Rarity::Apex,garden,7201000),1800000,1e-6);
-    w.destroy(boss);step(9000999);CHECK_EQ(hyperSlot(w,garden),0);
-    for(int i=0;i<20;++i)step(9001000+i*500);CHECK_EQ(hyperSlot(w,garden),1);
+    // A second Hyper has spawned. Its timer runs from spawn, not the first one's death.
+    CHECK_EQ(hyperSlot(w,garden),2);
+    const double ready = 7200000 + kApexSpawnCooldownMillis;
+    w.add<Dead>(boss);step(7201000);
+    CHECK_NEAR(spawn.bossCooldownLeft(Rarity::Apex,garden,7201000),ready-7201000,1e-6);
+    w.destroy(boss);step(ready-1);CHECK_EQ(hyperSlot(w,garden),1);
+    for(int i=0;i<20;++i)step(ready+i*500);
+    CHECK_EQ(hyperSlot(w,garden),2);
 }
 
 TEST(expansion_biomes_stock_natural_hypers_and_share_the_bio_slot) {
@@ -200,8 +205,8 @@ TEST(super_farm_respects_map_caps_and_refills_the_deepest_sewer_room){
         const int mapCap = map.templateId() == "hel" ? 36 :
             map.templateId() == "computer" ? kSuperFarmPopulation + 6 : kSuperFarmPopulation;
         CHECK(farm > 0);
-        CHECK(farm <= mapCap);
-        CHECK_EQ(population(w, map.realm(), Rarity::Super), 10);
+        CHECK(farm <= 2 * mapCap);
+        CHECK_EQ(population(w, map.realm(), Rarity::Super), 2 * SuperPopulation::target);
         ++mapsChecked;
     }
     CHECK(mapsChecked>=10);CHECK(victim!=NULL_ENTITY);

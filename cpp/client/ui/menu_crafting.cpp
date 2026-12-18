@@ -630,12 +630,20 @@ bool CraftingPanel::render(MenuContext& ctx) {
     const bool bulkToApex = bulkRarity == Rarity::Ascendant;
     const bool bulkChinese = language() == Language::Zh;
     drawSlotButton(canvas,bulkPrev,"<",std::nullopt,!inRift && bulkPrev.contains(mouse),false);
-    const std::string bulkTargetLabel = std::string(bulkChinese ? "合成至：" : "Craft to: ") +
+    const std::string bulkTargetLabel = bulkToApex
+        ? trEnZh("PH only → Apex", "仅永久超凡→Apex")
+        : std::string(bulkChinese ? "合成至：" : "Craft to: ") +
         (bulkChinese ? bulkZh[bulkIndex] : rarityLabel(bulkRarity));
     drawSlotButton(canvas,bulkTarget,bulkTargetLabel.c_str(),rarityColor(bulkRarity),false,false);
     drawSlotButton(canvas,bulkNext,">",std::nullopt,!inRift && bulkNext.contains(mouse),false);
+    CraftSearchQuery query = parseCraftSearch(search_);
     const char* bulkRunLabel = inRift ? (bulkChinese ? "裂隙内无法合成" : "Crafting unavailable in Rift")
-        : bulkToApex ? (bulkArmed_ ? trEnZh("Confirm spending PH (2.5%)", "确认消耗永久超凡（2.5%）")
+        : query.rarity ? trEnZh("Clear rarity filter first", "请先清除品质筛选")
+        : !query.name.empty() ? (bulkArmed_
+            ? (bulkToApex ? trEnZh("Confirm matched PH (2.5%)", "确认匹配的永久超凡（2.5%）")
+                          : trEnZh("Confirm matched types", "确认合成匹配种类的低阶材料"))
+            : trEnZh("Craft matching types only", "仅合成名称匹配的种类"))
+        : bulkToApex ? (bulkArmed_ ? trEnZh("Confirm spending PH (2.5%)", "确认仅消耗永久超凡（2.5%）")
                                   : trEnZh("Bulk craft PH to Apex", "一键合成永久超凡 → Apex"))
         : bulkArmed_ ? trEnZh("Confirm consuming lower tiers", "确认消耗低阶材料")
                      : trEnZh("Craft all lower tiers", "一键合成全部低阶花瓣");
@@ -680,7 +688,11 @@ bool CraftingPanel::render(MenuContext& ctx) {
         }
     }
     if (editSlotSearch(ctx, searchRect, search_, searchField_,
-                       trEnZh("Petal name or rarity", "查找花瓣名称或品质"))) grid_.reset();
+                       trEnZh("Petal name or rarity", "查找花瓣名称或品质"))) {
+        grid_.reset();
+        bulkArmed_ = false;
+        query = parseCraftSearch(search_);
+    }
     const bool craftableHover = canFilter && craftableRect.contains(mouse);
     const bool craftablePressed = craftableHover && (ctx.window.pointerIsTouch()
         ? ctx.released() && !ctx.window.touchScrolling() && !touchInspect_.downBefore
@@ -699,7 +711,7 @@ bool CraftingPanel::render(MenuContext& ctx) {
         grid_.reset();
         searchField_.blur();
     }
-    CraftSearchQuery query = parseCraftSearch(search_);
+
     query.quantityOrder = canFilter && quantityOrder_;
     if (canFilter && onlyCraftable_) query.minimumCraftMaterials = kBatch;
     drawSlotButton(canvas, quantityRect, trEnZh("Quantity", "按数量"),
@@ -914,9 +926,9 @@ bool CraftingPanel::render(MenuContext& ctx) {
     }
     if (phase_ == Phase::Idle && bulkRun.contains(mouse)) {
         if (waiting) return true;
+        const auto excluded = bulkCraftExclusions(query, ctx.settings.craftBlacklist);
+        if (excluded.size() == content().petalCount()) { bulkArmed_ = false; return true; }
         if(!bulkArmed_){bulkArmed_=true;return true;}
-        std::vector<std::uint16_t> excluded;
-        for (std::uint16_t i = 0; i < content().petalCount(); ++i) if (isExcluded(i)) excluded.push_back(i);
         ctx.net.requestBulkCraft(bulkRarity, excluded);
         bulkArmed_ = false;
         stagedPetal_ = kNoPetal;

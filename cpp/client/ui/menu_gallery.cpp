@@ -767,6 +767,7 @@ void GalleryPanel::buildBiomeRows(const WorldMaps& maps, bool byMap) {
 }
 
 int galleryOrbTier(const Profile& profile) {
+    if (profile.magicDropConversionOff) return kRarityCount;
     const auto legacy=content().petalIndex("magic_orb");
     const auto orb=legacy!=kInvalidIndex?legacy:content().petalIndex("mana_orb");
     int best=kRarityCount;
@@ -1047,7 +1048,8 @@ bool GalleryPanel::render(MenuContext& ctx) {
         return !searching || lowerCase(petal.id).find(query) != std::string::npos ||
                lowerCase(petal.name).find(query) != std::string::npos ||
                std::string_view(petalNameZh(petal.id)).find(query) != std::string_view::npos ||
-               std::string_view(petalSearchAliases(petal.id)).find(query) != std::string_view::npos;
+               std::string_view(previousPetalName(petal.id)).find(query) != std::string_view::npos ||
+               lowerCase(petalSearchAliases(petal.id)).find(query) != std::string_view::npos;
     };
     std::vector<std::uint16_t> matches;
     if (searching || garbageCatalog_ || previewMode_) {
@@ -1074,7 +1076,7 @@ bool GalleryPanel::render(MenuContext& ctx) {
     // A search for a converted petal also serves as a source lookup for
     // players who do not yet have an orb of the required rarity.
     const int eternalTier = rarityIndex(Rarity::Unique);
-    const bool previewEternalOrb = searching && !garbageCatalog_ && !matches.empty() &&
+    const bool previewEternalOrb = !profile.magicDropConversionOff && searching && !garbageCatalog_ && !matches.empty() &&
         (equippedOrbTier == kRarityCount || equippedOrbTier < eternalTier) &&
         std::all_of(matches.begin(), matches.end(), [](std::uint16_t petal) {
             return content().isMagicForm(petal);

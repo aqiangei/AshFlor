@@ -634,8 +634,8 @@ TEST(todo1106_projectiles_use_summon_projectile_talent) {
         if (blueberries) {
             const auto index = c.petalIndex(id);
             CHECK_NEAR(c.petalStats(index, Rarity::Super).lightningDamagePerHit,
-                       120.0 * petalStrengthScale(Rarity::Super), 1e-6);
-            CHECK_NEAR(c.petalStats(index, Rarity::Unique).lightningDamagePerHit, 372009.0, 1e-6);
+                       90.0 * petalStrengthScale(Rarity::Super), 1e-6);
+            CHECK_NEAR(c.petalStats(index, Rarity::Unique).lightningDamagePerHit, 279006.75, 1e-6);
         }
         double damage[3]={};
         for(int variant=0;variant<3;++variant){
@@ -650,7 +650,7 @@ TEST(todo1106_projectiles_use_summon_projectile_talent) {
             }
             std::printf("PROJECTILE %s variant %d damage %.3f\n",id,variant,damage[variant]);CHECK(damage[variant]>0);
         }
-        if (blueberries) CHECK_NEAR(damage[0], 744018.0, 1e-6);
+        if (blueberries) CHECK_NEAR(damage[0], 837020.25, 1e-6);
         CHECK_NEAR(damage[1],2.5*damage[0],1e-6);
         CHECK_NEAR(damage[2],damage[0],1e-6);
     }
@@ -977,7 +977,7 @@ TEST(todo1106_loadout_presets_restore_independent_talents) {
     CHECK(h.stepUntil({&client}, [&] { return client.profile().skills.level(SkillId::Damage) < 0; }));
 }
 
-TEST(prestige_loadout_with_missing_talents_does_not_inherit_the_previous_tree) {
+TEST(prestige_loadout_with_missing_talents_keeps_the_current_tree) {
     Harness h("prestige-loadout-talent-switch", [](const std::string& path) {
         seedUser(path, "keeper", "password7");
         Database db;
@@ -1009,8 +1009,17 @@ TEST(prestige_loadout_with_missing_talents_does_not_inherit_the_previous_tree) {
     client.saveLoadoutPreset(0);
     CHECK(h.stepUntil({&client}, [&] { return !client.profile().presets[0].empty(); }));
     client.loadLoadoutPreset(1);
-    CHECK(h.stepUntil({&client}, [&] { return client.profile().skills.level(SkillId::Damage) < 0; }));
-    CHECK(world.get<PlayerSkillTree>(flower).skills.level(SkillId::Damage) < 0);
+    // Wait for the switch itself, since talents should not change.
+    const auto* keeper = h.server.database().findUser("keeper");
+    CHECK(keeper != nullptr);
+    if (!keeper) return;
+    const auto accountId = keeper->id;
+    CHECK(h.stepUntil({&client}, [&] {
+        const auto* record = h.server.database().findProgress(accountId);
+        return record && record->extra["activeLoadoutPreset"].asInt(-1) == 1;
+    }));
+    CHECK_EQ(client.profile().skills.level(SkillId::Damage), 0);
+    CHECK_EQ(world.get<PlayerSkillTree>(flower).skills.level(SkillId::Damage), 0);
     CHECK(world.get<PlayerSkillTree>(flower).skills.prestigeUnlocked());
     CHECK_EQ(world.get<Transform>(flower).realm, realm);
     client.loadLoadoutPreset(0);

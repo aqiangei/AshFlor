@@ -2556,6 +2556,38 @@ void MobAiSystem::steerPet(World& world, const Terrain& terrain, const SpatialGr
                 }
             }
         }
+        // Only idle siblings fan out. Do not divert pursuit, recall or moving escorts.
+        if (ownerStill && !ai.petReturning && ai.target == NULL_ENTITY && speed > 0.0 &&
+            desired.lengthSq() <= kDirectionEpsilonSq) {
+            constexpr double spacing = 48.0;
+            Vec2 push{};
+            grid.query(transform.realm, transform.position, spacing, gridScratch_);
+            for (const Entity other : gridScratch_) {
+                if (self == other || world.has<Dead>(other)) continue;
+                const auto* sibling = world.tryGet<Pet>(other);
+                const auto* kind = world.tryGet<MobType>(other);
+                const auto* at = world.tryGet<Transform>(other);
+                if (!sibling || sibling->owner != owner || !kind || !at ||
+                    kind->configIndex != world.get<MobType>(self).configIndex) continue;
+                const Vec2 away = transform.position - at->position;
+                const double distance = away.length();
+                if (distance >= spacing) continue;
+                // Coincident centres have no normal. Give each a stable bearing.
+                const Vec2 direction = distance > 1e-6 ? away * (1.0 / distance)
+                    : Vec2::fromAngle(entityIndex(self) * 2.399963229728653, 1.0);
+                push += direction * (spacing - distance);
+            }
+            if (push.lengthSq() > 0.01) {
+                Vec2 goal = transform.position + push;
+                const Vec2 offset = goal - ownerPosition;
+                if (offset.length() > kSandstormPetHomeDistance)
+                    goal = ownerPosition + offset.normalized() * kSandstormPetHomeDistance;
+                if (!terrain.segmentBlocked(transform.position, goal, transform.realm)) {
+                    desired = (goal - transform.position) * 4.0;
+                    if (desired.length() > speed) desired = desired.normalized() * speed;
+                }
+            }
+        }
         motion.velocity = desired;
         transform.angle =
             steerFacing(transform.angle, desired, drive.hideRotation, drive.reversed, kPi);

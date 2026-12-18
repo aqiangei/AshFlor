@@ -405,6 +405,39 @@ TEST(absorbing_in_the_world_levels_the_flower_up_on_the_spot) {
     }));
 }
 
+TEST(absorb_lower_then_super_keeps_both_xp_credits_in_world) {
+    Harness h("absorb-two-rounds", [](const std::string& path) {
+        seedUser(path, "eater", "password7");
+        seedStack(path, "eater", "petal_rose", Rarity::Rare, 12);
+        seedStack(path, "eater", "petal_light", Rarity::Super, 7);
+        seedStack(path, "eater", "petal_rose", Rarity::Super, 3);
+    }, dataDir(), 0);
+    if (!h.ready) { CHECK(false); return; }
+    NetClient client;
+    CHECK(loginAs(h, client, "eater", "password7"));
+    client.joinGame(1920, 1080, {}, "Eater");
+    CHECK(h.stepUntil({&client}, [&] { return client.status() == NetClient::Status::Playing; }, 200));
+    auto& world = h.server.world();
+    const auto body = onlyPlayer(world);
+    if (body == NULL_ENTITY) { CHECK(false); return; }
+    const auto rose = content().petalIndex("rose"), light = content().petalIndex("light");
+    const double start = world.get<PlayerProgress>(body).totalXp;
+    AbsorbOutcome low, high;
+    CHECK(absorb(h, client, {{rose, Rarity::Rare, 11}}, low));
+    CHECK(low.success && low.reward > 0);
+    CHECK(awaitProfile(h, client, [&](const Profile& p) { return p.totalXp == start + low.reward; }));
+    CHECK(absorb(h, client, {{light, Rarity::Super, 6}, {rose, Rarity::Super, 2}}, high));
+    CHECK(high.success && high.reward > 0);
+    CHECK_EQ(high.absorbed, 8u);
+    const double total = start + low.reward + high.reward;
+    CHECK_EQ(world.get<PlayerProgress>(body).totalXp, total);
+    CHECK(awaitProfile(h, client, [&](const Profile& p) {
+        return p.stackCount(rose, Rarity::Rare) == 1 && p.stackCount(light, Rarity::Super) == 1 &&
+               p.stackCount(rose, Rarity::Super) == 1 && p.totalXp == total;
+    }));
+    std::printf("Two rounds XP %.0f + %.0f\n", low.reward, high.reward);
+}
+
 TEST(bulk_absorb_preserves_singletons_and_loadouts_on_the_server) {
     Harness h("bulk-absorb", [](const std::string& path) {
         seedUser(path, "eater", "password7");

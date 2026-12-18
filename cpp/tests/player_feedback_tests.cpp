@@ -440,8 +440,8 @@ TEST(feedback_ant_hell_supers_cover_black_fire_and_termite_habitats) {
         for(const auto& e:map->elements())if(e.isSpawnBand()&&e.contains(at.position)){const int f=familyOf(e);if(f>=0){++habitats[f];break;}}
     });
     std::printf("Ant Hell Supers %d; black %d fire %d termite %d\n",supers,habitats[0],habitats[1],habitats[2]);
-    CHECK_EQ(supers - farms, SuperPopulation::target);
-    CHECK_EQ(farms, kSuperFarmPopulation);
+    CHECK_EQ(supers - farms, 2 * SuperPopulation::target);
+    CHECK_EQ(farms, 2 * kSuperFarmPopulation);
     for (const auto count : habitats) CHECK(count > 0);
 }
 

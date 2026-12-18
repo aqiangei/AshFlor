@@ -1,3 +1,4 @@
+#include "client/ui/content_i18n.h"
 #include "test.h"
 
 #include "client/ui/menus.h"
@@ -431,5 +432,20 @@ TEST(an_unticked_admin_tab_stays_unticked) {
     CHECK(both.load(path));
     CHECK_EQ(static_cast<int>(both.chatChannels), static_cast<int>(kChatChannelsBeforeAdmin));
 
+    std::remove(path.c_str());
+}
+
+TEST(previous_names_setting_survives_reload) {
+    const auto path = tempPath("previous-names.txt");
+    const bool original = ui::usePreviousPetalNames();
+    ClientSettings settings;
+    for (bool enabled : {true, false}) {
+        ui::usePreviousPetalNames() = enabled;
+        CHECK(settings.save(path));
+        ui::usePreviousPetalNames() = !enabled;
+        CHECK(settings.load(path));
+        CHECK(ui::usePreviousPetalNames() == enabled);
+    }
+    ui::usePreviousPetalNames() = original;
     std::remove(path.c_str());
 }

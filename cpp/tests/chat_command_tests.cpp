@@ -3778,7 +3778,7 @@ TEST(an_apex_pickup_is_announced_with_the_kill_lines_credit) {
     ui::setLanguage(ui::Language::Zh);
     dropUnder(content().petalIndex("magic_air"), Rarity::Ascendant);
     CHECK(h.stepUntil({&client}, [&] {
-        return sawText(client, "<b data-pickup='magic_air' style=\"color: #ff00ff;\">Apex 魔法空气 已被 "
+        return sawText(client, "<b data-pickup='magic_air' style=\"color: #ff00ff;\">Apex 空灵气缕 已被 "
                                "<span style=\"color: #00ff00;\">@boss</span>");
     }, 120));
 }

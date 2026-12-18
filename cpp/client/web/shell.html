@@ -654,6 +654,11 @@
     if (noticePointerOutside && event.target === serverNotice && outsideNotice(event)) serverNotice.close();
     noticePointerOutside = false;
   });
+  // A cancelled default submit must not trap touch users in the guide.
+  document.getElementById('closeServerNotice').addEventListener('click', event => {
+    event.preventDefault();
+    if (serverNotice.open) serverNotice.close();
+  });
   document.getElementById('open-server-guide').onclick = openNotice;
   document.getElementById('loading-server-guide').onclick = openNotice;
   serverNotice.addEventListener('close', () => {

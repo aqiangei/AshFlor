@@ -289,6 +289,9 @@ Json accountDocument(const Account& account, const PlayerRecord* record) {
     Json doc = Json::object();
     doc["account"] = std::move(shown);
     doc["progress"] = record != nullptr ? playerRecordJson(*record) : Json::object();
+    // Older saves omit an unset recovery identifier or store JSON null.
+    // Normalize only the read view. A missing player row must still fail lookup.
+    if (record && record->extra["qq"].isNull()) doc["progress"]["qq"] = "";
     return doc;
 }
 

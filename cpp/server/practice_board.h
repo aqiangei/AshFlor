@@ -36,19 +36,10 @@ inline std::string practiceLoadout(const ContentRegistry& content, const Loadout
     return slots.dump();
 }
 
-// This timestamp falls between the last shard stopping and the first
-// shard resuming for the Nov 22 damage change.
+// Untagged trials used the Super dummy. Keep them in personal history only.
+inline constexpr Rarity kPracticeBoardTier = Rarity::Ascendant; // displayed as Apex
 inline bool practiceHistorical(const Json& row) {
-    constexpr double cutoff = 1795309600000.0;
-    if (row["at"].asDouble() >= cutoff) return false;
-    const auto loadout = Json::parseOrNull(row["loadout"].asString());
-    for (const auto& slot : loadout.items()) {
-        const auto petal = slot["petal"].asString();
-        if (petal == "toilet_paper" || petal == "void_elemental") return true;
-        if (petal == "arctic_centipede_egg" &&
-            slot["tier"].asInt() == rarityIndex(Rarity::Ascendant)) return true;
-    }
-    return false;
+    return row["targetTier"].asInt(-1) != rarityIndex(kPracticeBoardTier);
 }
 
 inline void putPracticeHistory(Json& board, const PlayerRecord& progress) {
@@ -96,6 +87,7 @@ inline void savePracticeScore(Database& db, const std::string& userId,
     const auto id = static_cast<std::uint32_t>(history["nextId"].asDouble(1.0));
     history["nextId"] = static_cast<double>(id) + 1.0;
     row["id"] = static_cast<double>(id);
+    row["targetTier"] = rarityIndex(kPracticeBoardTier);
     row["damage"] = damage;
     row["at"] = static_cast<double>(db.nowMillis());
     row["loadout"] = loadout;

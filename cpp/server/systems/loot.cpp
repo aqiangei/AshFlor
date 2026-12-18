@@ -1245,6 +1245,10 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
                     if(entry->rollGroup){
                         sample=groupRoll-groupOffset;
                         for(const auto& rate:ratesFor(entry->rates,mobRarity))groupOffset+=rate.probability;
+                        // A boosted group can cover more than one roll. Wrap the
+                        // overflow so tail items keep their authored chance.
+                        if (groupOffset > 1.0 && sample < 0.0)
+                            sample -= std::floor(sample);
                     }
                     const auto ordinary=entry->petalIndex;
                     const auto magic=visibleGarbage?kInvalidIndex:entry->magicPetal!=kNoPetal?entry->magicPetal:content.magicFormOf(ordinary);

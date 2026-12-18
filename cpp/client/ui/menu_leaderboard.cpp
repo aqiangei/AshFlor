@@ -277,7 +277,7 @@ bool LeaderboardPanel::render(MenuContext& ctx) {
             return std::min(size, size * maxWidth / std::max(1.0, measure(value, size)));
         };
         const std::string header = pending ? trEnZh("Loading history…", "正在读取历史成绩…") :
-            practice.ownRank == 0 ? trEnZh("My history · Test at the jungle Super dummy", "我的历史 · 到丛林超级木桩开始测试") :
+            practice.ownRank == 0 ? trEnZh("My history · Test at the jungle Apex dummy", "我的历史 · 到丛林 Apex 木桩开始测试") :
             trEnZh("My history · Overall rank #", "我的历史 · 总排名 #") + std::to_string(practice.ownRank);
         text(canvas, header, left, y + 15.0, label);
         y += kColumnHeader;
@@ -405,7 +405,7 @@ bool LeaderboardPanel::render(MenuContext& ctx) {
         label.align = Align::Left;
         label.size = 14.0;
         label.fill = kPaper;
-        text(canvas, trEnZh("Public builds · Super dummy · 10s", "公开配装榜 · 超级木桩 10 秒"), left, y + 15.0, label);
+        text(canvas, trEnZh("Public builds · Apex dummy · 10s", "公开配装榜 · Apex 木桩 10 秒"), left, y + 15.0, label);
         y += kColumnHeader;
         if (practice.published.empty() && !pending)
             text(canvas, trEnZh("No public builds yet.", "还没有玩家公开配装。"), left, y + 15.0, label);

@@ -2700,6 +2700,10 @@ TEST(permanent_hyper_exchange_consumes_only_bagged_eternals_and_saves_the_new_id
                p.stackCount(rose, Rarity::PermanentHyper) == 1;
     }));
     exchange(rose, false); // The equipped Eternal cannot cover the cost.
+    // This round trip needs a fixed preset. With autosave, clearing slot 0
+    // also clears it in the active preset, as covered by the K1 edit test.
+    client.setPresetAutosave(false);
+    CHECK(awaitProfile(h, client, [](const Profile& p) { return !p.presetAutosave; }));
     client.setLoadoutSlot(0, kNoPetal, Rarity::Common);
     CHECK(awaitProfile(h, client, [&](const Profile& p) {
         return p.stackCount(rose, Rarity::Unique) == 30;

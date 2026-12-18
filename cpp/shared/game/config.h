@@ -34,7 +34,7 @@
 
 namespace flix {
 inline constexpr int baseLootTrialsForRarity(Rarity rarity, bool garbageBag = false) {
-    if (garbageBag) return 20;
+    if (garbageBag) return 16;
     if (rarity == Rarity::Unique) return 38;
     return rarity == Rarity::Super ? 20 : kLootFeelCopies *
         (rarityIndex(rarity) >= rarityIndex(Rarity::Super) ? kLootFeelSuperMultiplier : 1);

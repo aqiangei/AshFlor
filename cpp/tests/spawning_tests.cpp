@@ -7226,7 +7226,7 @@ TEST(natural_rooms_share_existing_ambient_reserve_at_capacity) {
 }
 
 static void checkStationaryRefillAtCapacity(const char* mapId, Vec2 position,
-                                           bool lowerTiersOnly = false) {
+                                           bool lowerTiersOnly = false, bool solo = false) {
     Terrain terrain;
     WorldMaps full;
     std::string error;
@@ -7274,7 +7274,7 @@ static void checkStationaryRefillAtCapacity(const char* mapId, Vec2 position,
     };
     const Entity stationaryViewer = addViewer(at);
     std::vector<RealmPoint> viewers{{at, realm}};
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; !solo && i < 7; ++i) {
         const Vec2 requested = at + Vec2::fromAngle(i * 6.283185307 / 7, 360.0 + (i % 3) * 180.0);
         const Vec2 legal = terrain.resolveCircle(requested, kPlayerBaseRadius, realm);
         if (distance(legal, requested) <= 100 && distance(legal, at) >= 100) {
@@ -7282,17 +7282,33 @@ static void checkStationaryRefillAtCapacity(const char* mapId, Vec2 position,
             viewers.push_back({legal, realm});
         }
     }
+    CHECK(solo ? viewers.size() == 1 : viewers.size() > 1);
     const Vec2 centre = boundedViewportCentre(at, viewport, terrain.cameraExtent(realm));
     Rng rng{407};
     std::vector<Entity> cleared;
+    const int duration = lowerTiersOnly ? 12000 : 1200;
+    int initialUnique = 0;
     int visibleRefills = 0;
-    for (int tick = 1; tick <= 1200; ++tick) {
+    for (int tick = 1; tick <= duration; ++tick) {
         const double now = tick * net::kTickMillis;
         spawner.run(world, terrain, content, viewers, rng, now, net::kTickSeconds, commands);
         commands.flush();
         for (Entity mob : cleared) if (world.isAlive(mob)) world.destroy(mob);
         cleared.clear();
         CHECK(spawner.census().mobs <= spawner.mobCap);
+        if ((tick == 120 || tick == duration) && std::string_view(mapId) == "prestige_3_sewers") {
+            std::vector<SpawnSystem::LatentSite> stock;
+            spawner.latentSites(realm, stock);
+            int unique = static_cast<int>(std::count_if(stock.begin(), stock.end(),
+                [](const auto& site) { return site.rarity == Rarity::Unique; }));
+            Query<AmbientMob, MobType, Transform>{world}.each(
+                [&](Entity, AmbientMob&, MobType& type, Transform& where) {
+                    if (where.realm == realm && type.rarity == Rarity::Unique) ++unique;
+                });
+            if (tick == 120) initialUnique = unique;
+            CHECK(initialUnique > 0);
+            CHECK(unique >= initialUnique);
+        }
         if (tick < 120 || tick % 10 != 0) continue;
         Query<AmbientMob, MobType, Transform, Body>{world}.each(
             [&](Entity mob, AmbientMob&, MobType& type, Transform& where, Body& body) {
@@ -7303,14 +7319,30 @@ static void checkStationaryRefillAtCapacity(const char* mapId, Vec2 position,
                     !terrain.segmentBlocked(at, where.position, realm)) cleared.push_back(mob);
             });
         if (!cleared.empty()) ++visibleRefills;
+        if (tick % 1200 == 0 && tick < duration) {
+            CHECK(visibleRefills >= 2);
+            visibleRefills = 0;
+        }
         for (Entity mob : cleared) world.add<Dead>(mob);
     }
     CHECK(visibleRefills >= 2);
     CHECK(distanceSq(world.get<Transform>(stationaryViewer).position, at) == 0.0);
 }
 
+TEST(stationary_prestige_one_sewer_solo_refills_at_capacity) {
+    checkStationaryRefillAtCapacity("prestige_sewers", {29206, 3689}, true, true);
+}
+
 TEST(stationary_prestige_sewer_room_refills_when_ambient_budget_is_full) {
     checkStationaryRefillAtCapacity("prestige_2_sewers", {29206, 3689}, true);
+}
+
+TEST(stationary_prestige_three_sewer_solo_refills_at_capacity) {
+    checkStationaryRefillAtCapacity("prestige_3_sewers", {29206, 3689}, true, true);
+}
+
+TEST(stationary_prestige_three_sewer_refills_lower_tiers_at_capacity) {
+    checkStationaryRefillAtCapacity("prestige_3_sewers", {29206, 3689}, true);
 }
 
 TEST(stationary_prestige_jungle_refills_after_clear_at_capacity) {
@@ -7476,7 +7508,7 @@ TEST(managed_rare_standins_do_not_pin_the_quota) {
     mobs.each([&](Entity,MobTag&,MobType& type,AmbientMob& ambient){
         if(ambient.managedPopulation && type.rarity==Rarity::Super)++managed;
     });
-    CHECK_EQ(managed,SuperPopulation::target);
+    CHECK_EQ(managed,2 * SuperPopulation::target);
 }
 
 TEST(natural_leech_contact_grace_starts_on_first_wake) {

@@ -1531,8 +1531,14 @@ TEST(a_mantis_bursts_its_peas_through_the_real_server_loop) {
     Query<PlayerTag, NetId, Transform> flowers(world);
     Vec2 at{0, 0};
     bool found = false;
-    flowers.each([&](Entity, PlayerTag&, NetId& id, Transform& transform) {
-        if (id.value == selfNetId) { at = transform.position; found = true; }
+    flowers.each([&](Entity player, PlayerTag&, NetId& id, Transform& transform) {
+        if (id.value == selfNetId) {
+            // Keep both participants alive through two bursts. Ambient combat
+            // can otherwise kill the target or the mantis before the first shot.
+            world.get<Health>(player).invulnerableUntilMillis = 1e18;
+            at = transform.position;
+            found = true;
+        }
     });
     CHECK(found);
     if (!found) return;
@@ -1550,6 +1556,7 @@ TEST(a_mantis_bursts_its_peas_through_the_real_server_loop) {
     world.add<MobType>(mantis, MobType{mantisIndex, Rarity::Common, 1.0});
     world.add<Faction>(mantis, Faction{Team::Hostiles, false});
     world.add<ContactDamage>(mantis, ContactDamage{stats.damage, kMobHitIntervalMillis});
+    world.get<Health>(mantis).invulnerableUntilMillis = 1e18;
     MobAi brain;
     brain.kind = stats.ai;
     brain.aggroRange = stats.aggroRange;

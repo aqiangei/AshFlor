@@ -816,3 +816,18 @@ TEST(admin_rarity_stays_outside_all_progression_ladders) {
     CHECK(!craftsOutOf(Rarity::Admin));
     CHECK_EQ(oracleCraftCost(Rarity::Admin), 0);
 }
+
+TEST(json_snapshot_children_stay_independent_after_edits) {
+    Json row = Json::parseOrNull(R"({"bag":{"a":3},"slots":[{"b":2}],"empty":{}})");
+    const auto before = row.dump();
+    Json copy = row;
+    copy["bag"].erase("a");
+    copy["slots"][std::size_t{0}]["b"] = 9;
+    copy["empty"]["c"] = 1;
+    CHECK_EQ(row.dump(), before);
+    CHECK_EQ(copy.dump(), R"({"bag":{},"slots":[{"b":9}],"empty":{"c":1}})");
+    row = row["bag"];
+    CHECK_EQ(row.dump(), R"({"a":3})");
+    row = std::move(row);
+    CHECK_EQ(row.dump(), R"({"a":3})");
+}

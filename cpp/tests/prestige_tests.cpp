@@ -170,9 +170,9 @@ static void checkBioMap(const char* mapId, int expectedWalls, std::uint32_t sour
 }
 
 TEST(veil_bio_loads_shipped_grid_and_local_drops) {
-    checkBioMap("bio", 3745, 800674106u, 7171u);
-    checkBioMap("bio_micro", 4205, 1456266836u, 7152u);
-    checkBioMap("bio_lab", 4367, 2132423418u, 7237u);
+    checkBioMap("bio", 3745, 800674106u, 7352u);
+    checkBioMap("bio_micro", 4205, 1456266836u, 7339u);
+    checkBioMap("bio_lab", 4367, 2132423418u, 7360u);
 }
 
 TEST(veil_bio_and_jurassic_spawn_announcements_use_the_client_language) {
@@ -1306,7 +1306,8 @@ TEST(jurassic_links_both_jungles_and_stocks_all_fifteen_species) {
                 const auto& petal = content.petal(entry.petalIndex);
                 if (petal.petMobIndex != kInvalidIndex) CHECK_EQ(petal.petMobIndex, id);
             }
-            CHECK(superTail > 0 && superTail <= .0150001);
+            // Authored 2.25% pool across all drops, rounded per entry.
+            CHECK_NEAR(superTail, .0225, 1e-7);
         }
         std::printf("[jurassic] %s: %zu stocked monsters, %zu species\n",
                     map, sites.size(), species.size());
@@ -4815,6 +4816,33 @@ TEST(practice_history_is_private_persistent_and_shared_per_score) {
 }
 
 
+TEST(practice_history_super_scores_stay_visible_but_cannot_rank_or_block_apex) {
+    const auto dir = tempDir("flix-practice-tier-" + std::to_string(::getpid()));
+    std::filesystem::create_directories(dir);
+    const auto path = dir + "/inventory.json";
+    seedUser(path, "tier_tester", "password7");
+    Database db;
+    std::string error;
+    if (!db.load(path, error)) { CHECK(false); return; }
+    const auto* user = db.findUser("tier_tester");
+    if (!user) { CHECK(false); return; }
+    const auto id = user->id;
+    savePracticeScore(db, id, "[]", 10000.0);
+    auto& old = db.progress(id).extra["practiceRecords"]["rows"].items().front();
+    old.erase("targetTier");
+    old["public"] = true;
+    const auto legacy = practiceBoardView(db, id, false);
+    CHECK_EQ(legacy["rank"].asInt(), 0);
+    CHECK(legacy["public"].items().empty());
+    CHECK(legacy["own"][std::size_t(0)]["historical"].asBool());
+    savePracticeScore(db, id, "[]", 100.0);
+    const auto board = practiceBoardView(db, id, false);
+    CHECK_EQ(board["own"].size(), 2u);
+    CHECK_EQ(board["rank"].asInt(), 1);
+    CHECK_EQ(board["own"][std::size_t(0)]["damage"].asDouble(), 100.0);
+    CHECK(!board["own"][std::size_t(0)]["historical"].asBool());
+}
+
 TEST(practice_history_round_trips_real_timed_trial_and_publication) {
     Harness h("practice-trial", [](const std::string& path) {
         seedUser(path, "trial_owner", "password7");
@@ -4833,18 +4861,26 @@ TEST(practice_history_round_trips_real_timed_trial_and_publication) {
     const auto jungle = h.server.worldMaps().realmOfId("jungle", found);
     if (!found || player == NULL_ENTITY) { CHECK(false); return; }
     const auto dummyType = shippedContent().mobIndex("target_dummy");
-    Entity dummy = NULL_ENTITY;
-    const auto testPoint = Vec2{12148.17, 8225.17};
-    GameServerPeer::markTeleport(h.server, player, jungle, testPoint + Vec2{0, 230});
+    Entity dummy = NULL_ENTITY, superDummy = NULL_ENTITY;
     CHECK(h.stepUntil({&owner, &viewer}, [&] {
         Query<Npc, Transform>{world}.each([&](Entity e, Npc& npc, Transform& at) {
-            if (npc.configIndex == dummyType && npc.rarity == Rarity::Super && at.realm == jungle) {
-                dummy = e;
-            }
+            if (npc.configIndex != dummyType || at.realm != jungle) return;
+            if (npc.rarity == Rarity::Ascendant) dummy = e;
+            if (npc.rarity == Rarity::Super) superDummy = e;
         });
-        return dummy != NULL_ENTITY;
+        return dummy != NULL_ENTITY && superDummy != NULL_ENTITY;
     }));
-    if (dummy == NULL_ENTITY) return;
+    if (dummy == NULL_ENTITY || superDummy == NULL_ENTITY) return;
+    const auto approach = [&](Entity target) {
+        const auto point = world.get<Transform>(target).position + Vec2{0, world.get<Body>(target).radius + 100.0};
+        GameServerPeer::markTeleport(h.server, player, jungle, point);
+    };
+    approach(superDummy);
+    owner.requestPracticeBoard(false, net::PracticeBoardAction::Start);
+    CHECK(h.stepUntil({&owner, &viewer}, [&] { return !owner.practiceBoard().pending; }));
+    const auto* before = GameServerPeer::sessionOf(h.server, "trial_owner");
+    CHECK(before && before->practiceTrial.player == NULL_ENTITY);
+    approach(dummy);
     const auto* ownerSession = GameServerPeer::sessionOf(h.server, "trial_owner");
     if (!ownerSession) { CHECK(false); return; }
     owner.requestPracticeBoard(false, net::PracticeBoardAction::Start);

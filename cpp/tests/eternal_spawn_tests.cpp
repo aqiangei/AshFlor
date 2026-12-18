@@ -16,7 +16,7 @@ TEST(eternal_stats_double_online_health_without_other_stat_inflation) {
         CHECK_NEAR(e.armor,s.armor,1e-9);
     }
 }
-TEST(eternal_three_per_regular_biome_keeps_its_supers_and_waits_after_death) {
+TEST(eternal_population_per_regular_biome_keeps_its_supers_and_waits_after_death) {
     ContentRegistry c;WorldMaps maps;Terrain terrain;std::string error;
     CHECK(c.loadFiles(testsupport::dataFile("mobs.json"),testsupport::dataFile("petals.json"),error));
     CHECK(maps.load(testsupport::dataDir(),&terrain,error));
@@ -40,7 +40,7 @@ TEST(eternal_three_per_regular_biome_keeps_its_supers_and_waits_after_death) {
         std::printf("  %s: E=%d S=%d\n",map.id().c_str(),eternal,supers);
         // Alternate layouts share their biome's slots; a rift fields no natural boss.
         if(map.id().rfind("rift_",0)!=0)eternalsByBiome[map.biome()]+=eternal;
-        CHECK_EQ(supers,SuperPopulation::target);
+        CHECK_EQ(supers,2 * SuperPopulation::target);
     }
     for(const auto& [biome,eternal]:eternalsByBiome)CHECK_EQ(eternal,kEternalPopulationTarget);
     CHECK_EQ(eternalsByBiome.size(),std::size_t(10));CHECK(boss!=NULL_ENTITY);if(boss==NULL_ENTITY)return;
@@ -51,9 +51,9 @@ TEST(eternal_three_per_regular_biome_keeps_its_supers_and_waits_after_death) {
     w.destroy(boss);step(7500500);
     int count=0;auto countBosses=[&](){count=0;Query<MobTag,MobType,Transform,AmbientMob> q{w};q.without<Dead>();
         q.each([&](Entity e,MobTag&,MobType& type,Transform& at,AmbientMob&){const auto* b=w.tryGet<BodySegment>(e);if(at.realm==garden&&type.rarity==Rarity::Unique&&(!b||b->chainHead==e))++count;});};
-    countBosses();CHECK_EQ(count,2);
+    countBosses();CHECK_EQ(count,kEternalPopulationTarget - 1);
     for(int n=0;n<10;++n)step(7501000+n*500);
-    countBosses();CHECK_EQ(count,3);
+    countBosses();CHECK_EQ(count,kEternalPopulationTarget);
 }
 TEST(eternal_restored_cooldown_survives_a_fresh_spawner) {
     ContentRegistry c;WorldMaps maps;Terrain terrain;std::string error;
@@ -68,6 +68,6 @@ TEST(eternal_restored_cooldown_survives_a_fresh_spawner) {
         q.each([&](Entity e,MobTag&,MobType& t,Transform& at,AmbientMob&){const auto* b=world.tryGet<BodySegment>(e);if(at.realm==garden&&t.rarity==Rarity::Unique&&(!b||b->chainHead==e))++n;});return n;};
     step(1000);step(299999);CHECK_EQ(count(),0);
     for(int n=0;n<10;++n)step(301000+n*500);
-    CHECK_EQ(count(),3);
+    CHECK_EQ(count(),kEternalPopulationTarget);
 }
 

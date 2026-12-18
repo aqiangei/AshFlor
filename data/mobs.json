@@ -3757,7 +3757,7 @@
       "unique": 6800000
     },
     "gardn_ai": true,
-    "description": "A plated herbivore with a low-damage tail.",
+    "description": "A plated herbivore that retaliates when hurt and deals damage on contact.",
     "armor": 0.6
   },
   "jurassic_raptor": {
