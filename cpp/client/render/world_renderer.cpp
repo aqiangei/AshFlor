@@ -4795,6 +4795,12 @@ void WorldRenderer::drawEntity(Canvas& canvas, const RemoteEntity& entity, const
             // visual_scale. entity.radius above is the body the server damages
             // from and stays where it is.
             const double diameter = artUnits * petalArtScale(config) * zoom;
+            // Paint before the dense-combat shortcut so small shots keep their tier.
+            if (options.rarityGlow && config && config->projectile.present) {
+                ui::setFill(canvas, rarityColor(entity.rarity), kPetalGlowAlpha);
+                canvas.fillCircle(static_cast<float>(screen.x), static_cast<float>(screen.y),
+                                  static_cast<float>(diameter * 0.5 + kPetalGlowPad * zoom));
+            }
             const bool meteor = config && config->id == "meteor" && diameter > 12.0;
             const bool hyperMeteor = meteor && isHyperPetal(entity.rarity);
             const bool gilded = entity.rarity == Rarity::PermanentHyper;

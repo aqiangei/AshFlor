@@ -14273,7 +14273,7 @@
   },
   "magic_marble": {
     "zh": "星纹弹珠",
-    "description": "Costs mana to form and bounces off walls. Hits wear out the marble, which shatters into three glass fragments.",
+    "description": "Costs mana to form and bounces off walls. Only contact damage above its armor reduces durability. It shatters into three glass fragments when it breaks.",
     "image": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\" viewBox=\"0 0 40 40\" data-card=\"veil\"><g stroke=\"#4b7391\" stroke-width=\"3.3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"20\" cy=\"20\" r=\"16\" fill=\"#679dc7\"/><path d=\"M6 15Q18 30 34 15Q31 31 17 30Z\" fill=\"#a2dbea\"/><path fill=\"#ead2fd\" stroke=\"#8552b0\" stroke-width=\"2.5\" d=\"M31 20L34 26L39 29L34 32L31 38L28 32L23 29L28 26Z\"/></g></svg>",
     "damage": 100,
     "health": 35,

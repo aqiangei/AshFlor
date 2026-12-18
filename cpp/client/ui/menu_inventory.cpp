@@ -224,7 +224,8 @@ bool matchesSearch(std::uint16_t petalIndex, const std::string& needle) {
            english.find(needle) != std::string::npos ||
            lowerCase(config.id).find(needle) != std::string::npos ||
            std::string_view(petalNameZh(config.id)).find(needle) != std::string_view::npos ||
-           std::string_view(petalSearchAliases(config.id)).find(needle) != std::string_view::npos ||
+           std::string_view(previousPetalName(config.id)).find(needle) != std::string_view::npos ||
+               lowerCase(petalSearchAliases(config.id)).find(needle) != std::string_view::npos ||
            matchesOrderedLetters(english, needle) ||
            matchesPetalPinyin(config.id, needle) ||
            lowerCase(petalDescTr(config.id, config.description.c_str())).find(needle) != std::string::npos ||
@@ -511,6 +512,15 @@ std::string oneDecimal(double value) {
 }
 
 /// Seconds as florr's header prints them: always one decimal, "2.0s".
+// Keep the header in seconds at every duration, including sub-100 ms
+// reloads. Round once to milliseconds and retain at least one decimal.
+std::string petalTimerSeconds(double millis) {
+    const auto ms = std::llround(millis);
+    std::string fraction = std::to_string(1000 + ms % 1000).substr(1);
+    while (fraction.size() > 1 && fraction.back() == '0') fraction.pop_back();
+    return std::to_string(ms / 1000) + "." + fraction + "s";
+}
+
 std::string reloadSeconds(double millis) {
     char buffer[32];
     std::snprintf(buffer, sizeof buffer, "%.1fs", millis / 1000.0);
@@ -664,16 +674,14 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
             title.badges.push_back({" +"});
         }
         const double reloadMillis = ordinaryPetalReloadMillis(baseReloadMillis.value_or(stats.reloadMillis), reloadScale);
-        std::string reload = reloadMillis < 100.0
-            ? std::to_string(static_cast<int>(std::round(reloadMillis))) + "ms"
-            : reloadSeconds(std::round(reloadMillis / 100.0) * 100.0);
+        std::string reload = petalTimerSeconds(reloadMillis);
         const double charge = stats.mana > 0.0                         ? stats.manaChargeMillis
                               : (stats.heal > 0.0 || stats.shield > 0.0) ? stats.healChargeMillis
                                                                          : 0.0;
         if (config.id == "magic_marble")
-            reload += " + " + reloadSeconds(kMagicMarblePreparationMillis);
+            reload += " + " + petalTimerSeconds(kMagicMarblePreparationMillis);
         else if (charge > 0.0)
-            reload += " + " + reloadSeconds(charge * chargeScale);
+            reload += " + " + petalTimerSeconds(charge * chargeScale);
         title.badges.push_back({reload, kPaper, TooltipIcon::Reload});
     }
     lines.push_back(title);
@@ -1019,6 +1027,11 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
             (stats.heal > 0 ? "" : (zh ? "/秒" : "/s")),12.0});
         lines.push_back({std::string(zh ? "本服治疗倍率：x" : "Server healing multiplier: x") + oneDecimal(kPlayerHealMultiplier),12.0});
         if (healTalent != 1) lines.push_back({std::string(zh ? "治疗天赋倍率：x" : "Healing talent: x") + oneDecimal(healTalent),12.0});
+    }
+    if (config.id == "blood_rose") {
+        const auto seconds = std::to_string(2 + ladderIndex(rarity));
+        lines.push_back({std::string(trEnZh("Self-blindness on absorption: ", "吸收后自身失明：")) +
+            seconds + trEnZh("s base (black screen)", " 秒基础时长（黑屏）"), 12.0});
     }
     if (stats.shield > 0.0) {
         const double shield = std::round(stats.shield);
@@ -2347,12 +2360,50 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         slam.altText = std::string(tipBodyDamage()) + "+" + exactNumber(body);
         lines.push_back(slam);
     }
+    if (Fonts::dataDirectory().empty()) return lines;
+    // The gallery enumerates potential sources across tiers, including magic conversion.
+    // Keep only indices so switching the UI language also updates the tooltip.
+    static const auto possibleSources = [] {
+        std::vector<std::vector<std::uint16_t>> result(content().petalCount());
+        for (std::uint16_t m = 0; m < content().mobCount(); ++m) {
+            if (content().mob(m).id == "garbage") continue;
+            for (int tier = 0; tier <= kLadderRarityCount; ++tier) {
+                const auto rank = tier == kLadderRarityCount ? Rarity::Ascendant : clampRarity(tier);
+                for (int orb : {kRarityCount, rarityIndex(Rarity::Unique)}) {
+                    for (const auto& drop : galleryDropPreview(m, rank, orb)) {
+                        if (drop.petalIndex >= result.size() || drop.probability <= 0.0) continue;
+                        auto& sources = result[drop.petalIndex];
+                        if (sources.empty() || sources.back() != m) sources.push_back(m);
+                    }
+                }
+            }
+        }
+        return result;
+    }();
+    if (petalIndex < possibleSources.size() && !possibleSources[petalIndex].empty()) {
+        const auto& sources = possibleSources[petalIndex];
+        std::string text = trEnZh("Possible sources (all tiers): ", "可能来源（各品质合计）：");
+        for (std::size_t i = 0; i < sources.size() && i < 3; ++i) {
+            if (i) text += trEnZh(", ", "、");
+            const auto& mob = content().mob(sources[i]);
+            text += mobNameTr(mob.id, mob.name.c_str());
+        }
+        if (sources.size() > 3) text += trEnZh(" and more", "等");
+        if (content().isMagicForm(petalIndex))
+            text += trEnZh(" (includes magic conversion)", "（含魔法转化）");
+        TooltipLine source{text, 12.0};
+        source.maxWidth = kTooltipWrapWidth;
+        lines.push_back(source);
+    }
     return lines;
 }
 
 } // namespace ui
 
 struct InventoryPanel::LayoutCache {
+    std::string runQuery;
+    std::vector<Profile::Stack> runStacks;
+    std::vector<std::size_t> runMatches;
     double lastPaintScroll = -1;
     Grid grid;
     const WorldMaps* dropMapSource = nullptr;
@@ -2417,6 +2468,7 @@ void InventoryPanel::reset() {
     tooltipDelay.reset();
     touchInspect.reset();
     thumbDrag() = {};
+    runLootField_.blur();
     showRunLoot_ = false;
     showRunKills_ = false;
     runLootScroll_ = {};
@@ -2432,6 +2484,18 @@ void InventoryPanel::openRunLoot(DragState& drag) {
     showRunLoot_ = true;
     showRunKills_ = false;
     requestedRunStatsRevision_.reset();
+}
+
+static std::vector<std::size_t> matchingRunLoot(const std::vector<Profile::Stack>& stacks,
+                                                const std::string& search) {
+    const auto query = parseCraftSearch(trimmed(lowerCase(search)));
+    std::vector<std::size_t> matches;
+    for (std::size_t i = 0; i < stacks.size(); ++i) {
+        const auto& stack = stacks[i];
+        if (query.rarity && stack.rarity != *query.rarity) continue;
+        if (matchesSearch(stack.petalIndex, query.name)) matches.push_back(i);
+    }
+    return matches;
 }
 
 bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
@@ -2452,6 +2516,7 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
     drawSlotButton(canvas, back, zh ? "返回背包" : "Back", kInventorySkin.fill,
                    back.contains(mouse), false);
     if (ctx.pressed() && (close.contains(mouse) || back.contains(mouse))) {
+        runLootField_.blur();
         showRunLoot_ = false;
         runLootTooltipDelay.reset();
         runKillTouchInspect.reset();
@@ -2464,6 +2529,7 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
         const bool kills = i == 1;
         const Rect tab{back.right() + gap + i * (tabWidth + gap), back.y, tabWidth, back.h};
         if (ctx.pressed() && tab.contains(mouse) && showRunKills_ != kills) {
+            runLootField_.blur();
             showRunKills_ = kills;
             runLootTooltipDelay.reset();
             runKillTouchInspect.reset();
@@ -2488,23 +2554,58 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
     const auto& loot = ctx.net.runLootOverview();
     const auto& kills = ctx.net.runKillsOverview();
     const bool ready = showRunKills_ ? kills.has_value() : loot.has_value();
-    const std::size_t size = ready ? (showRunKills_ ? kills->size() : loot->size()) : 0;
+    double top = back.bottom() + 10.0;
+    if (!showRunKills_) {
+        const Rect field{back.x, top, panel.w - 2 * kControlsPad, kControlsHeight};
+        trackTextMouse(ctx.window, runLootField_, field, inputFieldRun(field, runLootSearch_, runLootField_),
+                       runLootSearch_, ctx.timeSeconds);
+        if (runLootField_.focused) {
+            ctx.wantsText = true;
+            const auto previous = runLootSearch_;
+            TextEditOptions typing;
+            typing.maxBytes = kSearchLimit;
+            editText(ctx.window, runLootSearch_, runLootField_, ctx.timeSeconds, typing);
+            if (previous != runLootSearch_) {
+                runLootScroll_ = {};
+                runLootTooltipDelay.reset();
+            }
+            if (ctx.window.keyPressed(Key::Enter) || ctx.window.keyPressed(Key::Escape)) runLootField_.blur();
+        }
+        if (field.contains(mouse)) ctx.window.setCursorShape(CursorShape::Text);
+        inputField(canvas, field, runLootSearch_, zh ? "搜索花瓣或品质" : "Search petals or rarity",
+                   runLootField_.focused, ctx.timeSeconds, &runLootField_);
+        top = field.bottom() + 8.0;
+    }
+    const bool filtering = ready && !showRunKills_ && !runLootSearch_.empty();
+    if (!layout_) layout_ = std::make_shared<LayoutCache>();
+    // Match names once per query or stack change. Counts come from the live list.
+    if (filtering && (layout_->runQuery != runLootSearch_ ||
+        !std::equal(loot->begin(), loot->end(), layout_->runStacks.begin(), layout_->runStacks.end(),
+                    [](const auto& a, const auto& b) {
+                        return a.petalIndex == b.petalIndex && a.rarity == b.rarity;
+                    }))) {
+        layout_->runMatches = matchingRunLoot(*loot, runLootSearch_);
+        layout_->runStacks = *loot;
+        layout_->runQuery = runLootSearch_;
+    }
+    const auto& filtered = layout_->runMatches;
+    const std::size_t size = filtering ? filtered.size() : ready ? (showRunKills_ ? kills->size() : loot->size()) : 0;
     if (size == 0) {
         runLootTooltipDelay.reset();
         runKillTouchInspect.reset();
         TextStyle style;
         style.size = 16.0;
         style.align = Align::Centre;
-        const char* status = !ready ? (zh ? "正在读取本局记录…" : "Loading this run…")
+        const char* status = filtering ? (zh ? "没有匹配的花瓣" : "No matching petals") : !ready ? (zh ? "正在读取本局记录…" : "Loading this run…")
             : showRunKills_ ? (zh ? "本局还没有击杀" : "No kills yet")
                             : (zh ? "本局还没有收集到花瓣" : "No petals collected yet");
-        text(canvas, status, panel.x + panel.w * 0.5, back.bottom() + 40.0, style);
+        text(canvas, status, panel.x + panel.w * 0.5, top + 24.0, style);
         return true;
     }
 
     constexpr double side = 50.0;
     constexpr double pitch = 60.0;
-    const double top = back.bottom() + 10.0;
+
     const Rect view{panel.x + kGridPadding, top, panel.w - 2.0 * kGridPadding,
                     std::max(0.0, panel.bottom() - top - 12.0)};
     const auto columnsFor = [&](double width) {
@@ -2566,7 +2667,7 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
             label.baseline = Baseline::Top;
             text(canvas, count, cell.x + side * 0.5, cell.y + 4.0, label);
         } else {
-            const auto& item = (*loot)[i];
+            const auto& item = (*loot)[filtering ? filtered[i] : i];
             if (body.contains(mouse) && cell.contains(mouse)) {
                 hovered = &item;
                 hoveredCell = cell;
@@ -2634,7 +2735,10 @@ bool InventoryPanel::render(MenuContext& ctx) {
     const Rect panel = ctx.bounds;
     const Vec2 mouse = ctx.mouse();
     const bool canViewRunLoot = ctx.net.status() == NetClient::Status::Playing && !ctx.net.dead();
-    if (!canViewRunLoot) showRunLoot_ = false;
+    if (!canViewRunLoot) {
+        runLootField_.blur();
+        showRunLoot_ = false;
+    }
     if (showRunLoot_) return renderRunLoot(ctx);
     // Leave the drag live while the bag is hidden so the loadout can still
     // receive it, including when a desktop slot overlaps the bag.

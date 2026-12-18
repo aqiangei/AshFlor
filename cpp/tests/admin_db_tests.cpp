@@ -600,6 +600,42 @@ TEST(the_database_editor_needs_its_key_whatever_the_admin_is_called) {
     CHECK_EQ(admin.adminDb().openUsername, std::string("bob"));
 }
 
+TEST(recovery_lookup_distinguishes_unset_from_failure_and_preserves_saved_values) {
+    Harness h("recovery-lookup", [](const std::string& path) {
+        seedUser(path, "boss", "password7", true);
+        Database db;
+        std::string error;
+        CHECK(db.load(path, error));
+        db.setPasswordCost(4);
+        for (std::string name : {"absent", "legacy", "bound"}) {
+            auto user = db.createUser(name, "password7");
+            CHECK(user.ok());
+            if (!user.ok()) return;
+            auto& extra = db.progress(user.account->id).extra;
+            if (name == "legacy") extra["qq"] = Json();
+            if (name == "bound") extra["qq"] = "00_test-id";
+        }
+        db.markDirty();
+        CHECK(db.save());
+    }, dataDir(), 0);
+    if (!h.ready) { CHECK(false); return; }
+    NetClient boss;
+    CHECK(loginAs(h, boss, "boss", "password7"));
+    CHECK(unlock(h, boss));
+    for (std::string name : {"absent", "legacy", "bound"}) {
+        CHECK(openAccount(h, {&boss}, boss, name));
+        const auto before = boss.adminDb().resultSeq;
+        boss.adminDbFetch({"progress", "qq"});
+        CHECK(h.stepUntil({&boss}, [&] { return boss.adminDb().fetching.empty(); }, 100));
+        CHECK_EQ(boss.adminDb().resultSeq, before);
+        const auto* field = docNode(boss, {"progress", "qq"});
+        CHECK(field && field->type == Json::Type::String);
+        if (field) CHECK_EQ(field->text, std::string(name == "bound" ? "00_test-id" : ""));
+    }
+    boss.adminDbFetch({"progress", "unknown_field"});
+    CHECK(!awaitResult(h, {&boss}, boss));
+}
+
 TEST(the_database_editor_finds_and_shows_an_account) {
     Harness h("admindb-show", [](const std::string& path) {
         seedUser(path, "boss", "password7", true);

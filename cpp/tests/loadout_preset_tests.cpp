@@ -11,6 +11,7 @@
 #include <functional>
 #include <string>
 
+#include "client/gameplay_input.h"
 #include "client/net_client.h"
 #include "server/db.h"
 #include "server/game_server.h"
@@ -77,6 +78,39 @@ const PlayerRecord* keeperRecord(Harness& h) {
 }
 
 } // namespace
+
+TEST(prestige_refund_keeps_apex_wing_equipped_and_saved) {
+    Harness h("wing-prestige-refund", [](const std::string& path) {
+        seedKeeper(path, [](PlayerRecord& record) {
+            for (int level = 1; level < 290; ++level) record.totalXp += xpForNextLevel(level);
+            record.loadout[0] = petal("wing", Rarity::Ascendant);
+        });
+    }, dataDir(), 0);
+    if (!h.ready) { CHECK(false); return; }
+    NetClient client;
+    CHECK(login(h, client));
+    const auto wing = content().petalIndex("wing");
+    const auto checkWing = [&] {
+        CHECK_EQ(client.profile().loadout[0].petalIndex, wing);
+        CHECK(client.profile().loadout[0].rarity == Rarity::Ascendant);
+        CHECK_EQ(client.profile().stackCount(wing, Rarity::Ascendant), 0u);
+    };
+    checkWing();
+    client.requestUpgradeSkill(SkillId::Prestige, 0);
+    CHECK(h.stepUntil({&client}, [&] { return client.profile().skills.florrLevel(SkillId::Prestige) == 1; }));
+    checkWing();
+    client.requestDowngradeSkill(SkillId::Prestige, 0);
+    CHECK(h.stepUntil({&client}, [&] { return client.profile().skills.florrLevel(SkillId::Prestige) == 0; }));
+    checkWing();
+    h.server.shutdown();
+    Database restored;
+    std::string error;
+    CHECK(restored.load(h.dbPath, error));
+    const auto* user = restored.findUser(kName);
+    const auto* record = user ? restored.findProgress(user->id) : nullptr;
+    CHECK(record && !record->loadout.empty() && record->loadout[0] &&
+          record->loadout[0]->rarity == Rarity::Ascendant);
+}
 
 TEST(late_loadout_slots_unlock_in_order_and_swap_through_the_network) {
     SkillSet skills;
@@ -264,6 +298,61 @@ TEST(preset_moves_a_shovel_between_active_slots_without_resetting_its_timers) {
     CHECK(loadout().slots[2].broken);
     CHECK_NEAR(loadout().slots[2].reloadReadyAtMillis, spentReload, 1e-6);
     CHECK(findShovel() == NULL_ENTITY);
+}
+
+TEST(dead_preset_shortcuts_require_one_bank_and_free_keyboard) {
+    for (int column = 0; column < kLoadoutPresetsPerBank; ++column) {
+        const auto number = [column](int i) { return i == column; };
+        CHECK_EQ(deadPresetShortcut(false, true, false, number), column);
+        CHECK_EQ(deadPresetShortcut(false, false, true, number), column + kLoadoutPresetsPerBank);
+        CHECK_EQ(deadPresetShortcut(true, true, false, number), -1);
+        CHECK_EQ(deadPresetShortcut(false, false, false, number), -1);
+        CHECK_EQ(deadPresetShortcut(false, true, true, number), -1);
+    }
+    CHECK_EQ(deadPresetShortcut(false, true, false, [](int) { return false; }), -1);
+}
+
+TEST(dead_preset_switch_is_not_a_revive_and_applies_on_respawn) {
+    Harness h("dead-preset", [](const std::string& path) {
+        seedKeeper(path, [](PlayerRecord& record) {
+            record.loadout[0] = petal("basic", Rarity::Common);
+            record.setItemCount(Rarity::Common, bagKey("rose"), 1);
+            auto& saved = record.loadoutPresets[loadoutPresetName(kLoadoutPresetsPerBank)];
+            saved.resize(kLoadoutSlots);
+            saved[0] = petal("rose", Rarity::Common);
+        });
+    }, dataDir(), 0);
+    NetClient client;
+    if (!h.ready || !login(h, client)) { CHECK(false); return; }
+    client.joinGame(1280, 720, {}, kName);
+    CHECK(h.stepUntil({&client}, [&] { return client.status() == NetClient::Status::Playing; }));
+    World& world = h.server.world();
+    const auto flower = [&] {
+        Entity result = NULL_ENTITY;
+        Query<PlayerTag, PlayerAccount>{world}.each(
+            [&](Entity e, PlayerTag&, PlayerAccount&) { result = e; });
+        return result;
+    };
+    const auto body = flower();
+    if (body == NULL_ENTITY) { CHECK(false); return; }
+    world.get<Health>(body).current = 0;
+    world.add<Dead>(body);
+    CHECK(h.stepUntil({&client}, [&] { return client.dead(); }));
+    client.loadLoadoutPreset(kLoadoutPresetsPerBank);
+    CHECK(h.stepUntil({&client}, [&] { return slotIs(client, 0, "rose", Rarity::Common); }));
+    CHECK(client.dead());
+    client.requestRespawn();
+    CHECK(h.stepUntil({&client}, [&] { return !client.dead(); }, 250));
+    CHECK(h.stepUntil({&client}, [&] {
+        const auto* bar = world.tryGet<Loadout>(flower());
+        if (!bar) return false;
+        for (auto e : bar->spawned) {
+            const auto* petal = world.tryGet<PetalInstance>(e);
+            if (petal && petal->slot == 0 && petal->configIndex == content().petalIndex("rose"))
+                return true;
+        }
+        return false;
+    }, 250));
 }
 
 TEST(a_saved_loadout_loads_back_out_of_the_bag_and_the_bar_alike) {

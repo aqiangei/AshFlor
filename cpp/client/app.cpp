@@ -989,6 +989,8 @@ void App::frame(double dt) {
 #ifdef __EMSCRIPTEN__
     canvasPhaseMark_ = canvasOpsEmitted();
 #endif
+    const double arrival = mapArrival_.opacity(inWorld ? static_cast<int>(net_.view().realm()) : -1,
+        timeSeconds_, screen_ == Screen::Playing && config_.screenshotAfterFrames == 0);
     if (inWorld) {
         renderer_.ingestEvents(net_.view());
         renderer_.update(dt);
@@ -1018,6 +1020,10 @@ void App::frame(double dt) {
         drawMovementHelper(canvas, selfDrawn);
         // A dark map's dark, over the world only, like the wash below.
         drawDarkness(canvas);
+        if (arrival > 0.0) {
+            setFill(canvas, 0x182028u, arrival);
+            canvas.fillRect(0, 0, static_cast<float>(canvas.width()), static_cast<float>(canvas.height()));
+        }
         // Dead: the WORLD goes dim, and only the world. The reference's wash
         // goes between `render_game()` and its game UI window, so the HUD, the
         // minimap, the loadout bar and the card itself all stay at full

@@ -357,17 +357,22 @@ TEST(splitting_between_a_wall_and_a_mob_leaves_both_halves_free) {
     const double radius = world.get<Body>(original).radius;
     const Vec2 from = world.get<Transform>(original).position;
 
-    // Clear of the nearest wall due west or east, but close enough that the
-    // half cut towards it is proposed overlapping it.
+    // Spawn rooms can be wider than 4000 and the first edge can be
+    // diagonal. Find a clear approach with a wall on the split axis.
     const auto besideWall = [&](double side, Vec2& at) {
-        for (double reach = radius; reach < 4000.0; reach += 4.0) {
-            const Vec2 probe{from.x + side * reach, from.y};
-            if (!terrain.blocked(probe, realm)) continue;
-            for (double gap = radius + 2.0; gap < radius * 2.0 - 4.0; gap += 2.0) {
-                at = Vec2{probe.x - side * gap, probe.y};
-                if (!terrain.resolveWall(at, radius, realm).collided) return true;
+        for (int row = 0; row < 33; ++row) {
+            const double y = from.y + (row % 2 ? -1 : 1) * ((row + 1) / 2) * radius;
+            for (double reach = radius; reach < 16000.0; reach += 4.0) {
+                const Vec2 probe{from.x + side * reach, y};
+                if (!terrain.blocked(probe, realm)) continue;
+                for (double gap = radius + 2.0; gap < radius * 2.0 - 4.0; gap += 2.0) {
+                    at = Vec2{probe.x - side * gap, y};
+                    const Vec2 mob{at.x - side * (radius * 3.0 + 20.0), y};
+                    if (!terrain.resolveWall(at, radius, realm).collided &&
+                        !terrain.resolveWall(mob, radius, realm).collided) return true;
+                }
+                break;
             }
-            return false;
         }
         return false;
     };

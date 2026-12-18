@@ -1277,6 +1277,22 @@ void paintMobArt(Canvas& canvas, MobArt art, const MobArtAttributes& attr) {
             const double s = attr.radius / 30.0;
             canvas.scale(static_cast<float>(s), static_cast<float>(s));
 
+            // Fold the translucent hindwings under the shell at rest.
+            const double flight = std::clamp(attr.speed * 4.0, 0.0, 1.0);
+            if (flight > 0.05) {
+                const double spread = flight * (0.56 + 0.38 * clawBeat(attr));
+                ui::setFill(canvas, 0xE1F4FFu, 0.48 * flight);
+                for (const double side : {-1.0, 1.0}) {
+                    canvas.save();
+                    canvas.translate(8.0f, static_cast<float>(side * 9.0));
+                    canvas.rotate(static_cast<float>(-side * spread));
+                    canvas.beginPath();
+                    canvas.ellipse(-20.0f, 0.0f, 22.0f, 8.0f, 0.0f, 0.0f, static_cast<float>(kTau));
+                    canvas.fill();
+                    canvas.restore();
+                }
+            }
+
             ui::setFill(canvas, 0x111111u);
             canvas.beginPath();
             canvas.arc(15.0f, 0.0f, 18.5f, 0.0f, static_cast<float>(kTau));

@@ -64,6 +64,8 @@ TEST(gallery_magic_orb_checks_active_slots_and_resolves_mimic) {
     p.loadout[kLoadoutActiveSlots]={orb,Rarity::Apex};CHECK_EQ(galleryOrbTier(p),kRarityCount);
     p.loadout[0]={orb,Rarity::Mythic};CHECK_EQ(galleryOrbTier(p),5);
     p.loadout[1]={content().petalIndex("mimic"),Rarity::Unique};CHECK_EQ(galleryOrbTier(p),8);
+    p.magicDropConversionOff=true;CHECK_EQ(galleryOrbTier(p),kRarityCount);
+    p.magicDropConversionOff=false;CHECK_EQ(galleryOrbTier(p),8);
 }
 
 TEST(gallery_hyper_pharaoh_shows_the_budgeted_eternal_crown_chance) {

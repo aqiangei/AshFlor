@@ -1,6 +1,7 @@
 #include "test.h"
 
 #include "client/camera.h"
+#include "client/map_arrival.h"
 #include "client/ui/menus.h"
 #include "shared/game/config.h"
 
@@ -328,4 +329,16 @@ TEST(magic_antennae_turns_ease_only_the_camera_look_ahead) {
         camera.followFlower(arrival);
         CHECK(camera.centre() == arrival);
     }
+}
+
+TEST(map_arrival_only_eases_between_live_realms) {
+    MapArrival fade;
+    CHECK(fade.opacity(1, 0.0, true) == 0);
+    CHECK_NEAR(fade.opacity(2, 1.0, true), 0.36, 1e-8);
+    CHECK_NEAR(fade.opacity(2, 1.1, true), 0.09, 1e-8);
+    CHECK(fade.opacity(2, 1.21, true) == 0);
+    CHECK(fade.opacity(3, 2.0, false) == 0);
+    CHECK(fade.opacity(4, 3.0, true) == 0);
+    CHECK_NEAR(fade.opacity(1, 4.0, true), 0.36, 1e-8);
+    CHECK_NEAR(fade.opacity(2, 4.1, true), 0.36, 1e-8);
 }

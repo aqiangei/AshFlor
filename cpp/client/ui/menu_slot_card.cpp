@@ -505,7 +505,7 @@ CraftSearchQuery parseCraftSearch(const std::string& search) {
     return result;
 }
 
-void filterSlotTypes(std::vector<std::uint16_t>& types, const std::string& search, bool bilingual) {
+void filterSlotTypes(std::vector<std::uint16_t>& types, const std::string& search) {
     const auto needle = trimmed(lowerCase(search));
     if (needle.empty()) return;
     types.erase(std::remove_if(types.begin(), types.end(), [&](std::uint16_t i) {
@@ -513,8 +513,9 @@ void filterSlotTypes(std::vector<std::uint16_t>& types, const std::string& searc
         return lowerCase(petal.id).find(needle) == std::string::npos &&
                lowerCase(petal.name).find(needle) == std::string::npos &&
                lowerCase(petalNameTr(petal.id, petal.name.c_str())).find(needle) == std::string::npos &&
-               (!bilingual || (lowerCase(petalNameZh(petal.id)).find(needle) == std::string::npos &&
-                               lowerCase(petalSearchAliases(petal.id)).find(needle) == std::string::npos));
+               std::string_view(previousPetalName(petal.id)).find(needle) == std::string::npos &&
+               lowerCase(petalSearchAliases(petal.id)).find(needle) == std::string::npos &&
+               lowerCase(petalNameZh(petal.id)).find(needle) == std::string::npos;
     }), types.end());
 }
 
@@ -525,6 +526,20 @@ static void sortStacksByQuantity(std::vector<GridStack>& stacks, const GridCount
     std::stable_sort(stacks.begin(), stacks.end(), [&](const auto& a, const auto& b) {
         return counts[a.first][rarityIndex(a.second)] > counts[b.first][rarityIndex(b.second)];
     });
+}
+
+std::vector<std::uint16_t> bulkCraftExclusions(const CraftSearchQuery& query,
+                                                const std::vector<std::string>& blacklist) {
+    std::vector<std::uint16_t> matches, excluded;
+    for (std::uint16_t i = 0; i < content().petalCount(); ++i) matches.push_back(i);
+    filterSlotTypes(matches, query.name);
+    // The wire format excludes whole types only. Never broaden a tier filter.
+    for (std::uint16_t i = 0; i < content().petalCount(); ++i) {
+        if (query.rarity || !std::binary_search(matches.begin(), matches.end(), i) ||
+            std::find(blacklist.begin(), blacklist.end(), content().petal(i).id) != blacklist.end())
+            excluded.push_back(i);
+    }
+    return excluded;
 }
 
 std::optional<SlotGrid::Pick> SlotGrid::render(
@@ -540,7 +555,7 @@ std::optional<SlotGrid::Pick> SlotGrid::render(
     auto types = heldTypes(profile, [&](Rarity rarity) {
         return searchRarity ? rarity == *searchRarity : slotGridShows(tiers, rarity);
     });
-    filterSlotTypes(types, craftSearch ? craftSearch->name : search, craftSearch != nullptr);
+    filterSlotTypes(types, craftSearch ? craftSearch->name : search);
     if (tiers == SlotGridTiers::Trader || tiers == SlotGridTiers::ApexOnly) {
         const auto coin = std::find(types.begin(), types.end(), content().petalIndex(kTraderCoinPetal));
         if (coin != types.end()) std::rotate(types.begin(), coin, coin + 1);

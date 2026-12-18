@@ -540,7 +540,12 @@ void App::updateMinimapControls() {
     const Rect toggle = hudPanelToggle(window_.width(), hudPanelDensity(window_));
     const Vec2 pointer{window_.mouseX(), window_.mouseY()};
     const auto& touchEvents = window_.touchEvents();
-    const bool pressed = window_.mousePressed(MouseButton::Left) && toggle.contains(pointer);
+    const auto bossButton = [&](Vec2 point) {
+        return bossBarToggle_.w > 0 && bossBarToggle_.contains(point);
+    };
+    const bool pressed = window_.mousePressed(MouseButton::Left) &&
+                         (toggle.contains(pointer) || bossButton(pointer));
+    bool bossTouched = false;
     const bool enabled = !menus_.anyOpen() && !minimapExpanded_;
     bool touched = false;
     bool captured = !hudPanelTouches_.empty() || hudPanelMouseHeld_;
@@ -550,8 +555,9 @@ void App::updateMinimapControls() {
     }), hudPanelTouches_.end());
     for (const auto& event : touchEvents) {
         const Vec2 at{event.point.x, event.point.y};
-        if (enabled && event.phase == TouchPhase::Began && toggle.contains(at) &&
+        if (enabled && event.phase == TouchPhase::Began && (toggle.contains(at) || bossButton(at)) &&
             !tutorial_.capturesMouse(at)) {
+            bossTouched |= bossButton(at);
             hudPanelTouches_.push_back(event.point.id);
             touched = true;
         }
@@ -560,8 +566,13 @@ void App::updateMinimapControls() {
         (hudPanelMouseHeld_ || (enabled && pressed));
     // Own the entire press, including release and dragging outside the button.
     hudPanelControlUsed_ = captured || !hudPanelTouches_.empty() || hudPanelMouseHeld_ ||
-        (enabled && toggle.contains(pointer));
+        (enabled && (toggle.contains(pointer) || bossButton(pointer)));
     if (enabled && !tutorial_.capturesMouse(pointer) && (pressed || touched)) {
+        if (bossTouched || (pressed && bossButton(pointer))) {
+            compactBossBars_ = !compactBossBars_;
+            hudPanelControlUsed_ = true;
+            return;
+        }
         settings.hudPanelsCollapsed = !settings.hudPanelsCollapsed;
         settings.settingsDirty = true;
         onlineRosterBox_ = {};

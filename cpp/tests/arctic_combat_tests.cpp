@@ -3950,12 +3950,20 @@ TEST(magic_marble_survives_light_hits_and_shatters_when_durability_runs_out) {
         const Entity target = rig.mob(rig.world.get<Transform>(shot).position);
         rig.world.get<Health>(target) = {1e10, 1e10};
         rig.world.add<ContactDamage>(target).amount = 1.0;
-        for (int hit = 0; hit < 8 && !rig.world.has<Dead>(shot); ++hit) {
+        for (int hit = 0; hit < 6 && !rig.world.has<Dead>(shot); ++hit) {
             rig.combatTick(7150 + hit * 1250.0);
         }
         CHECK(!rig.world.has<Dead>(shot));
         if (rig.world.has<Dead>(shot)) continue;
         const auto stats = rig.registry.petalStats(rig.registry.petalIndex("magic_marble"), rarity);
+        const double initial = rig.world.get<Health>(shot).max;
+        CHECK_NEAR(rig.world.get<Health>(shot).current, initial, 1e-6);
+        rig.world.get<ContactDamage>(target).amount = stats.petalArmor;
+        rig.combatTick(7150 + 6 * 1250.0);
+        CHECK_NEAR(rig.world.get<Health>(shot).current, initial, 1e-6);
+        rig.world.get<ContactDamage>(target).amount = stats.petalArmor + 1;
+        rig.combatTick(7150 + 7 * 1250.0);
+        CHECK_NEAR(rig.world.get<Health>(shot).current, initial - 1, 1e-5);
         rig.world.get<ContactDamage>(target).amount =
             stats.petalArmor + 2.0 * rig.world.get<Health>(shot).max;
         rig.combatTick(7150 + 8 * 1250.0);

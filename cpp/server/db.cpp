@@ -844,9 +844,13 @@ struct Database::SnapshotWriter {
             for (auto& row : changes.rows) {
                 if (row.cachedText)
                     text.insert_or_assign(std::move(row.key), std::move(*row.cachedText));
-                else if (row.value)
-                    text.insert_or_assign(std::move(row.key), encode(row.value->take()));
-                else
+                else if (row.value) {
+                    auto encoded = encode(row.value->take());
+                    // The writer keeps every row until it is replaced. Do not
+                    // retain the serializer's geometric growth slack indefinitely.
+                    if (encoded.capacity() - encoded.size() >= 256) encoded.shrink_to_fit();
+                    text.insert_or_assign(std::move(row.key), std::move(encoded));
+                } else
                     text.erase(row.key);
             }
             // Return row ownership before the file is assembled or written.

@@ -9,6 +9,7 @@
 // the frame loop, the socket, the session -- and each screen and each in-game
 // surface has a file of its own beside it. The list is at the top of app.cpp.
 
+#include "map_arrival.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -776,6 +777,7 @@ private:
     DarkMap darkMap_;
     std::vector<LightSource> lightSources_;
     std::vector<LightDisc> lightDiscs_;
+    MapArrival mapArrival_;
     Realm darkRealm_ = Realm::Overworld;
     /// This frame's map is dark, and its dark's floor colour.
     bool darkFrame_ = false;
@@ -819,6 +821,8 @@ private:
     bool minimapExpanded_ = false;
     bool minimapControlUsed_ = false;
     std::vector<std::int64_t> hudPanelTouches_;
+    Rect bossBarToggle_{};
+    bool compactBossBars_ = false;
     bool hudPanelMouseHeld_ = false;
     bool hudPanelControlUsed_ = false;
 

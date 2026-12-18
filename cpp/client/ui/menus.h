@@ -549,6 +549,8 @@ private:
     std::string search_;
     ui::TextFieldState searchField_;
     std::size_t dropMap_ = 0;
+    std::string runLootSearch_;
+    ui::TextFieldState runLootField_;
     bool showRunLoot_ = false;
     bool showRunKills_ = false;
     std::optional<std::uint32_t> requestedRunStatsRevision_;
@@ -709,7 +711,9 @@ struct CraftSearchQuery {
     bool quantityOrder = false;
 };
 CraftSearchQuery parseCraftSearch(const std::string&);
-void filterSlotTypes(std::vector<std::uint16_t>&, const std::string&, bool bilingual = false);
+void filterSlotTypes(std::vector<std::uint16_t>&, const std::string&);
+std::vector<std::uint16_t> bulkCraftExclusions(const CraftSearchQuery& query,
+                                                const std::vector<std::string>& blacklist);
 
 struct SlotCell {
     /// How many the cell shows as held: the account's stack, less whatever the

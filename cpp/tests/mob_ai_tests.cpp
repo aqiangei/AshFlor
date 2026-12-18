@@ -2032,6 +2032,36 @@ TEST(a_hole_pet_left_behind_holds_its_ground_until_it_is_recalled) {
     CHECK(sim.velocityOf(ant).x < 0.0);
 }
 
+TEST(sandstorm_idle_siblings_spread_after_a_shared_stop) {
+    CHECK(contentReady());
+    Sim sim;
+    const Entity owner = sim.spawnPlayer(kOrigin);
+    std::vector<Entity> storms;
+    for (int i = 0; i < 5; ++i) {
+        const auto storm = sim.spawnMob("sandstorm", kOrigin);
+        sim.world.add<Pet>(storm, Pet{owner, 0});
+        storms.push_back(storm);
+    }
+    sim.tick(80);
+    for (const auto a : storms) {
+        CHECK(sim.gap(a, owner) <= kSandstormPetHomeDistance + 1e-6);
+        for (const auto b : storms) if (entityIndex(a) < entityIndex(b))
+            CHECK(sim.gap(a, b) >= 44.0);
+    }
+}
+
+TEST(sandstorm_idle_does_not_push_other_owners) {
+    CHECK(contentReady());
+    Sim sim;
+    const Entity a = sim.spawnPlayer(kOrigin), b = sim.spawnPlayer(kOrigin);
+    const auto one = sim.spawnMob("sandstorm", kOrigin);
+    const auto two = sim.spawnMob("sandstorm", kOrigin);
+    sim.world.add<Pet>(one, Pet{a, 0});
+    sim.world.add<Pet>(two, Pet{b, 0});
+    sim.tick(20);
+    CHECK_NEAR(sim.gap(one, two), 0.0, 1e-6);
+}
+
 TEST(a_sandstorm_pet_moves_at_its_legacy_escort_speed_and_remains_leashed) {
     CHECK(contentReady());
     Sim sim;

@@ -24,10 +24,10 @@ TEST(eternal_assembler_art_size_is_independent_of_the_small_collision_body){
         CHECK(testsupport::differingPixels(small,frame(nullptr))>1000);
     }
 }
-TEST(shooter_art_has_no_loaded_ammo_overlay_but_live_projectiles_still_draw){
+TEST(projectile_shooters_show_loaded_stings_except_hel_wasp){
     for(const char* id:{"hornet","wasp","hel_wasp","mecha_wasp"}){
         auto e=mob(id);const auto loaded=frame(&e);e.state=net::StateUnloaded;
-        CHECK_EQ(testsupport::differingPixels(loaded,frame(&e)),0);
+        CHECK_EQ(testsupport::differingPixels(loaded,frame(&e)) > 0, std::string_view(id) != "hel_wasp");
         e.kind=net::EntityKind::Projectile;e.state=0;e.typeIndex=data().mob(e.typeIndex).projectile.ammoPetalIndex;e.radius=15;
         CHECK(testsupport::differingPixels(frame(&e),frame(nullptr))>50);
     }
@@ -123,4 +123,32 @@ TEST(dense_combat_shots_keep_nearby_and_large_art_and_mark_small_distant_shots) 
     CHECK_EQ(differencesNear(sparse, dense, large), 0);
     CHECK(differencesNear(sparse, dense, far) > 0);
     CHECK(differencesNear(render({}), dense, far) > 0);
+}
+
+TEST(projectile_glow_tracks_rarity_for_magic_and_normal_petals) {
+    WorldRenderer renderer;
+    renderer.setContent(&data());
+    renderer.setSprites(&sprites());
+    RemoteEntity shot;
+    shot.kind = net::EntityKind::Projectile;
+    shot.netId = 1;
+    shot.radius = 6;
+    const auto render = [&](bool glow, Rarity tier) {
+        Canvas canvas = Canvas::createVirtual(160, 160);
+        canvas.clear(Color{30, 40, 50});
+        shot.rarity = tier;
+        renderer.options.rarityGlow = glow;
+        WorldRenderer::EntityMap entities{{1, shot}};
+        renderer.draw(canvas, entities, testsupport::frameCamera(160, {}), {}, 0.0);
+        return canvas.getImageData(0, 0, 160, 160);
+    };
+    for (const char* id : {"magic_marble", "magic_arctic_blueberries", "marble", "arctic_blueberries", "peas"}) {
+        shot.typeIndex = data().petalIndex(id);
+        CHECK(shot.typeIndex != kInvalidIndex);
+        const auto off = render(false, Rarity::Super);
+        const auto on = render(true, Rarity::Super);
+        CHECK(testsupport::differingPixels(off, on) > 20);
+        CHECK(testsupport::differingPixels(on, render(true, Rarity::Apex)) > 20);
+        CHECK_EQ(testsupport::differingPixels(off, render(false, Rarity::Super)), 0);
+    }
 }

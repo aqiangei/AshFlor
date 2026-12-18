@@ -722,7 +722,8 @@ TEST(veil_magic_catalog_has_obtainable_orb_drops) {
     };
     int observed = 0;
     for (const auto& [mob,expected] : routes) {
-        const int trials = (mob == "arctic_nuke" || mob == "void_grave_digger") ? 6000 : 160;
+        const int trials = (mob == "arctic_nuke" || mob == "void_grave_digger") ? 6000 :
+            (mob == "jurassic_fern" ? 1000 : 160);
         auto rewards = kills(mob.c_str(), Rarity::Apex, trials, true, 1, nullptr, false, 100.0, nullptr, false, Rarity::Apex);
         for (const auto& id : expected) {
             if (!total(rewards,id)) {
@@ -743,9 +744,9 @@ TEST(base_loot_uses_thirty_trials_and_preserves_personal_apex_rewards) {
     CHECK_EQ(total(eggDrops(Rarity::Common, 3), "egg"), 90);
     CHECK_EQ(total(eggDrops(Rarity::Super, 1), "egg"), 20);
 
-    CHECK_EQ(baseLootTrialsForRarity(Rarity::Unique, true), 20);
-    CHECK_EQ(baseLootTrialsForRarity(Rarity::Super, true), 20);
-    CHECK_EQ(bonusLootTrialsForRarity(Rarity::Unique, 2, true), 32);
+    CHECK_EQ(baseLootTrialsForRarity(Rarity::Unique, true), 16);
+    CHECK_EQ(baseLootTrialsForRarity(Rarity::Super, true), 16);
+    CHECK_EQ(bonusLootTrialsForRarity(Rarity::Unique, 2, true), 25);
 
     constexpr int count = 2000;
     const auto apex = [](int count) {
@@ -766,4 +767,30 @@ TEST(feedback258_actual_hyper_eternal_per_kill_sample) {
   std::printf("feedback258 mob=%s kills=%zu eternalCopies=%d killsWithEternal=%d baseExpected=%g topContributorExpected=%g\n",id,perKill.size(),totalE,successful,expectedHyperEternals(id),expectedHyperEternals(id)*1.3);
   CHECK_EQ(perKill.size(),500u);CHECK(totalE>0);CHECK(successful>0);CHECK_NEAR(totalE/500.0,expectedHyperEternals(id)*1.3,0.12);
  }
+}
+
+TEST(expansion_group_overflow_preserves_early_and_late_drops) {
+    for (const auto tier : {Rarity::Super, Rarity::Unique}) {
+        const auto dodo = kills("jurassic_dodo", tier, 200);
+        CHECK(total(dodo, "feather") > 0);
+        CHECK(total(dodo, "rice") > 0);
+        CHECK(total(dodo, "jurassic_dodo_egg") > 0);
+        const auto atom = kills("bio_atom", tier, 200);
+        CHECK(total(atom, "electron_missile") > 0);
+        CHECK(total(atom, "fire") > 0);
+        CHECK(total(atom, "bio_atom_egg") > 0);
+    }
+}
+
+TEST(arctic_web_matches_spider_at_super_and_eternal) {
+    CHECK_EQ(baseLootTrialsForRarity(Rarity::Super), 20);
+    for (Rarity tier : {Rarity::Super, Rarity::Unique}) {
+        auto ultraWeb = [tier](const char* mob) {
+            auto drops = kills(mob, tier, 100);
+            return drops[{"web", rarityIndex(Rarity::Ultra)}];
+        };
+        const int reference = ultraWeb("spider");
+        CHECK(reference > 0);
+        CHECK_NEAR(ultraWeb("arctic_spider"), reference, reference * 0.12);
+    }
 }

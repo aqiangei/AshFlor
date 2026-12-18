@@ -495,6 +495,17 @@ void App::updateDead(double dt) {
                boundKeyPressed(window_, menus_.settings().controlKey(ControlAction::Inventory))) {
         menus_.toggle(MenuId::Inventory);
     }
+    const bool blocked = chatOpen_ || menus_.wantsText() || menus_.anyOpen() ||
+                         window_.ctrlHeld() || !net_.haveSession() || !net_.dead();
+    const int preset = deadPresetShortcut(blocked, window_.keyDown(Key::K), window_.keyDown(Key::L),
+        [&](int i) { return window_.keyPressed(kLoadoutKeys[i]); });
+    if (preset >= 0) {
+        const auto& slots = net_.profile().presets[preset];
+        // Loading an unsaved preset normally clears the bar. Avoid doing so
+        // under the death overlay, where the player cannot see the slots.
+        if (std::any_of(slots.begin(), slots.end(), [](const auto& slot) { return !slot.empty(); }))
+            net_.loadLoadoutPreset(preset, menus_.settings().rotationStep);
+    }
     // The reference acts on the press, not the release, so the card is gone by
     // the time the button comes back up and a pressed state is never seen.
     if (!window_.mousePressed(MouseButton::Left)) return;

@@ -3028,12 +3028,12 @@ TEST(magic_petal_names_are_localized_in_system_broadcasts_and_notifications) {
         CHECK(feed.find("Apex " + name) != std::string::npos);
     }
     CHECK(checked >= 123);
-    CHECK_EQ(std::string(ui::petalNameTr("magic_void_zodiac", "Magic Zodiac")), std::string("魔法星座"));
-    const std::string oldPickup = "<b style=\"color: #ff00ff;\">An Apex Magic Air has been collected by @tester!</b>";
-    CHECK(ui::localizeChatText(oldPickup).find("Apex 魔法空气") != std::string::npos);
+    CHECK_EQ(std::string(ui::petalNameTr("magic_void_zodiac", "Magic Zodiac")), std::string("星宿轮"));
+    const std::string oldPickup = "<b style=\"color: #ff00ff;\">An Apex Ether Wisp has been collected by @tester!</b>";
+    CHECK(ui::localizeChatText(oldPickup).find("Apex 空灵气缕") != std::string::npos);
     CHECK(ui::localizeChatText(
-        "<b data-pickup='magic_air' style=\"color: #29292f;\">The Devine Magic Air has been collected by @tester!</b>")
-        .find("宇宙 魔法空气") != std::string::npos);
+        "<b data-pickup='magic_air' style=\"color: #29292f;\">The Devine Ether Wisp has been collected by @tester!</b>")
+        .find("宇宙 空灵气缕") != std::string::npos);
     ui::setLanguage(ui::Language::En);
     CHECK_EQ(ui::localizeChatText(oldPickup), oldPickup);
     ui::setLanguage(old);

@@ -542,6 +542,11 @@ TEST(board_4630_lobby_number_key_swaps_only_the_selected_loadout_slot) {
             item.rarity = Rarity::Common;
             record.loadout[slot] = item;
         }
+        for (int col : {2, 4}) {
+            auto& preset = record.loadoutPresets[loadoutPresetName(kLoadoutPresetsPerBank + col)];
+            preset.resize(kLoadoutSlots);
+            preset[0] = record.loadout[col == 2 ? 1 : 0];
+        }
         db.markDirty();
         db.save();
     }, twoMapDataDir("lobby-number"), 0);
@@ -575,6 +580,33 @@ TEST(board_4630_lobby_number_key_swaps_only_the_selected_loadout_slot) {
                p.loadout[kLoadoutActiveSlots].petalIndex == content().petalIndex("rose") &&
                p.loadout[1].petalIndex == content().petalIndex("rock");
     }));
+    const auto sendKey = [&](Uint32 type, SDL_Scancode code) {
+        key.type = type;
+        key.key.keysym.scancode = code;
+        CHECK_EQ(SDL_PushEvent(&key), 1);
+    };
+    sendKey(SDL_KEYUP, SDL_SCANCODE_1);
+    sendKey(SDL_KEYDOWN, SDL_SCANCODE_L);
+    for (auto code : {SDL_SCANCODE_3, SDL_SCANCODE_5}) {
+        sendKey(SDL_KEYDOWN, code);
+        CHECK(window.pump());
+        CHECK(menus.handleKeys(window, client));
+        menus.render(canvas, window, client, sprites, renderer, code == SDL_SCANCODE_3 ? 1.6 : 1.7, 0.02);
+        CHECK(awaitProfile(h, client, [&](const Profile& p) {
+            return p.loadout[0].petalIndex == content().petalIndex(code == SDL_SCANCODE_3 ? "rock" : "rose");
+        }));
+        CHECK(client.status() == NetClient::Status::LoggedIn);
+        sendKey(SDL_KEYUP, code);
+    }
+    sendKey(SDL_KEYUP, SDL_SCANCODE_L);
+    menus.setInGame(true);
+    const bool mouse = menus.settings().useMouseControls;
+    sendKey(SDL_KEYDOWN, SDL_SCANCODE_T);
+    CHECK(window.pump());
+    CHECK(menus.handleKeys(window, client));
+    CHECK(menus.settings().useMouseControls != mouse);
+    sendKey(SDL_KEYUP, SDL_SCANCODE_T);
+    CHECK(window.pump());
 }
 
 TEST(board_4629_only_a_failed_permanent_hyper_roll_adds_a_local_apex_notice) {

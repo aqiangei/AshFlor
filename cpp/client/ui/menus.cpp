@@ -883,6 +883,7 @@ bool ClientSettings::load(const std::string& path) {
         else if (key == "movementHelper") movementHelper = number != 0;
         else if (key == "invertAttack") invertAttack = number != 0;
         else if (key == "invertDefend") invertDefend = number != 0;
+        else if (key == "previousNames") ui::usePreviousPetalNames() = number != 0;
         else if (key == "classicLoadout") classicLoadoutBar = number != 0;
         else if (key == "rotationStep") rotationStep = net::rotationCode(net::rotationPercent(static_cast<int>(number)));
         // The key being on disk at all is the choice: an absent one leaves the
@@ -967,6 +968,7 @@ bool ClientSettings::save(const std::string& path) const {
          << "movementHelper " << (movementHelper ? 1 : 0) << '\n'
          << "invertAttack " << (invertAttack ? 1 : 0) << '\n'
          << "invertDefend " << (invertDefend ? 1 : 0) << '\n'
+         << "previousNames " << (ui::usePreviousPetalNames() ? 1 : 0) << '\n'
          << "classicLoadout " << (classicLoadoutBar ? 1 : 0) << '\n'
          << "rotationStep " << rotationStep << '\n'
          << "tutorialDone " << (tutorialCompleted ? 1 : 0) << '\n'

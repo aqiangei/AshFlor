@@ -16,6 +16,8 @@ const char* rarityNameZh(Rarity r);
 const char* skillTr(SkillId id, int tier = 0);
 const char* petalNameZh(const std::string& id);
 const char* petalSearchAliases(const std::string& id);
+bool& usePreviousPetalNames();
+const char* previousPetalName(const std::string& id);
 const char* petalNameTr(const std::string& id, const char* fallback);
 const char* petalDescTr(const std::string& id, const char* fallback);
 const char* mobNameZh(const std::string& id);

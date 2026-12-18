@@ -4674,7 +4674,7 @@ void SpawnSystem::refillEmptyNaturalRoom(World& world, const Terrain& terrain,
         return;
     }
     const bool usingReserve = census_.mobs >= ambientBudget;
-    const Realm prestigeTwoSewers = prestigeSewersRealms_[1];
+
 
     const auto fixedRoom = [&](const Viewer& viewer) {
         Viewer fixed = viewer;
@@ -4696,9 +4696,10 @@ void SpawnSystem::refillEmptyNaturalRoom(World& world, const Terrain& terrain,
 
         observers.push_back(&viewer);
         observedRealms[index] = true;
-        // At capacity, an accessible high-tier mob still gives the room a
-        // target. Keep the existing lower-tier correction for Prestige II.
-        countHighTiers[index] = usingReserve ? viewer.realm != prestigeTwoSewers : map->prestigeLevel() != 2;
+        // A surviving high-tier mob must not mask a depleted sewer room at capacity.
+        const bool prestigeSewer = map->prestige() && map->templateId() == "sewers";
+        countHighTiers[index] = usingReserve ? !prestigeSewer
+                                             : map->prestigeLevel() != 2;
     }
     if (observers.empty()) {
         lowTierGaps_.clear();
@@ -4902,7 +4903,7 @@ void SpawnSystem::refillEmptyNaturalRoom(World& world, const Terrain& terrain,
             }
         }
         const auto moveReadyStock = [&](const Rect& placementRoom, bool allowDeepHyper,
-                                        Rarity minimum = Rarity::Common) {
+                                        Rarity minimum = Rarity::Common, bool substitute = false) {
             const auto* map = worldMaps->forRealm(realm);
             int examined = 0;
             for (std::size_t z = 0; z < donorZones.size(); ++z) {
@@ -4917,8 +4918,19 @@ void SpawnSystem::refillEmptyNaturalRoom(World& world, const Terrain& terrain,
                     ? static_cast<std::size_t>(nowMillis / retryMillis) * donorBudget : 0;
                 for (std::size_t n = 0; n < zone.latent.size() && examined < zoneBudget; ++n) {
                     const std::size_t i = (offset + n) % zone.latent.size();
-                    const auto record = zone.latent[i];
+                    auto record = zone.latent[i];
+                    if (substitute) {
+                        // Only never-active ambient stock may fill a depleted low slot.
+                        if (record.rarity != Rarity::Unique || record.previouslyAwake ||
+                            record.mobIndex >= content.mobCount() ||
+                            content.mob(record.mobIndex).minRarity > Rarity::Super) continue;
+                        record.rarity = Rarity::Super;
+                    }
                     if (record.managedPopulation || record.readyMillis > nowMillis ||
+                        // Match wakeExisting: an uncleared high tier must not consume
+                        // the reserve intended to restore lower-tier sewer targets.
+                        (usingReserve && !countHighTiers[realmIndex(realm)] &&
+                         record.rarity >= Rarity::Unique) ||
                         record.rarity < minimum || record.rarity > maximum ||
                         record.mobIndex >= content.mobCount()) continue;
                     const auto& mob = content.mob(record.mobIndex);
@@ -4929,8 +4941,10 @@ void SpawnSystem::refillEmptyNaturalRoom(World& world, const Terrain& terrain,
 
                     // Keep a donor that could already wake for another flower.
                     const auto largest = spawnFootprint(content, record.mobIndex, record.rarity);
-                    const double donorReach = std::max(largest.radius, largest.tail + largest.tailRadius);
-                    if (clearOfEveryLap(viewers_, realm, record.position, largest, std::nullopt, kMinSpawnDistance) &&
+                    const auto original = substitute ? spawnFootprint(content, record.mobIndex, Rarity::Unique) : largest;
+                    const double donorReach = std::max(original.radius, original.tail + original.tailRadius);
+                    if ((substitute || clearOfEveryLap(viewers_, realm, record.position, original,
+                                                       std::nullopt, kMinSpawnDistance)) &&
                         std::any_of(viewers_.begin(), viewers_.end(), [&](const Viewer& viewer) {
                             return viewer.realm == realm &&
                                 bodyOverlapsRoom(fixedRoom(viewer), record.position, donorReach) &&
@@ -5006,13 +5020,21 @@ void SpawnSystem::refillEmptyNaturalRoom(World& world, const Terrain& terrain,
                                 nearTrainingDummy(realm, sample, largest.radius, largest.tail,
                                                   largest.tailRadius, facing)) continue;
                         }
+                        // Success consumes the slot. Failed placement must leave the donor intact.
+                        if (substitute) zone.latent[i].rarity = Rarity::Super;
                         if (spawnReady(zone, zoneIndex, i, sample, spawnRng, facing, nullptr)) return true;
+                        if (substitute) zone.latent[i].rarity = Rarity::Unique;
                     }
                 }
             }
             return false;
         };
         if (moveReadyStock(room, false)) return;
+        if (usingReserve && !countHighTiers[realmIndex(realm)]) {
+            const auto* sourceMap = worldMaps->forRealm(realm);
+            if (sourceMap && sourceMap->prestigeLevel() == 3 && sourceMap->templateId() == "sewers" &&
+                moveReadyStock(room, false, Rarity::Common, true)) return;
+        }
         if (rescueEmptyRoom && moveReadyStock(room, true, Rarity::Apex)) return;
 
         if (!rescueEmptyRoom || wakeExisting(room, 2.0 * kPlayerBaseRadius)) return;

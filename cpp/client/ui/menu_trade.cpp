@@ -49,6 +49,19 @@ constexpr double kRefusalSeconds = 3.0;
 constexpr double kTradeConfirmDelay = 0.35;
 constexpr double kTradeSearchHeight = 30.0;
 
+constexpr bool needsCoinConfirmation(std::string_view id, Rarity tier) {
+    return tier >= Rarity::Super || id == "fission" || id == "arctic_fission" ||
+           id == "magic_arctic_fission" || id == "mimic" || id == "magic_mimic" ||
+           id == "opal" || id == "void_opal" || id == "magic_void_opal";
+}
+
+static_assert(needsCoinConfirmation("fission", Rarity::Ultra));
+static_assert(needsCoinConfirmation("mimic", Rarity::Common));
+static_assert(needsCoinConfirmation("void_opal", Rarity::Mythic));
+static_assert(needsCoinConfirmation("opal", Rarity::Ultra));
+static_assert(needsCoinConfirmation("rock", Rarity::Super));
+static_assert(!needsCoinConfirmation("rock", Rarity::Ultra));
+
 bool tradable(std::uint16_t petalIndex) {
     if (!knownPetal(petalIndex)) return false;
     return content().petal(petalIndex).tradable;
@@ -356,7 +369,7 @@ bool TradePanel::render(MenuContext& ctx) {
 
     if (overButton) {
         if (canTrade) {
-            if (stagedRarity_ >= Rarity::Super && !confirming) {
+            if (!confirming && needsCoinConfirmation(content().petal(stagedPetal_).id, stagedRarity_)) {
                 tradeConfirmReady_ = now + kTradeConfirmDelay;
                 return true;
             }

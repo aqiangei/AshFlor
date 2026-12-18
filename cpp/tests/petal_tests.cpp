@@ -1961,11 +1961,10 @@ TEST(the_reload_talent_paces_a_projectile_petals_volleys) {
         .skills.set(SkillId::Reload, rarityIndex(Rarity::Unique));
     const int fast = volleys(unique, 300);
 
-    CHECK(slow > 0);
-    // Not an exact ratio: the first volley of each run is paced by the equip
-    // reload rather than by the shot timer, so unique lands near, not exactly
-    // on, 1/0.292 times the count.
-    CHECK(fast >= slow * 3);
+    // At 20 Hz the 500 ms base cooldown is ten ticks. The equip floor
+    // and spent-petal cleanup also consume ticks, so compare actual volleys.
+    CHECK_EQ(slow, 22);
+    CHECK_EQ(fast, 50);
 }
 
 TEST(a_golden_leaf_cuts_the_reload_of_the_rest_of_its_bar) {
@@ -3766,7 +3765,7 @@ TEST(a_projectile_petal_fires_its_fan_and_respects_its_cooldown) {
     CHECK_EQ(rig.countOf(net::EntityKind::Projectile), std::size_t(3));
     const double nextShotAt =
         rig.world.get<PetalInstance>(rig.petals(0).front()).nextProjectileMillis;
-    CHECK_NEAR(nextShotAt, rig.now + 1000.0, 1e-9);
+    CHECK_NEAR(nextShotAt, rig.now + feedbackNaturalReload("peas"), 1e-9);
 
     const double petalHeading = rig.angleOf(rig.petals(0).front());
     std::vector<double> offsets;
@@ -3788,7 +3787,7 @@ TEST(a_projectile_petal_fires_its_fan_and_respects_its_cooldown) {
     CHECK_NEAR(offsets[2], 0.5, 1e-6);
 
     // No second volley until the cooldown is up, then exactly three more.
-    rig.tick(20);
+    while (rig.now + net::kTickMillis < nextShotAt) rig.tick();
     CHECK_EQ(rig.countOf(net::EntityKind::Projectile), std::size_t(3));
     CHECK(rig.tickUntil([&] { return rig.countOf(net::EntityKind::Projectile) > 3; }));
     CHECK_EQ(rig.countOf(net::EntityKind::Projectile), std::size_t(6));
@@ -3846,6 +3845,43 @@ TEST(spaceship_fires_with_inverted_defend_and_requires_attack) {
                 CHECK_EQ(shot.petalConfigIndex, registry.petalIndex("spaceship"));
                 CHECK_EQ(shot.rarity, rarity);
             });
+        }
+    }
+}
+
+TEST(berry_defense_health_is_independent_of_summoner) {
+    const auto& registry = testsupport::shippedContent();
+    for (const auto* id : {"magic_peas", "arctic_blueberries"}) {
+        double baseline = 0.0;
+        for (bool talent : {false, true}) {
+            Rig rig(registry);
+            auto& skills = rig.world.ensure<PlayerSkillTree>(rig.player).skills;
+            if (talent) {
+                skills.set(SkillId::Summoner, rarityIndex(Rarity::Legendary));
+                CHECK(skills.healthScale(SkillId::Summoner) > 1.0);
+            }
+            rig.equip(0, id, Rarity::PermanentHyper);
+            rig.equip(1, "mana_orb", Rarity::PermanentHyper);
+            rig.settleEquips();
+            CHECK_EQ(rig.petals(0).size(), 4u);
+            CHECK(Query<Projectile>{rig.world}.collect().empty());
+            rig.setFlags(net::InputDefend);
+            rig.tick();
+            CHECK(Query<Projectile>{rig.world}.collect().empty());
+            if (std::string(id) == "arctic_blueberries") {
+                rig.tick(40);
+                CHECK(Query<Projectile>{rig.world}.collect().empty());
+                rig.setFlags(net::InputAttack);
+            }
+            CHECK(rig.tickUntil([&] { return !Query<Projectile>{rig.world}.collect().empty(); }));
+            const auto shots = Query<Projectile>{rig.world}.collect();
+            CHECK(!shots.empty());
+            for (const auto e : shots) {
+                const auto hp = rig.world.get<Health>(e).max;
+                CHECK(hp > 0.0);
+                if (!talent) baseline = hp;
+                else CHECK_NEAR(hp, baseline, 1e-8);
+            }
         }
     }
 }
@@ -3973,9 +4009,11 @@ TEST(a_projectile_petal_with_no_health_pool_still_pays_its_reload) {
     CHECK(rig.world.has<Dead>(spent.front()));
     CHECK(rig.slot(0).broken);
 
-    // Ten more ticks of held attack, and still exactly the one volley: without
+    // Hold attack until just before reload, and still exactly the one volley: without
     // the stamp the slot would respawn straight into the next one.
-    rig.tick(10);
+    const double deadline = rig.slot(0).reloadReadyAtMillis;
+    CHECK(deadline > rig.now);
+    while (rig.now + net::kTickMillis < deadline) rig.tick();
     CHECK_EQ(rig.countOf(net::EntityKind::Projectile), std::size_t(2));
 }
 
@@ -3988,7 +4026,9 @@ TEST(a_projectile_petal_that_breaks_stops_firing) {
     rig.damage(rig.petals(0).front(), 5.0);
     rig.tick();
     CHECK_EQ(rig.petals(0).size(), std::size_t(0));
-    rig.tick(20);
+    const double deadline = rig.slot(0).reloadReadyAtMillis;
+    CHECK(deadline > rig.now);
+    while (rig.now + net::kTickMillis < deadline) rig.tick();
     CHECK_EQ(rig.countOf(net::EntityKind::Projectile), std::size_t(3));
 }
 
@@ -8552,6 +8592,51 @@ TEST(berries_fire_on_attack_defense_and_combined_input) {
                 CHECK_EQ(shots.count(), copied ? 8u : 4u);
             }
         }
+    }
+}
+
+TEST(duplicator_preserves_nonstackable_singles_and_adds_particle_to_berries) {
+    for (const std::string id : {"magic_bubble", "iris", "magic_peas", "arctic_blueberries"}) {
+        for (int mode : {0, 1, 2}) {
+            Rig rig(testsupport::shippedContent());
+            if (mode) buyDuplicator(rig, 3);
+            if (mode == 2)
+                rig.world.ensure<PlayerSkillTree>(rig.player).skills.set(SkillId::Particle, 3);
+            for (int i = 0; i < 2; ++i) {
+                rig.equip(i, id.c_str(), Rarity::PermanentHyper);
+                rig.equip(i + 2, "mana_orb", Rarity::PermanentHyper);
+            }
+            rig.settleEquips();
+            const bool single = id == "magic_bubble" || id == "iris";
+            CHECK_EQ(rig.petals(0).size(), single ? 1u : mode == 0 ? 4u : mode == 1 ? 7u : 8u);
+            CHECK_EQ(rig.petals(1).size(), single ? 1u : mode == 0 ? 4u : mode == 1 ? 6u : 7u);
+        }
+    }
+}
+
+TEST(duplicator_preserves_meteor_owner_cap_and_totem_slot_count) {
+    const auto& registry = testsupport::shippedContent();
+    for (int tier : {1, 2, 3}) {
+        for (int slots : {1, 2}) {
+            Rig rig(registry);
+            buyDuplicator(rig, tier);
+            for (int i = 0; i < slots; ++i) rig.equip(i, "totem");
+            rig.settleEquips();
+            CHECK_EQ(rig.petals(0).size(), (tier == 1 ? 1u : 2u));
+            rig.system.onKill(rig.world, registry, rig.player, rig.now);
+            const auto* regen = rig.world.tryGet<TotemRegeneration>(rig.player);
+            CHECK(regen && regen->stacks.size() == static_cast<std::size_t>(slots));
+        }
+        Rig rig(registry);
+        buyDuplicator(rig, tier);
+        rig.equip(0, "meteor");
+        rig.settleEquips();
+        CHECK_EQ(rig.petals(0).size(), (tier == 1 ? 1u : 2u));
+        rig.setFlags(net::InputAttack);
+        rig.tick();
+        CHECK_EQ(Query<PlantedMeteor>{rig.world}.collect().size(), (tier == 1 ? 1u : 2u));
+        rig.tick(300);
+        CHECK_EQ(Query<PlantedMeteor>{rig.world}.collect().size(), 3u);
     }
 }
 

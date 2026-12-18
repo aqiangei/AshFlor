@@ -1,6 +1,7 @@
 #include "test.h"
 #include "test_data.h"
 #include "font.h"
+#include "client/ui/text.h"
 #include "client/ui/menu_widgets.h"
 #include "client/ui/menus.h"
 #include "client/ui/i18n.h"
@@ -27,6 +28,31 @@ TEST(void_horn_tooltip_tracks_grades_beyond_hyper) {
         check(Rarity::Zenith, "+17.2%");
     }
     ui::setLanguage(previous);
+}
+
+TEST(petal_timer_badge_keeps_millisecond_precision_in_seconds) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto petal = content().petalIndex("c++");
+    const auto saved = ui::language();
+    for (auto lang : {ui::Language::Zh, ui::Language::En}) {
+        ui::setLanguage(lang);
+        const auto verify = [&](double base, const char* expected) {
+            const auto lines = ui::petalTooltipLines(petal, Rarity::Common, {}, 1, -1, 0, true, base);
+            CHECK(!lines.empty());
+            if (lines.empty()) return;
+            const auto& badges = lines.front().badges;
+            CHECK(std::any_of(badges.begin(), badges.end(), [&](const auto& badge) {
+                return badge.icon == ui::TooltipIcon::Reload && badge.text == expected;
+            }));
+        };
+        verify(10, "0.05s");
+        verify(198, "0.099s");
+        verify(200, "0.1s");
+        verify(1999.4, "1.0s");
+        verify(2500, "1.25s");
+    }
+    ui::setLanguage(saved);
 }
 
 TEST(meteor_tooltip_shows_base_reload_beside_the_scaled_header) {
@@ -207,7 +233,7 @@ TEST(laser_and_void_tooltips_explain_the_available_effects) {
     CHECK(!hasLine(Rarity::Unique, "390 units"));
     CHECK(hasLine(Rarity::PermanentHyper, "390 units"));
     CHECK(std::string(ui::petalDescTr("void_singularity", "")).find("33%") != std::string::npos);
-    CHECK(std::string(ui::petalDescTr("void_void_mark", "")).find("the Void") != std::string::npos);
+    CHECK(std::string(ui::petalDescTr("void_void_mark", "")).find("Mirrordeep") != std::string::npos);
     ui::setLanguage(ui::Language::Zh);
     CHECK(std::string(ui::petalDescTr("void_gamma_ray", "")).find("攻击") != std::string::npos);
 }
@@ -376,7 +402,7 @@ TEST(cpp_uses_42_damage_28_health_and_2500ms_reload_on_every_ladder_tier){
         CHECK_NEAR(stats.health,28*healthScale,1e-6);CHECK_NEAR(stats.reloadMillis,2500,1e-8);
         CHECK_NEAR(stats.health/blade.health,28.0/25,1e-9);
         const auto lines=ui::petalTooltipLines(cpp,rarity,{},1);bool reload=false;
-        for(const auto& badge:lines.front().badges)reload|=badge.icon==ui::TooltipIcon::Reload && badge.text=="1.3s";CHECK(reload);
+        for(const auto& badge:lines.front().badges)reload|=badge.icon==ui::TooltipIcon::Reload && badge.text=="1.25s";CHECK(reload);
         const auto mimic=content().petalIndex("mimic");
         const auto copied=ui::equippedPetalTooltipLines(mimic,EquippedPetal{cpp,rarity,rarity},{},1);
         CHECK_EQ(copied.size(),lines.size());for(std::size_t i=1;i<copied.size();++i)CHECK_EQ(copied[i].altText,lines[i].altText);
@@ -736,6 +762,37 @@ TEST(bur_tooltip_reports_its_wild_armor_shred_duration) {
             CHECK(std::any_of(lines.begin(), lines.end(), [&](const auto& line) {
                 return line.text == expected;
             }));
+        }
+    }
+    ui::setLanguage(previous);
+}
+
+TEST(petal_tooltip_lists_possible_drop_sources_in_both_languages) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    CHECK(ui::Fonts::init(testsupport::dataDir(), error));
+    const auto previous = ui::language();
+    for (auto lang : {ui::Language::Zh, ui::Language::En}) {
+        ui::setLanguage(lang);
+        const auto lines = ui::petalTooltipLines(content().petalIndex("egg"), Rarity::Super, {}, 1.0);
+        const auto label = lang == ui::Language::Zh ? "可能来源" : "Possible sources";
+        CHECK(std::count_if(lines.begin(), lines.end(), [&](const auto& line) {
+            return line.text.find(label) != std::string::npos && line.text.size() > 18;
+        }) == 1);
+    }
+    ui::setLanguage(previous);
+}
+
+TEST(blood_rose_self_blindness_tooltip_all_tiers) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto previous = ui::language();
+    for (auto lang : {ui::Language::En, ui::Language::Zh}) {
+        ui::setLanguage(lang);
+        for (int i = 0; i < kLadderRarityCount; ++i) {
+            auto lines = ui::petalTooltipLines(content().petalIndex("blood_rose"), static_cast<Rarity>(i), {}, 1.0);
+            const auto expected = std::to_string(2+i) + (lang == ui::Language::Zh ? " 秒基础时长（黑屏）" : "s base (black screen)");
+            CHECK(std::any_of(lines.begin(), lines.end(), [&](const auto& l) {return l.text.find(expected) != std::string::npos;}));
         }
     }
     ui::setLanguage(previous);

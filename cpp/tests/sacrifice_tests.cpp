@@ -189,6 +189,10 @@ TEST(apex_rarity_blood_sacrifice_summons_its_own_tier) {
     checkApexSacrificeSummon(Rarity::Ascendant);
 }
 
+TEST(unique_blood_sacrifice_resolves_to_one_hyper) {
+    checkApexSacrificeSummon(Rarity::Zenith);
+}
+
 TEST(contended_apex_sacrifices_reserve_one_slot_and_refund_if_the_summon_fails) {
     Harness h("sacrifice-contended", {}, flix::testsupport::dataDir(), 0);
     if (!h.ready) { CHECK(false); return; }
@@ -214,6 +218,17 @@ TEST(contended_apex_sacrifices_reserve_one_slot_and_refund_if_the_summon_fails) 
     }
     world.get<Transform>(a).position = at;
     world.get<Transform>(b).position = at;
+    // Exercise contention for the last available Hyper slot at the current cap.
+    auto addBlocker = [&] {
+        const Entity blocker = world.create();
+        world.add<MobTag>(blocker);
+        world.add<Transform>(blocker, Transform{at, 0.0, Realm::Overworld});
+        world.add<Body>(blocker, Body{30.0, 1.0});
+        world.add<Health>(blocker, Health{100.0, 100.0});
+        world.add<AmbientMob>(blocker);
+        world.add<MobType>(blocker, MobType{content().mobIndex("bee"), Rarity::Apex, 1.0});
+    };
+    for (int n = 1; n < kHyperPopulationTarget; ++n) addBlocker();
     kill(world, a);
     CHECK(h.stepUntil({&alice, &bob}, [&] {
         return ritualsIn(world).size() == 1 && alice.profile().loadout[0].empty();
@@ -229,13 +244,7 @@ TEST(contended_apex_sacrifices_reserve_one_slot_and_refund_if_the_summon_fails) 
 
     // Another live Apex appears during the pentagram (for example from an
     // operator). Completing the accepted ritual must not lose the offering.
-    const Entity blocker = world.create();
-    world.add<MobTag>(blocker);
-    world.add<Transform>(blocker, Transform{at, 0.0, Realm::Overworld});
-    world.add<Body>(blocker, Body{30.0, 1.0});
-    world.add<Health>(blocker, Health{100.0, 100.0});
-    world.add<AmbientMob>(blocker);
-    world.add<MobType>(blocker, MobType{content().mobIndex("bee"), Rarity::Apex, 1.0});
+    addBlocker();
     CHECK(h.stepUntil({&alice, &bob}, [&] { return !world.isAlive(ritual); }, 120));
     CHECK(h.stepUntil({&alice, &bob}, [&] {
         return !alice.profile().loadout[0].empty() &&

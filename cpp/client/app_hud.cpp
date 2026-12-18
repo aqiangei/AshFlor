@@ -684,6 +684,7 @@ double App::drawWaveBar(Canvas& canvas) {
 }
 
 double App::drawBossBars(Canvas& canvas, bool altHeld, double hudBottom) {
+    bossBarToggle_ = {};
     if (menus_.settings().render.hideMobHealthBars) return 0.0;
     const auto* map = worldMaps_.forRealm(net_.view().realm());
     if (map && map->prestigeLevel() == 3) return 0.0;
@@ -730,27 +731,26 @@ double App::drawBossBars(Canvas& canvas, bool altHeld, double hudBottom) {
             return a.entity->netId < b.entity->netId;
         });
 
-    constexpr double kPreferredBarWidth = 400.0;
-    constexpr double kBarHeight = 34.0;
+    const double kPreferredBarWidth = compactBossBars_ ? 240.0 : 400.0;
+    const double kBarHeight = compactBossBars_ ? 16.0 : 34.0;
     /// The plate the bar rides in: a charcoal pill standing this far out past
     /// it on every side, which is what the name and the tier overlap.
-    constexpr double kBarPad = 8.0;
-    constexpr double kNameSize = 33.0;
-    constexpr double kTierSize = 20.0;
+    const double kBarPad = compactBossBars_ ? 4.0 : 8.0;
+    const double kNameSize = compactBossBars_ ? 18.0 : 33.0;
+    const double kTierSize = compactBossBars_ ? 14.0 : 20.0;
     /// The name's baseline sits just INSIDE the plate's top edge and the tier
     /// just below its bottom one, so both bite into the bar rather than
     /// floating clear of it.
     constexpr double kNameDrop = 4.0;
-    constexpr double kTierDrop = 12.0;
-    constexpr double kRowSpacing = 88.0;
+    const double kTierDrop = compactBossBars_ ? 11.0 : 12.0;
+    const double kRowSpacing = compactBossBars_ ? 50.0 : 88.0;
     /// Where the fill's top edge lands on the first row. The block above it is
     /// the name, which is why this is not a plain margin.
     constexpr double kTopMargin = 108.0;
     const double centreX = window_.width() * 0.5;
     const bool portrait = window_.height() > window_.width();
-    const double barWidth = portrait
-        ? std::clamp(window_.width() - kBarPad * 2.0 - 16.0, 1.0, kPreferredBarWidth)
-        : kPreferredBarWidth;
+    const double barWidth = std::clamp(window_.width() - kBarPad * 2.0 - 104.0,
+                                       1.0, kPreferredBarWidth);
 
     // One see-through layer, like the block in the corner. ui::healthBar
     // clips the fill apart from its plate so the two never blend into each
@@ -759,6 +759,13 @@ double App::drawBossBars(Canvas& canvas, bool altHeld, double hudBottom) {
     canvas.setGlobalAlpha(static_cast<float>(kHudLayerAlpha));
 
     double barY = portrait ? std::max(kTopMargin, hudBottom + kNameSize + 8.0) : kTopMargin;
+    bossBarToggle_ = {centreX + barWidth * .5 + kBarPad + 6, barY + kBarHeight * .5 - 19, 38, 38};
+    const bool hovered = bossBarToggle_.contains({window_.mouseX(), window_.mouseY()});
+    ui::ButtonStyle style;
+    style.textSize = 22;
+    ui::button(canvas, bossBarToggle_, compactBossBars_ ? "+" : "-", hovered,
+               hovered && window_.mouseDown(MouseButton::Left), style);
+    if (hovered) window_.setCursorShape(CursorShape::Hand);
     double bottom = 0.0;
     for (std::size_t i = 0; i < shown; ++i) {
         const RemoteEntity& boss = *bosses[i].entity;
@@ -811,6 +818,7 @@ double App::drawBossBars(Canvas& canvas, bool altHeld, double hudBottom) {
 
         bottom = barY + kBarHeight + kTierDrop - descent(kTierSize);
         barY += kRowSpacing;
+        if (compactBossBars_) continue;
         const auto* ranking = net_.view().bossDamage(boss.netId);
         if (!ranking || ranking->rows.empty()) continue;
         const auto& ranks = ranking->rows;

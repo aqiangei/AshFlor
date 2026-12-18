@@ -4396,6 +4396,10 @@ void CombatSystem::prepareMeleeCandidates(const World& world, const SpatialGrid&
     });
 }
 
+static bool isMarbleAmmo(std::string_view id) {
+    return id == "marble" || id == "magic_marble";
+}
+
 void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const ContentRegistry& registry,
                                 double nowMillis, const SpatialGrid& hostileTargets, bool bodyGridOnly, ContactTiming* timing) {
     using Clock = std::chrono::steady_clock;
@@ -4676,6 +4680,13 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
             }
             if(const auto* silk=world.tryGet<AttachedSilk>(source.attacker);silk && silk->target!=victim)continue;
             if (!canHit(world, victim, source.attacker, nowMillis)) continue;
+            // Marble impacts already spend durability in the projectile pass,
+            // once per target and damage interval. Avoid a second body hit.
+            if (source.isMobBody) {
+                const auto* shot = world.tryGet<Projectile>(victim);
+                if (shot && shot->petalConfigIndex < registry.petalCount() &&
+                    isMarbleAmmo(registry.petal(shot->petalConfigIndex).id)) continue;
+            }
             Entity sharedPool = NULL_ENTITY;
             if (source.isPlayerBody) {
                 // Several overlapping segments may be parts of the same health pool.
@@ -5999,7 +6010,7 @@ void CombatSystem::tickProjectiles(World& world, const SpatialGrid& grid,
                                                : kPetalHitIntervalMillis;
         const bool summons = hasStats && config->projectile.summonMobIndex != kInvalidIndex;
         const std::string_view ammoId = hasStats ? std::string_view(config->id) : std::string_view{};
-        const bool marble = ammoId == "marble" || ammoId == "magic_marble";
+        const bool marble = isMarbleAmmo(ammoId);
         const bool electron = ammoId == "electron_missile" || ammoId == "arctic_electron_missile" ||
                               ammoId == "magic_electron_missile";
         const bool impactEffect = electron || ammoId == "void_plasma" || ammoId == "magic_rocket" ||

@@ -1,3 +1,4 @@
+#include "client/ui/content_i18n.h"
 #include "test.h"
 #include "test_data.h"
 #include "client/ui/menus.h"
@@ -67,4 +68,77 @@ TEST(feedback_8630_gallery_rarity_search_filters_actual_rendered_kill_cells) {
             }
         }
     }
+}
+
+TEST(previous_names_keep_both_search_terms) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    auto lang = ui::language();
+    const bool previous = ui::usePreviousPetalNames();
+    for (bool enabled : {true, false}) {
+        ui::usePreviousPetalNames() = enabled;
+        ui::setLanguage(ui::Language::Zh);
+        CHECK(std::string(ui::petalNameTr("void_powder", "Powder")) == (enabled ? "虚空粉末" : "月尘"));
+        for (std::uint16_t i = 0; i < content().petalCount(); ++i) {
+            const auto& id = content().petal(i).id;
+            for (auto term : {ui::previousPetalName(id), ui::petalNameZh(id)}) {
+                if (!*term) continue;
+                std::vector<std::uint16_t> ids{i};
+                filterSlotTypes(ids, term);
+                CHECK_EQ(ids.size(), 1u);
+            }
+        }
+        ui::setLanguage(ui::Language::En);
+        CHECK(std::string(ui::petalNameTr("void_powder", "Powder")) == "Powder");
+    }
+    ui::setLanguage(lang);
+    ui::usePreviousPetalNames() = previous;
+}
+
+TEST(legacy_void_powder_search_keeps_current_name_and_excludes_unrelated_powder) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto powder = content().petalIndex("void_powder");
+    const auto original = ui::language();
+    for (auto lang : {ui::Language::Zh, ui::Language::En}) {
+        ui::setLanguage(lang);
+        for (const auto* term : {"虚空粉末", "月尘", "void_powder"}) {
+            std::vector<std::uint16_t> ids{powder, content().petalIndex("mysterious_powder")};
+            filterSlotTypes(ids, term);
+            CHECK(ids.size() == 1 && ids.front() == powder);
+        }
+        for (std::uint16_t i = 0; i < content().petalCount(); ++i) {
+            const auto& petal = content().petal(i);
+            std::vector<std::uint16_t> english{i};
+            filterSlotTypes(english, petal.name);
+            CHECK_EQ(english.size(), 1u);
+            const auto* name = ui::petalNameZh(petal.id);
+            if (!*name) continue;
+            std::vector<std::uint16_t> ids{i};
+            filterSlotTypes(ids, name);
+            CHECK_EQ(ids.size(), 1u);
+        }
+    }
+    ui::setLanguage(original);
+}
+
+TEST(bulk_name_filter_protects_unmatched_and_blacklisted_types) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto powder = content().petalIndex("void_powder");
+    CraftSearchQuery q;
+    CHECK(bulkCraftExclusions(q, {}).empty());
+    for (const auto* term : {"月尘", "虚空粉末", "void_powder"}) {
+        q = parseCraftSearch(term);
+        const auto skip = bulkCraftExclusions(q, {});
+        CHECK(!std::binary_search(skip.begin(), skip.end(), powder));
+        CHECK(std::binary_search(skip.begin(), skip.end(), content().petalIndex("rose")));
+        const auto blocked = bulkCraftExclusions(q, {"void_powder"});
+        CHECK(std::binary_search(blocked.begin(), blocked.end(), powder));
+    }
+    q.name = "no_such_petal_xyz";
+    CHECK_EQ(bulkCraftExclusions(q, {}).size(), content().petalCount());
+    q.name.clear();
+    q.rarity = Rarity::Super;
+    CHECK_EQ(bulkCraftExclusions(q, {}).size(), content().petalCount());
 }

@@ -770,7 +770,7 @@ if(EMSCRIPTEN)
   # loads is @fails-components/webtransport, by dynamic import and only for
   # WebTransport, and without it the server still serves WebSocket -- so what
   # dist/ needs beside it to run is nothing at all.
-  set(FLIX_SERVER_WASM_MAXIMUM_MEMORY 2147483648 CACHE STRING
+  set(FLIX_SERVER_WASM_MAXIMUM_MEMORY 4294967296 CACHE STRING
     "Maximum Node server WASM linear memory in bytes")
   target_link_options(flowrix_server PRIVATE
     ${FLIX_WEB_LINK_OPTIONS}

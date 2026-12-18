@@ -61,6 +61,17 @@ std::vector<std::uint8_t> paint(MobArt art, const MobArtAttributes& base) {
     return canvas.getImageData(0, 0, kSide, kSide);
 }
 
+TEST(ladybug_hindwings_beat_only_in_motion) {
+    for (const auto art : {MobArt::Ladybug, MobArt::LadybugDark, MobArt::LadybugShiny}) {
+        MobArtAttributes a{};
+        auto b = a;
+        b.clockMs = 300.0;
+        CHECK(paint(art, a) == paint(art, b));
+        a.speed = b.speed = 0.3;
+        CHECK(paint(art, a) != paint(art, b));
+    }
+}
+
 const ContentRegistry& shipped() { return testsupport::shippedContent(); }
 
 /// The sprites over the shipped content, built once for every frame in here.

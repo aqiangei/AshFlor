@@ -5,6 +5,15 @@
 
 namespace flix {
 
+// Death skips the normal bar update. Accept only an unambiguous load chord.
+template<class Pressed>
+int deadPresetShortcut(bool blocked, bool k, bool l, Pressed pressed) {
+    if (blocked || k == l) return -1;
+    for (int i = 0; i < kLoadoutPresetsPerBank; ++i)
+        if (pressed(i)) return (l ? kLoadoutPresetsPerBank : 0) + i;
+    return -1;
+}
+
 /// Significant changes can go out between the regular 20 Hz input frames.
 /// The pointer steers aimed petals and pets independently of keyboard walking.
 inline bool shouldSendGameplayInput(const net::InputFrame& input, const net::InputFrame& last,
