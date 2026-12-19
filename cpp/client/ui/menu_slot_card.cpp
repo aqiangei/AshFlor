@@ -116,6 +116,21 @@ constexpr double kScrollbarWidth = 14.0;
 constexpr double kScrollbarHitWidth = 22.0;
 constexpr double kMinThumbHeight = 28.0;
 
+// Enlarge material tiles only in the expanded crafting and absorption views.
+// Keep a full row visible when possible, and reserve both scrollbar gutters.
+constexpr double expandedTileScale(double height, double inset) {
+    return std::clamp(height / (kGridPitch + inset), 1.0, 1.25);
+}
+constexpr std::size_t expandedColumns(double width, double scale) {
+    const double available = (width - 2.0 * kScrollbarHitWidth) / scale - kListExtra;
+    return static_cast<std::size_t>(std::max(1.0, available / kGridPitch));
+}
+static_assert(expandedTileScale(80, 10) == 1.0);
+static_assert(expandedTileScale(100, 10) * kGridCell == 75);
+static_assert(expandedColumns(0, 1.25) == 1);
+static_assert(expandedColumns(939, 1.25) == 10);
+static_assert(expandedColumns(938, 1.25) == 9);
+
 /// A path round `r` with corners of `radius` drawn the way florr's widgets
 /// draw them: a quadratic through the corner point, not a circular arc.
 void quadRoundPath(Canvas& canvas, Rect r, double radius) {
@@ -589,14 +604,12 @@ std::optional<SlotGrid::Pick> SlotGrid::render(
     }
     if (quantityOrder) sortStacksByQuantity(compact, counts);
     std::size_t displayColumns = minimumCraftMaterials ? tierColumns(tiers) : columns;
-    if (fitWidth) {
-        const double available = layout.panel.w - 2.0 * kScrollbarHitWidth - kListExtra;
-        displayColumns = static_cast<std::size_t>(std::max(1.0, std::floor(available / kGridPitch)));
-    }
+    const double targetScale = fitWidth ? expandedTileScale(layout.listView.h, layout.listInsetY) : 1.0;
+    if (fitWidth) displayColumns = expandedColumns(layout.panel.w, targetScale);
     const auto rows = compactRows ? (compact.size() + displayColumns - 1) / displayColumns : types.size();
 
     Rect clip = listClip(layout, displayColumns);
-    const double scale = fitWidth ? clamp((layout.panel.w - 2.0 * kScrollbarHitWidth) / clip.w, 0.0, 1.0) : 1.0;
+    const double scale = fitWidth ? clamp((layout.panel.w - 2.0 * kScrollbarHitWidth) / clip.w, 0.0, targetScale) : 1.0;
     clip.x += (1.0 - scale) * clip.w * 0.5;
     clip.w *= scale;
     const double contentHeight = contentHeightFor(rows, layout.listInsetY) * scale;

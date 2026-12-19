@@ -1,3 +1,4 @@
+#include "client/ui/mimic_art.h"
 #include "client/ui/menus.h"
 #include "shared/game/hyper_petal_techniques.h"
 #include "client/ui/content_i18n.h"
@@ -127,7 +128,11 @@ void openAshflorQqGroup() {
 #ifdef __EMSCRIPTEN__
 EM_JS(void, flix_open_ashflor_feedback, (const char* boardBase, const char* username), {
     const base = UTF8ToString(boardBase);
-    const from = encodeURIComponent(location.href || "");
+    if (typeof window.ashflorOpenFeedback === "function") {
+        window.ashflorOpenFeedback(base, UTF8ToString(username));
+        return;
+    }
+    const from = encodeURIComponent(location.origin || "");
     const sep = base.indexOf("?") >= 0 ? "&" : "?";
     const opened = window.open(base + sep + "from=" + from + "&name=" + encodeURIComponent(UTF8ToString(username)), "_blank");
     if (opened) opened.opener = null;
@@ -728,14 +733,10 @@ const ControlMeta& controlMeta(ControlAction action) {
 }
 
 static void applyMimicLoadoutArtwork(ItemTile& tile, const Profile& profile, int slot) {
-    if (slot < 0 || slot >= kLoadoutActiveSlots || tile.petalIndex == kNoPetal) return;
-    const auto& registry = content();
-    const auto& petal = registry.petal(tile.petalIndex);
-    if (!petalMimicsLeft(petal) && petal.id != "magic_mimic") return;
-    const auto copied = profile.equipped(registry, slot);
-    if (copied.empty() || copied.configIndex == tile.petalIndex) return;
+    const auto art = mimicArt(profile, slot, tile.petalIndex, true);
+    if (art == tile.petalIndex) return;
     tile.namePetalIndex = tile.petalIndex;
-    tile.petalIndex = copied.configIndex;
+    tile.petalIndex = art;
 }
 
 static void applyLoadoutArtworkPreference(ItemTile& artwork, std::uint16_t original, bool showLinked) {
@@ -883,6 +884,7 @@ bool ClientSettings::load(const std::string& path) {
         else if (key == "movementHelper") movementHelper = number != 0;
         else if (key == "invertAttack") invertAttack = number != 0;
         else if (key == "invertDefend") invertDefend = number != 0;
+        else if (key == "previousMobAnnouncements") ui::previousMobAnnouncements() = number != 0;
         else if (key == "previousNames") ui::usePreviousPetalNames() = number != 0;
         else if (key == "classicLoadout") classicLoadoutBar = number != 0;
         else if (key == "rotationStep") rotationStep = net::rotationCode(net::rotationPercent(static_cast<int>(number)));
@@ -968,6 +970,7 @@ bool ClientSettings::save(const std::string& path) const {
          << "movementHelper " << (movementHelper ? 1 : 0) << '\n'
          << "invertAttack " << (invertAttack ? 1 : 0) << '\n'
          << "invertDefend " << (invertDefend ? 1 : 0) << '\n'
+         << "previousMobAnnouncements " << (ui::previousMobAnnouncements() ? 1 : 0) << '\n'
          << "previousNames " << (ui::usePreviousPetalNames() ? 1 : 0) << '\n'
          << "classicLoadout " << (classicLoadoutBar ? 1 : 0) << '\n'
          << "rotationStep " << rotationStep << '\n'

@@ -262,6 +262,48 @@
     </nav>
     <aside id="lobby-feedback" hidden>
       <a id="lobby-feedback-link" target="_blank" rel="noopener">去留言板</a>
+      <script>
+        (() => {
+          const link = document.getElementById('lobby-feedback-link');
+          window.ashflorOpenFeedback = (base, name = '') => {
+            const dest = new URL(base || 'https://154.8.157.208/feedback.html');
+            if (dest.origin !== 'https://154.8.157.208' || dest.pathname !== '/feedback.html') return;
+            dest.searchParams.set('from', location.origin);
+            if (name) dest.searchParams.set('name', name);
+            const opened = window.open('about:blank', '_blank');
+            if (!opened) return;
+            opened.opener = null;
+            const finish = () => { if (!opened.closed) opened.location.replace(dest.href); };
+            let token = '';
+            try { token = localStorage.getItem('florrCouncilToken') || ''; } catch (_) {}
+            if (!token) { finish(); return; }
+            // Logged-in launches always indicate the binding attempt. The board
+            // preserves the draft if the binding service cannot verify it.
+            dest.searchParams.set('gameAuth', '1');
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 4500);
+            fetch('/api/council', {method:'POST', cache:'no-store', signal:controller.signal,
+              headers:{'Content-Type':'application/json', Authorization:'Bearer ' + token},
+              body:JSON.stringify({action:'feedback-binding'})})
+              .then(async response => {
+                if (response.status === 401) {
+                  dest.searchParams.delete('gameAuth');
+                  return;
+                }
+                if (!response.ok) return;
+                const {ticket} = await response.json();
+                if (typeof ticket !== 'string' || !ticket.startsWith('fb1.')) return;
+                dest.searchParams.delete('name');
+                dest.hash = 'gameBinding=' + ticket;
+              }).catch(() => {}).finally(() => { clearTimeout(timer); finish(); });
+          };
+          link.addEventListener('click', event => {
+            event.preventDefault();
+            const target = new URL(link.href || 'https://154.8.157.208/feedback.html');
+            window.ashflorOpenFeedback(target.href, target.searchParams.get('name') || '');
+          });
+        })();
+      </script>
     </aside>
     <section id="loadingScreen" aria-label="游戏加载">
       <div class="loading-entry">

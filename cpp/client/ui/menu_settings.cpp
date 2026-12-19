@@ -193,6 +193,7 @@ enum Toggle : int {
     kNumberKeysUseItems,
     kClassicLoadoutBar,
     kPreviousNames,
+    kPreviousMobAnnouncements,
     kUseMouseControls,
     kRequestMobile,
     kMovementHelper,
@@ -324,6 +325,7 @@ bool* toggleValue(PanelState& st, ClientSettings& settings, int id) {
         case kShowExactValues: return &settings.showExactValues;
         case kPetalRarityGlow: return &settings.render.rarityGlow;
         case kDebugMenuEnabled: return &settings.showDebugButton;
+        case kPreviousMobAnnouncements: return &previousMobAnnouncements();
         case kPreviousNames: return &usePreviousPetalNames();
         case kClassicLoadoutBar: return &settings.classicLoadoutBar;
         case kUseMouseControls: return &settings.useMouseControls;
@@ -509,7 +511,7 @@ struct Painter {
                 setTouchControlsChoice(ctx.settings, !enabled);
             } else {
                 *value = !enabled;
-                if (toggleId == kPreviousNames || toggleId == kShowExactValues || toggleId == kShowLinkedLoadoutArt ||
+                if (toggleId == kPreviousNames || toggleId == kPreviousMobAnnouncements || toggleId == kShowExactValues || toggleId == kShowLinkedLoadoutArt ||
                     toggleId == kHideMobHealthBars)
                     ctx.settings.settingsDirty = true;
             }
@@ -870,6 +872,7 @@ bool SettingsPanel::render(MenuContext& ctx) {
                 flix_settings_change_quality(lowQuality ? 0 : 1, zh ? 1 : 0);
             p.cy += 40.0;
 #endif
+            p.checkbox(kPreviousMobAnnouncements, trEnZh("Old Chinese mob names in announcements", "播报显示生物旧中文名"));
             p.checkbox(kPreviousNames, trEnZh("Use previous Chinese petal names", "显示花瓣旧中文名"));
             p.checkbox(kClassicLoadoutBar, tr(Msg::ClassicLoadoutBar));
             p.checkbox(kShowHitboxes, tr(Msg::ShowHitboxes));

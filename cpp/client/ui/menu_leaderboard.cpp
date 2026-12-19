@@ -54,9 +54,15 @@ std::uint32_t rankColor(int rank) {
 /// `abbreviate` is nearly this but erases a trailing ".0" and has B and T
 /// tiers, so the same total would read differently here than it did in the
 /// browser.
+std::string formatHours(double seconds) {
+    const auto total = static_cast<std::uint64_t>(seconds / 60);
+    return std::to_string(total / 60) + "h " + (total % 60 < 10 ? "0" : "") + std::to_string(total % 60) + "m";
+}
+
 std::string formatXp(double xp) {
     char buffer[32];
-    if (xp >= 1e9) std::snprintf(buffer, sizeof buffer, "%.2fB", xp / 1e9);
+    if (xp >= 1e12) std::snprintf(buffer, sizeof buffer, "%.2fT", xp / 1e12);
+    else if (xp >= 1e9) std::snprintf(buffer, sizeof buffer, "%.2fB", xp / 1e9);
     else if (xp >= 1e6) std::snprintf(buffer, sizeof buffer, "%.1fM", xp / 1e6);
     else if (xp >= 1e3) std::snprintf(buffer, sizeof buffer, "%.1fK", xp / 1e3);
     else std::snprintf(buffer, sizeof buffer, "%.0f", xp);
@@ -468,8 +474,7 @@ bool LeaderboardPanel::render(MenuContext& ctx) {
 
             cell.align = Align::Right;
             cell.size = 13.0;
-            const auto hours = playtime_ ? std::to_string(static_cast<std::uint64_t>(rows[i].totalXp / 3600)) + "h " +
-                std::to_string(static_cast<unsigned>(rows[i].totalXp / 60) % 60) + "m" : std::string();
+            const auto hours = playtime_ ? formatHours(rows[i].totalXp) : std::string();
             textAtAlpha(canvas, hyper_ ? std::to_string(holdings[i].count) : (playtime_ ? hours : formatXp(rows[i].totalXp)), xpX, middle, cell, 0.8);
         }
     }

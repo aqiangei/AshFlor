@@ -120,3 +120,27 @@ TEST(pickup_announcements_put_the_exclamation_after_the_chinese_verb) {
     CHECK_EQ(ui::localizeChatText(line), line);
     ui::setLanguage(before);
 }
+
+#include "client/ui/content_i18n.h"
+TEST(previous_mob_announcement_names) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto before = ui::language();
+    auto& option = ui::previousMobAnnouncements();
+    const bool saved = option;
+    for (const auto verb : {"spawned", "been defeated", "been summoned"}) {
+        for (const auto attr : {" data-mob='arctic_ice_dragon'", ""}) {
+            const std::string line = std::string("<b") + attr + " style=\"color: #ff0000;\">A Hyper Frostwing Dragon has " + verb + "!</b>";
+            ui::setLanguage(ui::Language::Zh);
+            option = false;
+            CHECK(ui::localizeChatText(line).find("霜翼冰龙") != std::string::npos);
+            option = true;
+            CHECK(ui::localizeChatText(line).find("超凡 冰龙") != std::string::npos);
+            CHECK_EQ(std::string(ui::mobNameTr("arctic_ice_dragon","")), "霜翼冰龙");
+            ui::setLanguage(ui::Language::En);
+            CHECK_EQ(ui::localizeChatText(line), line);
+        }
+    }
+    option = saved;
+    ui::setLanguage(before);
+}

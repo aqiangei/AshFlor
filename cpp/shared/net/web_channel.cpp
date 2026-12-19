@@ -804,6 +804,48 @@ EM_JS(int, flix_ch_listen,
           if (parsed.action?.startsWith("account-transfer-")) {
             response.writeHead(400);response.end();return;
           }
+          if (parsed.action === "feedback-binding" && url === "/api/council") {
+            const realm = process.env.FLIX_FEEDBACK_REALM;
+            const key = process.env.FLIX_FEEDBACK_BINDING_KEY;
+            const reply = (code, value) => {
+              if (response.destroyed) return;
+              response.writeHead(code, {"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"});
+              response.end(JSON.stringify(value));
+            };
+            if (!/^[123]$/.test(realm || "") || !/^[a-f0-9]{64}$/.test(key || "")) {
+              reply(503, {error:"binding_unavailable"});
+              return;
+            }
+            if (!token) { reply(401, {error:"login_required"}); return; }
+            let identity;
+            if (Module.flixAuthority) {
+              if (typeof Module.flixAuthority.council !== "function") {
+                reply(503, {error:"binding_unavailable"});
+                return;
+              }
+              identity = await Module.flixAuthority.council(token, {action:"identity"});
+            } else {
+              a=_flix_council_buffer();b=a+1024;
+              stringToUTF8(token,a,1024);
+              stringToUTF8('{"action":"identity"}',b,4097);
+              identity=JSON.parse(UTF8ToString(_flix_council_request(a,b)));
+            }
+            const accountId = identity && identity.me;
+            const name = identity && identity.accountName;
+            if (typeof accountId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(accountId) ||
+                typeof name !== "string" || !name || Buffer.byteLength(name) > 128 ||
+                [...name].some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)) {
+              reply(401, {error:"login_required"});
+              return;
+            }
+            const crypto = require("node:crypto");
+            const mac = value => crypto.createHmac("sha256", Buffer.from(key, "hex")).update(value).digest("hex");
+            const encode = value => Buffer.from(value, "utf8").toString("hex");
+            const value = ["fb1", realm, String(Date.now()), encode(accountId), encode(name)].join(".");
+            const signature = mac(value);
+            reply(200, {ticket:value + "." + signature});
+            return;
+          }
           if(Module.flixAuthority && !parsed.action?.startsWith("skin-review-")) {
             if(typeof Module.flixAuthority.council!=="function") {
               response.writeHead(503);response.end();return;

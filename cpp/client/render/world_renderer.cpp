@@ -3866,6 +3866,16 @@ void WorldRenderer::drawGarbagePile(Canvas& canvas, Vec2 at, double baseSize,
         canvas.save();canvas.setGlobalAlpha(canvas.globalAlpha()*.58f);
         sprites_->drawPetal(canvas, index, content_->petal(index).minRarity, x, y, size, rotation, 0.0);
         canvas.restore();
+        if (config.id == "magic_mimic") {
+            canvas.save();
+            ui::setStroke(canvas, 0x48C9FFu);
+            canvas.setLineWidth(static_cast<float>(size * .09));
+            canvas.beginPath();
+            canvas.arc(static_cast<float>(x), static_cast<float>(y),
+                       static_cast<float>(size * .49), 0.0f, static_cast<float>(kPi * 2));
+            canvas.stroke();
+            canvas.restore();
+        }
     }
 }
 

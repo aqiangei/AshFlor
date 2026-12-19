@@ -11,6 +11,7 @@
 // Continue requests an in-place respawn near the corpse; Close only hides the
 // card (player stays dead) -- its dim and its Enter shortcut go with it.
 
+#include "client/ui/mimic_art.h"
 #include "client/app.h"
 #include "client/gameplay_input.h"
 
@@ -142,7 +143,8 @@ DeathCard deathCardLayout(double width, double height, double slide) {
 /// at the size a tile draws it. Equipment -- a zero-count petal, the antennae
 /// or a third eye -- is not a seat in the ring: it is worn, as on the corpse.
 void drawDeathFlower(Canvas& canvas, const WorldRenderer& renderer, const SpriteCache& sprites,
-                     const std::vector<Profile::Slot>& loadout, Vec2 centre, double time) {
+                     const Profile& profile, bool linked, Vec2 centre, double time) {
+    const auto& loadout = profile.loadout;
     struct Seat {
         std::uint16_t petal;
         Rarity rarity;
@@ -155,7 +157,7 @@ void drawDeathFlower(Canvas& canvas, const WorldRenderer& renderer, const Sprite
         const Profile::Slot& slot = loadout[i];
         if (slot.empty() || slot.petalIndex >= content().petalCount()) continue;
         const PetalConfig& config = content().petal(slot.petalIndex);
-        if (config.count > 0 && !config.hidden) ring.push_back({slot.petalIndex, slot.rarity});
+        if (config.count > 0 && !config.hidden) ring.push_back({mimicArt(profile, static_cast<int>(i), slot.petalIndex, linked), slot.rarity});
         equipFlags |= config.equipFlags;
     }
 
@@ -557,7 +559,7 @@ void App::drawDeathCard(Canvas& canvas, double time) {
     const std::string killer = localizeKillerLabel(net_.killerName());
     text(canvas, killer, card.killer.x, card.killer.y, line);
 
-    drawDeathFlower(canvas, renderer_, sprites_, net_.profile().loadout, card.flower, time);
+    drawDeathFlower(canvas, renderer_, sprites_, net_.profile(), menus_.settings().showLinkedLoadoutArt, card.flower, time);
 
     const bool pressing = window_.mouseDown(MouseButton::Left);
     const bool overContinue = hit(card.continueBox, mouse);
