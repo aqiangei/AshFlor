@@ -13,6 +13,11 @@
 
 namespace flix {
 namespace ui {
+bool& previousMobAnnouncements() {
+    static bool enabled = false;
+    return enabled;
+}
+
 namespace {
 
 bool zh() { return language() == Language::Zh; }
@@ -599,6 +604,78 @@ std::string announcedPetalName(const std::string& id, const std::string& name) {
     return match ? petalNameTr(match->id, match->name.c_str()) : nameTr(name);
 }
 
+static const char* announcementName(const MobConfig& mob) {
+    if (previousMobAnnouncements() && language() == Language::Zh) {
+        static constexpr struct { const char* id; const char* name; } previous[] = {
+            {"arctic_centipede", "极地蜈蚣"},
+            {"arctic_centipede_body", "极地蜈蚣"},
+            {"arctic_spider_cave", "极地蜘蛛洞"},
+            {"arctic_spider", "极地蜘蛛"},
+            {"arctic_frost_digger", "霜冻掘地者"},
+            {"arctic_ice_cube", "冰块"},
+            {"arctic_ice_dragon", "冰龙"},
+            {"arctic_ice_hornet", "冰胡蜂"},
+            {"arctic_igloo", "冰屋"},
+            {"arctic_nuke", "核弹"},
+            {"arctic_snowbush", "雪灌木"},
+            {"arctic_snowman", "雪人"},
+            {"arctic_snowstorm", "暴风雪"},
+            {"arctic_spider_digger", "掘地蜘蛛"},
+            {"arctic_spider_yoba", "尤巴蜘蛛"},
+            {"arctic_stalagmite", "石笋"},
+            {"arctic_tick", "蜱虫"},
+            {"bio_atom", "原子"},
+            {"bio_bacteria", "细菌"},
+            {"bio_bacteriophage", "噬菌体"},
+            {"bio_barrel", "实验桶"},
+            {"bio_biologist", "生物学家"},
+            {"bio_cancer", "癌细胞"},
+            {"bio_parasite", "寄生虫"},
+            {"bio_red_blood_cell", "红细胞"},
+            {"bio_stem_cell", "干细胞"},
+            {"bio_virus", "病毒"},
+            {"bio_white_blood_cell", "白细胞"},
+            {"bio_assembler", "生化合成机"},
+            {"jurassic_acid_bubble", "酸液泡"},
+            {"jurassic_ankylosaurus", "甲龙"},
+            {"jurassic_bush", "侏罗纪灌木"},
+            {"jurassic_dodo", "渡渡鸟"},
+            {"jurassic_elasmosaurus", "蛇颈龙"},
+            {"jurassic_fern", "蕨类"},
+            {"jurassic_diplodocus", "梁龙"},
+            {"jurassic_fossil", "化石"},
+            {"jurassic_meteor", "陨石"},
+            {"jurassic_nigersaurus", "尼日尔龙"},
+            {"jurassic_pteranodon", "翼龙"},
+            {"jurassic_stegosaurus", "剑龙"},
+            {"jurassic_tyrannosaurus", "霸王龙"},
+            {"jurassic_raptor", "迅猛龙"},
+            {"jurassic_volcano", "火山"},
+            {"void_alien", "外星人"},
+            {"void_alien_digger", "外星掘地者"},
+            {"void_angel", "天使"},
+            {"void_black_hole", "黑洞"},
+            {"void_cicada_3301", "蝉 3301"},
+            {"void_eye", "眼睛"},
+            {"void_ghost", "虚空幽灵"},
+            {"void_grave_digger", "掘墓人"},
+            {"void_gravestone", "墓碑"},
+            {"void_illuminati", "光明会"},
+            {"void_momy", "妈咪"},
+            {"void_rain_frog", "雨蛙"},
+            {"void_tesla_coil", "特斯拉线圈"},
+            {"void_troll", "巨魔"},
+            {"void_ufo", "飞碟"},
+            {"void_unabomber", "炸弹客"},
+            {"void_white_hole", "白洞"},
+            {"void_zatan", "撒旦"},
+        };
+        for (const auto& entry : previous)
+            if (mob.id == entry.id) return entry.name;
+    }
+    return mobNameTr(mob.id, mob.name.c_str());
+}
+
 /// Translate entity phrase "Rarity Name" using the relevant content table.
 std::string trEntity(const std::string& rarityAndName, const std::string& mobId, bool mobAnnouncement,
                      const std::string& petalId, bool petalAnnouncement) {
@@ -613,7 +690,7 @@ std::string trEntity(const std::string& rarityAndName, const std::string& mobId,
         if (index < content().mobCount()) {
             const auto& mob = content().mob(index);
             if (mob.name == name)
-                return std::string(rarityTrEn(rarity)) + " " + mobNameTr(mob.id, mob.name.c_str());
+                return std::string(rarityTrEn(rarity)) + " " + announcementName(mob);
         }
     }
     // Older history rows carry the English mob name without a data-mob ID.
@@ -630,7 +707,7 @@ std::string trEntity(const std::string& rarityAndName, const std::string& mobId,
             match = &mob;
         }
         if (match != nullptr)
-            return std::string(rarityTrEn(rarity)) + " " + mobNameTr(match->id, match->name.c_str());
+            return std::string(rarityTrEn(rarity)) + " " + announcementName(*match);
     }
     return std::string(rarityTrEn(rarity)) + " " + nameTr(name);
 }

@@ -2542,7 +2542,9 @@ inline bool fissionCanAffect(const ContentRegistry& registry, const EquippedPeta
 
     const bool damagingContact = stats.damage > 0.0 || stats.critDamage > 0.0 ||
         stats.poisonPerSecond > 0.0 || target.burnPerSecond > 0.0 ||
-        (target.lightningDamage && stats.lightningDamagePerHit > 0.0);
+        ((target.lightningDamage || target.id == "lightning" || target.id == "magic_lightning" ||
+          target.id == "magic_hel_lightning" || target.id == "magic_usain_bolt") &&
+         stats.lightningDamagePerHit > 0.0);
     const bool damagingOrHealingSpill = target.spill.strength > 0.0 &&
         (isOffensiveSpill(target.spill.kind) || target.spill.kind == SpillKind::Elixir);
     const auto& id = target.id;

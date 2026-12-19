@@ -7392,6 +7392,46 @@ TEST(shovel_burrow_blocks_shipped_desert_centipedes) {
     }
 }
 
+TEST(revival_pill_charge_boundary_by_tier) {
+    for (Rarity rarity : {Rarity::Ultra, Rarity::Unique, Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant, Rarity::Zenith}) {
+        Rig rig(testsupport::shippedContent());
+        rig.world.ensure<PlayerVisuals>(rig.player);
+        rig.equip(1, "magic_dahlia", Rarity::Ascendant);
+        rig.tick();
+        rig.world.get<ManaPool>(rig.player).current = rig.world.get<ManaPool>(rig.player).max;
+        rig.equip(0, "magic_pill", rarity);
+        rig.settleEquips(750);
+        CHECK(!rig.petals(0).empty());
+        if (rig.petals(0).empty()) continue;
+        const double charge = rarity == Rarity::Zenith || rarity == Rarity::Ascendant ? 1000 :
+                              rarity == Rarity::PermanentHyper || rarity == Rarity::Apex ? 1500 : 2000;
+        rig.world.get<PlayerVisuals>(rig.player).corrupted = true;
+        rig.setFlags(net::InputDefend);
+        rig.world.get<PetalInstance>(rig.petals(0).front()).spawnedAtMillis = rig.now + net::kTickMillis - charge + 10;
+        rig.tick();
+        CHECK(rig.world.get<PlayerVisuals>(rig.player).corrupted);
+        rig.tick();
+        CHECK(!rig.world.get<PlayerVisuals>(rig.player).corrupted);
+    }
+}
+
+TEST(feedback_8997_passive_fission_stays_ready) {
+ for (auto id : {"basic","rose","arctic_blueberries"}) {
+    Rig rig(testsupport::shippedContent());
+    rig.equip(0,"fission",Rarity::Unique);
+    rig.equip(1,id,Rarity::Unique);
+    rig.tick(400);
+    CHECK(!rig.petals(1).empty());
+    int bad=0;
+    for(int i=0;i<900;++i) {
+        rig.setFlags(i<450 ? 0 : net::InputAttack);
+        rig.tick();
+        bad+=rig.slot(0).broken;
+    }
+    CHECK(rig.petals(1).size() > 0 || rig.slot(1).broken);
+    CHECK_EQ(bad,0);
+ }
+}
 TEST(magic_corruption_is_voluntary_and_preserves_burrow_until_cleansed) {
     Rig rig(testsupport::shippedContent());
     rig.world.ensure<PlayerVisuals>(rig.player);

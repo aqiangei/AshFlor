@@ -794,3 +794,33 @@ TEST(arctic_web_matches_spider_at_super_and_eternal) {
         CHECK_NEAR(ultraWeb("arctic_spider"), reference, reference * 0.12);
     }
 }
+
+TEST(void_and_arctic_high_tier_rates_survive_table_loading) {
+    const auto& c = registry();
+    DropTables tables;
+    std::string error;
+    CHECK(tables.load(c, testsupport::dataFile("mob_drops.json"), error));
+    auto chance = [&](const char* mob, const char* item, Rarity tier, Rarity quality) {
+        for (const auto& e : tables.guaranteedForMob(c.mobIndex(mob))) {
+            if (e.petalIndex != c.petalIndex(item)) continue;
+            for (const auto& r : ratesFor(e.rates, tier))
+                if (r.rarity == quality) return r.probability;
+        }
+        return 0.0;
+    };
+    CHECK_NEAR(chance("void_white_hole", "void_gamma_ray", Rarity::Super, Rarity::Ultra), 0.0693, 1e-10);
+    for (auto tier : {Rarity::Unique, Rarity::Apex}) {
+        CHECK_NEAR(chance("void_white_hole", "void_gamma_ray", tier, Rarity::Super), 0.00555, 1e-10);
+        CHECK_NEAR(chance("arctic_ice_dragon", "arctic_frost", tier, Rarity::Super), 0.00735, 1e-10);
+        CHECK_NEAR(chance("arctic_ice_cube", "arctic_sapphire", tier, Rarity::Ultra), 0.0161, 1e-10);
+    }
+}
+
+TEST(void_and_arctic_bosses_pay_ordinary_drops_alongside_boss_rewards) {
+    for (auto tier : {Rarity::Apex, Rarity::Ascendant}) {
+        const auto hole = kills("void_white_hole", tier, 300);
+        const auto ice = kills("arctic_ice_cube", tier, 300);
+        CHECK(hole.count({"void_gamma_ray", rarityIndex(Rarity::Super)}) > 0);
+        CHECK(ice.count({"arctic_sapphire", rarityIndex(Rarity::Ultra)}) > 0);
+    }
+}

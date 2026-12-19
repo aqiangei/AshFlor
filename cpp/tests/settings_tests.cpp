@@ -449,3 +449,17 @@ TEST(previous_names_setting_survives_reload) {
     ui::usePreviousPetalNames() = original;
     std::remove(path.c_str());
 }
+TEST(previous_mob_names_setting_survives_reload) {
+    const auto path = tempPath("previous-mob-names.txt");
+    const bool original = ui::previousMobAnnouncements();
+    ClientSettings settings;
+    for (bool enabled : {true, false}) {
+        ui::previousMobAnnouncements() = enabled;
+        CHECK(settings.save(path));
+        ui::previousMobAnnouncements() = !enabled;
+        CHECK(settings.load(path));
+        CHECK(ui::previousMobAnnouncements() == enabled);
+    }
+    ui::previousMobAnnouncements() = original;
+    std::remove(path.c_str());
+}

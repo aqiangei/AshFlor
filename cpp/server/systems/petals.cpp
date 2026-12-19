@@ -1637,7 +1637,7 @@ void PetalSystem::reconcileSlots(World& world, const ContentRegistry& registry, 
             if (matching < 3) stats.count = 0;
         }
         const auto combination = combinations[i];
-        if (config.id == "arctic_fission" || config.id == "arctic_fusion" ||
+        if (config.id == "fission" || config.id == "arctic_fission" || config.id == "arctic_fusion" ||
             (config.id == "arctic_splitter" || config.id == "magic_arctic_splitter")) stats.count = 0;
         scaleCombination(stats, combination.strength);
         const bool split = fissionSplits(registry, loadout, i, equipped, stats);
@@ -4581,7 +4581,11 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
             world.add<Dead>(petal, Dead{player});
             continue;
         }
-        if (config.id == "magic_pill" && defending && nowMillis >= instance->spawnedAtMillis + 2000.0) {
+        if (config.id == "magic_pill" && defending) {
+            const auto tier = petalGameplayRarity(instance->rarity);
+            const double charge = tier == Rarity::Ascendant ? 1000.0 :
+                                  tier == Rarity::Apex ? 1500.0 : 2000.0;
+            if (nowMillis < instance->spawnedAtMillis + charge) continue;
             Entity closest = NULL_ENTITY;
             double reach = 180.0 * 180.0;
             for (Entity e : playerList_) {
