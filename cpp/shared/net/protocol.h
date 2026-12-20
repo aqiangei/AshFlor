@@ -32,7 +32,7 @@ using ConnectionId = std::uint32_t;
 inline constexpr std::uint8_t kLevelLeaderboardRows = 100;
 inline constexpr std::uint8_t kGuildDirectoryPageSize = 8;
 inline constexpr std::uint8_t kClearLoadoutSlot = 255;
-inline constexpr std::uint16_t kProtocolVersion = 172; // CollectionState for the account panel.
+inline constexpr std::uint16_t kProtocolVersion = 173; // CollectionState includes the hunt ledger and results.
 inline constexpr std::size_t kBossDamageRows = 3;
 inline constexpr std::size_t kBossDamageTargets = 6;
 inline constexpr std::uint32_t kBossDamageOwnUnavailable = UINT32_MAX;
@@ -510,7 +510,7 @@ enum class ServerMessage : std::uint8_t {
     HelPlinko,          ///< u32 request ID, u8 HelPlinkoStatus, u16 path bits.
     TraderAccess,       ///< u32 request, bool accepted.
     GuildDirectory,     ///< u16 page, u16 pages, u8 count; rows of str tag, str title, u16 members, f64 xp, u8 flags.
-    CollectionState,   ///< u32 coins, u8 style, u8 rows, then u32 progress and bool unlocked.
+    CollectionState,   ///< coins, earned, ceiling, misses, rewards (u16 petal/u8 tier), style and medal rows.
 };
 
 // ---------------------------------------------------------------------------

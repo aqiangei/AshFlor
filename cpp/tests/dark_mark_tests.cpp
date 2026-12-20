@@ -398,6 +398,78 @@ void startRescueBeforeMark(MarkFixture& f, CommandBuffer& commands) {
 }
 }
 
+TEST(mark_capture_accepts_either_anchor_at_90_only_while_attacking) {
+    bool byPetal = false;
+    for (const auto id : {"dark_mark", "void_mark", "void_void_mark", "arctic_frozen_mark"}) {
+        MarkFixture f;
+        if (!f.ready) return;
+        auto& w = f.server.world();
+        CommandBuffer commands{w};
+        const auto mark = equipRescueTestMark(f, id, commands);
+        CHECK(mark != NULL_ENTITY);
+        if (!mark) return;
+        f.kill();
+        const auto origin = w.get<Transform>(f.owner);
+        w.get<Transform>(f.target) = origin;
+        auto tick = [&](double offset, bool attack, double time) {
+            w.get<Transform>(mark).position = origin.position + Vec2{byPetal ? -150.0 : 150.0, 0};
+            w.get<Transform>(f.target).position = origin.position + Vec2{byPetal ? -150.0-offset : -offset, 0};
+            w.get<PlayerInput>(f.owner).current.flags = attack ? net::InputAttack : 0;
+            Peer::markClock(f.server, time);
+            Peer::markPetals(f.server).run(w, content(), time, 0, commands);
+            return w.get<PetalInstance>(mark).markTarget;
+        };
+        CHECK(tick(75, false, 1021100) == NULL_ENTITY);
+        CHECK(tick(91, true, 1021150) == NULL_ENTITY);
+        CHECK(tick(90, true, 1021200) == f.target);
+        CHECK(distanceSq(w.get<Transform>(mark).position, w.get<Transform>(f.target).position) < 1e-8);
+        byPetal = !byPetal;
+    }
+}
+
+TEST(mark_capture_chooses_closest_eligible_corpse_and_never_switches_mid_charge) {
+    MarkFixture f;
+    if (!f.ready) return;
+    auto& w = f.server.world();
+    net::Connection other{-1, 83, "127.0.0.3"};
+    f.join(other);
+    Entity closer = NULL_ENTITY;
+    Query<PlayerAccount>{w}.each([&](Entity e, PlayerAccount& a) {
+        if (a.connection == other.id()) closer = e;
+    });
+    CHECK(closer != NULL_ENTITY);
+    if (!closer) return;
+    w.get<PlayerProgress>(closer).level = 20;
+    CommandBuffer commands{w};
+    const Entity mark = equipRescueTestMark(f, "dark_mark", commands);
+    CHECK(mark != NULL_ENTITY);
+    if (!mark) return;
+    f.kill();
+    w.get<Health>(closer).current = 0;
+    w.ensure<Dead>(closer);
+    const Transform origin = w.get<Transform>(f.owner);
+    w.get<Transform>(mark).position = origin.position + Vec2{150, 0};
+    w.get<Transform>(f.target) = w.get<Transform>(closer) = origin;
+    w.get<Transform>(f.target).position.x -= 40;
+    w.get<Transform>(closer).position.x -= 10;
+    w.get<PlayerInput>(f.owner).current.flags = net::InputAttack;
+    auto tick = [&](double time) {
+        Peer::markClock(f.server, time);
+        Peer::markPetals(f.server).run(w, content(), time, 0, commands);
+    };
+    tick(1021100);
+    CHECK(w.get<PetalInstance>(mark).markTarget == closer);
+    const auto ready = w.get<PetalInstance>(mark).markReadyAtMillis;
+    w.get<Transform>(f.target) = origin;
+    tick(1021200);
+    CHECK(w.get<PetalInstance>(mark).markTarget == closer);
+    CHECK_EQ(w.get<PetalInstance>(mark).markReadyAtMillis, ready);
+    w.get<Transform>(closer).position.x -= 60;
+    tick(1021300);
+    CHECK_NEAR(w.get<Health>(mark).current, 0, 0);
+    CHECK(w.has<Dead>(f.target));
+}
+
 TEST(placed_marks_take_priority_over_their_casters_nearby_rescue) {
     const std::pair<const char*, const char*> variants[] = {
         {"dark_mark", "hel"}, {"void_mark", "hel"},

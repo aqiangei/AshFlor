@@ -704,6 +704,7 @@ struct PlayerVisuals {
     }
     bool canSeeGhost(Rarity rarity) const { return ghostSightTier >= petalTier(rarity); }
     std::uint8_t medalStyle = 0;
+    std::uint8_t crownRank = 0; // transient XP leader, independent of permanent medals
     std::uint16_t disguise = 0; // one-based mob index
     Realm disguiseRealm = Realm::Overworld;
     double disguiseUntil = 0;

@@ -40,7 +40,7 @@ struct AchievementSnapshot {
             if (slot && slot->type=="petal") add(slot->rarity,slot->petalType,1);
         const auto& flags=r.extra["medals"];
         for (const auto& a:kAchievements)
-            if (!a.secret && flags[a.id].asBool()) ++claimed;
+            if (countsForCompletion(a) && flags[a.id].asBool()) ++claimed;
         for (int i=kRarityCount-2;i>=0;--i) {
             kills[i]+=kills[i+1];
             petals[i]+=petals[i+1];
@@ -69,6 +69,7 @@ struct AchievementSnapshot {
                 case G::MazeLevel:v=levelFromTotalXp(r.mazeTotalXp).level;break;
                 case G::SkinEquipped:v=r.renderFlags || !r.equippedSkinId.empty();break;
                 case G::AchievementsClaimed:v=claimed-flags[a.id].asBool();break;
+                case G::RankHonor:v=r.extra["rankHonors"][a.id].asInt();break;
                 case G::CraftedAtRarity:v=r.extra["craftedUltra"].asBool();break;
             }
         }
@@ -84,7 +85,7 @@ inline int unlockMedals(PlayerRecord& record,const AchievementSnapshot& snapshot
         if ((meta?snapshot.claimed+earned:snapshot.values[i])<a.target) continue;
         record.extra["medals"][a.id]=true;
         ++changed;
-        if (!a.secret) ++earned;
+        if (countsForCompletion(a)) ++earned;
     }
     return changed;
 }
@@ -92,7 +93,7 @@ inline int unlockMedals(PlayerRecord& record,const AchievementSnapshot& snapshot
 inline int bountyValue(Rarity tier) {
     return tier==Rarity::Unique ? 1 : tier==Rarity::Apex ? 4 : tier==Rarity::Ascendant ? 10 : 0;
 }
-inline constexpr int kDailyHuntingCoins=50;
+
 inline constexpr std::int64_t huntingDay(std::int64_t epochMillis) {
     return (epochMillis+8*3600000LL)/86400000LL;
 }
@@ -115,10 +116,30 @@ inline int creditHunt(PlayerRecord& r,Rarity rarity,std::int64_t now) {
     r.extra["huntingCoins"]=std::min(1000000000,huntingCoins(r)+delta);
     return delta;
 }
-inline Rarity huntingReward(int roll,int highestPetal) {
-    // Ceiling follows the owned collection. A roll never unlocks a new tier.
-    const int tier=roll<2?8:roll<10?7:roll<30?6:roll<70?5:roll<130?4:
-        roll<230?3:roll<400?2:roll<650?1:0;
-    return static_cast<Rarity>(std::min(tier,std::max(0,highestPetal)));
+inline int huntingMisses(const PlayerRecord& r) {
+    return std::clamp(r.extra["huntMisses"].asInt(),0,kHuntPity-1);
 }
+inline Rarity huntingReward(int roll,int highestPetal,int misses=0) {
+    const auto weights=huntWeights(highestPetal);
+    int tier=0;
+    while (tier+1<kRarityCount && roll>=weights[tier]) roll-=weights[tier++];
+    if (highestPetal>=7 && misses>=kHuntPity-1) tier=std::max(tier,7);
+    return static_cast<Rarity>(tier);
 }
+inline int nextHuntMisses(int misses,int ceiling,Rarity tier) {
+    if (ceiling<7) return misses;
+    return tier>=Rarity::Super ? 0 : misses+1;
+}
+inline void recordRankHonor(PlayerRecord& record,int rank,std::int64_t day,bool global=false) {
+    auto& h=record.extra["rankHonors"];
+    if (global) { h["global1"]=1; return; }
+    for (int bound : {100,50,10,3,1})
+        if (rank<=bound) h["rank"+std::to_string(bound)]=1;
+    if (rank!=1 || h["day"].asInt64(-1)>=day) return;
+    const int streak=h["day"].asInt64(-1)==day-1 ? h["streak"].asInt()+1 : 1;
+    h["day"]=static_cast<double>(day);
+    h["streak"]=std::min(7,streak);
+    h["rank7"]=std::max(h["rank7"].asInt(),std::min(7,streak));
+    h["rank30"]=std::min(30,h["rank30"].asInt()+1);
+}
+} // namespace flix

@@ -535,29 +535,60 @@ bool MedalPanel::render(MenuContext& ctx) {
                hunting_ ? skin.border : 0xD49329u)) hunting_ = false;
     if (action({x+half+8,y+46,half,34},trEnZh("Hunt shop","狩猎商店"),true,
                hunting_ ? 0xD49329u : skin.border)) hunting_ = true;
-    if (action({x+w-80,y+88,80,27},trEnZh("Refresh","刷新"),ctx.timeSeconds>=nextAction_,skin.accent))
-        send("/collection");
+    if (action({x+w-80,y+88,80,27},hunting_ && !state.rewards.empty()
+                   ? trEnZh("Rates","查看概率") : trEnZh("Refresh","刷新"),
+               ctx.timeSeconds>=nextAction_,skin.accent)) {
+        if (hunting_ && !state.rewards.empty()) ctx.net.collection.rewards.clear();
+        else send("/collection");
+    }
     if (!state.ready) {
         label(trEnZh("No progress yet. Refresh in the lobby.","暂无进度，请在大厅刷新。"),x,y+102,w-84);
         return true;
     }
     if (hunting_) {
         label(trEnZh("Hunt coins   ","狩猎币   ")+std::to_string(state.coins),x,y+102,w-86,19,0xFFE289u);
-        const double h = (r.h-136)/8.;
-        auto line = [&](int n, const char* en, const char* cn) {
-            label(trEnZh(en,cn),x+10,y+121+(n+.5)*h,w-20,15);
+        const double h=(r.h-136)/8.;
+        const auto num=[](int n){return std::to_string(n);};
+        const auto line=[&](int row,const std::string& value,unsigned ink=0xFFFFFFu) {
+            label(value,x+8,y+121+(row+.5)*h,w-16,15,ink);
         };
-        fillQuadRound(c,{x,y+120,w,h*4},8,skin.border);
-        line(0,"Wild kills   /   50 coins per day","野外击杀    每日最多 50 币");
-        line(1,"Eternal +1     Hyper +4     Apex +10","永恒 +1     超凡 +4     Apex +10");
-        line(2,"Resets at midnight (UTC+8).","每天北京时间零点重置。");
-        line(3,"Boss: deal 1.5% for 10 extra coins.","世界讨伐贡献达到 1.5%，额外获得 10 币。");
-        line(4,"One random petal from the shop pool.","每次从商店花瓣池中随机获得 1 枚。");
-        line(5,"Capped at your highest owned tier and Eternal.","最高不超过已持有花瓣的最高品质，封顶永恒。");
-        line(6,"Base rates: Super 0.8%   Eternal 0.2%","基础概率    超级 0.8%    永恒 0.2%");
-        if (action({x,y+r.h-std::min(40.,h)-12,w,std::min(40.,h)},
-                   trEnZh("Draw a petal   /   5 coins","抽取花瓣    5 币"),
-                   state.coins>=5 && ctx.timeSeconds>=nextAction_,0xD49329u)) send("/hunt roll");
+        fillQuadRound(c,{x,y+120,w,h*2},8,skin.border);
+        line(0,std::string(trEnZh("Wild kills ","野外击杀 "))+num(state.earned)+
+            trEnZh("/100 · resets at 00:00 UTC+8","/100 · 北京时间零点重置"));
+        line(1,state.ceiling>=8 ? trEnZh("Guaranteed Super or better","每抽必得超级或以上") : state.ceiling==7 ? std::string(trEnZh("Super or better within ","超级及以上保底还剩 "))+
+            num(kHuntPity-state.misses)+trEnZh(" draws"," 抽") :
+            trEnZh("Super collection unlocks pity","持有超级花瓣后开启 30 抽保底"),0xFFE289u);
+        if (!state.rewards.empty()) {
+            for (int i=0;i<int(state.rewards.size());++i) {
+                const auto& prize=state.rewards[i];
+                const auto& petal=content().petal(prize.petal);
+                const double left=x+4+(i%2)*(w*.5),mid=y+121+(2.5+i/2)*h;
+                const auto ink=rarityColor(prize.tier);
+                fillQuadRound(c,{left,mid-4,8,8},3,ink);
+                label(std::string(rarityTr(prize.tier))+" "+petalNameTr(petal.id,petal.name.c_str()),
+                      left+12,mid,w*.5-21,15,ink);
+            }
+        } else {
+            line(2,trEnZh("Eternal +1    Hyper +4    Apex +10","永恒 +1    超凡 +4    Apex +10"));
+            line(3,trEnZh("Boss contribution 1.5% earns 10 extra","世界讨伐贡献达 1.5% 额外获得 10 币"));
+            line(4,state.ceiling>=8 ? trEnZh("Eternal pool · up to Apex","永恒及以上奖池 · 最高 Apex")
+                : trEnZh("Pool follows owned petals","按当前持有最高花瓣品质分档"));
+            const auto weights=huntWeights(state.ceiling);
+            std::string odds[2];
+            int n=0;
+            for (int i=0;i<kRarityCount;++i) if (weights[i]) {
+                const int v=weights[i];
+                odds[n++/(state.ceiling>=8 ? 2 : 3)]+=std::string(rarityTr(static_cast<Rarity>(i)))+" "+num(v/10)+
+                    (v%10?"."+num(v%10):"")+"%   ";
+            }
+            line(5,odds[0]); line(6,odds[1]);
+        }
+        const double bh=std::min(40.,h), by=y+r.h-bh-12;
+        const bool ready=ctx.timeSeconds>=nextAction_;
+        if (action({x,by,half,bh},trEnZh("Draw · 5","单抽 · 5 币"),state.coins>=5 && ready,0xD49329u))
+            send("/hunt roll");
+        if (action({x+half+8,by,half,bh},trEnZh("Draw 10 · 50","十连 · 50 币"),state.coins>=50 && ready,0xD49329u))
+            send("/hunt ten");
         return true;
     }
     const int rows = std::clamp(int((r.h-170)/62), 1, 5);

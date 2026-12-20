@@ -10,6 +10,7 @@
 #include "client/ui/i18n.h"
 #include "client/web/reload.h"
 #include "shared/game/absorb.h"
+#include "shared/game/achievements.h"
 #include "shared/core/json.h"
 #include "shared/core/text.h"
 #include "shared/game/map_elements.h"
@@ -1584,6 +1585,18 @@ void NetClient::onMessage(net::Connection& connection, ByteReader& reader) {
         case net::ServerMessage::CollectionState: {
             CollectionState next;
             next.coins=reader.u32();
+            next.earned=reader.u8();
+            next.ceiling=reader.u8();
+            next.misses=reader.u8();
+            const int count=reader.u8();
+            if (count>10 || next.ceiling>8 || next.misses>=30 || next.earned>100) break;
+            for (int i=0;i<count;++i) {
+                const auto petal=reader.u16();
+                const auto tier=reader.u8();
+                if (petal>=content().petalCount() || tier>=kRarityCount || !huntWeights(next.ceiling)[tier]) break;
+                next.rewards.push_back({petal,static_cast<Rarity>(tier)});
+            }
+            if (int(next.rewards.size())!=count) break;
             next.style=reader.u8();
             const auto rows=reader.u8();
             if (rows>next.progress.size() || next.style>rows) break;
@@ -1592,7 +1605,12 @@ void NetClient::onMessage(net::Connection& connection, ByteReader& reader) {
                 next.unlocked[i]=reader.boolean();
             }
             next.ready=true;
-            if (reader.ok()) collection=next;
+            if (reader.ok()) {
+                // Opening the panel after a chat draw requests a fresh snapshot.
+                // Keep the last result in this session until dismissed or replaced.
+                if (!count) next.rewards=std::move(collection.rewards);
+                collection=std::move(next);
+            }
             break;
         }
         case net::ServerMessage::WaveRoomStatus: {

@@ -651,6 +651,8 @@ EM_JS(int, flix_ch_listen,
           !require("node:crypto").timingSafeEqual(Buffer.from(supplied), Buffer.from(transferConfig.key)))
         return reply(403,{error:"forbidden"});
       const input = await transferInput(request,1048576);
+      if (input.action==="rank-read" || input.action==="rank-award")
+        return reply(200,transferLocal("",input.action,input));
       if (!["stage","activate","status"].includes(input.action) ||
           typeof input.operation !== "string" || !/^[a-f0-9]{64}$/.test(input.operation))
         return reply(400,{error:"invalid_request"});
@@ -935,6 +937,31 @@ EM_JS(int, flix_ch_listen,
   if (transferConfig) {
     const recoveryTimer = setInterval(() => recoverTransfers().catch(() => {}),15000);
     recoveryTimer.unref();
+    // Realm 1 is the sole election coordinator. No names or inventories leave
+    // the realm. Leases end at a common minute boundary even on a lost reply.
+    if (transferConfig.realm==="1" && transferConfig.peers["2"] && transferConfig.peers["3"]) {
+      let lastMinute=-1;
+      const elect=async () => {
+        const now=Date.now(), minute=Math.floor(now/60000);
+        if (minute===lastMinute || now%60000>30000) return;
+        lastMinute=minute;
+        const call=(id,action,data) => id==="1" ? transferLocal("",action,data)
+          : transferRemote(transferConfig.peers[id],action,data);
+        const rows=await Promise.all(["1","2","3"].map(async id => {
+          const r=await call(id,"rank-read",{});
+          if (!r.ok || !Number.isFinite(r.xp) || r.xp<=0 || !Number.isSafeInteger(r.captured) ||
+              Math.abs(Date.now()-r.captured)>90000 || !/^[a-f0-9]{64}$/.test(r.key))
+            throw Error("rank_unavailable");
+          return {id,xp:r.xp,key:r.key};
+        }));
+        rows.sort((a,b)=>b.xp-a.xp || Number(a.id)-Number(b.id));
+        const winner=rows[0];
+        await call(winner.id,"rank-award",{key:winner.key,until:(minute+1)*60000});
+      };
+      const election=setInterval(()=>elect().catch(()=>{}),5000);
+      election.unref();
+      server.once("close",()=>clearInterval(election));
+    }
     server.once("close",() => clearInterval(recoveryTimer));
   }
 

@@ -11,25 +11,27 @@ using namespace flix::testsupport;
 TEST(flow_hunt_caps_daily_grants_and_reward_tiers) {
     PlayerRecord r;
     constexpr std::int64_t midnight=16*3600000;
-    for (int i=0;i<6;++i) creditHunt(r,Rarity::Ascendant,midnight-1);
-    CHECK_EQ(huntingCoins(r),50);
+    for (int i=0;i<12;++i) creditHunt(r,Rarity::Ascendant,midnight-1);
+    CHECK_EQ(huntingCoins(r),100);
     CHECK_EQ(creditHunt(r,Rarity::Apex,midnight),4);
     CHECK_EQ(creditHunt(r,Rarity::Apex,midnight-1),0);
-    CHECK_EQ(huntingCoins(parsePlayerRecord(playerRecordJson(r))),54);
+    CHECK_EQ(huntingCoins(parsePlayerRecord(playerRecordJson(r))),104);
     for(int ceiling=0;ceiling<kRarityCount;++ceiling) {
         int eternal=0;
         for(int roll=0;roll<1000;++roll) {
             const auto reward=huntingReward(roll,ceiling);
-            CHECK(rarityIndex(reward)<=ceiling && reward<=Rarity::Unique);
+            if (ceiling<8) CHECK(rarityIndex(reward)<=ceiling);
+            else CHECK(reward==Rarity::Super || reward==Rarity::Unique ||
+                       reward==Rarity::PermanentHyper || reward==Rarity::Ascendant);
             eternal+=reward==Rarity::Unique;
         }
-        CHECK_EQ(eternal,ceiling>=8?2:0);
+        CHECK_EQ(eternal,ceiling>=8?250:0);
     }
 }
 
 TEST(flow_medals_restore_and_secret_goals) {
     PlayerRecord r;
-    CHECK_EQ(kAchievementCount,49);
+    CHECK_EQ(kAchievementCount,57);
     CHECK_EQ(achievement_detail::publicCount(),46);
     r.recordKill("bee",Rarity::Common);
     r.addItem(Rarity::Rare,"petal_basic",1);
@@ -64,7 +66,9 @@ TEST(flow_collection_commands_and_new_content) {
         if(!result.ok()) return;
         user=result.account->id;
         auto& r=db.progress(user);
-        r.extra["huntingCoins"]=5;
+        r.extra["huntingCoins"]=55;
+        r.extra["huntMisses"]=29;
+        r.addItem(Rarity::Unique,"petal_basic",1);
         r.recordKill("bee",Rarity::Common);
         db.markDirty();
         db.save();
@@ -81,7 +85,7 @@ TEST(flow_collection_commands_and_new_content) {
     CHECK(loginAs(h,client,"hunter","hunter27"));
     client.sendChat("/collection");
     CHECK(h.stepUntil({&client},[&]{return client.collection.ready;},80));
-    CHECK_EQ(client.collection.coins,5u);
+    CHECK_EQ(client.collection.coins,55u);
     CHECK(client.collection.unlocked[0]);
     client.joinGame(1920,1080,{},"hunter");
     CHECK(h.stepUntil({&client},[&]{return client.status()==NetClient::Status::Playing;}));
@@ -111,8 +115,21 @@ TEST(flow_collection_commands_and_new_content) {
     command("/style 1","已佩戴");
     CHECK(client.collection.ready);
     CHECK_EQ(client.collection.style,1);
+    CHECK_EQ(client.collection.coins,55u);
+    command("/hunt ten","获得");
     CHECK_EQ(client.collection.coins,5u);
+    CHECK_EQ(client.collection.rewards.size(),10u);
+    if (!client.collection.rewards.empty()) CHECK(client.collection.rewards[0].tier>=Rarity::Super);
+    for (auto prize:client.collection.rewards) {
+        CHECK(huntWeights(8)[rarityIndex(prize.tier)]>0);
+        CHECK(shopSellsPetal(prize.petal));
+    }
+    CHECK_EQ(client.collection.misses,0);
+    command("/ach","成就手册");
+    CHECK_EQ(client.collection.rewards.size(),10u);
+    command("/hunt ten","余额 5");
     command("/hunt roll","获得");
+    CHECK_EQ(client.collection.rewards.size(),1u);
     command("/hunt roll","余额 0");
     const auto* record=h.server.database().findProgress(user);
     CHECK(record!=nullptr);
@@ -162,4 +179,137 @@ TEST(flow_calamity_grants_one_personal_bounty_and_charges_cooldown) {
     client.sendChat("/admin calamity ladybug");
     h.step(10,{&client});
     CHECK_EQ(h.server.database().storedTable("calamity")["readyAt"].asDouble(),ready);
+}
+
+TEST(flow_hunt_stages_exact_odds_and_pity_across_saves) {
+    for (int i=0;i<=8;++i) {
+        HuntWeights counts{};
+        for (int roll=0;roll<1000;++roll) {
+            ++counts[rarityIndex(huntingReward(roll,i))];
+            if (i==8) CHECK_EQ(huntingReward(roll,i,29),huntingReward(roll,i));
+            if (i>=7) CHECK(huntingReward(roll,i,29)>=Rarity::Super);
+        }
+        CHECK(counts==huntWeights(i));
+        if (i==8) {
+            CHECK_EQ(counts[rarityIndex(Rarity::Super)],690);
+            CHECK_EQ(counts[rarityIndex(Rarity::Unique)],250);
+            CHECK_EQ(counts[rarityIndex(Rarity::PermanentHyper)],50);
+            CHECK_EQ(counts[rarityIndex(Rarity::Ascendant)],10);
+            continue;
+        }
+        for (int j=0;j<=8;++j)
+            if (j>i || (i>=5 && j<i-3)) CHECK_EQ(counts[j],0);
+    }
+    PlayerRecord r;
+    for (int i=0;i<29;++i) {
+        auto tier=huntingReward(0,7,huntingMisses(r));
+        CHECK_EQ(tier,Rarity::Legendary);
+        r.extra["huntMisses"]=nextHuntMisses(huntingMisses(r),7,tier);
+    }
+    const auto copy=parsePlayerRecord(playerRecordJson(r));
+    CHECK_EQ(huntingMisses(copy),29);
+    CHECK_EQ(huntingReward(0,7,huntingMisses(copy)),Rarity::Super);
+    CHECK_EQ(huntingReward(999,8,huntingMisses(copy)),Rarity::Ascendant);
+    CHECK_EQ(nextHuntMisses(29,8,Rarity::Super),0);
+    CHECK_EQ(nextHuntMisses(17,6,Rarity::Mythic),17);
+}
+
+TEST(flow_honor_days_survive_transfer_and_do_not_gate_completion) {
+    PlayerRecord r;
+    recordRankHonor(r,51,1);
+    CHECK_EQ(r.extra["rankHonors"]["rank100"].asInt(),1);
+    CHECK_EQ(r.extra["rankHonors"]["rank50"].asInt(),0);
+    for (int i=1;i<=6;++i) {
+        recordRankHonor(r,1,i);
+        recordRankHonor(r,1,i);
+    }
+    CHECK_EQ(r.extra["rankHonors"]["rank30"].asInt(),6);
+    recordRankHonor(r,1,8);
+    CHECK_EQ(r.extra["rankHonors"]["streak"].asInt(),1);
+    for (int i=9;i<=31;++i) recordRankHonor(r,1,i);
+    recordRankHonor(r,1,31,true);
+    auto copy=parsePlayerRecord(playerRecordJson(r));
+    const AchievementSnapshot a(copy);
+    CHECK_EQ(a.values[achievementIndex("rank7")],7);
+    CHECK_EQ(a.values[achievementIndex("rank30")],30);
+    unlockMedals(copy,a);
+    CHECK(copy.extra["medals"]["global1"].asBool());
+    CHECK(!copy.extra["medals"]["completionist"].asBool());
+    CHECK_EQ(AchievementSnapshot(copy).claimed,0);
+}
+
+TEST(flow_rank_excludes_admin_and_rejects_stale_awards) {
+    Harness h("rank_honors");
+    auto& db=GameServerPeer::authorityDb(h.server);
+    db.setPasswordCost(4);
+    auto make=[&](const char* name,double xp,bool admin) {
+        auto user=db.createUser(name,"test-password");
+        if (!user.account) return std::string();
+        user.account->admin=admin;
+        auto id=user.account->id;
+        db.progress(id).totalXp=xp;
+        return id;
+    };
+    auto staff=make("topstaff",90000,true);
+    auto winner=make("firstplayer",20000,false);
+    auto tied=make("tiedplayer",20000,false);
+    CHECK(!staff.empty() && !winner.empty() && !tied.empty());
+    h.step(5,{});
+    Json req=Json::object();
+    req["action"]="account-transfer-rank-read";
+    const auto snap=GameServerPeer::transfer(h.server,"",req);
+    CHECK_EQ(snap["xp"].asDouble(),20000);
+    CHECK_EQ(db.progress(winner).extra["rankHonors"]["rank1"].asInt(),1);
+    CHECK(!db.progress(staff).extra.contains("rankHonors"));
+    CHECK_EQ(db.progress(tied).extra["rankHonors"]["rank1"].asInt(),0);
+    req["action"]="account-transfer-rank-award";
+    req["key"]=snap["key"];
+    req["until"]=static_cast<double>(db.nowMillis()-1);
+    CHECK(!GameServerPeer::transfer(h.server,"",req)["ok"].asBool());
+    req["until"]=static_cast<double>(db.nowMillis()+30000);
+    CHECK(GameServerPeer::transfer(h.server,"",req)["ok"].asBool());
+    CHECK_EQ(db.progress(winner).extra["rankHonors"]["global1"].asInt(),1);
+    CHECK_EQ(db.progress(winner).extra["rankHonors"]["rank30"].asInt(),1);
+    db.rawTable("accountTransferUsers")[winner]["state"]="frozen";
+    CHECK(!GameServerPeer::transfer(h.server,"",req)["ok"].asBool());
+}
+
+TEST(flow_hunt_top_pool_has_legal_permanent_rewards_that_survive_saves) {
+    PlayerRecord r;
+    for (auto tier : {Rarity::Super,Rarity::Unique,Rarity::PermanentHyper,Rarity::Ascendant}) {
+        int eligible=0;
+        for (auto i : content().petalDisplayOrder()) {
+            if (!shopSellsPetal(i) || !petalComesAt(content().petal(i),tier)) continue;
+            ++eligible;
+            const auto& id=content().petal(i).id;
+            CHECK(id!="mjolnir" && id!="timed_mjolnir");
+            r.addItem(tier,"petal_"+id,1);
+        }
+        CHECK(eligible>0);
+    }
+    const auto copy=parsePlayerRecord(playerRecordJson(r));
+    for (auto tier : {Rarity::PermanentHyper,Rarity::Ascendant})
+        for (auto i : content().petalDisplayOrder())
+            if (shopSellsPetal(i) && petalComesAt(content().petal(i),tier))
+                CHECK_EQ(copy.itemCount(tier,"petal_"+content().petal(i).id),1);
+}
+
+TEST(flow_hunt_full_bag_does_not_consume_pity_or_coins) {
+    Harness h("full_hunt",[](const std::string& path){seedUser(path,"fullhunter","hunter27");},dataDir(),0);
+    NetClient client;
+    CHECK(loginAs(h,client,"fullhunter","hunter27"));
+    auto& db=GameServerPeer::authorityDb(h.server);
+    const auto* u=db.findUser("fullhunter");
+    if (!u) { CHECK(false); return; }
+    const auto id=u->id;
+    auto& record=db.progress(id);
+    record.extra["huntingCoins"]=50;
+    record.extra["huntMisses"]=29;
+    for (auto i:content().petalDisplayOrder()) if (shopSellsPetal(i))
+        for (auto tier:{Rarity::Super,Rarity::Unique,Rarity::PermanentHyper,Rarity::Ascendant})
+            record.addItem(tier,"petal_"+content().petal(i).id,kMaxStackCount);
+    client.sendChat("/hunt ten");
+    CHECK(h.stepUntil({&client},[&]{return sawTextSince(client,0,"背包已满");},80));
+    CHECK_EQ(huntingCoins(db.progress(id)),50);
+    CHECK_EQ(huntingMisses(db.progress(id)),29);
 }

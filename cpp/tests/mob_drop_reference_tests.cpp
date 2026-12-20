@@ -808,7 +808,12 @@ TEST(void_and_arctic_high_tier_rates_survive_table_loading) {
         }
         return 0.0;
     };
-    CHECK_NEAR(chance("void_white_hole", "void_gamma_ray", Rarity::Super, Rarity::Ultra), 0.0693, 1e-10);
+    CHECK_NEAR(chance("void_white_hole", "void_gamma_ray", Rarity::Super, Rarity::Ultra), 0.1796884385, 1e-10);
+    for (auto tier : {Rarity::Super,Rarity::Unique,Rarity::Apex}) {
+        CHECK_NEAR(chance("void_alien", "void_slime", tier, Rarity::Ultra), .392225895, 1e-10);
+        CHECK_NEAR(chance("void_alien", "void_void_mark", tier, Rarity::Ultra), tier==Rarity::Super ? .0064564667 : .02105, 1e-10);
+        CHECK_NEAR(chance("void_angel", "void_halo", tier, Rarity::Ultra), tier==Rarity::Super ? .0018 : .04785, 1e-10);
+    }
     for (auto tier : {Rarity::Unique, Rarity::Apex}) {
         CHECK_NEAR(chance("void_white_hole", "void_gamma_ray", tier, Rarity::Super), 0.00555, 1e-10);
         CHECK_NEAR(chance("arctic_ice_dragon", "arctic_frost", tier, Rarity::Super), 0.00735, 1e-10);
