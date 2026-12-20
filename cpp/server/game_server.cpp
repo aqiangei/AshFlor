@@ -696,7 +696,7 @@ Json transferableProgress(const PlayerRecord& record) {
             "titanForgeCounts", "lockedShopRotation", "lockedShopOffers",
             "lockedShopOffersRotation", "shopTierLocks", "dailyDropBonus",
             "titanHammerLeases", "titanHammerExpiresAt", "temporaryHyperHammer",
-            "waveBonusHammerDay", "waveStars", "waveBestCleared", "medals", "medalStyle", "craftedUltra", "huntingCoins", "huntingDay", "riftPrizes", "practiceRecords",
+            "waveBonusHammerDay", "waveStars", "waveBestCleared", "medals", "medalStyle", "craftedUltra", "huntingCoins", "huntingDay", "huntMisses", "rankHonors", "riftPrizes", "practiceRecords",
             "bioAssemblerReadyAt", "traderReadyAt", "hidePetalTypes", "magicDropConversionOff", "social", "activeLoadoutPreset",
             "activeLoadoutPresetSkillsLocked", "loadoutPresetRotation", "hyperHistory"}) {
         if (source.contains(field)) result[field] = source[field];
@@ -729,6 +729,8 @@ Json GameServer::accountTransfer(const std::string& token, const Json& request) 
         return row["state"].asString() == "frozen" ||
             (row["state"].asString() == "transferred" && !row["sourceDeleted"].asBool());
     };
+    if (action=="account-transfer-rank-read" || action=="account-transfer-rank-award")
+        return honorRelay(request);
     if (action == "account-transfer-pending") {
         Json reply = Json::object();
         Json jobs = Json::array();
@@ -1090,6 +1092,7 @@ std::string GameServer::adminDbKey() const {
 
 bool GameServer::start(const ServerConfig& config, std::string& errorOut) {
     config_ = config;
+    honors_ = {};
     sharedSkinSources_ = {};
     nextSharedSkinExpiryCheck_ = 0;
     // The configured bot population, if the caller named one. Same field
@@ -2363,6 +2366,8 @@ void GameServer::tick(double wallMillis, double nowMillis) {
         reapSessionsWithoutSockets();
     }
     markSessionPhase("socketAudit");
+    if (!persistenceFrozen_ && !pendingLocalHyper_ && !config_.authorityAuth &&
+        !database_.authoritative()) updateHonors();
 
     if (config_.sharedSkinRealm && wallMillis >= nextSharedSkinExpiryCheck_) {
         nextSharedSkinExpiryCheck_ = wallMillis + 10'000.0;
@@ -8521,6 +8526,102 @@ void GameServer::handleLeaderboard(const Session& session, net::Connection& conn
     connection.send(w);
 }
 
+void GameServer::refreshCrowns() {
+    for (const auto& [key,s] : sessions_) {
+        const int badge=s.userId.empty() || s.inRift ? 0 :
+            s.userId==honors_.global ? 2 : s.userId==honors_.local ? 1 : 0;
+        for (auto e:bodiesOf(s)) if (e!=NULL_ENTITY)
+            if (auto* v=world_.tryGet<PlayerVisuals>(e)) v->crownRank=badge;
+    }
+}
+
+// Independent of leaderboard requests. Bound work even on a cold 40k-account realm.
+// Store stable keys, never references into tables across ticks.
+void GameServer::updateHonors() {
+    auto& h=honors_;
+    const auto& db=std::as_const(database_);
+    const auto now=db.nowMillis();
+    if (!h.global.empty() && now>=h.globalUntil) { h.global.clear(); refreshCrowns(); }
+    if (now<h.next) return;
+    const auto better=[](const HonorBoard::Row& a,const HonorBoard::Row& b) {
+        return a.xp!=b.xp ? a.xp>b.xp : a.name<b.name;
+    };
+    const auto& names=db.usernames();
+    const auto end=std::min(names.size(),h.cursor+192);
+    for (;h.cursor<end;++h.cursor) {
+        const auto* a=db.findUser(names[h.cursor]);
+        if (!a || a->admin) continue;
+        const auto* p=db.findProgress(a->id);
+        if (!p || !(p->totalXp>0) || !std::isfinite(p->totalXp)) continue;
+        if (h.rows.size()==100 && p->totalXp<h.rows.front().xp) continue;
+        if (transferBlocksLogin(a->id)) continue;
+        HonorBoard::Row row{p->totalXp,a->username,a->id};
+        if (h.rows.size()==100) {
+            if (!better(row,h.rows.front())) continue;
+            std::pop_heap(h.rows.begin(),h.rows.end(),better);
+            h.rows.pop_back();
+        }
+        h.rows.push_back(std::move(row));
+        std::push_heap(h.rows.begin(),h.rows.end(),better);
+    }
+    if (h.cursor<names.size()) return;
+    std::sort_heap(h.rows.begin(),h.rows.end(),better);
+    h.cursor=0;
+    h.next=now+45000;
+    h.captured=now;
+    h.local.clear();
+    h.xp=0;
+    int rank=0;
+    std::unordered_set<std::string> seen;
+    for (const auto& row:h.rows) {
+        const auto* user=db.findUser(row.name);
+        if (!user || user->admin || user->id!=row.id || transferBlocksLogin(row.id) ||
+            !seen.insert(row.id).second) continue;
+        const auto* p=db.findProgress(row.id);
+        if (!p || p->totalXp<row.xp) continue;
+        if (++rank==1) { h.local=row.id; h.xp=row.xp; }
+        const auto& flags=p->extra["rankHonors"];
+        const char* best=rank==1?"rank1":rank<=3?"rank3":rank<=10?"rank10":rank<=50?"rank50":"rank100";
+        if (flags[best].asInt() && (rank!=1 || flags["day"].asInt64(-1)>=huntingDay(now))) continue;
+        recordRankHonor(database_.progress(row.id),rank,huntingDay(now));
+        database_.markDirty();
+    }
+    h.rows.clear();
+    if (h.local!=h.global) h.global.clear();
+    refreshCrowns();
+}
+
+// Only the authenticated internal bridge can call these actions. A stale
+// result cannot crown a new owner of the same display name or a departed user.
+Json GameServer::honorRelay(const Json& request) {
+    auto& h=honors_;
+    const auto now=database_.nowMillis();
+    const auto* user=std::as_const(database_).findUserById(h.local);
+    if (!h.captured || now<h.captured || now-h.captured>90000 || !user ||
+        user->admin || transferBlocksLogin(h.local)) return transferError("rank_unavailable");
+    Json result=Json::object();
+    result["xp"]=h.xp;
+    result["captured"]=static_cast<double>(h.captured);
+    const auto key=crypto::sha256Hex(h.local+"|"+std::to_string(h.captured));
+    result["key"]=key;
+    if (request["action"].asString()=="account-transfer-rank-award") {
+        const auto until=request["until"].asInt64();
+        if (request["key"].asString()!=key || until<=now || until>now+65000)
+            return transferError("stale_rank");
+        const auto* p=std::as_const(database_).findProgress(h.local);
+        if (!p || p->totalXp<h.xp) return transferError("stale_rank");
+        if (!p->extra["rankHonors"]["global1"].asInt()) {
+            recordRankHonor(database_.progress(h.local),1,huntingDay(now),true);
+            database_.markDirty();
+        }
+        h.global=h.local;
+        h.globalUntil=until;
+        refreshCrowns();
+    }
+    result["ok"]=true;
+    return result;
+}
+
 void GameServer::refreshLeaderboard(LeaderboardCache& cache, bool includeAdmins) {
     // Ranked over ACCOUNTS, not over the players currently online: the board is
     // a record of progress, and a top player who logged off has not lost it.
@@ -10874,6 +10975,8 @@ void GameServer::applyAccountToEntity(const PlayerRecord& record, Entity entity)
     // PlayerVisuals and is intentionally not reset by a loadout edit.
     PlayerVisuals& cosmetics = world_.ensure<PlayerVisuals>(entity);
     cosmetics.renderFlags = record.renderFlags;
+    if (const auto* account=world_.tryGet<PlayerAccount>(entity); account && !account->userId.empty())
+        cosmetics.crownRank = account->userId==honors_.global ? 2 : account->userId==honors_.local ? 1 : 0;
     const auto& saved = std::as_const(record.extra);
     const auto& medal = saved["medalStyle"].asString();
     cosmetics.medalStyle = !medal.empty() && saved["medals"][medal].asBool()

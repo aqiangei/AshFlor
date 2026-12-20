@@ -1,5 +1,6 @@
 #include "client/render/world_renderer.h"
 
+#include "shared/game/achievements.h"
 #include "shared/game/berry_projectile.h"
 #include "shared/game/garbage_contents.h"
 #include <chrono>
@@ -2808,6 +2809,22 @@ void WorldRenderer::drawPlayerPlate(Canvas& canvas, const RemoteEntity& entity,
                     return static_cast<unsigned>(177 + 78 * std::cos(phase + offset));
                 };
                 style.fill = channel(0) << 16 | channel(2.094) << 8 | channel(4.189);
+            }
+            const unsigned crown=(entity.renderFlags>>14)&3u;
+            const bool rankTitle=medal && medal<=kAchievementCount &&
+                kAchievements[medal-1].goal==AchievementGoal::RankHonor;
+            if (crown || rankTitle) {
+                auto gold=style;
+                gold.fill=crown==2 ? 0xFFDA56u : 0xB6F1FFu;
+                gold.align=ui::Align::Right;
+                std::string title;
+                if (crown) title=crown==2 ? ui::trEnZh("World #1 ","全服第一 ") :
+                                            ui::trEnZh("Realm #1 ","本服第一 ");
+                if (rankTitle) {
+                    title+=ui::trEnZh(kAchievements[medal-1].name,medalNames[medal-1]);
+                    title+=" ";
+                }
+                ui::text(canvas,title,left,barY-4.0*zoom,gold);
             }
             ui::text(canvas, entity.name, left, barY - 4.0 * zoom, style);
         }

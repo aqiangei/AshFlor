@@ -554,10 +554,20 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
         session.nextCollectionMillis = clockMillis_ + 400;
         auto& record = database_.progress(session.userId);
         const auto& saved = std::as_const(record.extra);
+        using Prize=std::pair<std::uint16_t,Rarity>;
+        std::vector<Prize> prizes;
         auto sendCollection=[&](const AchievementSnapshot& stats) {
             ByteWriter packet;
             packet.u8(static_cast<std::uint8_t>(net::ServerMessage::CollectionState));
             packet.u32(huntingCoins(record));
+            packet.u8(huntingEarned(record,database_.nowMillis()));
+            packet.u8(std::min(8,stats.highestPetal));
+            packet.u8(huntingMisses(record));
+            packet.u8(prizes.size());
+            for (auto [index,tier]:prizes) {
+                packet.u16(index);
+                packet.u8(rarityIndex(tier));
+            }
             packet.u8(achievementIndex(saved["medalStyle"].asString().c_str())+1);
             packet.u8(kAchievementCount);
             for (int i=0;i<kAchievementCount;++i) {
@@ -568,29 +578,42 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
         };
         if (verb == "/hunt") {
             const int coins = huntingCoins(record);
-            if (argument != "roll" || coins < 5) {
-                out("狩猎商店 · 余额 " + std::to_string(coins) +
-                    " · 今日 " + std::to_string(huntingEarned(record,database_.nowMillis())) +
-                    "/50 · 永恒 / 超凡 / Apex 击杀获得 1 / 4 / 10 币。输入 /hunt roll 消耗 5 币抽取商店花瓣，品质不超当前收藏与永恒。");
+            const int count=argument=="ten" ? 10 : argument=="roll" ? 1 : 0;
+            if (!count || coins<count*5) {
+                out("狩猎商店 · 余额 "+std::to_string(coins)+" · 今日 "+
+                    std::to_string(huntingEarned(record,database_.nowMillis()))+
+                    "/100 · 单抽 /hunt roll 需 5 币，十连 /hunt ten 需 50 币。");
                 return true;
             }
-            // Never award exclusive items or rarities above the normal shop.
-            const auto roll = rng_.below(1000);
-            const auto tier=huntingReward(roll,AchievementSnapshot(record).highestPetal);
-            std::vector<std::uint16_t> pool;
-            for (auto index:content().petalDisplayOrder())
-                if (shopSellsPetal(index) && petalComesAt(content().petal(index),tier))
-                    pool.push_back(index);
-            if (pool.empty()) { out("本次奖池不可用，未扣币。"); return true; }
-            const auto& id = content().petal(pool[rng_.below(pool.size())]).id;
-            const auto key = "petal_" + id;
-            if (record.itemCount(tier,key)>=kMaxStackCount) { out("背包已满，未扣币。"); return true; }
-            record.addItem(tier,key,1);
-            record.extra["huntingCoins"]=coins-5;
+            // Fix the pool for the whole transaction. Check repeated stacks before
+            // committing anything, including the pity counter and the coin debit.
+            const int ceiling=std::min(8,AchievementSnapshot(record).highestPetal);
+            int misses=huntingMisses(record);
+            std::array<std::vector<std::uint16_t>,kRarityCount> pools;
+            for (int draw=0;draw<count;++draw) {
+                const auto tier=huntingReward(rng_.below(1000),ceiling,misses);
+                auto& pool=pools[rarityIndex(tier)];
+                if (pool.empty()) for (auto index:content().petalDisplayOrder())
+                    if (shopSellsPetal(index) && petalComesAt(content().petal(index),tier))
+                        pool.push_back(index);
+                if (pool.empty()) { out("本次奖池不可用，未扣币。"); return true; }
+                const auto index=pool[rng_.below(pool.size())];
+                const auto key="petal_"+content().petal(index).id;
+                const auto pending=std::count(prizes.begin(),prizes.end(),Prize{index,tier});
+                if (record.itemCount(tier,key)>=kMaxStackCount-pending) {
+                    out("背包已满，整次抽取取消，未扣币。"); return true;
+                }
+                prizes.emplace_back(index,tier);
+                misses=nextHuntMisses(misses,ceiling,tier);
+            }
+            for (auto [index,tier]:prizes)
+                record.addItem(tier,"petal_"+content().petal(index).id,1);
+            record.extra["huntMisses"]=misses;
+            record.extra["huntingCoins"]=coins-count*5;
             database_.markDirty();
             sendProfile(session,connection);
             sendCollection(AchievementSnapshot(record));
-            out("获得 " + std::string(rarityLabel(tier)) + " " + id + " · 剩余 " + std::to_string(coins-5));
+            out("获得 "+std::to_string(count)+" 枚花瓣 · 狩猎商店查看结果 · 剩余 "+std::to_string(coins-count*5));
             return true;
         }
         int number = 1;

@@ -4329,21 +4329,38 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
                 }
             } else if (attackHeld) {
                 const auto* owner = world.tryGet<Transform>(player);
-                const double rangeSquared = kDarkMarkRange * kDarkMarkRange;
+                // Capture from either anchor, keeping the tighter charge leash.
+                constexpr double capture = 90.0;
+                double best = capture * capture;
+                Entity nearest = NULL_ENTITY;
                 for (const Entity target : playerList_) {
+                    if (!world.has<Dead>(target)) continue;
                     const auto* corpse = world.tryGet<Transform>(target);
                     if (!corpse || corpse->realm != transform->realm) continue;
-                    const bool nearPetal = distanceSq(corpse->position, transform->position) <= rangeSquared;
-                    const bool nearOwner = owner && corpse->realm == owner->realm &&
-                        distanceSq(corpse->position, owner->position) <= rangeSquared;
-                    if ((!nearPetal && !nearOwner) || !canMarkPlayer(target, player, instance->rarity)) continue;
-                    instance->markTarget = target;
+                    const auto gap = [&](const Transform& anchor) {
+                        const double d = distanceSq(corpse->position, anchor.position);
+                        if (d > best || anchor.realm != corpse->realm) return best + 1.0;
+                        // Do not extend the original reach through walls.
+                        if (d > kDarkMarkRange * kDarkMarkRange && terrain_ &&
+                            terrain_->segmentBlocked(anchor.position, corpse->position, anchor.realm))
+                            return best + 1.0;
+                        return d;
+                    };
+                    double d = gap(*transform);
+                    if (owner) d = std::min(d, gap(*owner));
+                    if (d > best || (nearest != NULL_ENTITY && d == best) ||
+                        !canMarkPlayer(target, player, instance->rarity)) continue;
+                    nearest = target;
+                    best = d;
+                    if (best == 0) break;
+                }
+                if (nearest != NULL_ENTITY) {
+                    instance->markTarget = nearest;
                     instance->markReadyAtMillis = nowMillis + (frozenMark
                         ? frozenMarkDelayMillis(instance->rarity)
                         : darkMarkDelayMillis(instance->rarity));
                     instance->ringVelocity = Vec2{};
-                    world.get<Transform>(petal).position = corpse->position;
-                    break;
+                    world.get<Transform>(petal).position = world.get<Transform>(nearest).position;
                 }
             }
             continue;

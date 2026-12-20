@@ -2042,11 +2042,77 @@ TEST(sandstorm_idle_siblings_spread_after_a_shared_stop) {
         sim.world.add<Pet>(storm, Pet{owner, 0});
         storms.push_back(storm);
     }
-    sim.tick(80);
+    sim.tick(40);
     for (const auto a : storms) {
-        CHECK(sim.gap(a, owner) <= kSandstormPetHomeDistance + 1e-6);
+        CHECK(sim.gap(a, owner) <= 161.0);
         for (const auto b : storms) if (entityIndex(a) < entityIndex(b))
-            CHECK(sim.gap(a, b) >= 44.0);
+            CHECK(sim.gap(a, b) >= 180.0);
+    }
+}
+
+TEST(sandstorm_formation_survives_running_turns_and_stopping) {
+    CHECK(contentReady());
+    Sim sim;
+    const Entity owner = sim.spawnPlayer(kOrigin);
+    std::vector<Entity> storms;
+    for (int i = 0; i < 8; ++i) {
+        const auto storm = sim.spawnMob("sandstorm", kOrigin);
+        sim.world.add<Pet>(storm, Pet{owner, 0});
+        storms.push_back(storm);
+    }
+    for (const Vec2 velocity : {Vec2{kPlayerMaxSpeed, 0}, Vec2{0, kPlayerMaxSpeed},
+                               Vec2{-kPlayerMaxSpeed, 0}, Vec2{}}) {
+        sim.world.get<Motion>(owner).velocity = velocity;
+        sim.tick(40);
+        for (auto a : storms) {
+            CHECK(sim.gap(a, owner) < 200.0);
+            for (auto b : storms) if (entityIndex(a) < entityIndex(b))
+                CHECK(sim.gap(a, b) >= 140.0);
+        }
+    }
+}
+
+TEST(sandstorm_formation_keeps_the_owner_centered_hunt_range) {
+    CHECK(contentReady());
+    Sim sim;
+    const auto owner = sim.spawnPlayer(kOrigin);
+    const auto a = sim.spawnMob("sandstorm", kOrigin);
+    const auto b = sim.spawnMob("sandstorm", kOrigin);
+    for (auto pet : {a, b}) {
+        sim.world.add<Pet>(pet, Pet{owner, 0});
+        sim.world.get<Faction>(pet).team = Team::Players;
+    }
+    sim.tick(40);
+    CHECK(sim.gap(a, b) > 280.0);
+    sim.spawnMob("rock", kOrigin + Vec2{310, 0});
+    sim.tick(5);
+    CHECK_EQ(sim.brainOf(a).target, NULL_ENTITY);
+    const auto prey = sim.spawnMob("rock", kOrigin + Vec2{0, 180});
+    sim.tick(5);
+    for (auto pet : {a, b}) CHECK_EQ(sim.brainOf(pet).target, prey);
+}
+
+TEST(sandstorm_world_movement_reforms_after_a_pet_dies) {
+    CHECK(contentReady());
+    Sim sim;
+    MovementSystem movement;
+    const Entity owner = sim.spawnPlayer(kOrigin);
+    std::vector<Entity> storms;
+    for (int i = 0; i < 10; ++i) {
+        const auto storm = sim.spawnMob("sandstorm", kOrigin);
+        sim.world.add<Pet>(storm, Pet{owner, 0});
+        sim.world.get<Faction>(storm).team = Team::Players;
+        storms.push_back(storm);
+    }
+    for (const double minimum : {115.0, 128.0}) {
+        for (int i = 0; i < 40; ++i) {
+            sim.tickIntent();
+            movement.runWorldPhase(sim.world, sim.terrain, sim.now, sim.dt);
+        }
+        for (auto a : storms) for (auto b : storms)
+            if (entityIndex(a) < entityIndex(b)) CHECK(sim.gap(a, b) >= minimum);
+        sim.world.add<Dead>(storms[3]);
+        storms.erase(storms.begin() + 3);
     }
 }
 

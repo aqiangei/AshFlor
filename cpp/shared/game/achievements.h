@@ -63,6 +63,7 @@ enum class AchievementGoal : std::uint8_t {
     /// or an oracle). Kept on the record from the first craft after this
     /// goal existed (kBestCraftKey in server/achievements.h).
     CraftedAtRarity,
+    RankHonor,
 };
 
 struct AchievementDef {
@@ -201,15 +202,36 @@ inline constexpr AchievementDef kAchievements[] = {
     {"apex_hoard", "Apex Hoarder", "Hold 5 Apex petals or better, of any kind.",
      Rarity::Universal, AchievementDifficulty::Insane, AchievementGoal::PetalAtRarity, 5,
      Rarity::Ascendant, "", true},
+    {"rank100", "Rising Star", "Reach the realm XP top 100.",
+     Rarity::Epic, AchievementDifficulty::Expert, AchievementGoal::RankHonor, 1},
+    {"rank50", "Elite", "Reach the realm XP top 50.",
+     Rarity::Legendary, AchievementDifficulty::Expert, AchievementGoal::RankHonor, 1},
+    {"rank10", "Pinnacle", "Reach the realm XP top 10.",
+     Rarity::Mythic, AchievementDifficulty::Expert, AchievementGoal::RankHonor, 1},
+    {"rank3", "Podium", "Reach the realm XP top 3.",
+     Rarity::Ultra, AchievementDifficulty::Insane, AchievementGoal::RankHonor, 1},
+    {"rank1", "Realm Champion", "Lead the realm XP board.",
+     Rarity::Super, AchievementDifficulty::Insane, AchievementGoal::RankHonor, 1},
+    {"global1", "World Champion", "Lead all three XP boards.",
+     Rarity::Unique, AchievementDifficulty::Insane, AchievementGoal::RankHonor, 1},
+    {"rank7", "Unbeaten", "Top the realm for 7 consecutive days.",
+     Rarity::Unique, AchievementDifficulty::Insane, AchievementGoal::RankHonor, 7},
+    {"rank30", "Living Legend", "Top the realm on 30 days.",
+     Rarity::Unique, AchievementDifficulty::Insane, AchievementGoal::RankHonor, 30},
 };
 
 inline constexpr int kAchievementCount =
     static_cast<int>(sizeof(kAchievements) / sizeof(kAchievements[0]));
 
+// Competitive honors are optional. Keep the original completionist goal attainable.
+inline constexpr bool countsForCompletion(const AchievementDef& a) {
+    return !a.secret && a.goal != AchievementGoal::RankHonor;
+}
+static_assert(kAchievementCount <= 63);
 namespace achievement_detail {
 constexpr int publicCount() {
     int n = 0;
-    for (const AchievementDef& def : kAchievements) n += def.secret ? 0 : 1;
+    for (const AchievementDef& def : kAchievements) n += countsForCompletion(def) ? 1 : 0;
     return n;
 }
 constexpr bool sameId(const char* a, const char* b) {
@@ -224,7 +246,7 @@ constexpr double completionistTarget() {
 }
 } // namespace achievement_detail
 
-/// The completionist's target is every OTHER row that is not secret: kept
+/// The completionist's target is every other non-competitive public row: kept
 /// honest at compile time, so a row appended without bumping it fails the
 /// build rather than making the achievement impossible or free.
 static_assert(achievement_detail::completionistTarget() == achievement_detail::publicCount() - 1,
@@ -307,7 +329,15 @@ inline constexpr const char* medalNames[] = {
     "远古之树",
     "合成大师",
     "掌握宇宙",
-    "巅峰宝库"
+    "巅峰宝库",
+    "新星",
+    "精英",
+    "风云人物",
+    "巅峰强者",
+    "本服至尊",
+    "天下无双",
+    "不败神话",
+    "一代传奇"
 };
 inline constexpr const char* medalGoals[] = {
     "击杀首只怪物",
@@ -358,7 +388,34 @@ inline constexpr const char* medalGoals[] = {
     "达到150级",
     "合成究极以上花瓣",
     "持有神圣花瓣",
-    "持有5枚Apex以上花瓣"
+    "持有5枚Apex以上花瓣",
+    "总经验进入本服前 100",
+    "总经验进入本服前 50",
+    "总经验进入本服前 10",
+    "总经验进入本服前三",
+    "总经验达到本服第一",
+    "三服总经验综合第一",
+    "连续 7 天登顶本服经验榜",
+    "累计 30 天登顶本服经验榜"
 };
 static_assert(std::size(medalGoals)==kAchievementCount && std::size(medalNames)==kAchievementCount);
+inline constexpr int kDailyHuntingCoins = 100;
+inline constexpr int kHuntPity = 30;
+using HuntWeights = std::array<int,kRarityCount>; // per thousand, indexed by wire rarity
+inline constexpr HuntWeights huntWeights(int ceiling) {
+    if (ceiling >= 8) {
+        HuntWeights top{};
+        top[rarityIndex(Rarity::Super)] = 690;
+        top[rarityIndex(Rarity::Unique)] = 250;
+        top[rarityIndex(Rarity::PermanentHyper)] = 50;
+        top[rarityIndex(Rarity::Ascendant)] = 10;
+        return top;
+    }
+    if (ceiling == 7) return {0,0,0,0,600,290,90,20,0};
+    if (ceiling == 6) return {0,0,0,550,300,130,20,0,0};
+    if (ceiling == 5) return {0,0,550,300,120,30,0,0,0};
+    HuntWeights w{350,250,170,100,60,40,20,8,2};
+    for (int i=8; i>std::max(0,ceiling); --i) { w[i-1]+=w[i]; w[i]=0; }
+    return w;
+}
 } // namespace flix

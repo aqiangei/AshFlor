@@ -440,6 +440,17 @@ private:
     void handlePracticeBoard(Session&, net::Connection&, ByteReader&);
     void servicePracticeTrials(double nowMillis);
     void handleLeaderboard(const Session&, net::Connection&, ByteReader&);
+    struct HonorBoard {
+        struct Row { double xp; std::string name, id; };
+        std::vector<Row> rows;
+        std::size_t cursor=0;
+        std::int64_t next=0, captured=0, globalUntil=0;
+        std::string local, global;
+        double xp=0;
+    } honors_;
+    void updateHonors();
+    void refreshCrowns();
+    Json honorRelay(const Json& request);
     struct LeaderboardCache {
         ByteWriter rows;
         ByteWriter playtimes;

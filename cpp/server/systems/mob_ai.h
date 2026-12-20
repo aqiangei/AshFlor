@@ -1052,7 +1052,7 @@ private:
     void steerPet(World& world, const Terrain& terrain, const SpatialGrid& grid, Entity self,
                   Transform& transform, Motion& motion, const Body& body, const MobType& type,
                   MobAi& ai, Entity owner, bool ownerAlive, const Drive& drive,
-                  double nowMillis, double dt, CommandBuffer& commands, const PetTargetPlan* plan);
+                  double nowMillis, double dt, CommandBuffer& commands, const PetTargetPlan* plan, Vec2 stormSlot);
     /// The wild mob a pet is fighting: every direction around the PET, out to
     /// its own range -- or, with an owner, as far as the flower's screen
     /// reaches -- with the highest tier in reach preferred and ties inside

@@ -960,6 +960,9 @@ public:
     struct CollectionState {
         bool ready=false;
         std::uint32_t coins=0;
+        int earned=0, ceiling=0, misses=0;
+        struct Reward { std::uint16_t petal; Rarity tier; };
+        std::vector<Reward> rewards;
         int style=0;
         std::array<std::uint32_t,64> progress{};
         std::array<bool,64> unlocked{};

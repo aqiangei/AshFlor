@@ -2439,7 +2439,7 @@ void MobAiSystem::steerPet(World& world, const Terrain& terrain, const SpatialGr
                            Entity self, Transform& transform, Motion& motion, const Body& body,
                            const MobType& type, MobAi& ai, Entity owner, bool ownerAlive,
                            const Drive& drive, double nowMillis, double dt,
-                           CommandBuffer& commands, const PetTargetPlan* plan) {
+                           CommandBuffer& commands, const PetTargetPlan* plan, Vec2 stormSlot) {
     const double slow = slowFactorOf(world, self, nowMillis);
     const auto* modifiers = ownerAlive ? world.tryGet<PlayerModifiers>(owner) : nullptr;
     const double paceScale = slow * (modifiers ? modifiers->petMoveSpeedScale : 1.0) * world.get<Pet>(self).variantSpeed;
@@ -2548,10 +2548,14 @@ void MobAiSystem::steerPet(World& world, const Terrain& terrain, const SpatialGr
             kSandstormOwnerMovingSpeed * kSandstormOwnerMovingSpeed;
         // Start a hunt beside a stationary owner. Finish it even after
         // crossing the escort circle, provided the prey remains in range.
-        const bool readyToHunt = previous != NULL_ENTITY || desired.lengthSq() <= kDirectionEpsilonSq;
+        constexpr double huntRange = 2.0 * kSandstormPetHomeDistance;
+        const bool inFormation = stormSlot.lengthSq() > 0.0 &&
+            distanceSq(ownerPosition, transform.position) <= huntRange * huntRange;
+        const bool readyToHunt = previous != NULL_ENTITY || inFormation ||
+                                 desired.lengthSq() <= kDirectionEpsilonSq;
         if (!ai.petReturning && speed > 0.0 && ownerStill && readyToHunt) {
             const auto prey = acquirePetPrey(world, terrain, grid, self, ownerPosition, transform.realm,
-                                             previous, false, 2.0 * kSandstormPetHomeDistance,
+                                             previous, false, huntRange,
                                              nowMillis, targetScratch_);
             stats_.targetScans += prey.searched;
             if (const auto* target = world.tryGet<Transform>(prey.target)) {
@@ -2565,9 +2569,27 @@ void MobAiSystem::steerPet(World& world, const Terrain& terrain, const SpatialGr
                 }
             }
         }
-        // Only idle siblings fan out. Do not divert pursuit, recall or moving escorts.
-        if (ownerStill && !ai.petReturning && ai.target == NULL_ENTITY && speed > 0.0 &&
-            desired.lengthSq() <= kDirectionEpsilonSq) {
+        // Follow the owner's translation without rotating the slots on every turn.
+        // A wall leaves the normal escort steering in charge until the slot is clear.
+        if (stormSlot.lengthSq() > 0.0 && !ai.petReturning && ai.target == NULL_ENTITY && speed > 0.0) {
+            Vec2 goal = ownerPosition + stormSlot;
+            bool blocked = terrain.segmentBlocked(ownerPosition, goal, transform.realm);
+            if (blocked) {
+                goal = ownerPosition + stormSlot * 0.5;
+                blocked = terrain.segmentBlocked(ownerPosition, goal, transform.realm);
+            }
+            if (!blocked && !terrain.segmentBlocked(transform.position, goal, transform.realm)) {
+                const Vec2 delta = goal - transform.position;
+                desired = ownerStill ? Vec2{} : ownerMotion->velocity;
+                if (delta.lengthSq() > 0.01) desired += delta * (5.0 * slow);
+                const double cap = std::max(ownerMotion ? ownerMotion->velocity.length() : 0.0,
+                                            kPlayerMaxSpeed) * kSandstormPetSpeedFactor * slow;
+                if (desired.lengthSq() > cap * cap) desired = desired.normalized() * cap;
+            }
+        } else if (ownerStill && !ai.petReturning && ai.target == NULL_ENTITY && speed > 0.0 &&
+                   desired.lengthSq() <= kDirectionEpsilonSq &&
+                   content().mob(type.configIndex).id != "sandstorm") {
+            // Other species sharing this AI retain their original idle spacing.
             constexpr double spacing = 48.0;
             Vec2 push{};
             grid.query(transform.realm, transform.position, spacing, gridScratch_);
@@ -2702,11 +2724,50 @@ void MobAiSystem::preparePetTargets(World& world, const Terrain& terrain,
     });
 }
 
+// Assign stable bearings once per tick, independently of query order or proximity.
+static std::vector<Vec2> sandstormSlots(const World& world, const std::vector<Entity>& pets,
+                                        std::uint16_t config) {
+    struct Member {
+        std::size_t index;
+        Entity owner;
+        Realm realm;
+    };
+    std::vector<Member> members;
+    for (std::size_t i = 0; i < pets.size(); ++i) {
+        const Entity e = pets[i];
+        const auto* type = world.tryGet<MobType>(e);
+        if (!type || type->configIndex != config || world.has<Dead>(e)) continue;
+        const auto* pet = world.tryGet<Pet>(e);
+        const auto* at = world.tryGet<Transform>(e);
+        if (pet && at) members.push_back({i, pet->owner, at->realm});
+    }
+    if (members.size() < 2) return {};
+    std::sort(members.begin(), members.end(), [&](const Member& a, const Member& b) {
+        if (a.owner != b.owner) return entityIndex(a.owner) < entityIndex(b.owner);
+        if (a.realm != b.realm) return a.realm < b.realm;
+        return entityIndex(pets[a.index]) < entityIndex(pets[b.index]);
+    });
+    std::vector<Vec2> slots(pets.size());
+    for (std::size_t first = 0, end; first < members.size(); first = end) {
+        end = first + 1;
+        while (end < members.size() && members[end].owner == members[first].owner &&
+               members[end].realm == members[first].realm) ++end;
+        const auto count = end - first;
+        if (count < 2) continue;
+        const double radius = count <= 5 ? 160.0 : 190.0;
+        for (auto i = first; i < end; ++i)
+            slots[members[i].index] = Vec2::fromAngle(2.0 * kPi * (i - first) / count, radius);
+    }
+    return slots;
+}
+
 void MobAiSystem::steerPets(World& world, const Terrain& terrain, const SpatialGrid& grid,
                             double nowMillis, double dt, CommandBuffer& commands) {
     // Deliberately not LOD-gated: a pet belongs to a player, and a player is by
     // definition somewhere someone is looking.
     pets_.collect(stepList_);
+    bool assignedStorms = false;
+    std::vector<Vec2> stormSlots;
     preparePetTargets(world, terrain, grid, nowMillis);
     for (std::size_t index = 0; index < stepList_.size(); ++index) {
         const Entity self = stepList_[index];
@@ -2750,9 +2811,15 @@ void MobAiSystem::steerPets(World& world, const Terrain& terrain, const SpatialG
             continue;
         }
 
+        if (!assignedStorms && drive.ai == AiKind::Sandstorm &&
+            content().mob(kind->configIndex).id == "sandstorm") {
+            stormSlots = sandstormSlots(world, stepList_, kind->configIndex);
+            assignedStorms = true;
+        }
         const auto* plan = petTargetPlans_.empty() ? nullptr : &petTargetPlans_[index];
         steerPet(world, terrain, grid, self, *transform, *motion, *body, *kind, *ai, owner,
-                 ownerAlive, drive, nowMillis, dt, commands, plan);
+                 ownerAlive, drive, nowMillis, dt, commands, plan,
+                 stormSlots.empty() ? Vec2{} : stormSlots[index]);
         if (drive.laysWeb) layWeb(world, self, nowMillis, commands);
         if (drive.dropsProjectile) dropProjectile(world, self, nowMillis, commands);
     }
