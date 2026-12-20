@@ -3086,7 +3086,7 @@ TEST(the_shipped_assembler_makes_a_sawblade_out_of_a_mimic_and_a_ram) {
     // (its client's table, 0x10234f910) whose petals all exist here -- ten of
     // its twenty (user, 2026-10-14) -- and two squares = pentagon (user,
     // 2026-10-26).
-    CHECK_EQ(config.npc.recipes.size(), std::size_t(17));
+    CHECK_EQ(config.npc.recipes.size(), std::size_t(25));
     const int saw = recipeMaking(assembler, "sawblade");
     CHECK(saw >= 0);
     if (saw < 0) return;

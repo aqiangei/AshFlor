@@ -686,7 +686,7 @@ Entity SpawnSystem::spawnMob(World& world, const Terrain& terrain, const Content
     const bool worldBoss = scope == MobSpawnScope::World;
     return spawnMobAt(world, terrain, content, mobIndex, rarity, position, realm, nowMillis, rng, 0,
                       kInvalidIndex, std::nullopt, worldBoss, worldBoss, false, nullptr,
-                      scope == MobSpawnScope::DungeonBrood);
+                      scope == MobSpawnScope::DungeonBrood, scope == MobSpawnScope::Wave);
 }
 
 SpawnSystem::Sacrifice SpawnSystem::planSacrifice(World& world, const ContentRegistry& content,
@@ -818,7 +818,7 @@ Entity SpawnSystem::spawnMobAt(World& world, const Terrain& terrain, const Conte
                                std::uint16_t mobIndex, Rarity rarity, Vec2 position, Realm realm,
                                double nowMillis, Rng& rng, int depth, std::uint16_t zone,
                                std::optional<double> facing, bool clockGated, bool announce, bool prestigePromotion,
-                               const WakeClearance* wakeClearance, bool inheritNestTier) {
+                               const WakeClearance* wakeClearance, bool inheritNestTier, bool waveBody) {
     if (mobIndex >= content.mobCount()) return NULL_ENTITY;
 
     const MobConfig& config = content.mob(mobIndex);
@@ -877,9 +877,11 @@ Entity SpawnSystem::spawnMobAt(World& world, const Terrain& terrain, const Conte
 
     const double jitter = rollSizeJitter(config, rarity, rng);
     // The same radius drives the mob's collisions and its replicated body.
-    const double radius = stats.radius * jitter * kSpawnedMobBodyScale;
-
-    Body body{radius, stats.mass};
+    // Cap the body before placing followers, so collisions and spacing agree.
+    const double naturalRadius = stats.radius * jitter * kSpawnedMobBodyScale;
+    const double radius = waveBody ? std::min(naturalRadius, waveRadiusLimit(rarity)) : naturalRadius;
+    const double scale = radius < naturalRadius ? radius / naturalRadius : 1.0;
+    Body body{radius, stats.mass * scale * scale};
     const auto* map = worldMaps ? worldMaps->forRealm(realm) : nullptr;
     body.wideMobWallHull = map && map->biome() == "ant_hell" &&
         (config.id == "baby_fire_ant" || config.id == "worker_fire_ant" ||
@@ -1072,7 +1074,7 @@ Entity SpawnSystem::spawnMobAt(World& world, const Terrain& terrain, const Conte
     // still arrives whole rather than as a floating head.
     if (chainHead) {
         spawnBodyChain(world, terrain, content, e, config, rarity, at, realm, angle, nowMillis, rng,
-                       depth + 1);
+                       depth + 1, waveBody);
     }
     // Here with the other creates, and never above: every one of these
     // relocates the rows the adds at the top of this function were writing
@@ -1084,7 +1086,7 @@ Entity SpawnSystem::spawnMobAt(World& world, const Terrain& terrain, const Conte
     if (depth < kMaxNestDepth) {
         for (const std::uint16_t child : config.initialSpawns) {
             spawnEscort(world, terrain, content, child, rarity, escortSpawnPoint(at, rng), realm,
-                        e, nowMillis, rng, depth + 1);
+                        e, nowMillis, rng, depth + 1, waveBody);
         }
     }
 
@@ -1108,7 +1110,7 @@ void SpawnSystem::spawnBodyChain(World& world, const Terrain& terrain,
                                  const ContentRegistry& content, Entity head,
                                  const MobConfig& config, Rarity rarity, Vec2 headPosition,
                                  Realm realm, double headAngle, double nowMillis, Rng& rng,
-                                 int depth) {
+                                 int depth, bool waveBody) {
     // The body's own stats at the HEAD's tier: a mythic centipede is one long
     // mythic animal, not a big head towing a string of common beads.
     const MobStats bodyStats = content.mobStats(config.segmentBodyIndex, rarity);
@@ -1127,7 +1129,8 @@ void SpawnSystem::spawnBodyChain(World& world, const Terrain& terrain,
         // Admit the whole animal once its head was admitted. Cutting this
         // loop at the cap leaves bosses with a partial body (or just a head).
         // spawnMobAt reserved enough room for the complete chain.
-        const double bodyRadius = bodyStats.radius * kSpawnedMobBodyScale;
+        const double rawRadius = bodyStats.radius * kSpawnedMobBodyScale;
+        const double bodyRadius = waveBody ? std::min(rawRadius, waveRadiusLimit(rarity)) : rawRadius;
         const double spacing = config.segmentSpacing(leaderRadius, bodyRadius);
         leaderRadius = bodyRadius;
         at = terrain.resolveLinkedCircle(at, back * spacing, kMobWallRadius, realm);
@@ -1137,7 +1140,7 @@ void SpawnSystem::spawnBodyChain(World& world, const Terrain& terrain,
         const bool prestigeEternalSegment = (rarity == Rarity::Unique || rarity == Rarity::Apex) && prestigeRealm(realm);
         const Entity segment = spawnMobAt(world, terrain, content, config.segmentBodyIndex, rarity,
                                           at, realm, nowMillis, rng, depth, kInvalidIndex,
-                                          std::nullopt, true, true, prestigeEternalSegment);
+                                          std::nullopt, true, true, prestigeEternalSegment, nullptr, false, waveBody);
         if (segment == NULL_ENTITY) break;
 
         BodySegment link;
@@ -1332,7 +1335,7 @@ void SpawnSystem::answerDeaths(World& world, const Terrain& terrain, const Conte
 // centipede's body segments (spawnBodyChain).
 Entity SpawnSystem::spawnEscort(World& world, const Terrain& terrain, const ContentRegistry& content,
                                 std::uint16_t childIndex, Rarity nestRarity, Vec2 at, Realm realm,
-                                Entity parent, double nowMillis, Rng& rng, int depth) {
+                                Entity parent, double nowMillis, Rng& rng, int depth, bool waveBody) {
     if (childIndex >= content.mobCount()) return NULL_ENTITY;
     const auto* ambient = world.tryGet<AmbientMob>(parent);
     const auto* parentPosition = world.tryGet<Transform>(parent);
@@ -1355,7 +1358,9 @@ Entity SpawnSystem::spawnEscort(World& world, const Terrain& terrain, const Cont
             childRarity=content.mob(childIndex).id=="queen_ant"?nestRarity:downgradeRarity(nestRarity);
     }
     const Entity child = spawnMobAt(world, terrain, content, childIndex, childRarity,
-                                    at, realm, nowMillis, rng, depth, kInvalidIndex);
+                                    at, realm, nowMillis, rng, depth, kInvalidIndex,
+                                    std::nullopt, true, true, false, nullptr, false,
+                                    waveBody || (parent != NULL_ENTITY && world.has<WaveEnemy>(parent)));
     if (child == NULL_ENTITY || parent == NULL_ENTITY) return child;
 
     // The leash, on all three paths that put a child into the world. Dragged
@@ -2130,7 +2135,9 @@ void SpawnSystem::runNests(World& world, const Terrain& terrain, const ContentRe
             if (parent == nullptr) continue;
             const auto escortTier = clampLadderRarity(std::max(rarityIndex(minionRarity(childRarity)),
                 rarityIndex(content.mob(childIndex).minRarity)));
-            const double childRadius = spawnFootprint(content, childIndex, escortTier).radius;
+            const double rawRadius = spawnFootprint(content, childIndex, escortTier).radius;
+            const double childRadius = world.has<WaveEnemy>(nest)
+                ? std::min(rawRadius, waveRadiusLimit(escortTier)) : rawRadius;
             const double clearance = parent->radius + childRadius + 4.0;
             const double bearing = (childAt - anchor).angle();
             bool placed = false;
@@ -3553,6 +3560,15 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
                                         : rollResolvedRows(content, roster->resolved, rarity, rng);
     if (reuseSpecies) type = replacementType;
     if (type == kInvalidIndex) return false;
+    // Jungle bands name species directly. Only replace an existing scheduled
+    // Hyper bush, before the natural Apex upgrade. Never promote a lower roll
+    // to the Lurker's floor or consume another slot or cooldown.
+    if (fixedSuper && managedTier == Rarity::Apex && !reuseSpecies &&
+        zone.realm == ordinaryJungleRealm_ && content.mob(type).id == "bush") {
+        const auto lurker = content.mobIndex("lurker");
+        if (lurker != kInvalidIndex && content.mobStats(lurker, rarity).ambient &&
+            rng.below(3) == 0) type = lurker;
+    }
     if (superFarm && content.mob(type).dungeon.present) return false;
     // A band naming a mob outright can name one below its own tier; the mob's
     // floor wins, exactly as it does on every other spawn path. Read the tier

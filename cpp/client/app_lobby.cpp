@@ -369,7 +369,7 @@ void App::updateLobby() {
 
     const auto& streak = net_.dailyStreak();
     if (!streak.known) streakDetailsOpen_ = false;
-    if (!menus_.showingPlinko() && streak.known && window_.mousePressed(MouseButton::Left)) {
+    if (menus_.open() != MenuId::Medals && !menus_.showingPlinko() && streak.known && window_.mousePressed(MouseButton::Left)) {
         const Rect card = streakCard(window_.width(), streakDetailsOpen_);
         if (card.contains(mouse)) {
             pressedControl_.clear();
@@ -1298,7 +1298,7 @@ const SvgDocument* App::streakStar(std::uint32_t fill) {
 
 void App::drawDailyStreak(Canvas& canvas, double time) {
     const DailyStreak& streak = net_.dailyStreak();
-    if (!streak.known) return;
+    if (!streak.known || menus_.open() == MenuId::Medals) return;
 
     constexpr double kBorder = 4.0;
     const Rect card = streakCard(canvas.width(), streakDetailsOpen_);

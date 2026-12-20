@@ -526,3 +526,78 @@ TEST(restored_hyper_clocks_spread_overdue_biomes_without_shortening_cooldowns) {
         }
     }
 }
+
+TEST(wave_body_limit_includes_every_segment_and_preserves_world_sizes) {
+    const auto& c=data();
+    Terrain terrain;
+    for (unsigned i=0;i<c.mobCount();i++) {
+        const auto& m=c.mob(i);
+        if (!m.segmentCount && m.id!="mummy_beetle" && m.id!="pharaoh_beetle") continue;
+        for (auto r:{Rarity::Ultra,Rarity::Super,Rarity::Unique,Rarity::Apex}) {
+            World world; SpawnSystem spawn; Rng rng{66};
+            auto head=spawn.spawnMob(world,terrain,c,i,r,{3000,3000},Realm::Overworld,0,rng,SpawnSystem::MobSpawnScope::Wave);
+            CHECK(head!=NULL_ENTITY);
+            if(head==NULL_ENTITY)continue;
+            CHECK(world.get<Body>(head).radius<=waveRadiusLimit(r));
+            int count=0;
+            Query<BodySegment, Body>{world}.each([&](Entity part,BodySegment& link,Body& body){
+                if(part==head||link.chainHead!=head)return;
+                ++count;
+                CHECK(body.radius<=waveRadiusLimit(r));
+                CHECK_NEAR(link.spacing,m.segmentSpacing(world.get<Body>(link.ahead).radius,body.radius),1e-6);
+            });
+            CHECK_EQ(count,m.segmentCount);
+        }
+    }
+}
+
+TEST(jungle_scheduled_hypers_include_lurkers_without_extra_slots) {
+    WorldMaps maps;
+    Terrain terrain;
+    std::string error;
+    const bool loaded = maps.load(testsupport::dataDir(), &terrain, error);
+    CHECK(loaded);
+    if (!loaded) return;
+
+    World world;
+    CommandBuffer commands{world};
+    SpawnSystem spawn;
+    spawn.worldMaps = &maps;
+    Rng rng{88113};
+    const auto step = [&](double now) {
+        spawn.run(world, terrain, data(), std::vector<RealmPoint>{}, rng, now, net::kTickSeconds, commands);
+        commands.flush();
+    };
+    step(1000.0);
+    for (auto& clock : spawn.bossClocks()) clock.apexReadyMillis = 0.0;
+    step(2000);
+    int lurkers = 0, bushes = 0;
+    double now = 2000.0;
+    for (int round = 0; round < 128; ++round) {
+        Entity boss = NULL_ENTITY;
+        Query<MobTag, MobType, Transform, AmbientMob>{world}.without<Dead>().each(
+            [&](Entity e, MobTag&, MobType& mob, Transform& at, AmbientMob& ambient) {
+                const auto* map = maps.forRealm(at.realm);
+                const auto* segment = world.tryGet<BodySegment>(e);
+                if (!map || map->biome() != "jungle" || map->prestige() || ambient.zone == kInvalidIndex ||
+                    (segment && segment->chainHead != e) ||
+                    (mob.rarity != Rarity::Apex && mob.rarity != Rarity::Ascendant)) return;
+                CHECK(boss == NULL_ENTITY);
+                boss = e;
+                const auto& id = data().mob(mob.configIndex).id;
+                lurkers += id == "lurker";
+                bushes += id == "bush";
+            });
+        CHECK(boss != NULL_ENTITY);
+        if (boss == NULL_ENTITY) break;
+        world.destroy(boss);
+        now += 1000.0;
+        step(now);
+        for (const auto& map : maps.maps())
+            if (map.biome() == "jungle" && !map.prestige()) CHECK_EQ(hyperSlot(world, map.realm()), 0);
+        now += kApexSpawnCooldownMillis;
+        step(now);
+    }
+    CHECK(lurkers > 0);
+    CHECK(bushes > 0);
+}

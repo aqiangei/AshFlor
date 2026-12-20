@@ -9,7 +9,7 @@ Entity machine(World& w){Entity result=NULL_ENTITY;Query<NpcTag,Npc> q{w};q.each
 }
 TEST(assembler_recipe_pool_contains_all_reference_recipes_and_fragment_sawblade){
     const auto& c=data();const auto& config=c.mob(c.mobIndex("assembler"));
-    CHECK_EQ(config.npc.recipes.size(),17u);int moonRecipes=0;bool fragment=false,pentagon=false;
+    CHECK_EQ(config.npc.recipes.size(),25u);int moonRecipes=0;bool fragment=false,pentagon=false;
     for(const auto& recipe:config.npc.recipes){
         bool moon=false;
         for(const auto& item:recipe.inputs){CHECK(item.petal!=kInvalidIndex);moon=moon||c.petal(item.petal).id=="moon_rock";}
@@ -31,37 +31,38 @@ TEST(assembler_recipe_pool_contains_all_reference_recipes_and_fragment_sawblade)
             CHECK(!recipe.outputRarity);
     }
 }
-TEST(assembler_refreshes_after_ten_wall_minutes_even_when_simulation_lags){
+constexpr double superInterval = kAssemblerRecipeRefreshMillis * 17 / 25;
+TEST(assembler_refreshes_after_scaled_wall_interval_even_when_simulation_lags){
     World w;Terrain terrain;NpcSystem npcs;NetIdAllocator ids;npcs.netIds=&ids;
     auto e=npcs.spawnNpc(w,terrain,data(),data().mobIndex("assembler"),Rarity::Super,{1000,1000},Realm::Overworld,1000);
     const auto first=w.get<Npc>(e).recipe;const auto netId=w.get<NetId>(e).value;
-    constexpr double slowSimulation = 1000 + kAssemblerRecipeRefreshMillis * 0.5;
-    npcs.run(w,terrain,data(),{},slowSimulation-1,1000+kAssemblerRecipeRefreshMillis-1);
+    constexpr double slowSimulation = 1000 + superInterval * 0.5;
+    npcs.run(w,terrain,data(),{},slowSimulation-1,1000+superInterval-1);
     CHECK(w.isAlive(e));
-    npcs.run(w,terrain,data(),{},slowSimulation,1000+kAssemblerRecipeRefreshMillis);
+    npcs.run(w,terrain,data(),{},slowSimulation,1000+superInterval);
     CHECK(!w.isAlive(e));
     const auto current=machine(w);CHECK(current!=NULL_ENTITY);
     CHECK(w.get<Npc>(current).recipe!=first);CHECK(w.get<NetId>(current).value!=netId);
     CHECK(w.get<Npc>(current).rarity==Rarity::Super);
-    CHECK_NEAR(w.get<Npc>(current).recipeRefreshAtMillis,1000+2*kAssemblerRecipeRefreshMillis,1e-8);
+    CHECK_NEAR(w.get<Npc>(current).recipeRefreshAtMillis,1000+2*superInterval,1e-8);
 }
 TEST(assembler_refreshes_while_players_wait_and_follows_its_announced_next_recipe){
     World w;Terrain terrain;NpcSystem npcs;
     const auto e=npcs.spawnNpc(w,terrain,data(),data().mobIndex("assembler"),Rarity::Super,{1000,1000},Realm::Overworld,0);
     const auto at=w.get<Transform>(e);const auto next=w.get<Npc>(e).nextRecipe;
-    CHECK_NEAR(w.get<Npc>(e).recipeRefreshAtMillis,kAssemblerRecipeRefreshMillis,1e-8);
-    npcs.run(w,terrain,data(),{{at.position,at.realm}},kAssemblerRecipeRefreshMillis);
+    CHECK_NEAR(w.get<Npc>(e).recipeRefreshAtMillis,superInterval,1e-8);
+    npcs.run(w,terrain,data(),{{at.position,at.realm}},superInterval);
     CHECK(!w.isAlive(e));
     const auto current=machine(w);
     CHECK_EQ(w.get<Npc>(current).recipe,next);
-    CHECK_NEAR(w.get<Npc>(current).recipeRefreshAtMillis,2*kAssemblerRecipeRefreshMillis,1e-8);
+    CHECK_NEAR(w.get<Npc>(current).recipeRefreshAtMillis,2*superInterval,1e-8);
 }
 TEST(assembler_rotation_visits_every_available_recipe_without_random_starvation){
     World w;Terrain terrain;NpcSystem npcs;
     auto e=npcs.spawnNpc(w,terrain,data(),data().mobIndex("assembler"),Rarity::Super,{1000,1000},Realm::Overworld,0);
     std::set<unsigned> seen;
-    for(int i=0;i<17;++i){seen.insert(w.get<Npc>(e).recipe);npcs.run(w,terrain,data(),{},(i+1)*kAssemblerRecipeRefreshMillis);e=machine(w);}
-    CHECK_EQ(seen.size(),17u);
+    for(int i=0;i<25;++i){seen.insert(w.get<Npc>(e).recipe);npcs.run(w,terrain,data(),{},(i+1)*kAssemblerRecipeRefreshMillis);e=machine(w);}
+    CHECK_EQ(seen.size(),25u);
 }
 
 TEST(veil_base_material_routes_rotate_at_each_native_factory_tier_without_starvation){
@@ -72,26 +73,28 @@ TEST(veil_base_material_routes_rotate_at_each_native_factory_tier_without_starva
         std::set<unsigned> visited;
         const auto first=w.get<Npc>(e).recipe;
         bool closed=false;
-        for(int step=0;step<17;++step){
+        for(int step=0;step<25;++step){
             const auto state=w.get<Npc>(e);
             CHECK(visited.insert(state.recipe).second);
             const auto& recipe=data().mob(state.configIndex).npc.recipes[state.recipe];
             for(const auto& item:recipe.outputs)outputs.insert(data().petal(item.petal).id);
-            npcs.run(w,terrain,data(),{},(step+1)*kAssemblerRecipeRefreshMillis);e=machine(w);
+            const double cycle = (tier >= ladderIndex(Rarity::Ultra) ? 17 : 15) * kAssemblerRecipeRefreshMillis;
+            CHECK(state.recipeRefreshAtMillis <= cycle + 1e-6);
+            npcs.run(w,terrain,data(),{},state.recipeRefreshAtMillis);e=machine(w);
             CHECK(e!=NULL_ENTITY);if(e==NULL_ENTITY)break;
             CHECK_EQ(w.get<Npc>(e).recipe,state.nextRecipe);
-            if(w.get<Npc>(e).recipe==first){closed=true;break;}
+            if(w.get<Npc>(e).recipe==first){CHECK_NEAR(state.recipeRefreshAtMillis,cycle,1e-6);closed=true;break;}
         }
         for(const char* id:{"gas","blood_rose","silk","marble"})CHECK(outputs.count(id)==1);
         CHECK(closed);
-        std::printf("%s tier %d: %zu recipes, %.0f min maximum cycle\n",type,tier,visited.size(),visited.size()*kAssemblerRecipeRefreshMillis/60000);
+        std::printf("%s tier %d: %zu recipes, %.0f min maximum cycle\n",type,tier,visited.size(),(tier >= ladderIndex(Rarity::Ultra) ? 170.0 : 150.0));
     }
 }
 TEST(assembler_rotation_does_not_offer_petals_missing_at_the_machine_rarity){
     for(int tier=0;tier<kLadderRarityCount;++tier){
         World w;Terrain terrain;NpcSystem npcs;
         auto e=npcs.spawnNpc(w,terrain,data(),data().mobIndex("assembler"),clampRarity(tier),{1000,1000},Realm::Overworld,0);
-        for(int cycle=0;cycle<20;++cycle){
+        for(int cycle=0;cycle<25;++cycle){
             const auto& npc=w.get<Npc>(e);const auto& recipe=data().mob(npc.configIndex).npc.recipes[npc.recipe];
             for(const auto& item:recipe.inputs)CHECK(petalComesAt(data().petal(item.petal),npc.rarity));
             for(const auto& item:recipe.outputs)CHECK(petalComesAt(data().petal(item.petal),npc.rarity));

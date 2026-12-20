@@ -222,9 +222,16 @@ Entity NpcSystem::spawnNpc(World& world, const Terrain& terrain, const ContentRe
         npc.recipe = recipes[rng_.below(static_cast<std::uint32_t>(recipes.size()))];
         const auto current = std::find(recipes.begin(), recipes.end(), npc.recipe);
         npc.nextRecipe = recipes[(static_cast<std::size_t>(current - recipes.begin()) + 1) % recipes.size()];
-        if (npc.service == NpcService::Assembler && recipes.size() > 1)
+        if (npc.service == NpcService::Assembler && recipes.size() > 1) {
+            // Keep the pre-expansion full rotation at 150/170 wall minutes.
+            double interval = kAssemblerRecipeRefreshMillis;
+            if (config.id == "assembler" || config.id == "cyber_assembler") {
+                const std::size_t slots = ladderIndex(rarity) >= ladderIndex(Rarity::Ultra) ? 17 : 15;
+                if (recipes.size() > slots) interval = interval * slots / recipes.size();
+            }
             npc.recipeRefreshAtMillis = (wallMillis >= 0.0 ? wallMillis : nowMillis) +
-                kAssemblerRecipeRefreshMillis;
+                interval;
+        }
     }
     npc.cruises = !still && config.beeFlight && stats.speed > 0.0;
     const BeeCruiseDrive cruise = beeCruiseDrive(stats.speed, stats.cruiseSpeed);

@@ -277,11 +277,7 @@ std::vector<std::pair<std::uint16_t, double>> waveRoster(const MapData& map, con
     return roster;
 }
 
-double waveRadiusLimit(Rarity rarity) {
-    if (rarity == Rarity::Apex) return 190.0;
-    if (rarity == Rarity::Unique) return 165.0;
-    return 145.0;
-}
+
 }
 
 const DungeonSystem::WaveRoom* DungeonSystem::waveRoomFor(const World& world, Entity player) const {
@@ -358,9 +354,20 @@ std::string DungeonSystem::waveCommand(World& world, const Terrain& terrain, Ent
         return "你还没进入试炼。";
     }
     const bool resume = action == "resume";
-    const bool start = action == "start" || resume;
+    const bool chaos = action == "chaos";
+    const std::string theme = action.rfind("start ",0)==0 ? action.substr(6) : "";
+    const bool start = action == "start" || resume || chaos || !theme.empty();
+    static constexpr const char* themes[] = {"garden","desert","ocean","jungle","computer","hel","sewers","pyramid",
+        "veil_void","veil_arctic","jurassic"};
+    Realm themedRealm = Realm::Overworld;
+    if (!theme.empty()) {
+        bool found = false;
+        if (std::find(std::begin(themes),std::end(themes),theme)!=std::end(themes))
+            themedRealm=worldMaps->realmOfId(theme,found);
+        if (!found) return "可选主题 garden desert ocean jungle computer hel sewers pyramid veil_void veil_arctic jurassic";
+    }
     const bool join = action.rfind("join ", 0) == 0;
-    if (!start && !join) return "/wave start 按等级开房，/wave resume 按等级开房，/wave join 房号 加入，/wave leave 退出。";
+    if (!start && !join) return "/wave chaos 每五波轮换，/wave start 地图名 指定主题，/wave start 按等级开房，/wave resume 按等级开房，/wave join 房号 加入，/wave leave 退出。";
     if (const auto* room = waveRoomFor(world, player))
         return "你已在 试炼房内，房号 " + room->code + "。";
     const auto* at = world.tryGet<Transform>(player);
@@ -385,7 +392,9 @@ std::string DungeonSystem::waveCommand(World& world, const Terrain& terrain, Ent
             return &other != &*selected && other.code == selected->code;
         }));
         selected->readyAtMillis = nowMillis + kWaveLobbyMillis;
-        selected->sourceRealm = at->realm;
+        selected->sourceRealm = theme.empty() ? at->realm : themedRealm;
+        selected->chaos = chaos;
+        selected->theme = theme;
     } else {
         selected = std::find_if(waveRooms_.begin(), waveRooms_.end(), [&](const auto& room) {
             return !room.code.empty() && action.compare(5, std::string::npos, room.code) == 0;
@@ -410,7 +419,8 @@ std::string DungeonSystem::waveCommand(World& world, const Terrain& terrain, Ent
         return "当前状态暂时无法进入试炼。";
     }
     return "已进入 试炼房 " + room.code +
-        "。按开房地图选怪，起始波按全员等级的一半取平均。每只怪都可掉落，永恒及以上各房间共用额度。清完当前波后进入下一波，无战斗时间限制。";
+        (room.chaos ? "。混沌试炼，每五波轮换怪物" : room.theme.empty() ? "。按开房地图选怪" : "。主题 " + room.theme) +
+        "，起始波按全员等级的一半取平均。每只怪都可掉落，永恒及以上各房间共用额度。清完当前波后进入下一波，无战斗时间限制。";
 }
 
 std::uint64_t DungeonSystem::firstWave(const World& world, const WaveRoom& room) const {
@@ -559,6 +569,27 @@ void DungeonSystem::runWave(WaveRoom& room, World& world, const Terrain& terrain
             })) {
             closeWave(room, world, commands, "第 400 波起，全队需达到 250 级。");
             return;
+        }
+        if (room.chaos && (room.round==0 || (nextRound-1)/5 != (room.round-1)/5)) {
+            // Only rebuild on the first round of each five-wave block.
+            static constexpr const char* rotation[] = {"garden","desert","ocean","jungle","computer","hel","sewers","pyramid",
+                "veil_void","veil_arctic","jurassic"};
+            for (std::size_t i=0;i<std::size(rotation);++i) {
+                const auto id=rotation[((nextRound-1)/5+i)%std::size(rotation)];
+                bool found=false;
+                const auto realm=worldMaps->realmOfId(id,found);
+                const auto* map=found ? worldMaps->forRealm(realm) : nullptr;
+                if (!map) continue;
+                auto roster=waveRoster(*map,content);
+                if (std::none_of(roster.begin(),roster.end(),[&](const auto& row) {
+                    return content.mob(row.first).minRarity<=waveEnemyRarity(nextRound,0);
+                })) continue;
+                room.roster=std::move(roster);
+                room.theme=id;
+                if (waveSummary) for (const auto& member:room.members)
+                    waveSummary(member.player,"混沌试炼 · 第 "+std::to_string(nextRound)+" 波 · "+room.theme);
+                break;
+            }
         }
         WaveRound next;
         room.round = nextRound;

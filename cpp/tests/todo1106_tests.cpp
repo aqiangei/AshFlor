@@ -707,7 +707,11 @@ TEST(todo1106_conversion_cycles_cannot_create_material_value) {
         // Positive witness weights for the additional one-way recipes. These
         // test weights are a conservation check, independent of shop prices.
         {"iris",1},{"poo",1},{"gas",5},{"fang",1},{"blood_rose",5},
-        {"web",1},{"cotton",1},{"silk",5},{"marble",6}};
+        {"web",1},{"cotton",1},{"silk",5},{"marble",6},
+        {"missile",1},{"third_eye",1},{"guided_missile",6},{"prism_mirror",30},
+        {"mysterious_stick",1},{"fire",1},{"glitch",1},{"leaf",1},
+        {"fire_stick",6},{"ice_stick",6},{"lightning_stick",6},{"poison_stick",6},
+        {"glitch_stick",6},{"magic_wand",6}};
     int checked=0;
     const auto materialValue = [&](std::uint16_t petal) {
         const auto& id = c.petal(petal).id;

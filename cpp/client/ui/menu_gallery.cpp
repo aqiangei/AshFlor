@@ -1135,6 +1135,8 @@ bool GalleryPanel::render(MenuContext& ctx) {
     struct Label {
         double y;
         const char* text;
+        std::uint64_t kills=0;
+        int tiers=0;
         bool heading;
     };
     std::vector<Label> labels;
@@ -1161,6 +1163,8 @@ bool GalleryPanel::render(MenuContext& ctx) {
         const auto& mob = content().mob(mobIndex);
         labels.push_back({y + kRowLabelHeight * 0.5, mobNameTr(mob.id, mob.name.c_str()), false});
         y += kRowLabelHeight;
+        std::uint64_t totalKills=0;
+        int discovered=0;
         for (int tier = 0; tier < kTierColumns; ++tier) {
             const Rarity rarity = tier == kLadderRarityCount ? Rarity::Ascendant : clampRarity(tier);
             if (mobRarity && rarity != *mobRarity) continue;
@@ -1173,8 +1177,12 @@ bool GalleryPanel::render(MenuContext& ctx) {
                 // Segment hits credit the whole animal. Preserve any older body tally.
                 cell.kills = std::max(cell.kills, profile.killCount(leech, rarity));
             }
+            totalKills+=cell.kills;
+            discovered+=cell.kills>0;
             cells.push_back(cell);
         }
+        labels.back().kills=totalKills;
+        labels.back().tiers=discovered;
         y += cellStep;
     };
     const int catalogColumns = std::max(1, static_cast<int>(view.w / 150.0));
@@ -1282,7 +1290,15 @@ bool GalleryPanel::render(MenuContext& ctx) {
         TextStyle style = galleryStyle(label.heading ? 19.0 : 14.0,
                                        label.heading ? 0xFFD700u : kPaper);
         style.baseline = Baseline::Middle;
-        text(canvas, label.text, startX + 3.0, panel.y + label.y - scroll_.offset, style);
+        const double baseline=panel.y+label.y-scroll_.offset;
+        text(canvas, label.text, startX+3.0,baseline,style);
+        if (label.kills>0) {
+            style.align=Align::Right;
+            style.size=11;
+            style.fill=0xD1EDD8u;
+            text(canvas,std::to_string(label.tiers)+trEnZh(" tiers  /  "," 种品质  /  ")+
+                std::to_string(label.kills)+trEnZh(" kills"," 次击杀"),startX+cellStep*kTierColumns-5,baseline,style);
+        }
     }
 
     const double catalogColumnWidth = view.w / catalogColumns;

@@ -1577,6 +1577,7 @@ void App::returnToTitle() {
 }
 
 void App::logout() {
+    sprites_.resetPreviews();
     // Not leaveToTitle(): that lands on the lobby, which is the one screen a
     // logged-out client must not be on. The body itself is NetClient's to take
     // off the server -- it leaves the game before it sends the logout, because

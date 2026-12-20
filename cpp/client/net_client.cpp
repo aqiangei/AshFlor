@@ -114,6 +114,7 @@ const char* serverMessageName(std::uint8_t id) {
         case net::ServerMessage::CraftResult:         return "craftResult";
         case net::ServerMessage::PracticeBoard:       return "practiceBoard";
         case net::ServerMessage::RiftStatus:          return "riftStatus";
+        case net::ServerMessage::CollectionState:     return "collectionState";
         case net::ServerMessage::WaveRoomStatus:      return "waveRoomStatus";
         case net::ServerMessage::Leaderboard:         return "leaderboard";
         case net::ServerMessage::Pong:                return "pong";
@@ -401,6 +402,7 @@ void NetClient::forgetAccount() {
     pyramidMapRevealed = false;
     shopLockMask=0;lockedShopRotation=-1;lockedShopOffers.clear();currentShopRotation=-1;currentShopOffers.clear();dropBonusStreak=0;dropBonusMultiplier=1;dropBonusUntil=dropBonusNextClaim=dropBonusUpdatedAt=0;dropBonusPaused=false;dropBonusCountdownRate=net::kTicksPerSecond;
     waveRoomStatus = {};
+    collection = {};
     oracleOutcome_ = OracleOutcome{};
     oracleShopForecast_.reset();
     oracleReadyAtMillis_ = 0;
@@ -1579,6 +1581,20 @@ void NetClient::onMessage(net::Connection& connection, ByteReader& reader) {
         case net::ServerMessage::Revived:      handleRevived(reader); break;
         case net::ServerMessage::CraftResult:  handleCraftResult(reader); break;
         case net::ServerMessage::PracticeBoard: handlePracticeBoard(reader); break;
+        case net::ServerMessage::CollectionState: {
+            CollectionState next;
+            next.coins=reader.u32();
+            next.style=reader.u8();
+            const auto rows=reader.u8();
+            if (rows>next.progress.size() || next.style>rows) break;
+            for (int i=0;i<rows;++i) {
+                next.progress[i]=reader.u32();
+                next.unlocked[i]=reader.boolean();
+            }
+            next.ready=true;
+            if (reader.ok()) collection=next;
+            break;
+        }
         case net::ServerMessage::WaveRoomStatus: {
             const auto occupied = reader.u8();
             const bool capped = reader.u8() != 0;

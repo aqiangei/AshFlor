@@ -4748,6 +4748,8 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
             double swing = swingDamage(world, baseDamage * beanDamageScale, source.critDamage, victim);
             if (source.isPetal) {
                 const auto& id = registry.petal(world.get<PetalInstance>(source.attacker).configIndex).id;
+                if (wild && id=="prism_mirror")
+                    swing+=std::clamp(bodyDamageOf(world,registry,victim),0.0,std::max(0.0,swing));
                 if (id == "magic_iris") {
                     const auto* affliction = world.tryGet<Afflictions>(poolOwner(world, victim));
                     swing = affliction && affliction->poisoned(nowMillis) ? std::min(swing, affliction->poisonPerSecond * world.get<PetalInstance>(source.attacker).combinationStrength) : 0.0;
@@ -5804,10 +5806,11 @@ void CombatSystem::prepareShotImpacts(World& world, const SpatialGrid& grid,
 
 void CombatSystem::reflectShotsOffMirrors(World& world, const ContentRegistry& content) {
     const std::uint16_t mirrorIndex = content.petalIndex("void_mirror");
-    if (mirrorIndex >= content.petalCount()) return;
+    const auto prismIndex=content.petalIndex("prism_mirror");
+    if (mirrorIndex>=content.petalCount() && prismIndex>=content.petalCount()) return;
     mirrors_.clear();
     queries_->petals.each([&](Entity e, PetalInstance& petal, Transform& at, Body& body) {
-        if (petal.configIndex != mirrorIndex || world.has<Dead>(e)) return;
+        if ((petal.configIndex != mirrorIndex && petal.configIndex != prismIndex) || world.has<Dead>(e)) return;
         if (!world.isAlive(petal.owner) || world.has<Dead>(petal.owner)) return;
         mirrors_.push_back({petal.owner, at.position, 4.0 * body.radius,
                             petalTier(petal.rarity), at.realm});
@@ -6039,6 +6042,17 @@ void CombatSystem::tickProjectiles(World& world, const SpatialGrid& grid,
             const bool victimIsMob = world.has<MobTag>(impact.victim);
 
             double shotDamage = damage;
+            // A two-second primer belongs to the mob. A different bolt consumes it.
+            unsigned char element=0, prior=0;
+            if (victimIsMob && ammoId.size()>=9 && ammoId.substr(ammoId.size()-6)=="_stick" &&
+                isWildMob(world,impact.victim)) {
+                element=ammoId=="fire_stick"?1:ammoId=="ice_stick"?2:ammoId=="poison_stick"?3:
+                    ammoId=="lightning_stick"?4:ammoId=="glitch_stick"?5:0;
+                const auto* state=world.tryGet<Afflictions>(impact.victim);
+                if (element && state && state->elementUntil>nowMillis && state->element!=element)
+                    prior=state->element;
+                if (prior) shotDamage*=element==5 || prior==5 ? 2.0 : 1.5;
+            }
             const auto* mods = hasStats ? world.tryGet<PlayerModifiers>(owner) : nullptr;
             if (mods && petalTier(rarity) <= mods->magicOpalTier)
                 if (const auto* roll = world.tryGet<MagicOpalRoll>(owner)) shotDamage *= roll->multiplier;
@@ -6054,6 +6068,14 @@ void CombatSystem::tickProjectiles(World& world, const SpatialGrid& grid,
                 : impact.at;
             DamageResult hit = applyDamageWithRuby(world, impact.victim, shot.entity, shotDamage,
                                                    nowMillis, hitKind, impact.victim, numberAt);
+            if (element && hit.applied>0 && !hit.killed && isStanding(world,impact.victim)) {
+                auto& state=world.ensure<Afflictions>(impact.victim);
+                state.element=prior?0:element;
+                state.elementUntil=prior?0:nowMillis+2000.0;
+                if (element==1) applyBurn(world,impact.victim,owner,damage*0.1,nowMillis);
+                if (element==2) applySlow(world,impact.victim,0.8,1000,rarity,nowMillis,true,false);
+                if (element==3) applyPoison(world,impact.victim,owner,damage*0.15,2000,nowMillis);
+            }
             // A shot of zero is refused before applyDamage rolls evasion, and
             // its riders below land regardless -- so it is rolled here, as a
             // zero-damage petal's swing is in resolveMelee.

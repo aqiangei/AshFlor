@@ -77,6 +77,12 @@
 
 namespace flix {
 
+inline constexpr double waveRadiusLimit(Rarity rarity) {
+    if (rarity == Rarity::Apex) return 190.0;
+    if (rarity == Rarity::Unique) return 165.0;
+    return 145.0;
+}
+
 struct SquadEntityIndex;
 
 // ---------------------------------------------------------------------------
@@ -592,7 +598,7 @@ public:
     /// mob standing somewhere legal.
     ///
     /// Wave and dungeon inhabitants spawn independently of outdoor boss clocks.
-    enum class MobSpawnScope { World, Wave, DungeonBrood };
+    enum class MobSpawnScope { World, Wave, DungeonBrood, Calamity };
     Entity spawnMob(World& world, const Terrain& terrain, const ContentRegistry& content,
                     std::uint16_t mobIndex, Rarity rarity, Vec2 position, Realm realm,
                     double nowMillis, Rng& rng, MobSpawnScope scope = MobSpawnScope::World);
@@ -1049,7 +1055,8 @@ private:
                       double nowMillis, Rng& rng, int depth, std::uint16_t zone,
                       std::optional<double> facing = std::nullopt, bool clockGated = true,
                       bool announce = true, bool prestigePromotion = false,
-                      const WakeClearance* wakeClearance = nullptr, bool inheritNestTier = false);
+                      const WakeClearance* wakeClearance = nullptr, bool inheritNestTier = false,
+                      bool waveBody = false);
 
     /// Lays a centipede's body out behind its head, each segment linked to the
     /// one in front. Driven from spawnMobAt so that every path to a head --
@@ -1061,7 +1068,7 @@ private:
     /// outside a band; it is the rest of one spawned inside it.
     void spawnBodyChain(World& world, const Terrain& terrain, const ContentRegistry& content,
                         Entity head, const MobConfig& config, Rarity rarity, Vec2 headPosition,
-                        Realm realm, double headAngle, double nowMillis, Rng& rng, int depth);
+                        Realm realm, double headAngle, double nowMillis, Rng& rng, int depth, bool waveBody);
 
     /// The seeds of a mob's ammunition ring, one entity per seat.
     ///
@@ -1078,7 +1085,7 @@ private:
     /// directly behind her.
     Entity spawnEscort(World& world, const Terrain& terrain, const ContentRegistry& content,
                        std::uint16_t childIndex, Rarity nestRarity, Vec2 at, Realm realm,
-                       Entity parent, double nowMillis, Rng& rng, int depth);
+                       Entity parent, double nowMillis, Rng& rng, int depth, bool waveBody = false);
 
     World* boundWorld_ = nullptr;
     std::optional<Query<MobTag, Transform, Body, MobType, AmbientMob>> ambient_;

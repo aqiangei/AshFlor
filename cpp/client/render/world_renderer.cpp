@@ -848,6 +848,7 @@ private:
 
 bool WorldRenderer::hiddenByOptions(const RemoteEntity& entity) const {
     const bool foreign = (entity.spawnFlags & net::SpawnForeign) != 0;
+    if (options.hideOtherProjectiles && foreign && entity.kind == net::EntityKind::Projectile) return true;
     // Pet and projectile visibility follows the projectile's owner.
     if ((entity.spawnFlags & net::SpawnIsPet) != 0)
         return foreign ? options.hideOtherPets : options.hideOwnPets;
@@ -2608,6 +2609,11 @@ void WorldRenderer::drawFlower(Canvas& canvas, const RemoteEntity& entity, const
     // larger than the browser build's, which never grows one.
     const double radius = kFlowerArtRadius * playerSizeMultiplier(entity) * zoom;
     if (radius <= 0.5) return;
+    const unsigned disguise=entity.renderFlags>>16;
+    if (disguise && content_ && disguise<=content_->mobCount() && sprites_ && sprites_->mobDrawable(disguise-1)) {
+        sprites_->drawMob(canvas,disguise-1,Rarity::Common,screen.x,screen.y,radius*2,entity.angle,timeSeconds);
+        return;
+    }
     const double scale = radius / kFlowerArtRadius;
 
     const auto paintBody = [&](Canvas& target) {
@@ -2793,8 +2799,17 @@ void WorldRenderer::drawPlayerPlate(Canvas& canvas, const RemoteEntity& entity,
         // pen sits on the alphabetic baseline.
         style.baseline = ui::Baseline::Alphabetic;
         if (!entity.name.empty()) {
-            ui::text(canvas, entity.name, left, barY - 4.0 * zoom,
-                     ui::playerLabelStyle(style, entity.bestRarity));
+            style = ui::playerLabelStyle(style, entity.bestRarity);
+            const unsigned medal = (entity.renderFlags >> 8) & 63u;
+            if (medal) {
+                // One text pass, even for animated colours. No extra glyph textures.
+                const double phase = medal * 2.39996 + (medal > 15 ? timeSeconds * 1.8 : 0);
+                const auto channel = [&](double offset) {
+                    return static_cast<unsigned>(177 + 78 * std::cos(phase + offset));
+                };
+                style.fill = channel(0) << 16 | channel(2.094) << 8 | channel(4.189);
+            }
+            ui::text(canvas, entity.name, left, barY - 4.0 * zoom, style);
         }
     }
 
@@ -4120,6 +4135,13 @@ void WorldRenderer::drawMobBody(Canvas& canvas, const Camera& camera, const MobD
     const double visualScale = (config && config->visualScale > 0) ? config->visualScale : 1.0;
     // The real clock, not the pose's: a florr painter keeps its own tempo and
     // blends in its own hurry from `aggro`.
+    if (!mob.chasing && !mob.pet && config && config->id=="lurker" && sprites_) {
+        const auto bush = content_->mobIndex("bush");
+        if (bush!=kInvalidIndex && sprites_->mobDrawable(bush)) {
+            sprites_->drawMob(canvas,bush,mob.rarity,screen.x,screen.y,diameter,0,timeSeconds);
+            return;
+        }
+    }
     MobMotion motion = mobMotion(mob, clockSeconds);
 
     canvas.save();
@@ -4298,6 +4320,7 @@ void WorldRenderer::drawMobLabel(Canvas& canvas, const Camera& camera, const Mob
     const double zoom = camera.zoom();
     const Vec2 screen = camera.worldToScreen(mob.position);
     const MobConfig* config = content_ ? &content_->mob(mob.typeIndex) : nullptr;
+    if (config && config->id=="lurker" && !mob.chasing && !mob.pet) return;
     // A chain's body bead is florr's one unlabelled mob: a bar, and no name,
     // tier or "Summon" to go with it.
     const bool labelled = config == nullptr || !config->chainBody;
@@ -5578,6 +5601,7 @@ void WorldRenderer::draw(Canvas& canvas, const EntityMap& entities, const Camera
     sacrificedMobs_.clear();
     for (const auto& entry : entities) {
         const auto& entity = entry.second;
+        if (entity.kind == net::EntityKind::Projectile && hiddenByOptions(entity)) continue;
         const auto kind = layerOf(entity);
         if (kind == net::EntityKind::Mob) {
             if (options.hideGamblerPetals && isGamblerRing(entity)) continue;

@@ -181,6 +181,7 @@ const std::array<MenuMeta, kMenuCount> kMenus = {{
     {"Assets", Key::Unknown},
     {"Account", Key::Unknown},
     {"Wave", Key::Unknown},
+    {"Medals", Key::Unknown},
 }};
 
 /// Every rebindable action, indexed by ControlAction, in the browser's
@@ -808,6 +809,7 @@ bool ClientSettings::load(const std::string& path) {
             render.damageNumberUnit = static_cast<WorldRenderer::DamageNumberUnit>(number);
         else if (key == "hitboxes") render.hitboxes = number != 0;
         else if (key == "hideOtherPetals") render.hideOtherPetals = number != 0;
+        else if (key == "hideOtherProjectiles") render.hideOtherProjectiles = number != 0;
         else if (key == "hideOwnPetals") render.hideOwnPetals = number != 0;
         else if (key == "mobDeathAnimation") render.mobDeathAnimation = number != 0;
         else if (key == "smoothImages") render.smoothImages = number != 0;
@@ -931,6 +933,7 @@ bool ClientSettings::save(const std::string& path) const {
          << "showNotificationBadge " << (showNotificationBadge ? 1 : 0) << '\n'
          << "hitboxes " << (render.hitboxes ? 1 : 0) << '\n'
          << "hideOtherPetals " << (render.hideOtherPetals ? 1 : 0) << '\n'
+         << "hideOtherProjectiles " << (render.hideOtherProjectiles ? 1 : 0) << '\n'
          << "hideOwnPetals " << (render.hideOwnPetals ? 1 : 0) << '\n'
          << "mobDeathAnimation " << (render.mobDeathAnimation ? 1 : 0) << '\n'
          << "smoothImages " << (render.smoothImages ? 1 : 0) << '\n'
@@ -1054,6 +1057,7 @@ void MenuSystem::toggle(MenuId id) {
         case MenuId::AdminDb:     adminDb_.reset(); break;
         case MenuId::AdminDashboard: adminDashboard_.reset(); break;
         case MenuId::Assets:      assets_.reset(); break;
+        case MenuId::Medals:      medals_.reset(); break;
         case MenuId::Wave:        wave_.reset(); break;
         case MenuId::Account:     account_.reset(); break;
         default: break;
@@ -1323,7 +1327,7 @@ Rect SkinsPanel::bounds(int w, int h) {
     return cornerPanel(preferredWidth(), SkinsPanel::preferredHeight(), kMenuCornerY, w, h);
 }
 Rect WavePanel::bounds(int w, int h) {
-    return cornerPanel(390.0, 236.0, kMenuCornerY, w, h);
+    return cornerPanel(390.0, 282.0, kMenuCornerY, w, h);
 }
 Rect LeaderboardPanel::bounds(int w, int h) {
     return cornerPanel(preferredWidth(), 500.0, kMenuCornerY, w, h);
@@ -1382,6 +1386,11 @@ Rect MenuSystem::panelBounds(MenuId id, int viewWidth, int viewHeight) const {
         case MenuId::AdminDb:       return AdminDbPanel::bounds(viewWidth, viewHeight);
         case MenuId::AdminDashboard: return AdminDashboardPanel::bounds(viewWidth, viewHeight);
         case MenuId::Assets:        return AssetsPanel::bounds(viewWidth, viewHeight);
+        case MenuId::Medals: {
+            const double w = std::min(474.0, viewWidth - 14.0);
+            return {viewWidth >= w + kMenuInsetX ? kMenuInsetX : kMenuCornerX,
+                    kMenuCornerY, w, std::min(520.0, viewHeight - kMenuCornerY - 8.0)};
+        }
         case MenuId::Wave:          return WavePanel::bounds(viewWidth, viewHeight);
         case MenuId::Account:       return AccountPanel::bounds(viewWidth, viewHeight);
         default:                    return listPanel(380.0, viewWidth, viewHeight);
@@ -1439,6 +1448,7 @@ const std::array<MenuSystem::StripSlot, kStripSlotCount>& MenuSystem::strip() {
         {MenuId::AdminDashboard, A::OpenMenu, "admin",        true,  kAdminDashboardSkin.fill,
          kAdminDashboardSkin.border},
         {MenuId::None,          A::Exit,     "exit_button",   true,  0xFF0000u, 0xCC0000u},
+        {MenuId::Medals,        A::OpenMenu, "medals",        false, 0x1BA690u, 0x137867u},
         {MenuId::Inventory,     A::OpenMenu, "inventory",     false, 0x00B3FFu, 0x008FCCu},
         {MenuId::Talents,       A::OpenMenu, "skills",        false, 0x9D4EDDu, 0x7E3EB1u},
         {MenuId::Crafting,      A::OpenMenu, "craft",         false, 0xFF9D00u, 0xCC7E00u},
@@ -1611,7 +1621,7 @@ void MenuSystem::drawIconStrip(Canvas& canvas, Window& window, double timeSecond
             rim = kAssemblerSkin.border;
         }
 
-        const SvgDocument* glyph = slot.action == StripAction::Qq ? nullptr : icon(ui::menuIconIndex(slot.icon));
+        const SvgDocument* glyph = (slot.action == StripAction::Qq || slot.menu == MenuId::Medals) ? nullptr : icon(ui::menuIconIndex(slot.icon));
         const auto paintButton = [&](Canvas& target, Rect button) {
             // Two filled rects rather than a stroke: the face keeps the frame's own
             // rounding one step tighter, where a centred stroke would blow the
@@ -1650,6 +1660,29 @@ void MenuSystem::drawIconStrip(Canvas& canvas, Window& window, double timeSecond
                 drawRemoteImage(target, QQ_LOGO_DATA, button.x + (button.w - style.glyph) * 0.5,
                                 button.y + (button.h - style.glyph) * 0.5, style.glyph, style.glyph);
 
+            } else if (slot.menu == MenuId::Medals) {
+                const double cx = button.x + button.w * .5, cy = button.y + button.h * .5;
+                target.save();
+                target.translate(cx, cy);
+                for (int sign : {-1, 1}) {
+                    target.save();
+                    target.rotate(sign * .38);
+                    fillQuadRound(target, {-5,-21,10,22}, 1.5, 0xFFF0CBu);
+                    fillQuadRound(target, {-3,-21,6,22}, 1, 0xF35D49u);
+                    target.restore();
+                }
+                fillQuadRound(target, {-14,-6,28,28}, 14, 0x975621u);
+                fillQuadRound(target, {-14,-8,28,28}, 14, 0xFFE48Au);
+                fillQuadRound(target, {-11,-5,22,22}, 11, 0xF9AC31u);
+                target.beginPath();
+                for (int j=0;j<10;++j) {
+                    const double a = (j-2.5)*0.6283185307, radius = (j%2 ? 4.4 : 9.5);
+                    if (j) target.lineTo(radius*std::cos(a), 6+radius*std::sin(a));
+                    else target.moveTo(0,-3.5);
+                }
+                setFill(target, 0xFFF7D1u);
+                target.fill();
+                target.restore();
             } else if (glyph) {
                 glyph->renderFitted(target, static_cast<float>(button.x + (button.w - style.glyph) * 0.5),
                                     static_cast<float>(button.y + (button.h - style.glyph) * 0.5),
@@ -3504,6 +3537,7 @@ void MenuSystem::renderOpenPanel(Canvas& canvas, Window& window, NetClient& net,
         case MenuId::AdminDb:     keepOpen = adminDb_.render(ctx); break;
         case MenuId::AdminDashboard: keepOpen = adminDashboard_.render(ctx); break;
         case MenuId::Assets:      keepOpen = assets_.render(ctx); break;
+        case MenuId::Medals:      keepOpen = medals_.render(ctx); break;
         case MenuId::Wave:        keepOpen = wave_.render(ctx); break;
         case MenuId::Account:     keepOpen = account_.render(ctx); break;
         default: break;

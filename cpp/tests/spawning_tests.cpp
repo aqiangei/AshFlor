@@ -7585,3 +7585,25 @@ TEST(a_wild_speed_scale_of_zero_spawns_the_mob_stationary) {
         CHECK(sim.world.get<MobAi>(e).kind == AiKind::Hostile);
     }
 }
+
+TEST(wave_pharaoh_bounds_escorts_without_extra_wave_credit) {
+    const auto pharaoh = shipped().mobIndex("pharaoh_beetle");
+    const auto mummy = shipped().mobIndex("mummy_beetle");
+    for (const auto rarity : {Rarity::Super, Rarity::Unique, Rarity::Apex}) {
+        Sim sim;
+        const Entity parent = sim.spawner.spawnMob(sim.world, sim.terrain, shipped(), pharaoh,
+                                                   rarity, kCentre, Realm::Overworld, 0.0, sim.rng, SpawnSystem::MobSpawnScope::Wave);
+        sim.world.add<WaveEnemy>(parent, WaveEnemy{});
+        sim.tick({kCentre});
+        const auto& children = sim.world.get<Spawner>(parent).children;
+        CHECK_EQ(children.size(), std::size_t{1});
+        if (children.size() != 1) continue;
+        const Entity escort = children.front();
+        CHECK_EQ(sim.world.get<MobType>(escort).configIndex, mummy);
+        CHECK(sim.world.get<Body>(escort).radius <= waveRadiusLimit(sim.world.get<MobType>(escort).rarity));
+        CHECK(!sim.world.has<WaveEnemy>(escort));
+        const double clearance = sim.world.get<Body>(parent).radius + sim.world.get<Body>(escort).radius;
+        CHECK(distanceSq(sim.world.get<Transform>(parent).position,
+                         sim.world.get<Transform>(escort).position) >= clearance * clearance);
+    }
+}

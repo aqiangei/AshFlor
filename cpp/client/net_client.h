@@ -957,6 +957,13 @@ public:
         bool dailyCapReached = false;
     } waveRoomStatus;
     void requestWaveRoomStatus();
+    struct CollectionState {
+        bool ready=false;
+        std::uint32_t coins=0;
+        int style=0;
+        std::array<std::uint32_t,64> progress{};
+        std::array<bool,64> unlocked{};
+    } collection;
     /// The map grid the server sent, plus the collision SHAPES this client
     /// read out of its own copy of the map. See setWorldMaps().
     const Terrain& terrain() const { return terrain_; }

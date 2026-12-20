@@ -42,6 +42,7 @@ enum class SessionStage : std::uint8_t {
 };
 
 struct Session {
+    double nextCollectionMillis = 0;
     bool traderAuthorized = false;
     net::ConnectionId connection = 0;
     SessionStage stage = SessionStage::Greeting;

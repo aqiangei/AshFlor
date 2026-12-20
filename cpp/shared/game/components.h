@@ -348,6 +348,8 @@ struct Afflictions {
     /// alike. It is a lockout rather than a rate, so there is nothing to sum.
     double noHealUntilMillis = 0;
 
+    double elementUntil = 0;
+    unsigned char element = 0;
     bool poisoned(double nowMillis) const { return nowMillis < poisonUntilMillis && poisonPerSecond > 0; }
     bool slowed(double nowMillis) const { return nowMillis < slowUntilMillis && slowFactor < 1.0; }
     bool webbed(double nowMillis) const {
@@ -701,6 +703,10 @@ struct PlayerVisuals {
         return corrupted || equippedCorruption || nearbyCorruption;
     }
     bool canSeeGhost(Rarity rarity) const { return ghostSightTier >= petalTier(rarity); }
+    std::uint8_t medalStyle = 0;
+    std::uint16_t disguise = 0; // one-based mob index
+    Realm disguiseRealm = Realm::Overworld;
+    double disguiseUntil = 0;
 };
 
 /// Passive bonuses summed from equipped petals each tick.
@@ -865,6 +871,8 @@ struct PlayerModifiers {
     bool controlsPets = false;
     Rarity petControlRarity = Rarity::Common;
     int coordinateControlTier = -1; ///< Inclusive Coordinate tier, or -1 without it.
+    std::uint16_t disguise = 0;
+    int disguiseTier = 0;
 };
 
 /// What a player's replication is cut to. Which space the player is in is

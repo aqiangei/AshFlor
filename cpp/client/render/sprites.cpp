@@ -1,4 +1,6 @@
 #include "client/render/sprites.h"
+#include "client/render/skin_render.h"
+#include "shared/game/skin_format.h"
 
 #include <algorithm>
 #include <cctype>
@@ -404,6 +406,17 @@ std::vector<std::string> artworkPalettes(const std::string& source) {
 /// `kSpongeArt`; any other string is returned unchanged. Mirrors the browser
 /// build's resolveSpongeImage().
 std::string resolveArtwork(const std::string& source) {
+    // The lurking flower uses the bush painter at rest. Cache its exposed face once.
+    if (source == "$flower") {
+        return R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+          <g stroke="#965326" stroke-width="4" fill="#efa333" stroke-linejoin="round">
+            <path d="M50 22 Q62 -8 73 21 Q103 11 90 41 Q111 63 82 69 Q84 100 56 86 Q34 108 26 78 Q-5 80 10 52 Q-7 27 24 26 Q29 -3 50 22Z"/>
+            <circle cx="50" cy="50" r="34" fill="#ffe16b"/>
+          </g>
+          <path d="M30 36L44 42M70 36L56 42M39 65Q50 54 61 65" fill="none" stroke="#4b2b22" stroke-width="5" stroke-linecap="round"/>
+          <g fill="#4b2b22"><ellipse cx="39" cy="47" rx="4" ry="7"/><ellipse cx="61" cy="47" rx="4" ry="7"/></g>
+        </svg>)svg";
+    }
     static const std::string kMarker = "$sponge:";
     if (source.compare(0, kMarker.size(), kMarker) != 0) return source;
     const std::string palette = source.substr(0, source.find(';'));
@@ -882,10 +895,33 @@ const SpriteCache::Sprite& SpriteCache::mobSprite(std::uint16_t index, Rarity ra
     return sprite.petal ? petalSprite(*sprite.petal, rarity) : sprite;
 }
 
+bool SpriteCache::previewArt(bool mob,std::uint16_t index,const CustomSkin& skin) {
+    if (skin.shapes.empty() || index>=(mob?mobs_.size():petals_.size())) return false;
+    auto tile=std::make_shared<Canvas>(Canvas::createVirtual(192,192));
+    if (!tile->canDraw()) return false;
+    tile->save();
+    tile->translate(96,96);
+    renderSkinShapes(*tile,skin.shapes,78);
+    tile->restore();
+    (mob?mobPreview_:petalPreview_)={index,std::move(tile)};
+    return true;
+}
+
+void SpriteCache::Preview::paint(Canvas& canvas,double x,double y,double diameter,double angle) const {
+    canvas.save();
+    canvas.translate(static_cast<float>(x),static_cast<float>(y));
+    canvas.rotate(static_cast<float>(angle));
+    const float side=static_cast<float>(diameter);
+    canvas.drawCanvas(*tile,-side/2,-side/2,side,side);
+    canvas.restore();
+}
+
 void SpriteCache::drawMob(Canvas& canvas, std::uint16_t index, Rarity rarity, double x, double y,
                           double diameter, double rotation, double timeSeconds, bool mirrored,
                           double worldRadius, Vec2 gaze, const MobMotion* motion) const {
     if (index >= mobs_.size()) return;
+    if (mobPreview_.index==index && mobPreview_.tile)
+        return mobPreview_.paint(canvas,x,y,diameter,rotation);
     const double aligned = rotation + mobs_[index].facingOffset;
     draw(canvas, mobSprite(index, rarity), x, y, diameter, aligned, timeSeconds, mirrored,
          worldRadius, gaze, motion);
@@ -1048,6 +1084,8 @@ void SpriteCache::drawPetal(Canvas& canvas, std::uint16_t index, Rarity rarity, 
                             double y, double diameter, double rotation,
                             double timeSeconds) const {
     if (index >= petals_.size()) return;
+    if (petalPreview_.index==index && petalPreview_.tile)
+        return petalPreview_.paint(canvas,x,y,diameter,rotation);
     draw(canvas, petalSprite(index, rarity), x, y, diameter, rotation, timeSeconds, false, 0.0);
 }
 

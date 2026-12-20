@@ -2698,6 +2698,12 @@ TEST(another_players_petals_pets_and_shots_are_marked_as_theirs) {
     const auto hidden = [&](Entity e) {
         return renderer.hiddenByOptions(client.entities().at(netIdOf(f.world, e)));
     };
+    CHECK(!hidden(herShot) && !hidden(herPetsShot));
+    renderer.options.hideOtherProjectiles = true;
+    CHECK(hidden(herShot) && hidden(herPetsShot));
+    CHECK(!hidden(herPetal) && !hidden(herPet));
+    CHECK(!hidden(wildShot) && !hidden(myPetsShot));
+    renderer.options.hideOtherProjectiles = false;
     CHECK(!hidden(herPetal) && !hidden(herPet));
 
     renderer.options.hideOtherPetals = true;
