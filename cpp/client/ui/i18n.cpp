@@ -226,6 +226,7 @@ const char* menuTitle(MenuId id) {
         case MenuId::AdminDashboard: return tr(Msg::Admin);
         case MenuId::Assets: return tr(Msg::Assets);
         case MenuId::Wave: return "波次试炼";
+        case MenuId::Medals: return trEnZh("Medals & hunts", "成就与狩猎");
         case MenuId::Account: return tr(Msg::Account);
         default: return "";
     }

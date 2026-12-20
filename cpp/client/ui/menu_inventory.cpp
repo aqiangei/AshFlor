@@ -1652,6 +1652,10 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         special("每组基础数量：", "Base petals per cluster: ", stats.count);
         const int count = orbitPetalCopies(stats.count, &skills, slot, petalTier(rarity), config.stackable);
         special("天赋后每组数量（未计裂变）：", "Petals per cluster with talents (before fission): ", count);
+        if (count>1 && damage>0 && !config.projectile.present) {
+            special("单片接触伤害：", "Contact damage per piece: ",damage);
+            special("全组同时命中合计（未计裂变）：", "All pieces hitting once (before fission): ",damage*count);
+        }
     }
     if (config.id == "blood_stinger" || config.id == "magic_blood_stinger") {
         lines.push_back({chinese
@@ -1737,6 +1741,21 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     if (config.id == "observer") lines.push_back({chinese ?
         "机械导弹发射时自动瞄准同地图内的敌方目标。" :
         "Mecha Missiles automatically aim at hostile targets in the same map on launch.",12.0});
+    if (config.id == "clover") {
+        if (craftsOutOf(rarity) && rarity != Rarity::PermanentHyper) {
+            const std::string route = std::string(rarityTr(rarity)) + " → " + rarityTr(upgradeRarity(rarity));
+            lines.emplace_back(std::string(chinese ? "主栏合成加成：" : "Primary bar craft bonus: ") + route, 12.0);
+            char value[128];
+            auto points = [&](int n) { return 100.0 * (equippedCraftChance(rarity,n) - craftSuccessChance(rarity)); };
+            std::snprintf(value, sizeof value, chinese ? "每枚 +%.2f 个百分点，上限 +%.2f 个百分点" :
+                "+%.2f percentage points each, +%.2f max", points(1), points(kLoadoutActiveSlots));
+            TooltipLine bonus{value, 12.0};
+            bonus.maxWidth = 280.0;
+            lines.push_back(bonus);
+        } else {
+            lines.push_back({chinese ? "本品质不增加合成成功率。" : "No crafting bonus at this tier.", 12.0});
+        }
+    }
     if (stats.modifiers.luck != 0.0) {
         const bool positiveLuck = stats.modifiers.luck > 0;
         const char* label = chinese ? (positiveLuck ? "幸运加成：+" : "幸运变化：")

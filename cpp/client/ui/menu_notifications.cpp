@@ -23,6 +23,8 @@
 #include <vector>
 
 #include "client/ui/chat_i18n.h"
+#include "client/render/sprites.h"
+#include "shared/game/config.h"
 #include "client/ui/menu_theme.h"
 #include "client/ui/menus.h"
 #include "client/ui/text.h"
@@ -374,7 +376,7 @@ bool NotificationsPanel::render(MenuContext& ctx) {
         for (std::size_t i = 0; i < entries.size(); ++i) {
             const auto& notice = entries[i];
             layout.visible.push_back(i);
-            layout.lines.push_back(wrapMessage(localizeNotificationText(notice.message, notice.petalId), width));
+            layout.lines.push_back(wrapMessage(localizeNotificationText(notice.message, notice.petalId.rfind("mob:",0)==0 ? "" : notice.petalId), width-(notice.petalId.empty()?0:40)));
             layout.height += cardHeight(layout.lines.back().size()) + kCardGap;
         }
         if (hasMore) layout.height += 30.0;
@@ -483,6 +485,15 @@ bool NotificationsPanel::render(MenuContext& ctx) {
                 canvas.fillRect(static_cast<float>(card.x), static_cast<float>(card.y), 4.0f,
                                 static_cast<float>(card.h));
 
+                const bool mob=notice.petalId.rfind("mob:",0)==0;
+                if (!notice.petalId.empty()) {
+                    const auto index=mob ? content().mobIndex(notice.petalId.substr(4)) : content().petalIndex(notice.petalId);
+                    if (index!=kInvalidIndex) {
+                        const double x=card.x+kTextInset+16, y=card.y+26;
+                        if (mob) ctx.sprites.drawMob(canvas,index,Rarity::Ascendant,x,y,30,0,ctx.timeSeconds);
+                        else ctx.sprites.drawPetal(canvas,index,Rarity::Super,x,y,30,0,ctx.timeSeconds);
+                    }
+                }
                 TextStyle body;
                 body.size = kMessageSize;
                 body.fill = kPaper;
@@ -490,7 +501,7 @@ bool NotificationsPanel::render(MenuContext& ctx) {
                 for (const std::string& line : lines) {
                     // A wrap that produced an empty line still costs its pitch.
                     if (line.find_first_not_of(" \t\r\n") != std::string::npos) {
-                        messageText(canvas, line, card.x + kTextInset, lineY, body);
+                        messageText(canvas, line, card.x + kTextInset + (notice.petalId.empty()?0:40), lineY, body);
                     }
                     lineY += kLinePitch;
                 }

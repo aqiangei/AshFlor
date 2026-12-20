@@ -23,6 +23,8 @@
 // answered by the server.
 
 #include "client/app.h"
+#include "shared/game/config.h"
+#include <sstream>
 #include "client/ui/chat_i18n.h"
 #include "client/ui/content_i18n.h"
 
@@ -239,6 +241,10 @@ constexpr ChatCommand kChatCommands[] = {
     {"/dungeon-leave", "Leave the termite mound", false},
     {"/wave", "Wave challenge: start / join code / leave", false},
     {"/biome", "Show the most populated biome", false},
+    {"/art", "本机试穿 · /art mob bee 或 /art petal basic，/art clear 还原", false},
+    {"/ach", "成就手册 · /ach 页码，/style 编号佩戴名牌", false},
+    {"/style", "佩戴已解锁名牌，0 恢复默认", false},
+    {"/hunt", "狩猎商店 · /hunt roll 消耗 5 币", false},
     {"/boss-timers", "Show each biome's unique/apex cooldown", false},
     {"/hyper-abandon", "List or relinquish a contested Hyper claim", false},
     {"/admin save", "Save player progress", true},
@@ -1150,6 +1156,28 @@ void App::drawTitleChat(Canvas& canvas, double time) {
 }
 
 bool App::handleClientCommand(const std::string& message) {
+    if (message=="/art" || message.rfind("/art ",0)==0) {
+        if (message=="/art clear") {
+            sprites_.resetPreviews();
+            net_.addLocalChat("工坊","已恢复默认外观。");
+            return true;
+        }
+        std::istringstream args(message.substr(4));
+        std::string kind,id;
+        args>>kind>>id;
+        const bool mob=kind=="mob";
+        const auto index=mob ? content().mobIndex(id) : content().petalIndex(id);
+        if ((mob || kind=="petal") && index!=kInvalidIndex) {
+            for (const auto& skin:net_.skinCatalog()) {
+                if (skin.id!=net_.equippedSkinId()) continue;
+                if (!sprites_.previewArt(mob,index,skin)) break;
+                net_.addLocalChat("工坊","试穿成功，仅自己可见。输入 /art clear 还原。");
+                return true;
+            }
+        }
+        net_.addLocalChat("工坊","先佩戴工坊皮肤，再输入 /art mob bee 或 /art petal basic。");
+        return true;
+    }
     // The dashboard is a panel like any other, toggled like one. Only for an
     // account the server calls an admin: anyone else's line goes to the
     // server, which answers it the way it answers any `/admin` from them.

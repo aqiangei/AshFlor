@@ -10,9 +10,18 @@ namespace {
 bool zh() { return language() == Language::Zh; }
 struct Pair { const char* id; const char* zh; };
 constexpr Pair kPetals[] = {
+    {"disguise", "伪装"},
+    {"prism_mirror", "棱镜"},
+    {"fire_stick", "燃焰法杖"},
+    {"ice_stick", "霜冻法杖"},
+    {"lightning_stick", "雷电法杖"},
+    {"poison_stick", "毒素法杖"},
+    {"glitch_stick", "故障法杖"},
+    {"magic_wand", "召唤魔杖"},
 #include "shared/game/petal_names_zh.inc"
 };
 constexpr Pair kMobs[] = {
+    {"lurker","潜伏者"},
 #include "canopy_kMobs.inc"
     {"grove_dewbug", "露珠瓢虫"},
     {"grove_seedling", "长脚草籽"},
@@ -1167,6 +1176,13 @@ constexpr Pair kMobDescs[] = {
 };
 
 const char* petalDescTr(const std::string& id, const char* fallback) {
+    if (id == "disguise") return trEnZh("Disguise yourself as a local creature every 20 seconds. Weaker creatures of that species up to Ultra ignore you until provoked.", "每20秒伪装成当地生物。低于花瓣品质且不超过究极的同类不会主动索敌，受击仍会反击。");
+    if (id == "prism_mirror") return trEnZh("Reflects hostile shots. The target's attack can add up to 100% contact damage.", "反射敌方弹幕。目标攻击力可使碰撞伤害最多提高100%。");
+    if (id == "guided_missile") return trEnZh("Tracks enemies in a forward cone after launch.", "发射后在前方锥形范围内追踪敌人。");
+    if (id == "magic_wand") return trEnZh("Summons 1 to 3 insects for 8 seconds. Each costs mana. All your wands share a cap of 3 insects.", "随机召唤1至3只昆虫助战8秒，按实际数量消耗魔力。所有召唤魔杖共用3只上限。");
+    if (id == "fire_stick" || id == "ice_stick" || id == "lightning_stick" ||
+        id == "poison_stick" || id == "glitch_stick")
+        return trEnZh("Marks wild enemies for 2 seconds. A different element consumes the mark for 1.5x damage, or 2x if either hit uses Glitch.", "标记野怪2秒。不同元素命中消耗标记并造成1.5倍伤害，故障参与时为2倍。");
     if (id == "avocado" && zh())
         return "主栏完整时，同档或更低品质的蛋新孵化出的宠物半径增加 8%。效果不叠加。试炼第 101 波起有小概率掉落。";
     if (id == "shovel")
@@ -1599,6 +1615,7 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
     return lookup(kPetalDescs, sizeof(kPetalDescs) / sizeof(kPetalDescs[0]), id, fallback);
 }
 const char* mobDescTr(const std::string& id, const char* fallback) {
+    if (id == "lurker") return trEnZh("Hides as a bush until it chases prey.", "看起来像灌木，发现猎物后会现身。");
     if (id == "silverfish")
         return trEnZh("Pushes a garbage bag through the sewers. If it loses its bag, it looks for another nearby before chasing flowers.",
                       "在下水道推着垃圾袋移动。失去垃圾袋后会先在附近寻找新的垃圾袋，找不到就追赶花朵。");

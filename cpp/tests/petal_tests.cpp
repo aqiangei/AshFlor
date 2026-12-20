@@ -5453,6 +5453,108 @@ TEST(a_moon_is_put_down_as_heavy_as_its_size_squared) {
     CHECK_NEAR(body.mass, (210.0 / 25.0) * (210.0 / 25.0), 1e-9);
 }
 
+TEST(flow_prism_reflects_only_supported_tiers) {
+    const auto& registry = testsupport::shippedContent();
+    const std::uint16_t mirrorIndex = registry.petalIndex("prism_mirror");
+    CHECK(mirrorIndex < registry.petalCount());
+    if (mirrorIndex >= registry.petalCount()) return;
+    for (const int lead : {0, 1, 2}) {
+        Rig rig(registry);
+        rig.equip(0, "prism_mirror", Rarity::Super);
+        rig.freezeRing();
+        rig.settleEquips();
+        rig.settleRing();
+        Entity mirror = NULL_ENTITY;
+        for (const Entity e : rig.petals()) {
+            if (rig.world.get<PetalInstance>(e).configIndex == mirrorIndex) mirror = e;
+        }
+        CHECK(mirror != NULL_ENTITY);
+        if (mirror == NULL_ENTITY) return;
+        const Vec2 at = rig.position(mirror);
+        const Vec2 out = (at - rig.position(rig.player)).normalized();
+        const double radius = rig.world.get<Body>(mirror).radius;
+
+        const Entity mob = rig.world.create();
+        rig.world.add<MobTag>(mob);
+        rig.world.add<Transform>(mob, Transform{at + out * 800.0, 0.0});
+        rig.world.add<Faction>(mob, Faction{Team::Hostiles, false});
+        // Three mirror radii out, closing on the mirror: inside its reach of
+        // four, clear of its body.
+        const Vec2 from = at + out * (3.0 * radius);
+        Projectile missile;
+        missile.owner = mob;
+        missile.damage = 40.0;
+        missile.remainingDistance = 2000.0;
+        missile.rarity = static_cast<Rarity>(rarityIndex(Rarity::Super) + lead);
+        missile.lastPosition = from;
+        const Entity shot = rig.world.create();
+        rig.world.add<Projectile>(shot, missile);
+        rig.world.add<Transform>(shot, Transform{from, (-out).angle(),
+                                                 rig.world.get<Transform>(mirror).realm});
+        rig.world.add<Body>(shot, Body{4.0, 1.0});
+        rig.world.add<Motion>(shot).velocity = -out * 400.0;
+        rig.world.add<Faction>(shot, Faction{Team::Hostiles, false});
+
+        CombatSystem combat;
+        ricochetCombatTick(rig, combat);
+        CHECK(rig.world.isAlive(shot));
+        if (!rig.world.isAlive(shot)) continue;
+        const Projectile& after = rig.world.get<Projectile>(shot);
+        const Vec2 velocity = rig.world.get<Motion>(shot).velocity;
+        const double outward = velocity.x * out.x + velocity.y * out.y;
+        if (lead <= 1) {
+            CHECK_EQ(after.owner, rig.player);
+            CHECK(rig.world.get<Faction>(shot).team == Team::Players);
+            CHECK_NEAR(after.damage, lead == 0 ? 40.0 : 20.0, 1e-12);
+            CHECK_NEAR(outward, 400.0, 1e-9);
+        } else {
+            CHECK_EQ(after.owner, mob);
+            CHECK_NEAR(outward, -400.0, 1e-9);
+        }
+    }
+}
+
+
+TEST(flow_wand_summons_bounded_pets_and_spends_mana) {
+    Rig rig(testsupport::shippedContent());
+    rig.world.ensure<ManaPool>(rig.player)=ManaPool{57,57};
+    rig.equip(0,"magic_leaf");
+    rig.equip(1,"magic_wand",Rarity::Legendary);
+    rig.equip(0,"magic_leaf",Rarity::Legendary);
+    rig.setFlags(net::InputAttack);
+    double previous=0;
+    int count=0;
+    CHECK(rig.tickUntil([&]{
+        count=static_cast<int>(Query<Pet>{rig.world}.collect().size());
+        if (!count) previous=rig.world.get<ManaPool>(rig.player).current;
+        return count>0;
+    },300));
+    CHECK(count>=1 && count<=3);
+    const auto cost=rig.registry.petalStats(rig.registry.petalIndex("magic_wand"),Rarity::Legendary).petManaCost;
+    CHECK_NEAR(previous-rig.world.get<ManaPool>(rig.player).current,count*cost,3.0);
+}
+
+TEST(flow_elemental_and_guided_projectiles_launch) {
+    for (const char* id:{"fire_stick","ice_stick","poison_stick","lightning_stick","glitch_stick","guided_missile"}) {
+        Rig rig(testsupport::shippedContent());
+        rig.world.ensure<ManaPool>(rig.player)=ManaPool{57,57};
+        rig.equip(0,"magic_leaf",Rarity::Mythic);
+        rig.equip(1,id,Rarity::Mythic);
+        rig.setFlags(net::InputAttack);
+        CHECK(rig.tickUntil([&]{
+            bool found=false;
+            Query<Projectile>{rig.world}.each([&](Entity,Projectile& p) {
+                if (p.petalConfigIndex==rig.registry.petalIndex(id)) {
+                    found=true;
+                    CHECK(p.damage>0);
+                    if (std::string(id)=="guided_missile") CHECK(p.seekRange>0);
+                }
+            });
+            return found;
+        },250));
+    }
+}
+
 TEST(a_mirror_turns_a_missile_back_on_its_shooter_up_to_one_tier_above_it) {
     const auto& registry = testsupport::shippedContent();
     const std::uint16_t mirrorIndex = registry.petalIndex("void_mirror");

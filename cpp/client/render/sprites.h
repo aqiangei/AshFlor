@@ -38,9 +38,13 @@
 namespace flix {
 
 class ContentRegistry;
+struct CustomSkin;
 
 class SpriteCache {
 public:
+    // One local preview per category, rendered once and discarded on logout.
+    bool previewArt(bool mob, std::uint16_t index,const CustomSkin& skin);
+    void resetPreviews() { mobPreview_={}; petalPreview_={}; }
     /// Compiles every mob and petal image in `content`, and remembers
     /// `dataDir` as where tile artwork is staged. Returns false only if
     /// content itself is unusable; an individual sprite that fails to parse is
@@ -219,6 +223,11 @@ private:
     };
     const PictureBounds& pictureBounds(std::uint16_t index, double worldRadius) const;
 
+    struct Preview {
+        std::uint16_t index=0xffff;
+        std::shared_ptr<Canvas> tile;
+        void paint(Canvas& canvas,double x,double y,double diameter,double angle) const;
+    } mobPreview_,petalPreview_;
     std::vector<Sprite> mobs_;
     /// Per mob, filled on first use by pictureBounds(). Mutable for the
     /// reason tileArt_ is: it reports what the artwork already paints.

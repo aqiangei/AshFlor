@@ -124,7 +124,7 @@ TEST(talents_are_bought_one_tier_at_a_time) {
 
     NetClient client;
     CHECK(loginNew(h, client, "talentine", "password7"));
-    CHECK_EQ(client.profile().talentPoints(), 1);
+    CHECK_EQ(client.profile().talentPoints(), 2);
 
     // Skipping to a higher tier is refused outright: accepting it would sell
     // three tiers for the price of one.
@@ -136,9 +136,9 @@ TEST(talents_are_bought_one_tier_at_a_time) {
     CHECK(awaitProfile(h, client, [](const Profile& p) {
         return p.skills.level(SkillId::Damage) == 0;
     }));
-    CHECK_EQ(client.profile().talentPoints(), 0);
+    CHECK_EQ(client.profile().talentPoints(), 1);
 
-    // The second tier costs two, and a level-1 account has spent its only one.
+    // The second tier costs two, and a level-1 account has one point left.
     client.requestUpgradeSkill(SkillId::Damage, 1);
     h.step(20, {&client});
     CHECK_EQ(client.profile().skills.level(SkillId::Damage), 0);
@@ -342,7 +342,7 @@ TEST(resetting_talents_hands_every_point_back) {
     CHECK(awaitProfile(h, client, [](const Profile& p) {
         return p.skills.level(SkillId::PetalHealth) == -1;
     }));
-    CHECK_EQ(client.profile().talentPoints(), 1);
+    CHECK_EQ(client.profile().talentPoints(), 2);
 }
 
 TEST(a_bought_talent_survives_a_reconnect) {

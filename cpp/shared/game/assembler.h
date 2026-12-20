@@ -47,6 +47,9 @@ inline std::uint8_t hourlyAssemblyRecipe(const NpcSpec& spec, double epochMillis
 /// Mimic + RAM recipe and the equivalent recipes at other tiers keep their price.
 inline std::int64_t assemblerInputCount(const AssemblyRecipe& recipe, const ContentRegistry& registry,
                                        Rarity tier, std::uint16_t ingredient, std::int64_t base) {
+    if (tier==Rarity::Unique && base>0 && ingredient==registry.petalIndex("glass") &&
+        recipe.outputs.size()==1 &&
+        recipe.outputs.front().petal==registry.petalIndex("prism_mirror")) return 50;
     if (tier == Rarity::Super && recipe.inputs.size() == 2 && recipe.outputs.size() == 1 &&
         recipe.outputs.front().petal == registry.petalIndex("sawblade") &&
         recipe.takes(registry.petalIndex("fragment")) > 0 &&

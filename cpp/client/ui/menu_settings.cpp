@@ -200,6 +200,7 @@ enum Toggle : int {
     kInvertAttack,
     kInvertDefend,
     kHideOtherPetals,
+    kHideOtherProjectiles,
     kHideOwnPetals,
     kShowLinkedLoadoutArt,
     kShowNotificationBadge,
@@ -334,6 +335,7 @@ bool* toggleValue(PanelState& st, ClientSettings& settings, int id) {
         case kInvertAttack: return &settings.invertAttack;
         case kInvertDefend: return &settings.invertDefend;
         case kHideOtherPetals: return &settings.render.hideOtherPetals;
+        case kHideOtherProjectiles: return &settings.render.hideOtherProjectiles;
         case kHideOwnPetals: return &settings.render.hideOwnPetals;
         case kShowLinkedLoadoutArt: return &settings.showLinkedLoadoutArt;
         case kShowNotificationBadge: return &settings.showNotificationBadge;
@@ -877,6 +879,7 @@ bool SettingsPanel::render(MenuContext& ctx) {
             p.checkbox(kClassicLoadoutBar, tr(Msg::ClassicLoadoutBar));
             p.checkbox(kShowHitboxes, tr(Msg::ShowHitboxes));
             p.checkbox(kTransparentMinimap, trEnZh("Transparent minimap terrain", "小地图地形半透明"));
+            p.checkbox(kHideOtherProjectiles, trEnZh("Hide Other Players’ Projectiles", "隐藏其他玩家及其宠物的弹射物"));
             p.checkbox(kHideOtherPetals, tr(Msg::HideOtherPetals));
             p.checkbox(kHideMobHealthBars, trEnZh("Hide mob health bars", "隐藏怪物血条"));
             p.checkbox(kHideGamblerPetals, trEnZh("Hide Gambler's Orbiting Petals", "隐藏赌徒环绕花瓣"));

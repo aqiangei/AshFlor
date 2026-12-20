@@ -5,6 +5,7 @@
 // on request; the panel asks once when it opens and again only when told to.
 
 #include "shared/game/wave.h"
+#include "shared/game/achievements.h"
 #include <algorithm>
 #include <cstdio>
 #include <ctime>
@@ -454,6 +455,13 @@ bool LeaderboardPanel::render(MenuContext& ctx) {
 
             const auto rank = i + 1 + (hyper_ ? ctx.net.hyperHoldingsOffset() : 0);
             const double middle = row.y + kRowHeight * 0.5;
+            if (rank<=3 && !showLegacyHoldings) {
+                const auto medal=rankColor(static_cast<int>(rank));
+                setFill(canvas,medal,0.16);
+                canvas.fillRect(row.x,row.y,row.w,row.h);
+                setFill(canvas,medal);
+                canvas.fillRect(row.x,row.y,4,row.h);
+            }
 
             TextStyle cell;
             cell.size = 16.0;
@@ -484,6 +492,110 @@ bool LeaderboardPanel::render(MenuContext& ctx) {
         scrollbar(canvas, view, scroll_.contentHeight, scroll_.offset, kLeaderboardSkin.accent,
                   kScrollbarWidth);
     }
+    return true;
+}
+
+bool MedalPanel::render(MenuContext& ctx) {
+    auto& c = ctx.canvas;
+    const Rect r = ctx.bounds;
+    const auto close = closeButtonRect(r);
+    if (ctx.pressed() && ctx.over(close)) return false;
+    constexpr PanelSkin skin{0x218F81u, 0x16695Fu, 0x10554Fu};
+    panelCard(c, r, skin);
+    panelHeading(c, r, menuTitle(MenuId::Medals));
+    panelClose(c, close, ctx.over(close));
+    const double x = r.x + 14, w = r.w - 28, y = r.y;
+    const auto& state = ctx.net.collection;
+    const bool zh = language() == Language::Zh;
+    auto label = [&](std::string s, double left, double mid, double maxWidth,
+                     double size = 15, unsigned colour = 0xFFFFFFu) {
+        TextStyle t;
+        t.fill = colour;
+        t.size = std::min(size, size * maxWidth / std::max(1., measure(s, size)));
+        t.align = Align::Left;
+        t.baseline = Baseline::Middle;
+        text(c, s, left, mid, t);
+    };
+    auto action = [&](Rect b, const std::string& s, bool active, unsigned colour) {
+        pillButton(c, b, s, active ? colour : 0x567470u);
+        return active && ctx.clicked(b);
+    };
+    auto send = [&](const std::string& cmd) {
+        if (ctx.timeSeconds >= nextAction_ && ctx.net.haveSession()) {
+            ctx.net.sendChat(cmd);
+            nextAction_ = ctx.timeSeconds + .45;
+        }
+    };
+    if (!requested_ && ctx.net.haveSession()) {
+        send("/collection");
+        requested_ = true;
+    }
+    const double half = (w-8)*.5;
+    if (action({x,y+46,half,34},trEnZh("Medals","成就名牌"),true,
+               hunting_ ? skin.border : 0xD49329u)) hunting_ = false;
+    if (action({x+half+8,y+46,half,34},trEnZh("Hunt shop","狩猎商店"),true,
+               hunting_ ? 0xD49329u : skin.border)) hunting_ = true;
+    if (action({x+w-80,y+88,80,27},trEnZh("Refresh","刷新"),ctx.timeSeconds>=nextAction_,skin.accent))
+        send("/collection");
+    if (!state.ready) {
+        label(trEnZh("No progress yet. Refresh in the lobby.","暂无进度，请在大厅刷新。"),x,y+102,w-84);
+        return true;
+    }
+    if (hunting_) {
+        label(trEnZh("Hunt coins   ","狩猎币   ")+std::to_string(state.coins),x,y+102,w-86,19,0xFFE289u);
+        const double h = (r.h-136)/8.;
+        auto line = [&](int n, const char* en, const char* cn) {
+            label(trEnZh(en,cn),x+10,y+121+(n+.5)*h,w-20,15);
+        };
+        fillQuadRound(c,{x,y+120,w,h*4},8,skin.border);
+        line(0,"Wild kills   /   50 coins per day","野外击杀    每日最多 50 币");
+        line(1,"Eternal +1     Hyper +4     Apex +10","永恒 +1     超凡 +4     Apex +10");
+        line(2,"Resets at midnight (UTC+8).","每天北京时间零点重置。");
+        line(3,"Boss: deal 1.5% for 10 extra coins.","世界讨伐贡献达到 1.5%，额外获得 10 币。");
+        line(4,"One random petal from the shop pool.","每次从商店花瓣池中随机获得 1 枚。");
+        line(5,"Capped at your highest owned tier and Eternal.","最高不超过已持有花瓣的最高品质，封顶永恒。");
+        line(6,"Base rates: Super 0.8%   Eternal 0.2%","基础概率    超级 0.8%    永恒 0.2%");
+        if (action({x,y+r.h-std::min(40.,h)-12,w,std::min(40.,h)},
+                   trEnZh("Draw a petal   /   5 coins","抽取花瓣    5 币"),
+                   state.coins>=5 && ctx.timeSeconds>=nextAction_,0xD49329u)) send("/hunt roll");
+        return true;
+    }
+    const int rows = std::clamp(int((r.h-170)/62), 1, 5);
+    const int pages = (kAchievementCount+rows-1)/rows;
+    page_ = std::clamp(page_, 0, pages-1);
+    const int completed = std::count(state.unlocked.begin(),state.unlocked.begin()+kAchievementCount,true);
+    label(trEnZh("Unlocked  ","已解锁  ")+std::to_string(completed)+" / "+std::to_string(kAchievementCount),
+          x,y+102,w-88,16,0xFFE289u);
+    const double step = (r.h-170)/rows;
+    for (int j=0;j<rows && page_*rows+j<kAchievementCount;++j) {
+        const int i=page_*rows+j;
+        const auto& a=kAchievements[i];
+        const bool done=state.unlocked[i], worn=state.style==i+1, secret=a.secret && !done;
+        const double top=y+123+j*step;
+        const auto colour=secret ? 0x85A9A5u : achievementDifficultyColor(a.difficulty);
+        fillQuadRound(c,{x,top,w,step-6},7,worn?0x15544Cu:skin.border);
+        fillQuadRound(c,{x+5,top+7,5,step-20},2,colour);
+        label(secret?trEnZh("Hidden medal","隐藏成就"):(zh?medalNames[i]:a.name),
+              x+18,top+step*.27,w-140,17,worn?0xFFE289u:0xFFFFFFu);
+        label(secret?trEnZh("Discover its secret to unlock.","达成条件后揭晓"):(zh?medalGoals[i]:a.description),
+              x+18,top+step*.66,w-140,14,0xCAEEE7u);
+        if (done) {
+            if (action({x+w-102,top+(step-36)/2,92,30},
+                       worn?trEnZh("Remove","卸下"):trEnZh("Equip","佩戴"),
+                       ctx.timeSeconds>=nextAction_,worn?0xD49329u:0x46AB69u))
+                send("/style "+std::to_string(worn?0:i+1));
+        } else if (!secret) {
+            label(std::to_string(state.progress[i])+" / "+std::to_string(int(a.target)),
+                  x+w-105,top+step*.31,94,14);
+            fillQuadRound(c,{x+w-105,top+step*.62,94,6},3,skin.accent);
+            const double width=94*std::clamp(state.progress[i]/a.target,0.,1.);
+            if (width>0) fillQuadRound(c,{x+w-105,top+step*.62,width,6},2,colour);
+        }
+    }
+    const double foot=r.bottom()-41;
+    if (action({x,foot,94,30},trEnZh("Prev","上一页"),page_>0,skin.accent)) --page_;
+    if (action({x+w-94,foot,94,30},trEnZh("Next","下一页"),page_+1<pages,skin.accent)) ++page_;
+    label(std::to_string(page_+1)+" / "+std::to_string(pages),x+w*.5-22,foot+15,w-198,15);
     return true;
 }
 
@@ -518,8 +630,14 @@ bool WavePanel::render(MenuContext& ctx) {
         std::all_of(code_.begin(), code_.end(), [](char c) { return c >= '0' && c <= '9'; });
     const auto& status = ctx.net.waveRoomStatus;
     const bool full = status.known && status.occupied >= kWaveRoomCount;
+    static constexpr const char* themes[] = {"","chaos","garden","desert","ocean","jungle","computer","hel","sewers","pyramid","veil_void","veil_arctic","jurassic"};
+    static constexpr const char* names[] = {"当前地图","混沌轮换","花园","沙漠","海洋","丛林","电脑","地狱","下水道","金字塔","虚空","极地","侏罗纪"};
+    constexpr int count = std::size(themes);
+    const Rect prev{x,y+184,44,30}, next{panel.right()-60,y+184,44,30};
+    if (ctx.clicked(prev)) theme_=(theme_+count-1)%count;
+    if (ctx.clicked(next)) theme_=(theme_+1)%count;
     if (!full && ctx.pressed() && start.contains(mouse)) {
-        ctx.net.sendChat("/wave start");
+        ctx.net.sendChat(theme_==1?"/wave chaos":theme_==0?std::string("/wave start"):std::string("/wave start ")+themes[theme_]);
         return false;
     }
     if (ctx.pressed() && leave.contains(mouse)) {
@@ -554,8 +672,13 @@ bool WavePanel::render(MenuContext& ctx) {
     pillButton(canvas, leave, trEnZh("Leave", "离开房间"), kLeaderboardSkin.border);
     inputField(canvas, field, code_, trEnZh("6-digit code", "六位房号"), typing, ctx.timeSeconds, &field_);
     pillButton(canvas, join, trEnZh("Join", "加入"), valid ? kLeaderboardSkin.border : 0x767676u);
-    text(canvas, trEnZh("Map sets mobs; start wave = half the average player level.", "开房地图决定怪物种类，起始波按队员等级的一半取平均。"), x, y + 195.0, info);
-    text(canvas, trEnZh("Eternal and higher loot shares a server-wide limit.", "永恒及以上掉落由同服所有试炼房间共用额度。"), x, y + 216.0, info);
+    pillButton(canvas,prev,"<",kLeaderboardSkin.border);
+    pillButton(canvas,next,">",kLeaderboardSkin.border);
+    const std::string theme = language()==Language::Zh ? names[theme_] : (theme_==0?"Current map":themes[theme_]);
+    text(canvas,trEnZh("Theme    ","主题    ")+theme,x+66,y+199,info);
+    text(canvas, theme_==1 ? trEnZh("Switch themes every 5 waves.","每五波更换一次怪物主题。") :
+         trEnZh("Start wave = half the average player level.", "起始波按队员等级的一半取平均。"), x, y + 235.0, info);
+    text(canvas, trEnZh("Eternal and higher loot shares a server-wide limit.", "永恒及以上掉落由同服所有试炼房间共用额度。"), x, y + 256.0, info);
     return true;
 }
 

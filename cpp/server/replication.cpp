@@ -270,7 +270,8 @@ PlayerVisualState computePlayerVisuals(World& world, Entity e, double nowMillis)
     if (const PlayerVisuals* visuals = world.tryGet<PlayerVisuals>(e)) {
         out.faceFlags = visuals->faceFlags;
         out.equipFlags = visuals->equipFlags;
-        out.renderFlags |= visuals->renderFlags;
+        out.renderFlags |= visuals->renderFlags | (std::uint32_t(visuals->medalStyle) << 8)
+            | (std::uint32_t(visuals->disguise) << 16);
         // Borrowed, not copied; see PlayerVisualState::equippedSkinId.
         if (!visuals->equippedSkinId.empty()) out.equippedSkinId = &visuals->equippedSkinId;
         if (visuals->glitched) out.renderFlags |= PlayerRenderGlitch;

@@ -10,6 +10,8 @@
 #include "server/practice_board.h"
 #include "server/daily_drop_bonus.h"
 #include "server/game_server.h"
+#include "server/achievements.h"
+#include "shared/game/shop.h"
 #include "shared/game/assembler.h"
 #include "server/hyper_forge.h"
 #include "server/crypto.h"
@@ -694,7 +696,7 @@ Json transferableProgress(const PlayerRecord& record) {
             "titanForgeCounts", "lockedShopRotation", "lockedShopOffers",
             "lockedShopOffersRotation", "shopTierLocks", "dailyDropBonus",
             "titanHammerLeases", "titanHammerExpiresAt", "temporaryHyperHammer",
-            "waveBonusHammerDay", "waveStars", "waveBestCleared", "riftPrizes", "practiceRecords",
+            "waveBonusHammerDay", "waveStars", "waveBestCleared", "medals", "medalStyle", "craftedUltra", "huntingCoins", "huntingDay", "riftPrizes", "practiceRecords",
             "bioAssemblerReadyAt", "traderReadyAt", "hidePetalTypes", "magicDropConversionOff", "social", "activeLoadoutPreset",
             "activeLoadoutPresetSkillsLocked", "loadoutPresetRotation", "hyperHistory"}) {
         if (source.contains(field)) result[field] = source[field];
@@ -2988,7 +2990,7 @@ void GameServer::announceMob(std::uint16_t mobIndex, Rarity rarity,
     chatHistory_.push_back({net::ChatChannel::System, "", remoteText, database_.nowMillis()});
     while (chatHistory_.size() > kChatHistoryLines) chatHistory_.pop_front();
     if (localRealm && !summoned && rarity == Rarity::Ascendant)
-        addNotification("apex_spawn", remoteText);
+        addNotification("apex_spawn", remoteText, "mob:"+mob.id);
     // Only the originating world publishes. Receiving worlds never learn the realm.
     if (localRealm && config_.authorityAuth) {
         Json event = Json::object();
@@ -5881,6 +5883,7 @@ void GameServer::handleCraft(Session& session, net::Connection& connection, Byte
     database_.markDirty();
 
     const Rarity made = upgradeRarity(rarity);
+    if (upgrades && petalRank(made)>=rarityIndex(Rarity::Ultra)) record.extra["craftedUltra"]=true;
     if (upgrades > 0 && (!quiet || made == Rarity::Ascendant))
         announceRareCraft(session, petalIndex, made, upgrades, count - petalsReturned);
 
@@ -7292,6 +7295,27 @@ void GameServer::bankKills() {
                          [](const Bounty::Share& a, const Bounty::Share& b) {
                              return a.damage > b.damage;
                          });
+        if (death.entity==calamityBoss_ && calamityHealth_>0) {
+            // No squad pooling. Aggregate split flowers, reconnects and pets by account.
+            std::map<std::string,double> damage;
+            for (const auto& share:ranked) {
+                std::string id=share.accountId;
+                if (id.empty()) if (auto* s=sessionForEntity(share.player)) id=s->userId;
+                if (!id.empty() && std::isfinite(share.damage)) damage[id]+=share.damage;
+            }
+            int paid=0;
+            for (const auto& [id,total]:damage) {
+                if (total<calamityHealth_*0.015 || !database_.findProgress(id)) continue;
+                auto& record=database_.progress(id);
+                record.extra["huntingCoins"]=std::min(1000000000,huntingCoins(record)+10);
+                ++paid;
+            }
+            if (paid) database_.markDirty();
+            calamityBoss_=NULL_ENTITY;
+            calamityHealth_=0;
+            broadcastChat(net::ChatChannel::Admin,"","世界讨伐结束 · "+std::to_string(paid)+
+                " 位玩家获得额外狩猎币。",0);
+        }
         const Health* health = world_.tryGet<Health>(death.entity);
         selectLootRecipients(ranked, lootSlotsForRarity(type->rarity), &squadIndex_, recipients,
                              lootDamageFloor(type->rarity, health != nullptr ? health->max : 0.0));
@@ -7341,6 +7365,9 @@ void GameServer::bankKills() {
 
             PlayerRecord& record = database_.progress(session->userId);
             record.recordKill(mobId, type->rarity);
+            const int bounty = bountyValue(type->rarity);
+            if (bounty && !session->arena && !session->controlling && !session->controlledBy)
+                creditHunt(record,type->rarity,database_.nowMillis());
 
             // Each death pays the account once. Publish the balance to both
             // halves before the next death is credited: they can kill different
@@ -10847,6 +10874,10 @@ void GameServer::applyAccountToEntity(const PlayerRecord& record, Entity entity)
     // PlayerVisuals and is intentionally not reset by a loadout edit.
     PlayerVisuals& cosmetics = world_.ensure<PlayerVisuals>(entity);
     cosmetics.renderFlags = record.renderFlags;
+    const auto& saved = std::as_const(record.extra);
+    const auto& medal = saved["medalStyle"].asString();
+    cosmetics.medalStyle = !medal.empty() && saved["medals"][medal].asBool()
+        ? achievementIndex(medal.c_str()) + 1 : 0;
     cosmetics.equippedSkinId = record.equippedSkinId;
 
     // The tree is copied onto the body so the tick never reaches into storage.

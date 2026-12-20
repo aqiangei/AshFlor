@@ -719,6 +719,15 @@ Entity MobAiSystem::acquireTarget(const World& world, const Terrain& terrain, co
         // mob's centre, the point it meets the world with (kMobWallRadius),
         // so poo shrinks the whole circle -- the body under it included.
         const PlayerModifiers* mods = world.tryGet<PlayerModifiers>(candidate);
+        if (mods && mods->disguise) {
+            const auto* mob=world.tryGet<MobType>(self);
+            if (mob && mob->configIndex+1==mods->disguise && mob->rarity<=Rarity::Ultra &&
+                rarityIndex(mob->rarity)+1<mods->disguiseTier) {
+                const auto* bounty=world.tryGet<Bounty>(self);
+                if (!bounty || std::none_of(bounty->contributors.begin(),bounty->contributors.end(),
+                    [&](const auto& row){return row.player==candidate && row.damage>0;})) continue;
+            }
+        }
         if (raisedOnly && (mods == nullptr || !aggroRaised(*mods))) continue;
         const double bonus = mods != nullptr ? mods->aggroRadiusBonus : 0.0;
         const double scale = mods != nullptr ? mods->aggroRangeScale : 1.0;

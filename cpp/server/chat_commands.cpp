@@ -25,6 +25,8 @@
 //    told about, apologised for, or listed in /help.
 
 #include "server/game_server.h"
+#include "server/achievements.h"
+#include "shared/game/shop.h"
 #include "server/systems/loot.h"
 #include "server/account_limits.h"
 #include "server/chat_report.h"
@@ -542,6 +544,92 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
     const std::string argument = argumentOf(message);
     const auto out = [&](const std::string& text) { sendSystem(connection, text); };
 
+    if (verb == "/collection" || verb == "/ach" || verb == "/style" || verb == "/hunt") {
+        if (!session.authenticated() || session.userId.empty() || session.arena || session.inRift ||
+            session.controlling || session.controlledBy) {
+            out("请在普通游戏状态使用。");
+            return true;
+        }
+        if (session.nextCollectionMillis > clockMillis_) return true;
+        session.nextCollectionMillis = clockMillis_ + 400;
+        auto& record = database_.progress(session.userId);
+        const auto& saved = std::as_const(record.extra);
+        auto sendCollection=[&](const AchievementSnapshot& stats) {
+            ByteWriter packet;
+            packet.u8(static_cast<std::uint8_t>(net::ServerMessage::CollectionState));
+            packet.u32(huntingCoins(record));
+            packet.u8(achievementIndex(saved["medalStyle"].asString().c_str())+1);
+            packet.u8(kAchievementCount);
+            for (int i=0;i<kAchievementCount;++i) {
+                packet.u32(static_cast<std::uint32_t>(std::clamp(stats.values[i],0.0,kAchievements[i].target)));
+                packet.boolean(saved["medals"][kAchievements[i].id].asBool());
+            }
+            connection.send(packet);
+        };
+        if (verb == "/hunt") {
+            const int coins = huntingCoins(record);
+            if (argument != "roll" || coins < 5) {
+                out("狩猎商店 · 余额 " + std::to_string(coins) +
+                    " · 今日 " + std::to_string(huntingEarned(record,database_.nowMillis())) +
+                    "/50 · 永恒 / 超凡 / Apex 击杀获得 1 / 4 / 10 币。输入 /hunt roll 消耗 5 币抽取商店花瓣，品质不超当前收藏与永恒。");
+                return true;
+            }
+            // Never award exclusive items or rarities above the normal shop.
+            const auto roll = rng_.below(1000);
+            const auto tier=huntingReward(roll,AchievementSnapshot(record).highestPetal);
+            std::vector<std::uint16_t> pool;
+            for (auto index:content().petalDisplayOrder())
+                if (shopSellsPetal(index) && petalComesAt(content().petal(index),tier))
+                    pool.push_back(index);
+            if (pool.empty()) { out("本次奖池不可用，未扣币。"); return true; }
+            const auto& id = content().petal(pool[rng_.below(pool.size())]).id;
+            const auto key = "petal_" + id;
+            if (record.itemCount(tier,key)>=kMaxStackCount) { out("背包已满，未扣币。"); return true; }
+            record.addItem(tier,key,1);
+            record.extra["huntingCoins"]=coins-5;
+            database_.markDirty();
+            sendProfile(session,connection);
+            sendCollection(AchievementSnapshot(record));
+            out("获得 " + std::string(rarityLabel(tier)) + " " + id + " · 剩余 " + std::to_string(coins-5));
+            return true;
+        }
+        int number = 1;
+        constexpr int pages = (kAchievementCount+4)/5;
+        if ((!argument.empty() && !parseInteger(argument,number)) ||
+            (verb=="/ach" && (number<1 || number>pages)) ||
+            (verb=="/style" && (argument.empty() || number<0 || number>kAchievementCount)) ||
+            (verb=="/collection" && !argument.empty())) {
+            out("/ach 1–"+std::to_string(pages)+" · /style 0–"+std::to_string(kAchievementCount));
+            return true;
+        }
+        AchievementSnapshot snapshot(record);
+        if (unlockMedals(record,snapshot)) database_.markDirty();
+        if (verb=="/collection") { sendCollection(snapshot); return true; }
+        if (verb=="/style") {
+            const std::string id = number ? kAchievements[number-1].id : "";
+            if (number && !saved["medals"][id].asBool()) { out("尚未解锁这个名牌。"); return true; }
+            record.extra["medalStyle"]=id;
+            for (auto body:bodiesOf(session))
+                if (body!=NULL_ENTITY) if (auto* v=world_.tryGet<PlayerVisuals>(body)) v->medalStyle=number;
+            database_.markDirty();
+            sendCollection(snapshot);
+            out(number ? "已佩戴 · "+std::string(medalNames[number-1]) : "已恢复默认名牌。");
+            return true;
+        }
+        std::ostringstream page;
+        page<<"成就手册 "<<number<<"/"<<pages<<" · /ach 页码 · /style 编号";
+        for (int i=(number-1)*5;i<std::min(number*5,kAchievementCount);++i) {
+            const auto& a=kAchievements[i];
+            const bool done=saved["medals"][a.id].asBool();
+            page<<"<br/>"<<i+1<<". ";
+            if (!done && a.secret) { page<<"隐藏成就"; continue; }
+            page<<medalNames[i]<<" · "<<medalGoals[i];
+            if (done) page<<(saved["medalStyle"].asString()==a.id?" [佩戴中]":" [已解锁]");
+            else page<<" ("<<snapshot.values[i]<<"/"<<a.target<<")";
+        }
+        out(page.str());
+        return true;
+    }
     if (verb == "/rift") {
         handleRiftCommand(session, connection, argument);
         return true;
@@ -2420,6 +2508,43 @@ void GameServer::runAdminCommand(Session& session, net::Connection& connection,
         return;
     }
 
+    if (verb == "calamity") {
+        if (lacks(AdminPower::SpawnMobs)) return;
+        if (!session.admin) { out("仅限正式管理员。"); return; }
+        if (words.size()!=2 || !session.playing() || !isStanding(world_,session.entity)) {
+            out("/admin calamity 怪物ID · 在当前位置开启一次世界讨伐");
+            return;
+        }
+        const auto* pos = world_.tryGet<Transform>(session.entity);
+        if (!pos || !isWorldRealm(pos->realm) || isRiftRealm(pos->realm) ||
+            (dungeons_ && dungeons_->isInstance(pos->realm)) || spawning_->prestigeRealm(pos->realm)) {
+            out("仅能从普通地图发起讨伐。"); return;
+        }
+        const auto realm = pos->realm;
+        const auto location = pos->position;
+        const auto id=content().mobIndex(words[1]);
+        if (id==kInvalidIndex || content().mob(id).neverAmbient || content().mob(id).dungeon.present ||
+            content().mob(id).intangible || content().mob(id).segmentCount || words[1]=="flower") {
+            out("无法选择此怪物。"); return;
+        }
+        const auto ready=database_.storedTable("calamity")["readyAt"].asDouble();
+        const double epoch=static_cast<double>(database_.nowMillis());
+        if (epoch<=0 || epoch<ready || world_.isAlive(calamityBoss_)) {
+            out("讨伐进行中或仍在 72 小时冷却内。"); return;
+        }
+        if (spawning_->census().mobs>=spawning_->mobCap) { out("怪物容量已满。"); return; }
+        const auto boss=spawning_->spawnMob(world_,*terrain_,content(),id,Rarity::Ascendant,
+                                            location,realm,clockMillis_,rng_,SpawnSystem::MobSpawnScope::Calamity);
+        auto* hp=boss==NULL_ENTITY ? nullptr : world_.tryGet<Health>(boss);
+        if (!hp) { out("地图容量或首领冷却限制，本次未开启。"); return; }
+        calamityBoss_=boss;
+        calamityHealth_=hp->current=hp->max*=10.0;
+        database_.rawTable("calamity")["readyAt"]=epoch+72.0*3600000;
+        database_.markDirty();
+        broadcastChat(net::ChatChannel::Admin,"","世界讨伐 · "+biomeLabel(biomeOfRealm(realm))+
+            " · "+words[1]+" · 个人累计伤害达到 1.5% 可额外获得 10 狩猎币。",0);
+        return;
+    }
     if (verb == "spawn") {
         if (lacks(AdminPower::SpawnMobs)) return;
         // Grammar, everything after <mob> <rarity> optional:

@@ -150,6 +150,8 @@ private:
     struct WaveRoom {
         Realm realm = Realm::Overworld;
         Realm sourceRealm = Realm::Overworld;
+        bool chaos = false;
+        std::string theme;
         std::vector<std::pair<std::uint16_t, double>> roster;
         std::string code;
         std::vector<WaveMember> members;

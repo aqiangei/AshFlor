@@ -2607,6 +2607,8 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                 // Equipment is worn for the whole loadout, including while a
                 // petal is reloading; this is the same rule as tickBroadcast.
                 const auto& worn = registry.petal(equipped.configIndex);
+                if (worn.id=="disguise")
+                    aggregate.modifiers.disguiseTier=std::max(aggregate.modifiers.disguiseTier,petalTier(equipped.rarity)+1);
                 canopyPieces |= worn.canopyBit;
                 aggregate.modifiers.grovePass |= worn.grovePass;
                 const int magicTier = petalEffectTier(equipped.rarity);
@@ -3239,6 +3241,30 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
     // Written wholesale. The component is never edited in place on equip: an
     // incremental version has to unwind exactly what it applied, and one missed
     // unwind is a stat the player keeps for the rest of the session.
+    if (auto* visual = world.tryGet<PlayerVisuals>(player)) {
+        if (!aggregate.modifiers.disguiseTier || !map) {
+            visual->disguise=0;
+        } else if (nowMillis>=0 && (visual->disguiseRealm!=at->realm || nowMillis>=visual->disguiseUntil)) {
+            visual->disguiseRealm=at->realm;
+            visual->disguiseUntil=nowMillis+20000;
+            visual->disguise=0;
+            auto group=registry.mobGroupIndex(map->defaultMobGroup());
+            if (group!=kInvalidIndex) {
+                const auto& list=registry.mobGroup(group).members;
+                if (!list.empty()) {
+                    const auto start=rng_.below(list.size());
+                    for (std::size_t j=0;j<list.size();++j) {
+                        const auto& choice=list[(start+j)%list.size()];
+                        const auto& config=registry.mob(choice.mob);
+                        if (choice.weight<=0 || config.neverAmbient || config.dungeon.present) continue;
+                        visual->disguise=choice.mob+1;
+                        break;
+                    }
+                }
+            }
+        }
+        aggregate.modifiers.disguise=visual->disguise;
+    }
     if (PlayerModifiers* out = world.tryGet<PlayerModifiers>(player)) *out = aggregate.modifiers;
     // Everything below is a FLOWER's body -- its size, pool and bite by level
     // -- and an NPC wearing a ring keeps its mob's, at its own tier.
@@ -6888,7 +6914,18 @@ void PetalSystem::summonTimedPets(World& world, const ContentRegistry& registry,
             room -= std::max(0, missing);
         }
     }
-    const int count = std::min(room, configuredSummonCount(config, rarity, nullptr, slot));
+    int count = std::min(room, configuredSummonCount(config, rarity, nullptr, slot));
+    if (config.id=="magic_wand") {
+        // One shared allowance across all wands. Only visit this owner's cached summons.
+        int freeWandPets = 3;
+        for (const auto& source : state.slots) {
+            if (source.pets.empty() || source.configIndex >= registry.petalCount() ||
+                registry.petal(source.configIndex).id != "magic_wand") continue;
+            for (const Entity e : source.pets)
+                if (world.tryGet<Pet>(e) && --freeWandPets == 0) return;
+        }
+        count=std::min({room,freeWandPets,1+static_cast<int>(rng_.below(3))});
+    }
     if (count <= 0) return;
     if (!canAffordMana(world, player, squads, manaCost)) {
         if (onTimedSummonManaShortage) onTimedSummonManaShortage(player);
@@ -6896,6 +6933,17 @@ void PetalSystem::summonTimedPets(World& world, const ContentRegistry& registry,
     }
 
     const auto summonRarity = configuredSummonStatsRarity(config, rarity);
+    if (config.id=="magic_wand") {
+        const auto origin=ownerTransform->position;
+        static constexpr const char* pool[]={"bee","ladybug","soldier_ant","hornet"};
+        for (int i=0;i<count && canAffordMana(world,player,squads,manaCost);++i) {
+            const auto mob=registry.mobIndex(pool[rng_.below(std::size(pool))]);
+            if (mob!=kInvalidIndex && summonPets(world,registry,player,slot,mob,summonRarity,1,
+                origin,state,strengthBoost(rarity),nowMillis+config.petLifetimeMillis)>0)
+                spendPetalMana(world,player,squads,manaCost);
+        }
+        return;
+    }
     const int spawned = summonPets(world, registry, player, slot, config.petMobIndex, summonRarity,
                                    count, ownerTransform->position, state,
                                    strengthBoost(rarity) * hyperSummonScale(config, rarity),
@@ -7111,7 +7159,7 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
     // Preserve the identity on every direct hatch (including chain segments).
     // Recruits, the corruption escort and brood offspring keep their own tier.
     if (source && slotState.rarity == Rarity::Zenith &&
-        (source->petMobIndex == mobIndex || source->projectile.summonMobIndex == mobIndex ||
+        (source->petMobIndex == mobIndex || source->id=="magic_wand" || source->projectile.summonMobIndex == mobIndex ||
          source->id == "magic_blood_sacrifice"))
         rarity = configuredSummonRarity(*source, slotState.rarity);
     const bool chain = config.segmentCount > 0 && config.segmentBodyIndex != kInvalidIndex;
@@ -7124,7 +7172,7 @@ int PetalSystem::summonPets(World& world, const ContentRegistry& registry, Entit
     const double searchReach = ownerRadius + (closeHatch ? 4.0 : 14.0) * maxRadius + 10.0;
     const bool mobileHatch = !chain && mob.ai != AiKind::Stationary && config.speed != 0.0;
     const bool ownerSummon = ownerAt && at == ownerAt->position && source &&
-        (source->petMobIndex == mobIndex || source->id == "magic_blood_sacrifice" || crownSummon);
+        (source->petMobIndex == mobIndex || source->id=="magic_wand" || source->id == "magic_blood_sacrifice" || crownSummon);
     const bool canHatchAtOwner = !chain && ownerSummon;
     const bool checkNearbyHatchSpace = !closeHatch && ownerSummon &&
         (mobileHatch || (expiresAtMillis == 0.0 && petalIsEgg(*source)));

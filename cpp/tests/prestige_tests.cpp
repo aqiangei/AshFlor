@@ -1180,8 +1180,8 @@ TEST(veil_all_bio_slots_and_native_base_routes_settle_real_inventory) {
  }
  Entity station=findStation();CHECK(station!=NULL_ENTITY);if(station==NULL_ENTITY)return;
  const auto factoryIndex=registry.mobIndex("assembler");auto& npc=world.get<Npc>(station);npc.configIndex=factoryIndex;npc.rarity=Rarity::Super;
- const auto& factory=registry.mob(factoryIndex).npc;CHECK_EQ(factory.recipes.size(),17);
- for(int i=13;i<17;++i){epoch+=kBioAssemblerRotationMillis;world.get<Npc>(station).recipe=static_cast<std::uint8_t>(i);world.get<Npc>(station).recipeRefreshAtMillis=1e18;exchange(factory.recipes[i],static_cast<std::uint8_t>(i),station);}
+ const auto& factory=registry.mob(factoryIndex).npc;CHECK_EQ(factory.recipes.size(),25);
+ for(int i=13;i<25;++i){epoch+=kBioAssemblerRotationMillis;world.get<Npc>(station).recipe=static_cast<std::uint8_t>(i);world.get<Npc>(station).recipeRefreshAtMillis=1e18;exchange(factory.recipes[i],static_cast<std::uint8_t>(i),station);}
 }
 
 

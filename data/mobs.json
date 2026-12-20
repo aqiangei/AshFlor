@@ -2315,6 +2315,106 @@
               "count": 1
             }
           ]
+        },
+        {
+          "from": [
+            {
+              "petal": "glass",
+              "count": 30
+            }
+          ],
+          "to": "prism_mirror"
+        },
+        {
+          "from": [
+            {
+              "petal": "missile",
+              "count": 5
+            },
+            {
+              "petal": "third_eye",
+              "count": 1
+            }
+          ],
+          "to": "guided_missile"
+        },
+        {
+          "from": [
+            {
+              "petal": "mysterious_stick",
+              "count": 1
+            },
+            {
+              "petal": "fire",
+              "count": 5
+            }
+          ],
+          "to": "fire_stick"
+        },
+        {
+          "from": [
+            {
+              "petal": "mysterious_stick",
+              "count": 1
+            },
+            {
+              "petal": "bubble",
+              "count": 5
+            }
+          ],
+          "to": "ice_stick"
+        },
+        {
+          "from": [
+            {
+              "petal": "mysterious_stick",
+              "count": 1
+            },
+            {
+              "petal": "lightning",
+              "count": 5
+            }
+          ],
+          "to": "lightning_stick"
+        },
+        {
+          "from": [
+            {
+              "petal": "mysterious_stick",
+              "count": 1
+            },
+            {
+              "petal": "iris",
+              "count": 5
+            }
+          ],
+          "to": "poison_stick"
+        },
+        {
+          "from": [
+            {
+              "petal": "mysterious_stick",
+              "count": 1
+            },
+            {
+              "petal": "glitch",
+              "count": 5
+            }
+          ],
+          "to": "glitch_stick"
+        },
+        {
+          "from": [
+            {
+              "petal": "mysterious_stick",
+              "count": 1
+            },
+            {
+              "petal": "leaf",
+              "count": 5
+            }
+          ],
+          "to": "magic_wand"
         }
       ]
     },
@@ -3606,6 +3706,106 @@
               "count": 1
             }
           ]
+        },
+        {
+          "from": [
+            {
+              "petal": "glass",
+              "count": 30
+            }
+          ],
+          "to": "prism_mirror"
+        },
+        {
+          "from": [
+            {
+              "petal": "missile",
+              "count": 5
+            },
+            {
+              "petal": "third_eye",
+              "count": 1
+            }
+          ],
+          "to": "guided_missile"
+        },
+        {
+          "from": [
+            {
+              "petal": "mysterious_stick",
+              "count": 1
+            },
+            {
+              "petal": "fire",
+              "count": 5
+            }
+          ],
+          "to": "fire_stick"
+        },
+        {
+          "from": [
+            {
+              "petal": "mysterious_stick",
+              "count": 1
+            },
+            {
+              "petal": "bubble",
+              "count": 5
+            }
+          ],
+          "to": "ice_stick"
+        },
+        {
+          "from": [
+            {
+              "petal": "mysterious_stick",
+              "count": 1
+            },
+            {
+              "petal": "lightning",
+              "count": 5
+            }
+          ],
+          "to": "lightning_stick"
+        },
+        {
+          "from": [
+            {
+              "petal": "mysterious_stick",
+              "count": 1
+            },
+            {
+              "petal": "iris",
+              "count": 5
+            }
+          ],
+          "to": "poison_stick"
+        },
+        {
+          "from": [
+            {
+              "petal": "mysterious_stick",
+              "count": 1
+            },
+            {
+              "petal": "glitch",
+              "count": 5
+            }
+          ],
+          "to": "glitch_stick"
+        },
+        {
+          "from": [
+            {
+              "petal": "mysterious_stick",
+              "count": 1
+            },
+            {
+              "petal": "leaf",
+              "count": 5
+            }
+          ],
+          "to": "magic_wand"
         }
       ]
     },
@@ -11092,5 +11292,35 @@
     },
     "ai_type": "hostile",
     "gardn_ai": true
+  },
+  "lurker": {
+    "name": "Lurker",
+    "health": 400,
+    "damage": 30,
+    "size": 0.6667,
+    "visual_scale": 1,
+    "speed": 1,
+    "cooldown": 2000,
+    "xp": {
+      "common": 1,
+      "uncommon": 1,
+      "rare": 2,
+      "epic": 22,
+      "legendary": 206,
+      "mythic": 3100,
+      "ultra": 19800,
+      "super": 2100000,
+      "unique": 6800000
+    },
+    "description": "看起来像灌木，发现猎物后会现身。",
+    "image": "$flower",
+    "ai_type": "hostile",
+    "range": 700,
+    "color": "#FFE763",
+    "min_rarity": "apex",
+    "noEggDrop": true,
+    "groups": [
+      "jungle"
+    ]
   }
 }

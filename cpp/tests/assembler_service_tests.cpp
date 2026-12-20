@@ -1,4 +1,5 @@
 #include "test.h"
+#include "shared/game/assembler.h"
 #include "client/ui/accelerating_repeat.h"
 #include "server/systems/combat.h"
 #include "server/systems/npcs.h"
@@ -55,7 +56,11 @@ TEST(assembler_conversion_cycles_cannot_mint_material_value) {
         {"cutter",10},{"mimic",20},{"ram",1},{"sawblade",21},{"square",1},
         {"pentagon",2},{"cogwheel",1},{"fragment",1},
         {"iris",1},{"poo",1},{"gas",5},{"fang",1},{"blood_rose",5},
-        {"web",1},{"cotton",1},{"silk",5},{"marble",6}};
+        {"web",1},{"cotton",1},{"silk",5},{"marble",6},
+        {"missile",1},{"third_eye",1},{"guided_missile",6},{"prism_mirror",30},
+        {"mysterious_stick",1},{"fire",1},{"glitch",1},{"leaf",1},
+        {"fire_stick",6},{"ice_stick",6},{"lightning_stick",6},{"poison_stick",6},
+        {"glitch_stick",6},{"magic_wand",6}};
     const auto materialValue = [&](const std::string& id) {
         const auto entry = value.find(id);
         CHECK(entry != value.end());
@@ -265,18 +270,28 @@ TEST(assembler_batches_charge_exact_recipe_inputs_and_refuse_invalid_requests) {
     refillAllowances(*session, 1050.0);
     server.world().get<Transform>(flower)=at;
     for(std::size_t i=0;i<recipes.size();++i){
+        // Each iteration represents a separate player action, not a burst of every recipe.
+        refillAllowances(*session,1050.0+100*i);
         const auto& recipe=recipes[i];
         server.world().get<Npc>(npc).recipe=static_cast<std::uint8_t>(i);
         record.inventory=Json::object();
+        const auto prism=content().petalIndex("prism_mirror");
+        if(recipe.outputs.size()==1 && recipe.outputs.front().petal==prism) {
+            const auto glass=content().petalIndex("glass");
+            CHECK_EQ(assemblerInputCount(recipe,content(),Rarity::Unique,glass,recipe.takes(glass)),50);
+            const auto consumed=assemblerInputCount(recipe,content(),Rarity::Unique,prism,recipe.takes(prism));
+            CHECK_EQ(consumed,0);
+            CHECK_EQ(assemblerOutputCapacity(kMaxStackCount,1,consumed),0);
+        }
         std::map<std::string,int> expected;
-        for(const auto& input:recipe.inputs)expected[key(input.petal)]+=static_cast<int>(input.count*3);
+        for(const auto& input:recipe.inputs)expected[key(input.petal)]+=static_cast<int>(assemblerInputCount(recipe,content(),Rarity::Unique,input.petal,input.count)*3);
         for(const auto& [id,count]:expected)record.setItemCount(Rarity::Unique,id,count);
         request(static_cast<int>(i),3);
-        for(const auto& input:recipe.inputs)expected[key(input.petal)]-=static_cast<int>(input.count*3);
+        for(const auto& input:recipe.inputs)expected[key(input.petal)]-=static_cast<int>(assemblerInputCount(recipe,content(),Rarity::Unique,input.petal,input.count)*3);
         for(const auto& output:recipe.outputs)expected[key(output.petal)]+=static_cast<int>(output.count*3);
         for(const auto& [id,count]:expected)CHECK_EQ(record.itemCount(Rarity::Unique,id),count);
     }
-    refillAllowances(*session, 3050.0);
+    refillAllowances(*session, 3050.0+100*recipes.size());
     server.world().get<Transform>(flower)=at;
     CHECK(!recipes.empty());
     server.world().get<Npc>(npc).recipe=0;

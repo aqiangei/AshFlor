@@ -4738,7 +4738,7 @@ TEST(reference_all_imported_petal_descriptions_reach_the_actual_bilingual_lookup
       std::fprintf(stderr, "Missing bilingual description for %s\n", v.id.c_str());
   CHECK(!english.empty());CHECK(!chinese.empty());CHECK(chinese!=english);
  }
- CHECK_EQ(checked,221);ui::setLanguage(previous);
+ CHECK_EQ(checked,230);ui::setLanguage(previous);
 }
 
 TEST(reference_original_headwear_produces_visible_pixels_on_default_and_builtin_skins) {
@@ -4823,7 +4823,7 @@ TEST(reference_all_imported_petals_survive_equip_action_combat_and_realm_lifecyc
    r.world.get<Loadout>(r.player).slots[0]={};r.tickPetals(1001200);
   }
  }
- CHECK_EQ(configurations,221);CHECK(runs>=800);std::printf("  %d imported items exercised in %d tiered lifecycle runs\n",configurations,runs);
+ CHECK_EQ(configurations,230);CHECK(runs>=800);std::printf("  %d imported items exercised in %d tiered lifecycle runs\n",configurations,runs);
 }
 TEST(reference_quantum_equipment_changes_actual_sibling_orbit) {
  ArcticBlast circle("basic"),shape("basic");circle.equip(1,"basic");shape.equip(1,"void_quantum");
@@ -5200,8 +5200,10 @@ TEST(reference_long_imported_summons_hatch_replace_and_recall) {
             config.id.rfind("jurassic_", 0) == 0;
         if (!imported || config.petMobIndex == kInvalidIndex) continue;
         ++checked;
-        constexpr auto rarity = Rarity::Common;
-        ArcticBlast rig(config.id.c_str(), rarity);
+        const bool wand = config.id == "magic_wand";
+        const auto rarity = wand ? Rarity::Legendary : Rarity::Common;
+        ArcticBlast rig(config.id.c_str(), rarity, wand ? "magic_leaf" : nullptr);
+        if (wand) rig.equip(1, "magic_leaf", rarity);
         const int nominal = configuredSummonCount(config, rarity, nullptr, 0);
         const auto wanted = std::min(nominal, expectedPetCap);
         const auto pets = [&] {
@@ -5212,7 +5214,10 @@ TEST(reference_long_imported_summons_hatch_replace_and_recall) {
                 if (!rig.world.isAlive(pet) || rig.world.has<Dead>(pet)) continue;
                 const auto& mob = rig.world.get<MobType>(pet);
                 // Chain segments and carrier offspring have their own mob IDs.
-                if (mob.configIndex != config.petMobIndex) continue;
+                if (wand) {
+                    const auto& id = content.mob(mob.configIndex).id;
+                    CHECK(id == "bee" || id == "ladybug" || id == "soldier_ant" || id == "hornet");
+                } else if (mob.configIndex != config.petMobIndex) continue;
                 CHECK_EQ(static_cast<int>(mob.rarity), static_cast<int>(configuredSummonRarity(config, rarity)));
                 CHECK_EQ(rig.world.get<Pet>(pet).owner, rig.player);
                 CHECK(std::isfinite(rig.world.get<Health>(pet).max));
@@ -5231,7 +5236,7 @@ TEST(reference_long_imported_summons_hatch_replace_and_recall) {
             const auto live = pets();
             const auto count = static_cast<int>(live.size());
             CHECK(count <= expectedPetCap);
-            if (config.petLifetimeMillis <= 0.0) CHECK(count <= wanted);
+            if (wand || config.petLifetimeMillis <= 0.0) CHECK(count <= wanted);
             peak = std::max(peak, count);
             if (tick == casualtyTick && !live.empty()) rig.world.destroy(live.front());
             if (tick > casualtyTick && count == wanted) respawned = true;
@@ -5245,7 +5250,7 @@ TEST(reference_long_imported_summons_hatch_replace_and_recall) {
         std::printf("SUMMON %s sim_s=300 peak=%d expected=%d replenished=%d after_unequip=%zu\n",
                     config.id.c_str(), peak, wanted, respawned, after);
     }
-    CHECK_EQ(checked, 62);
+    CHECK_EQ(checked, 63);
 }
 
 TEST(reference_long_all_imported_petals_run_with_combat_and_repeated_input) {
@@ -5301,7 +5306,7 @@ TEST(reference_long_all_imported_petals_run_with_combat_and_repeated_input) {
         std::printf("ENDURANCE %s complete_s=%d live_slot_samples=%d target_damage_samples=%d\n",
                     config.id.c_str(), completed, liveSeconds, attackSeconds);
     }
-    CHECK_EQ(checked, 221);
+    CHECK_EQ(checked, 230);
 }
 
 

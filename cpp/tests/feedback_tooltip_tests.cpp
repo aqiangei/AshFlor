@@ -797,3 +797,39 @@ TEST(blood_rose_self_blindness_tooltip_all_tiers) {
     }
     ui::setLanguage(previous);
 }
+
+TEST(clover_crafting_tooltip_matches_primary_slots_and_excludes_special_recipes) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    CHECK(ui::Fonts::init(testsupport::dataDir(), error));
+    const auto previous = ui::language();
+    for (auto language : {ui::Language::En, ui::Language::Zh}) {
+        ui::setLanguage(language);
+        for (int n=0; n<kRarityCount; ++n) {
+            const auto tier = static_cast<Rarity>(n);
+            const auto lines = ui::petalTooltipLines(content().petalIndex("clover"), tier, {}, 1.0);
+            auto has = [&](const std::string& text) {
+                return std::any_of(lines.begin(), lines.end(), [&](const auto& l) {
+                    return l.text.find(text)!=std::string::npos;
+                });
+            };
+            if (n<=rarityIndex(Rarity::Ultra)) {
+                CHECK(has(std::string(ui::rarityTr(tier)) + " → " + ui::rarityTr(upgradeRarity(tier))));
+                CHECK(has("+0.01") && has("+0.13"));
+                for (int k=0;k<=kLoadoutActiveSlots;++k)
+                    CHECK_NEAR(equippedCraftChance(tier,k), craftSuccessChance(tier)+0.0001*k, 1e-10);
+            } else {
+                CHECK(has(language==ui::Language::Zh ? "本品质不增加" : "No crafting bonus"));
+            }
+            auto size=ui::measureTooltip(lines);
+            CHECK(size.x>0 && size.x<500 && size.y>0 && size.y<720);
+            Canvas canvas=Canvas::createVirtual(512,768);
+            ui::paintTooltip(canvas,4,4,lines);
+            const auto pixels=canvas.getImageData(0,0,512,768);
+            int painted=0;
+            for (std::size_t i=3;i<pixels.size();i+=4) painted+=pixels[i]>160;
+            CHECK(painted>100);
+        }
+    }
+    ui::setLanguage(previous);
+}

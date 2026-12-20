@@ -98,6 +98,7 @@ enum class MenuId : std::uint8_t {
     /// unbound and not rebindable.
     Account,
     Wave,
+    Medals,
     Count,
 };
 
@@ -190,7 +191,7 @@ inline constexpr const char* kAshflorFeedbackBoard = "https://154.8.157.208/feed
 /// bottom-left one. Not every one is shown at once -- see drawIconStrip -- and
 /// three of the top row open no panel (Discord / QQ are links and exit leaves
 /// the game), so this is not `kMenuCount`.
-inline constexpr int kStripSlotCount = 20;
+inline constexpr int kStripSlotCount = 21;
 
 /// The range ClientSettings::zoom is held to, and how far one press of a zoom
 /// key moves it. The step is the browser's own ZOOM_STEP; the range is this
@@ -1593,15 +1594,27 @@ private:
     double pendingDeleteUntil_ = 0;
 };
 
+class MedalPanel {
+public:
+    bool render(MenuContext&);
+    void reset() { *this = {}; }
+private:
+    int page_ = 0;
+    bool hunting_ = false;
+    bool requested_ = false;
+    double nextAction_ = 0;
+};
+
 class WavePanel {
 public:
     bool render(MenuContext&);
-    void reset() { code_.clear(); field_ = {}; nextStatusRequest_ = 0; }
+    void reset() { code_.clear(); field_ = {}; nextStatusRequest_ = 0; theme_ = 0; }
     static Rect bounds(int viewWidth, int viewHeight);
 
 private:
     std::string code_;
     ui::TextFieldState field_;
+    int theme_ = 0;
     double nextStatusRequest_ = 0;
 };
 
@@ -2318,6 +2331,7 @@ private:
     ShopPanel shop_;
     SkinsPanel skins_;
     WavePanel wave_;
+    MedalPanel medals_;
     LeaderboardPanel leaderboard_;
     SettingsPanel settings_panel_;
     ChangelogPanel changelog_;

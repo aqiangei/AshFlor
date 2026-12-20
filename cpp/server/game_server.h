@@ -1870,6 +1870,8 @@ private:
     double smoothedDeltaSeconds_ = net::kTickSeconds;
     double lastTickWorldMillis_ = 0;
     double lastDropBonusTickWallMillis_ = 0;
+    Entity calamityBoss_ = NULL_ENTITY;
+    double calamityHealth_ = 0;
     double wallClockMillis_ = 0;
     double nextCouncilSampleMillis_ = 0;
     double nextSharedSkinExpiryCheck_ = 0;

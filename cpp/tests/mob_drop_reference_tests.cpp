@@ -824,3 +824,58 @@ TEST(void_and_arctic_bosses_pay_ordinary_drops_alongside_boss_rewards) {
         CHECK(ice.count({"arctic_sapphire", rarityIndex(Rarity::Ultra)}) > 0);
     }
 }
+
+TEST(expansion_drop_progression_covers_every_void_and_arctic_row) {
+    const auto& c = registry();
+    DropTables tables;
+    std::string error;
+    CHECK(tables.load(c, testsupport::dataFile("mob_drops.json"), error));
+    int covered = 0;
+    for (unsigned i = 0; i < c.mobCount(); ++i) {
+        const auto& id = c.mob(i).id;
+        if (id.find("void_") != 0 && id.find("arctic_") != 0) continue;
+        for (const auto& e : tables.guaranteedForMob(i)) {
+            if (e.rates.empty() || c.petal(e.petalIndex).id == "splitter") continue;
+            ++covered;
+            const auto chance = [&](Rarity mob, Rarity quality) {
+                double p = 0;
+                for (const auto& rate : ratesFor(e.rates, mob))
+                    if (rate.rarity == quality && petalComesAt(c.petal(e.petalIndex), quality))
+                        p += rate.probability;
+                return p;
+            };
+            for (auto tier : {Rarity::Super, Rarity::Unique, Rarity::Apex}) {
+                CHECK(chance(tier, Rarity::Ultra) > 0);
+                CHECK(chance(tier, Rarity::Super) > 0);
+            }
+            for (int bonus : {1, 2, 3}) {
+                const auto expected = [&](Rarity tier) {
+                    return bonusLootTrialsForRarity(tier, bonus) *
+                           (chance(tier, Rarity::Ultra) + chance(tier, Rarity::Super));
+                };
+                // Compare the same item using Oracle costs and equal damage per second.
+                if (id.find("void_") == 0) {
+                    auto perHealth = [&](Rarity tier) {
+                        const double u = chance(tier, Rarity::Ultra) +
+                            chance(tier, Rarity::Mythic) / oracleCraftCost(Rarity::Mythic);
+                        const double value = chance(tier, Rarity::Super) + u / oracleCraftCost(Rarity::Ultra);
+                        return value * bonusLootTrialsForRarity(tier, bonus) / c.mobStats(i, tier).health;
+                    };
+                    CHECK(perHealth(Rarity::Unique) >= perHealth(Rarity::Super));
+                }
+                CHECK(expected(Rarity::Super) + 1e-9 >= expected(Rarity::Ultra));
+                CHECK(expected(Rarity::Unique) + 1e-9 >= expected(Rarity::Super));
+            }
+        }
+    }
+    CHECK_EQ(covered, 206);
+}
+
+TEST(expansion_drop_progression_pays_both_grades_in_combat) {
+    for (auto tier : {Rarity::Super, Rarity::Unique, Rarity::Apex, Rarity::Ascendant}) {
+        const auto drops = kills("void_white_hole", tier, 500);
+        CHECK(drops.count({"void_gamma_ray", rarityIndex(Rarity::Ultra)}) > 0);
+        CHECK(drops.count({"void_gamma_ray", rarityIndex(Rarity::Super)}) > 0);
+        CHECK(drops.count({"void_void_mark", rarityIndex(Rarity::Ultra)}) > 0);
+    }
+}
