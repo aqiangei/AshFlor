@@ -1788,6 +1788,9 @@ inline bool petalBoostsHealing(const PetalConfig& config) { return config.id == 
 /// "seems to allow you to use your other petals even more", and its tooltip's
 /// "Reload: -X%". Its own and other golden leaves' too (user's rule).
 inline constexpr double kMagicGoldenLeafReloadShare = 0.65;
+inline constexpr double kSeaSaltRadius = 170.0;
+inline constexpr double kSeaSaltSpongeScale = 0.1;
+
 inline double magicCandlestickSuccessChance(Rarity rarity) {
     constexpr std::array<double, kLadderRarityCount> chance{
         .01, .02, .05, .12, .21, .34, .51, .71, .96, .99};
@@ -2059,6 +2062,13 @@ inline bool isPermanentSandstormStick(const PetalConfig& config) {
     return config.id == "mysterious_stick" || config.id == "arctic_stick";
 }
 
+inline double hatchContactBase(const PetalConfig& egg, const MobConfig& mob) {
+    if (egg.id == "jurassic_fossil_egg" && mob.id == "jurassic_fossil") return 8.0;
+    if (egg.id == "jurassic_fern_egg" && mob.id == "jurassic_fern") return 10.0;
+    if (egg.id == "void_ghost_egg" && mob.id == "void_ghost") return 14.0;
+    return mob.damage;
+}
+
 inline double summonDamageScale(const PetalConfig& config, Rarity rarity) {
     if (config.id == "void_alien_digger_egg") return 0.55;
     if (config.id == "void_troll_egg") return 0.70;
@@ -2181,13 +2191,13 @@ inline bool petalIsCanopyReward(const PetalConfig& p) {
 /// player could otherwise reach it through has to leave out: the shop, the
 /// `random` drop rows, and the gallery's mirror of them.
 inline bool petalHasOwnSource(const PetalConfig& config) {
-    return petalIsCanopyReward(config) || config.biomeDropOnly || config.id.rfind("void_", 0) == 0 || petalIsSacrifice(config) || petalLendsBasic(config) || config.id == "timed_mjolnir" || config.id == "splitter" || config.id == "fission";
+    return config.id == "pure_ward" || petalIsCanopyReward(config) || config.biomeDropOnly || config.id.rfind("void_", 0) == 0 || petalIsSacrifice(config) || petalLendsBasic(config) || config.id == "timed_mjolnir" || config.id == "splitter" || config.id == "fission";
 }
 
 /// For a mob's explicitly authored Apex reward row. Map-specific items are excluded
 /// from the global random catalogue, but belong to their source mob's pool.
 inline bool allowsAuthoredApexReward(const PetalConfig& petal) {
-    return !petal.isAdminPetal && !petalIsSacrifice(petal) && !petalLendsBasic(petal) &&
+    return petal.id != "pure_ward" && !petal.isAdminPetal && !petalIsSacrifice(petal) && !petalLendsBasic(petal) &&
            petal.id != "mjolnir" && petal.id != "timed_mjolnir" &&
            petal.id != "splitter" && petal.id != "fission";
 }
@@ -2196,6 +2206,7 @@ inline bool allowsAuthoredApexReward(const PetalConfig& petal) {
 /// `minRarity`. What a drop, a `random` row, the shop and the gallery's
 /// mirror of the drops all ask before they put one in front of a player.
 inline bool petalComesAt(const PetalConfig& config, Rarity rarity) {
+    if (config.id == "pure_ward") return false; // Redeemed directly, never generated.
     if (petalGameplayRarity(rarity) == Rarity::Ascendant && config.id == "mjolnir") return false;
     return petalTier(rarity) >= rarityIndex(config.minRarity);
 }
@@ -2381,7 +2392,15 @@ private:
 inline bool petalCraftsToApex(const ContentRegistry& registry, std::uint16_t petalIndex) {
     if (petalIndex >= registry.petalCount()) return false;
     const auto& id = registry.petal(petalIndex).id;
-    return id != "mjolnir" && id != "timed_mjolnir";
+    return id != "pure_ward" && id != "mjolnir" && id != "timed_mjolnir";
+}
+
+// A paid Apex can enter the Unique contest without entering any Apex reward pool.
+inline bool petalForgesToZenith(const ContentRegistry& registry, std::uint16_t index) {
+    if (index >= registry.petalCount()) return false;
+    const auto& p = registry.petal(index);
+    return !p.isAdminPetal && p.id != "fragment" &&
+           (p.id == "pure_ward" || petalCraftsToApex(registry, index));
 }
 
 /// The Apex draw accepts owned Apex Basic as input. The coin-exchange

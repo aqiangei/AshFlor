@@ -831,6 +831,7 @@ struct GameServerPeer {
 
     // Drive the production death reporter without a transport poll.
     static void reportDeaths(GameServer& server) { server.reapDead(); }
+    static DungeonSystem& rescueDungeons(GameServer& server) { return *server.dungeons_; }
     static void rescueNearby(GameServer& server, double now) { server.serviceNearbyRevives(now); }
     static void flushCommands(GameServer& server) { server.commands_.flush(); }
     static net::Connection* connectionOf(GameServer& server, const Session& session) {

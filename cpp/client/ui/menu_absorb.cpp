@@ -510,6 +510,9 @@ bool AbsorbPanel::render(MenuContext& ctx) {
     const auto whitelist = resolveAbsorbWhitelist(ctx.settings);
     const Rect whitelistButton{panel.x + 20.0, button.y, 112.0, button.h};
     const bool overWhitelist = !waiting_ && staged_.empty() && whitelistButton.contains(mouse);
+    const Rect exclusionsButton{whitelistButton.x, whitelistButton.y - button.h - 7.0,
+                                whitelistButton.w, whitelistButton.h};
+    const bool overExclusions = !waiting_ && staged_.empty() && exclusionsButton.contains(mouse);
     const auto* allowed = ctx.settings.absorbWhitelistEnabled ? &whitelist : nullptr;
     const bool hitsEternalBatch = !hasSelection && eternalBatch.contains(mouse);
     const bool overBatch = canBatch && batchHit.contains(mouse);
@@ -534,6 +537,14 @@ bool AbsorbPanel::render(MenuContext& ctx) {
         : trEnZh("Whitelist", "白名单");
     outlinedText(canvas, whitelistLabel, whitelistButton.x + whitelistButton.w * 0.5,
                  whitelistButton.y + whitelistButton.h * 0.5,
+                 panelLabel(12.0, Align::Centre, Baseline::Middle), 1.0);
+    drawFlorrButton(canvas, exclusionsButton,
+                    editingExclusions_ ? 0xA36849u : 0x53778Bu, kButtonBorder, kButtonRadius,
+                    overExclusions, overExclusions && mouseDown);
+    const std::string exclusionLabel = std::string(trEnZh("Bulk exclusions: ", "批选黑名单：")) +
+                                       std::to_string(absorbExclusions_.size());
+    outlinedText(canvas, exclusionLabel, exclusionsButton.x + exclusionsButton.w * 0.5,
+                 exclusionsButton.y + exclusionsButton.h * 0.5,
                  panelLabel(12.0, Align::Centre, Baseline::Middle), 1.0);
     drawBatch(batch, overBatch, hasSelection ? trEnZh("Clear selection", "清空选择")
                                             : trEnZh("C–Rare", "普通～稀有"));
@@ -618,6 +629,9 @@ bool AbsorbPanel::render(MenuContext& ctx) {
                                         "吸收多余花瓣获得经验，请先查看经验预览");
     if (ctx.settings.absorbWhitelistEnabled && staged_.empty())
         xpBreakdown = trEnZh("Tap petal types, then select a rarity range", "点选花瓣种类加入白名单，再点品质范围批选");
+    if (editingExclusions_ && staged_.empty())
+        xpBreakdown = trEnZh("Tap petal types to exclude from bulk selection",
+                             "点选要从批选中排除的花瓣种类");
     if (bulkSelected_) {
         std::uint64_t count = 0;
         for (const Staged& s : staged_) count += s.count;
@@ -670,7 +684,9 @@ bool AbsorbPanel::render(MenuContext& ctx) {
             cell.count = owned > inSlot ? owned - inSlot : 0;
             cell.greyed =
                 !knownPetal(petalIndex) || !absorbable(content().petal(petalIndex), rarity);
-            if (ctx.settings.absorbWhitelistEnabled && whitelist.count(petalIndex) && cell.count > 0)
+            if (editingExclusions_ && absorbExclusions_.count(petalIndex) && cell.count > 0)
+                cell.badge = "× " + stackCountText(cell.count);
+            else if (ctx.settings.absorbWhitelistEnabled && whitelist.count(petalIndex) && cell.count > 0)
                 cell.badge = "✓ " + stackCountText(cell.count);
             else if (cell.count > 1) cell.badge = "x" + stackCountText(cell.count);
             return cell;
@@ -721,8 +737,15 @@ bool AbsorbPanel::render(MenuContext& ctx) {
         ctx.wantsText = true;
         return true;
     }
+    if (overExclusions) {
+        editingExclusions_ = !editingExclusions_;
+        heldPetal_ = kNoPetal;
+        refusal_.clear();
+        return true;
+    }
     if (overWhitelist) {
         ctx.settings.absorbWhitelistEnabled = !ctx.settings.absorbWhitelistEnabled;
+        editingExclusions_ = false;
         ctx.settings.settingsDirty = true;
         heldPetal_ = kNoPetal;
         refusal_.clear();
@@ -747,7 +770,7 @@ bool AbsorbPanel::render(MenuContext& ctx) {
             const Rarity ceiling = (overTierBatch || overThroughTier) ? bulkTier_
                 : (overEternalBatch ? Rarity::Unique : Rarity::Rare);
             const Rarity floor = overTierBatch ? bulkTier_ : Rarity::Common;
-            const auto counts = bulkAbsorbCounts(profile, content(), ceiling, allowed, floor);
+            const auto counts = bulkAbsorbCounts(profile, content(), ceiling, allowed, floor, &absorbExclusions_);
             if (counts.empty() || counts.size() > kMaxAbsorbStacks) {
                 refusal_ = counts.empty() ? trEnZh("No eligible spare petals.", "所选品质范围内没有可批选的重复花瓣。")
                                           : trEnZh("Too many stacks for one batch.", "可选种类过多，请分开吸收。");
@@ -764,7 +787,7 @@ bool AbsorbPanel::render(MenuContext& ctx) {
     }
     if (overButton) {
         if (bulkSelected_) {
-            const auto counts = bulkAbsorbCounts(profile, content(), Rarity::Unique, allowed);
+            const auto counts = bulkAbsorbCounts(profile, content(), Rarity::Unique, allowed, Rarity::Common, &absorbExclusions_);
             for (const Staged& s : staged_) {
                 const auto at = counts.find(absorbStackKey(s.petalIndex, s.rarity));
                 if (at != counts.end() && at->second >= s.count) continue;
@@ -826,6 +849,11 @@ bool AbsorbPanel::render(MenuContext& ctx) {
         return true;
     }
     if (hovered) {
+        if (editingExclusions_) {
+            if (!absorbExclusions_.erase(hovered->petalIndex)) absorbExclusions_.insert(hovered->petalIndex);
+            refusal_.clear();
+            return true;
+        }
         if (ctx.settings.absorbWhitelistEnabled) {
             toggleAbsorbWhitelistPetal(ctx.settings, hovered->petalIndex);
             refusal_.clear();

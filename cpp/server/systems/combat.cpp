@@ -163,7 +163,8 @@ bool isCorrupted(const World& world, Entity player) {
 bool corruptionAllowsPvp(const World& world, Entity a, Entity b) {
     const auto* av = world.tryGet<PlayerVisuals>(a);
     const auto* bv = world.tryGet<PlayerVisuals>(b);
-    if (!av || !bv || av->inApexHuntTruce || bv->inApexHuntTruce) return false;
+    if (!av || !bv || av->blocksCorruption(bv->zenithCorruption) ||
+        bv->blocksCorruption(av->zenithCorruption) || av->inApexHuntTruce || bv->inApexHuntTruce) return false;
     const bool optedIn = av->optedIntoCorruptionPvp() &&
         (bv->optedIntoCorruptionPvp() || bv->hyperCorruptionExposed);
     if (!optedIn) {
@@ -1827,12 +1828,12 @@ DamageResult CombatSystem::applyDamageOnce(World& world, Entity victim, Entity s
             if (modifiers && modifiers->wideReflection && salt > 0) {
                 const auto* at = world.tryGet<Transform>(victim);
                 const auto copy = at ? *at : Transform{};
-                if (modifiers->magicSponge || modifiers->spongeDamageDurationMillis > 0) salt *= .1;
+                if (modifiers->magicSponge || modifiers->spongeDamageDurationMillis > 0) salt *= kSeaSaltSpongeScale;
                 std::vector<Entity> nearby;
                 Query<MobTag,Transform,Body> mobs{world};
                 mobs.without<Dead>();
                 mobs.each([&](Entity e, MobTag&, Transform& other, Body& body) {
-                    const double reach = 170.0 + body.radius;
+                    const double reach = kSeaSaltRadius + body.radius;
                     if (at && other.realm == copy.realm && !world.has<Pet>(e) &&
                         distanceSq(copy.position,other.position) < reach * reach) nearby.push_back(e);
                 });

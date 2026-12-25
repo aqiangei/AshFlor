@@ -1,3 +1,4 @@
+#include "server/systems/dungeons.h"
 #include "test.h"
 #include "test_data.h"
 #include "server_harness.h"
@@ -631,4 +632,43 @@ TEST(marks_transport_from_prestige_and_return_to_the_same_tier) {
         f.returnCommand();
         CHECK(w.get<Transform>(f.target).realm == realm);
     }
+}
+
+TEST(corruption_account_lock_vetoes_rescues_and_survives_database_reload) {
+    MarkFixture f;
+    if (!f.ready) return;
+    auto& w=f.server.world();
+    auto& db=Peer::authorityDb(f.server);
+    static std::int64_t now;
+    now=db.nowMillis();
+    db.setClock([]{ return now; });
+    const auto id=w.get<PlayerAccount>(f.target).userId;
+    w.get<Transform>(f.owner).position=w.get<Transform>(f.target).position;
+    auto& v=w.get<PlayerVisuals>(f.target);
+    v.apexCorruption=v.equippedCorruption=true;
+    w.get<Health>(f.target).current=0;
+    w.add<Dead>(f.target,Dead{f.owner});
+    CHECK(!Peer::canMark(f.server,f.target,f.owner,Rarity::Zenith));
+    Peer::reportDeaths(f.server);
+    auto& petals=Peer::markPetals(f.server);
+    CHECK(petals.revivalBlocked(f.target));
+    CHECK(!Peer::applyMark(f.server,f.target,f.owner,Rarity::Zenith));
+    Peer::rescueNearby(f.server,1000000);
+    Peer::rescueNearby(f.server,1004000);
+    CHECK(w.has<Dead>(f.target));
+    Peer::rescueDungeons(f.server).waveRevived(f.target);
+    CHECK(w.has<Dead>(f.target));
+    CHECK(db.save());
+    Database reopened;
+    std::string error;
+    CHECK(reopened.load(testsupport::tempDir("dark-mark") + "/inventory.json",error));
+    const auto* record=reopened.findProgress(id);
+    CHECK(record != nullptr);
+    if (record) CHECK_EQ(record->extra["corruptionDeathUntil"].asDouble(),now+15000.0);
+    now+=15000;
+    Peer::markClock(f.server,1015000);
+    CHECK(!petals.revivalBlocked(f.target));
+    CHECK(Peer::canMark(f.server,f.target,f.owner,Rarity::Zenith));
+    Peer::rescueDungeons(f.server).waveRevived(f.target);
+    CHECK(!w.has<Dead>(f.target));
 }

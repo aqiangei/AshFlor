@@ -4464,6 +4464,65 @@ TEST(a_fang_heals_nothing_through_armor_a_lockout_or_a_full_bar) {
     }
 }
 
+TEST(pure_ward_is_redeem_only_and_active_in_primary_slots) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto& registry = content();
+    const auto ward = registry.petalIndex("pure_ward");
+    CHECK(ward != kInvalidIndex);
+    if (ward == kInvalidIndex) return;
+    const auto& cfg = registry.petal(ward);
+    CHECK(!cfg.tradable);
+    CHECK(petalHasOwnSource(cfg));
+    CHECK(!allowsAuthoredApexReward(cfg));
+    CHECK(!petalCraftsToApex(registry, ward));
+    CHECK(petalForgesToZenith(registry, ward));
+    CHECK(!traderAcceptsApexDrawIngredient(registry, ward));
+    CHECK(!petalComesAt(cfg, Rarity::Ascendant));
+    Arena a;
+    const auto victim = a.player({1200, 1000});
+    a.world.add<PlayerModifiers>(victim);
+    a.world.add<PetalRing>(victim);
+    a.world.add<PlayerVisuals>(victim);
+    auto& bar = a.world.add<Loadout>(victim);
+    auto& vis = a.world.get<PlayerVisuals>(victim);
+    bar.slots[0].configIndex = ward;
+    bar.slots[0].rarity = Rarity::Ascendant;
+    vis.corrupted = vis.nearbyCorruption = true;
+    PetalSystem petals;
+    petals.foldModifiers(a.world, registry, 1000);
+    const auto& active = a.world.get<PlayerVisuals>(victim);
+    CHECK(active.pureWard);
+    CHECK(!active.corrupted);
+    CHECK(!active.nearbyCorruption);
+    auto& current = a.world.get<Loadout>(victim);
+    std::swap(current.slots[0], current.slots[kLoadoutActiveSlots]);
+    petals.foldModifiers(a.world, registry, 1050);
+    CHECK(!a.world.get<PlayerVisuals>(victim).pureWard);
+}
+
+TEST(pure_ward_blocks_corruption_damage_even_with_stale_aura_flags) {
+    const auto& f = fixture();
+    for (bool q : {false, true}) for (int protection : {0, 1, 2}) {
+        Arena a;
+        const auto attacker = a.player({1000, 1000});
+        const auto victim = a.player({1200, 1000});
+        for (auto e : {attacker, victim}) a.world.get<PlayerProgress>(e).level = 20;
+        auto& av = a.world.add<PlayerVisuals>(attacker);
+        av.equippedCorruption = av.apexCorruption = true;
+        auto& bv = a.world.add<PlayerVisuals>(victim);
+        bv.nearbyCorruption = true;
+        bv.pureWard = protection > 0;
+        bv.zenithWard = protection == 2;
+        a.world.get<PlayerVisuals>(attacker).zenithCorruption = q;
+        const bool protectedNow = protection == 2 || (protection == 1 && !q);
+        a.world.get<Health>(victim).current = 1.0;
+        equipPetal(a, attacker, f.fangy, Rarity::Common, {1200, 1000});
+        a.step(0.0, f.registry);
+        CHECK_EQ(a.world.has<Dead>(victim), !protectedNow);
+    }
+}
+
 TEST(passive_corruption_cannot_hurt_an_unwilling_burrowed_player) {
     for (bool underground : {false, true}) {
         Arena a;

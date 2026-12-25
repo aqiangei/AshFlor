@@ -6362,3 +6362,52 @@ TEST(hb1905_practice_thorns) {
         }
     }
 }
+
+TEST(board_quartz_preserves_whole_magic_marble_fission_volleys) {
+    for (const char* modifier : {"fission", "arctic_fission"}) {
+        ArcticBlast rig("mana_orb", Rarity::Ascendant);
+        rig.equip(1, modifier, Rarity::Ascendant);
+        rig.equip(2, "magic_marble", Rarity::PermanentHyper);
+        rig.equip(3, "magic_quartz", Rarity::Ascendant);
+        rig.world.get<PlayerInput>(rig.player).current.flags = net::InputAttack;
+        const auto marble = rig.registry.petalIndex("magic_marble");
+        int previous = 0, volleys = 0;
+        const int expected = std::string(modifier) == "fission" ? 3 : 6;
+        for (int tick = 1; tick <= 180; ++tick) {
+            auto& mana = rig.world.get<ManaPool>(rig.player);
+            mana.current = mana.max;
+            rig.tickPetals(4000 + tick * 50);
+            int shots = 0;
+            Query<Projectile>{rig.world}.without<Dead>().each([&](Entity, Projectile& shot) {
+                if (shot.petalConfigIndex == marble) ++shots;
+            });
+            if (shots == previous) continue;
+            CHECK_EQ(shots - previous, expected);
+            previous = shots;
+            ++volleys;
+        }
+        CHECK(volleys >= 3);
+    }
+}
+
+
+TEST(hatch_contact_overrides_leave_wild_stats_and_other_eggs_alone) {
+    struct Sample { const char* egg; double wild; double expected; };
+    for (const Sample& sample : {Sample{"jurassic_fern_egg", 0, 20},
+                                 Sample{"jurassic_fossil_egg", 0, 16},
+                                 Sample{"void_ghost_egg", .14, 28},
+                                 Sample{"void_grave_digger_egg", 9.73, 19.46}}) {
+        ArcticBlast rig(sample.egg);
+        const auto& egg = rig.registry.petal(rig.registry.petalIndex(sample.egg));
+        const auto& mob = rig.registry.mob(egg.petMobIndex);
+        CHECK_NEAR(mob.damage, sample.wild, 1e-8);
+        const auto& unrelated = rig.registry.petal(rig.registry.petalIndex("egg"));
+        CHECK_NEAR(hatchContactBase(unrelated, mob), sample.wild, 1e-8);
+        for (int tick = 81; tick < 1200 && Query<Pet>{rig.world}.count() == 0; ++tick)
+            rig.tickPetals(tick * net::kTickMillis);
+        auto pets = Query<Pet, ContactDamage>{rig.world}.collect();
+        CHECK(!pets.empty());
+        for (Entity pet : pets)
+            CHECK_NEAR(rig.world.get<ContactDamage>(pet).amount, sample.expected, 1e-6);
+    }
+}

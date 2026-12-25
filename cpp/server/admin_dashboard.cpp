@@ -528,6 +528,8 @@ void GameServer::followControlledHalf(Session& target) {
 
 void GameServer::releaseOnAccountChange(Session& session, const std::string& incomingUserId) {
     if (session.userId == incomingUserId) return;
+    // The persistent deadline follows the account, not this connection.
+    session.corruptionRespawnReadyMillis = 0.0;
     endControlOf(session, "signed out", false);
     revokeTempAdmin(session.connection);
     // The squad goes too, and with it any squad invitation waiting on this

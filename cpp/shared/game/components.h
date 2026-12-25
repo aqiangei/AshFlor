@@ -688,6 +688,12 @@ struct PlayerVisuals {
     /// The actual corruption condition, also applied by Magic Corruption.
     bool corrupted = false;
     bool activatedMagicCorruption = false;
+    bool pureWard = false;
+    bool zenithWard = false;
+    bool zenithCorruption = false;
+    bool blocksCorruption(bool uniqueSource) const {
+        return zenithWard || (pureWard && !uniqueSource);
+    }
     bool equippedCorruption = false;
     bool hyperCorruption = false;
     bool nearbyCorruption = false;

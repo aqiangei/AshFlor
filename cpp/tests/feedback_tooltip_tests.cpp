@@ -318,7 +318,17 @@ TEST(fang_and_tooth_tooltips_report_their_mana_refunds) {
     CHECK(hasLine("magic_fang", Rarity::Common, "Mana per damaging wild mob / dummy bite: 1.2"));
     CHECK(hasLine("magic_fang", Rarity::Rare, "Mana per damaging wild mob / dummy bite: 4.8"));
     CHECK(hasLine("magic_tooth", Rarity::Common, "Mana restored at most once per reload: 0.3"));
-    CHECK(hasLine("jurassic_fossil_egg", Rarity::Common, "Summon contact damage: 0"));
+    CHECK(hasLine("jurassic_fossil_egg", Rarity::Common, "Summon contact damage: 16"));
+    CHECK(hasLine("jurassic_fern_egg", Rarity::Common, "Summon contact damage: 20"));
+    CHECK(hasLine("void_ghost_egg", Rarity::Common, "Summon contact damage: 28"));
+    for (auto lang : {ui::Language::En,ui::Language::Zh}) {
+        ui::setLanguage(lang);
+        for (auto egg : {"jurassic_fossil_egg","jurassic_volcano_egg"}) {
+            auto lines=ui::petalTooltipLines(content().petalIndex(egg),Rarity::PermanentHyper,{},1.);
+            CHECK(std::any_of(lines.begin(),lines.end(),[&](auto& l){return l.text.find(lang==ui::Language::En?"decorative":"仅作装饰")!=std::string::npos;}));
+        }
+    }
+    ui::setLanguage(ui::Language::En);
 }
 
 TEST(magic_blood_stinger_tooltip_matches_mana_and_contact_damage) {

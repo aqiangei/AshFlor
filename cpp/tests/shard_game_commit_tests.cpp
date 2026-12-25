@@ -303,3 +303,37 @@ TEST(account_transfer_refunds_only_recovered_items_once_and_cancel_preserves_sou
     CHECK_EQ(db.progress(id).itemCount(Rarity::Apex,"petal_mjolnir"),1);
     CHECK_EQ(db.storedTable("hyperForges")["zenith-garden:rose"]["owner"].asString(),id);
 }
+
+TEST(corruption_lock_keeps_absolute_expiry_across_transfer) {
+    Harness h("corruption-transfer", {}, twoMapDataDir("corruption-transfer-maps"), 0);
+    CHECK(h.ready);
+    if (!h.ready) return;
+    auto& db = GameServerPeer::authorityDb(h.server);
+    db.setPasswordCost(4);
+    const auto source = db.createUser("WardSource", "example-password");
+    CHECK(source.account != nullptr);
+    if (!source.account) return;
+    const auto id = source.account->id;
+    const double expiry = db.nowMillis() + 15000.0;
+    db.progress(id).extra["corruptionDeathUntil"] = expiry;
+    const auto token = db.createSession(id, "WardSource");
+    Json req = Json::object();
+    req["action"]="account-transfer-prepare";
+    req["operation"]=std::string(64,'a');
+    req["sourceUsername"]="WardSource";
+    req["sourcePassword"]="example-password";
+    req["username"]="WardTarget";
+    req["realm"]="2";
+    const auto frozen = GameServerPeer::transfer(h.server,token,req);
+    CHECK_EQ(frozen["state"].asString(),"frozen");
+    CHECK_EQ(frozen["progress"]["corruptionDeathUntil"].asDouble(), expiry);
+    req["action"]="account-transfer-stage";
+    req["password"]="example-password";
+    req["expiresAt"]=static_cast<long long>(db.nowMillis()+90000);
+    req["progress"]=frozen["progress"];
+    req["codes"]=Json::object();
+    CHECK(GameServerPeer::transfer(h.server,"",req)["ok"].asBool());
+    const auto* target = db.findUser("WardTarget");
+    CHECK(target != nullptr);
+    if (target) CHECK_EQ(db.progress(target->id).extra["corruptionDeathUntil"].asDouble(), expiry);
+}

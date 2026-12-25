@@ -318,6 +318,7 @@
     {"mysterious_relic", "神秘遗物"},
     {"paranormal_goggles", "灵异护目镜"},
     {"pharaoh_s_crown", "法老王冠"},
+    {"pure_ward", "净化"},
     {"corruption", "腐化"},
     {"nazar_amulet", "纳扎尔护符"},
     {"action_test", "动作测试花瓣"},

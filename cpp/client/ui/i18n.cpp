@@ -80,7 +80,7 @@ constexpr Entry kTable[] = {
     {"Swap loadout rows", "切换配装行"},
 
     {"Craft", "合成"},
-    {"Craft All", "一键合成"},
+    {"Fill stack", "整组装填"},
     {"This petal's Apex only comes from its own source; it can't be crafted.",
      "这种花瓣的 Apex 只能从它自己的来源获得，不能合成。"},
     {"Talents", "天赋"},

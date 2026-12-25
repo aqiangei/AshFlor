@@ -1122,6 +1122,8 @@ private:
     std::vector<Staged> staged_;
     bool bulkSelected_ = false;
     Rarity bulkTier_ = Rarity::Common;
+    bool editingExclusions_ = false;
+    std::unordered_set<std::uint16_t> absorbExclusions_;
     std::vector<RingTile> ring_;
     /// The grains a stack bursts into when it is absorbed, and the tiles on
     /// their way out when one is taken back.

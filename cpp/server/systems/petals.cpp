@@ -1207,7 +1207,7 @@ void PetalSystem::run(World& world, const ContentRegistry& registry, double nowM
         }
     }
     // Rebuild from living Apex wearers each tick. Aura recipients never relay it.
-    struct CorruptionSource { Vec2 position; Realm realm; };
+    struct CorruptionSource { Vec2 position; Realm realm; bool zenith = false; };
     std::vector<CorruptionSource> sources;
     Query<PlayerTag, PlayerVisuals, Transform, PlayerProgress> flowers{world};
     bool corruptionPvpActive = false;
@@ -1216,26 +1216,33 @@ void PetalSystem::run(World& world, const ContentRegistry& registry, double nowM
         visuals.inApexHuntTruce = false;
         corruptionPvpActive |= visuals.optedIntoCorruptionPvp() || visuals.hyperCorruptionExposed;
     });
-    std::vector<CorruptionSource> activeBosses;
+    // Both stop corruption attacks in either direction, but only the ward reaches 1200.
+    constexpr double kUniqueWardRadius = 1200.0;
+    struct TruceCenter { Vec2 position; Realm realm; double radius; };
+    // Only living primary-slot wearers project it. Recipients never relay it.
+    std::vector<TruceCenter> truceCenters;
     if (corruptionPvpActive) {
+        flowers.each([&](Entity e, PlayerTag&, PlayerVisuals& visuals, Transform& at, PlayerProgress&) {
+            if (visuals.zenithWard && !playerIsDown(world, e))
+                truceCenters.push_back({at.position, at.realm, kUniqueWardRadius});
+        });
         Query<MobTag, MobType, Transform>{world}.without<Pet, Dead, WaveEnemy>().each(
             [&](Entity, MobTag&, MobType& mob, Transform& at) {
-                if (mob.rarity == Rarity::Ascendant) activeBosses.push_back({at.position, at.realm});
+                if (mob.rarity == Rarity::Ascendant) truceCenters.push_back({at.position, at.realm, kApexCorruptionAuraRadius});
             });
     }
     flowers.each([&](Entity e, PlayerTag&, PlayerVisuals& visuals, Transform& at, PlayerProgress& progress) {
-        visuals.inApexHuntTruce = std::any_of(activeBosses.begin(), activeBosses.end(), [&](const auto& boss) {
-            return boss.realm == at.realm && distanceSq(boss.position, at.position) <=
-                kApexCorruptionAuraRadius * kApexCorruptionAuraRadius;
+        visuals.inApexHuntTruce = std::any_of(truceCenters.begin(), truceCenters.end(), [&](const auto& center) {
+            return center.realm == at.realm && distanceSq(center.position, at.position) <= center.radius * center.radius;
         });
         if (!visuals.inApexHuntTruce && visuals.apexCorruption && progress.level >= 20 && !playerIsDown(world, e))
-            sources.push_back({at.position, at.realm});
+            sources.push_back({at.position, at.realm, visuals.zenithCorruption});
     });
     if (!sources.empty()) flowers.each([&](Entity e, PlayerTag&, PlayerVisuals& visuals, Transform& at, PlayerProgress& progress) {
-        if (visuals.inApexHuntTruce || visuals.optedIntoCorruptionPvp() ||
+        if (visuals.zenithWard || visuals.inApexHuntTruce || visuals.optedIntoCorruptionPvp() ||
             progress.level < 20 || playerIsDown(world, e)) return;
         visuals.nearbyCorruption = std::any_of(sources.begin(), sources.end(), [&](const CorruptionSource& source) {
-            return at.realm == source.realm &&
+            return !visuals.blocksCorruption(source.zenith) && at.realm == source.realm &&
                 (at.position - source.position).lengthSq() <= kApexCorruptionAuraRadius * kApexCorruptionAuraRadius;
         });
     });
@@ -1890,6 +1897,11 @@ void PetalSystem::reconcileSlots(World& world, const ContentRegistry& registry, 
                                        ? (slotState.independent ? stats.health : slotState.poolHealth)
                                        : 0.0;
         bool spawnedThisTick = false;
+        // Copies of a single projectile formed together must launch together.
+        // Keep independent rolls for native clusters and later reloads.
+        const bool sharedPreparation = count > 1 && stats.count == 1 && config.projectile.present;
+        bool preparationRolled = false;
+        bool skipPreparation = false;
         for (int k = 0; k < count && k < 64; ++k) {
             if ((present & (1ull << k)) != 0) continue;
             if (splitStage && slotState.populated && slotState.independent) continue;
@@ -1944,8 +1956,13 @@ void PetalSystem::reconcileSlots(World& world, const ContentRegistry& registry, 
                     CombatSystem::applyPoison(world, player, NULL_ENTITY, basePoison * scale, duration, nowMillis);
                 }
             }
-            if (const auto* mods = world.tryGet<PlayerModifiers>(player);
-                mods && petalTier(equipped.rarity) <= mods->quartzTier && rng_.chance(mods->quartzChance)) {
+            if (!sharedPreparation || !preparationRolled) {
+                const auto* mods = world.tryGet<PlayerModifiers>(player);
+                skipPreparation = mods && petalTier(equipped.rarity) <= mods->quartzTier &&
+                                  rng_.chance(mods->quartzChance);
+                preparationRolled = true;
+            }
+            if (skipPreparation) {
                 newborn.skipPreparation = true;
                 newborn.nextProjectileMillis = nowMillis;
                 newborn.nextActionMillis = nowMillis;
@@ -2546,6 +2563,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
     std::uint16_t equipFlags = EquipNone;
     std::array<bool, static_cast<std::size_t>(UniqueRole::Count)> uniqueRoles{};
     bool hasToiletPaper = false;
+    bool pureWard = false, zenithWard = false, zenithCorruption = false;
     bool equippedCorruption = false;
     bool hyperCorruption = false;
     bool apexCorruption = false;
@@ -2597,6 +2615,11 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
         for (int i = 0; i < activeSlots; ++i) {
             const LoadoutSlot& slot = loadout->slots[static_cast<std::size_t>(i)];
             if(!slot.empty()) {
+                if (petalGameplayRarity(slot.rarity) == Rarity::Ascendant &&
+                    registry.petal(slot.configIndex).id == "pure_ward") {
+                    pureWard = true;
+                    zenithWard |= slot.rarity == Rarity::Zenith;
+                }
                 const unsigned part=computerPart(registry.petal(slot.configIndex).id);
                 for(int tier=0;tier<=petalTier(slot.rarity);++tier)
                     aggregate.modifiers.computerParts[tier]|=part;
@@ -2812,6 +2835,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                     equippedCorruption = true;
                     hyperCorruption |= ladderRarity(equipped.rarity) == Rarity::Apex;
                     apexCorruption |= petalGameplayRarity(equipped.rarity) == Rarity::Ascendant;
+                    zenithCorruption |= equipped.rarity == Rarity::Zenith;
                 }
                 if (worn.id == "paranormal_goggles") {
                     equipFlags |= EquipParanormalGoggles;
@@ -3318,11 +3342,19 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
     auto* visuals = world.tryGet<PlayerVisuals>(player);
     if (visuals) {
         visuals->equipFlags = equipFlags;
+        visuals->pureWard = pureWard;
+        visuals->zenithWard = zenithWard;
+        visuals->zenithCorruption = !pureWard && zenithCorruption;
+        if (pureWard) {
+            visuals->nearbyCorruption = false;
+            visuals->corrupted = visuals->activatedMagicCorruption = false;
+            equippedCorruption = hyperCorruption = apexCorruption = false;
+        }
         visuals->equippedCorruption = equippedCorruption;
         if (nowMillis >= 0.0) {
             if (visuals->hyperCorruption && !hyperCorruption)
                 visuals->hyperCorruptionExposureUntilMillis = nowMillis + kHyperCorruptionExposureMillis;
-            visuals->hyperCorruptionExposed = !hyperCorruption &&
+            visuals->hyperCorruptionExposed = !pureWard && !hyperCorruption &&
                 nowMillis < visuals->hyperCorruptionExposureUntilMillis;
         }
         visuals->hyperCorruption = hyperCorruption;
@@ -4618,6 +4650,7 @@ void PetalSystem::runActions(World& world, const ContentRegistry& registry, Enti
             nowMillis >= instance->spawnedAtMillis +
                 (instance->rarity == Rarity::Zenith ? kUniqueCorruptionChargeMillis : 2000.0)) {
             if (auto* visuals = world.tryGet<PlayerVisuals>(player)) {
+                if (visuals->pureWard) continue;
                 visuals->corrupted = true;
                 visuals->activatedMagicCorruption = true;
             }
@@ -6295,6 +6328,7 @@ bool PetalSystem::revivePlayerNear(World& world, Entity reviver, Realm realm, Ve
         if (gap > range * range) continue;
         if (gap > kYggdrasilRevivalRange * kYggdrasilRevivalRange && terrain_ &&
             terrain_->segmentBlocked(at, transform->position, realm)) continue;
+        if (revivalBlocked && revivalBlocked(other)) continue;
         Health* health = world.tryGet<Health>(other);
         if (health == nullptr) continue;
         health->current = health->max;
@@ -7064,7 +7098,7 @@ Entity PetalSystem::hatchPetBody(World& world, const ContentRegistry& registry, 
     } else {
         if (source) strength *= eggSummonCombatScale(*source) * hyperSummonPromotionScale(*source, statsRarity);
         mob.health = config.health * ladder * config.petHealthScale * strength * kSummonedMobHealthScale;
-        mob.damage = config.damage * ladder * config.petDamageScale * strength;
+        mob.damage = (source ? hatchContactBase(*source, config) : config.damage) * ladder * config.petDamageScale * strength;
         if (source) {
             mob.health *= eggSummonHealthScale(*source) * ascendantSummonHealthScale(sourceRarity);
             mob.damage *= summonDamageScale(*source, statsRarity) * configuredSummonDamageScale(*source, sourceRarity);
