@@ -620,18 +620,18 @@ TEST(a_raised_aggro_radius_is_noticed_from_further_away) {
 
 TEST(worn_poo_shrinks_the_range_a_mob_notices_that_player_from) {
     CHECK(contentReady());
-    // 270 from the centre: inside a soldier ant's 300, outside the 225 a
+    // 320 from the centre: inside a soldier ant's 390, outside the 292.5 a
     // common poo leaves it. The bare flower beside it is the control.
     Sim hidden;
     const Entity mob = hidden.spawnMob("soldier_ant", kOrigin);
-    hidden.spawnPlayer(kOrigin + Vec2{270.0, 0}, 0.0, 0.75);
+    hidden.spawnPlayer(kOrigin + Vec2{320.0, 0}, 0.0, 0.75);
     hidden.tickIntent(5);
     CHECK_EQ(hidden.brainOf(mob).target, NULL_ENTITY);
     CHECK(hidden.totalScans > 0);
 
     Sim seen;
     const Entity control = seen.spawnMob("soldier_ant", kOrigin);
-    const Entity bare = seen.spawnPlayer(kOrigin + Vec2{270.0, 0});
+    const Entity bare = seen.spawnPlayer(kOrigin + Vec2{320.0, 0});
     seen.tickIntent(5);
     CHECK_EQ(seen.brainOf(control).target, bare);
 
@@ -1234,6 +1234,25 @@ TEST(sewer_silverfish_replaces_a_lost_bag_within_500_then_attacks_the_player) {
     sim.world.add<Dead>(nearby);
     sim.tickIntent();
     CHECK_EQ(sim.brainOf(fish).target, flower);
+}
+
+TEST(sewer_bags_separate_after_stacking) {
+    if (!contentReady()) { CHECK(false); return; }
+    for (double offset : {0., 3.}) {
+        Sim sim;
+        MapData sewer;
+        sewer.setId("sewers");
+        WorldMaps maps;
+        maps.adoptSingle(std::move(sewer));
+        sim.spawnPlayer(kOrigin + Vec2{-300, 0});
+        const Entity a = sim.spawnMob("garbage", kOrigin);
+        const Entity b = sim.spawnMob("garbage", kOrigin + Vec2{offset, 0});
+        MovementSystem movement;
+        movement.worldMaps = &maps;
+        for (int i=0; i<10; ++i) movement.run(sim.world, sim.terrain, sim.now, sim.dt);
+        const Vec2 delta = sim.positionOf(a) - sim.positionOf(b);
+        CHECK(delta.x*delta.x + delta.y*delta.y > (offset+1)*(offset+1));
+    }
 }
 
 TEST(sewer_wild_mob_pushes_a_garbage_bag_and_is_slowed_on_contact) {
@@ -5764,4 +5783,83 @@ TEST(baby_fire_ant_does_not_follow_honey_or_a_bulb_through_a_wall) {
     sim.world.add<HoneyBait>(bait, HoneyBait{flower});
     sim.tick();
     CHECK_EQ(sim.brainOf(baby).target, NULL_ENTITY);
+}
+
+TEST(hb1442_bulb) {
+ CHECK(contentReady());
+ Sim sim;
+ PetalSystem petals;
+ auto bug=sim.spawnMob("shiny_ladybug",kOrigin,Rarity::Apex);
+ auto player=sim.spawnPlayer(kOrigin+Vec2{275,0});
+ auto& slots=sim.world.add<Loadout>(player).slots;
+ slots[0]={content().petalIndex("bulb"),Rarity::Ascendant};
+ sim.world.add<PlayerInput>(player);sim.world.add<PetalRing>(player);
+ sim.world.get<Loadout>(player).slots[0].broken=false;
+ sim.world.ensure<BurrowState>(player).active=true;
+ petals.foldModifiers(sim.world,content(),sim.now);
+ CHECK(sim.world.get<PlayerModifiers>(player).litAggroBulb);
+ CHECK(!canNoticeBurrowed(sim.world,bug,player));
+ double before=sim.gap(bug,player);
+ sim.tick(30);
+ CHECK_EQ(sim.brainOf(bug).target,player);
+ CHECK(sim.gap(bug,player)<before);
+ sim.world.get<BurrowState>(player).active=false;
+ CHECK(canNoticeBurrowed(sim.world,bug,player));
+}
+TEST(hb1442_magnet) {
+ CHECK(contentReady());
+ for(auto r:{Rarity::Super,Rarity::Unique,Rarity::PermanentHyper,Rarity::Ascendant,Rarity::Zenith}){
+ Sim sim;PetalSystem petals;
+ auto player=sim.spawnPlayer(kOrigin);
+ auto idx=content().petalIndex("magnet");
+ sim.world.add<Loadout>(player).slots[0]={idx,r};
+ sim.world.add<PlayerInput>(player);sim.world.add<PetalRing>(player);
+ sim.world.get<Loadout>(player).slots[0].broken=false;
+ petals.foldModifiers(sim.world,content(),sim.now);
+ fprintf(stderr,"magnet %d base %.2f neutral %.2f\n",int(r),content().petalStats(idx,r).modifiers.magnetism,sim.world.get<PlayerModifiers>(player).magnetism);
+ CHECK(sim.world.get<PlayerModifiers>(player).magnetism>0);
+ for(auto flag:{net::InputAttack,net::InputDefend}){
+ sim.world.get<PlayerInput>(player).current.flags=flag;
+ petals.foldModifiers(sim.world,content(),sim.now);
+ fprintf(stderr,"mode %d %.2f ",int(flag),sim.world.get<PlayerModifiers>(player).magnetism);
+ }
+ fprintf(stderr,"\n");
+ }}
+
+TEST(hb0447_chase) {
+    CHECK(contentReady());
+    for(auto id:{"void_unabomber","void_alien"}) {
+        Sim sim;
+        const auto owner = sim.spawnPlayer(kOrigin - Vec2{100,0});
+        const auto pet = sim.spawnMob(id,kOrigin);
+        sim.world.add<Pet>(pet, Pet{owner,0});
+        sim.world.get<Faction>(pet) = Faction{Team::Players,false};
+        const auto prey = sim.spawnMob("rock",kOrigin+Vec2{200,0});
+        double closest = 200;
+        bool shot = false;
+        for(int i=0;i<200;++i) {
+            sim.tick();
+            closest=std::min(closest,(sim.positionOf(pet)-sim.positionOf(prey)).length());
+            shot |= firstShot(sim)!=NULL_ENTITY;
+        }
+        std::printf("%s closest=%f shot=%d\n",id,closest,int(shot));
+        CHECK(shot || closest<100);
+    }
+}
+
+TEST(hb0952_disguise) {
+    CHECK(contentReady());
+    for(int tier:{1,4,7,9,12}) for(int n:{0,3,6,7,8}) for(bool same:{true,false}) for(bool hit:{true,false}){
+        Sim sim;
+        auto mob=sim.spawnMob("soldier_ant", kOrigin);
+        auto player=sim.spawnPlayer(kOrigin+Vec2{140,0});
+        auto& kind=sim.world.get<MobType>(mob);
+        kind.rarity=static_cast<Rarity>(n);
+        auto& mods=sim.world.get<PlayerModifiers>(player);
+        mods.disguiseTier=tier+1;
+        mods.disguise=kind.configIndex+(same?1:2);
+        if(hit)sim.world.get<Bounty>(mob).credit(player,5);
+        sim.tickIntent(5);
+        CHECK_EQ(sim.brainOf(mob).target,(same && !hit && n<tier && n<=rarityIndex(Rarity::Ultra))?NULL_ENTITY:player);
+    }
 }

@@ -134,6 +134,7 @@ enum class ControlAction : std::uint8_t {
     TogglePetalRarityGlow,
     ToggleInvertAttack,
     ToggleInvertDefend,
+    SwitchSplitBody,
     Count,
 };
 
@@ -384,6 +385,7 @@ struct ClientSettings {
 
     /// The key bound to an action, wherever that binding is kept.
     Key controlKey(ControlAction action) const;
+    Key menuShortcut(MenuId menu) const;
     /// Binds a key to an action. A key already opening some OTHER menu is
     /// taken from it rather than the rebind being refused: two menus on one
     /// key is the only broken state, and telling the player off for it is
@@ -1313,6 +1315,9 @@ private:
     bool confirmForge_ = false;
     bool confirmBatch_ = false;
     bool confirmAll_ = false;
+    int confirmedBatchLimit_ = 0;
+    int batchWanted_ = 2;
+    std::uint16_t confirmedBatchIndex_ = kNoPetal;
     std::string allForgeSummary_;
     std::uint32_t resultQuantity_ = 0;
     SlotTierGrid grid_;

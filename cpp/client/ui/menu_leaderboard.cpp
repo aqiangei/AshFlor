@@ -21,6 +21,14 @@ namespace flix {
 
 using namespace flix::ui;
 
+std::string medalListTitle(int i, bool done, bool zh) {
+    const auto& medal = kAchievements[i];
+    if (medal.secret && !done) return zh ? "隐藏成就" : "Hidden medal";
+    const std::string title = zh ? medalNames[i] : medal.name;
+    if (!medal.secret) return title;
+    return (zh ? "【隐藏】" : "[Hidden] ") + title;
+}
+
 namespace {
 
 /// The card is a fixed 500x500 pinned under the top icon row, and every metric
@@ -553,8 +561,8 @@ bool MedalPanel::render(MenuContext& ctx) {
             label(value,x+8,y+121+(row+.5)*h,w-16,15,ink);
         };
         fillQuadRound(c,{x,y+120,w,h*2},8,skin.border);
-        line(0,std::string(trEnZh("Wild kills ","野外击杀 "))+num(state.earned)+
-            trEnZh("/100 · resets at 00:00 UTC+8","/100 · 北京时间零点重置"));
+        line(0,std::string(trEnZh("Wild coins today ","今日野外获币 "))+num(state.earned)+
+            trEnZh("/100 · 00:00 UTC+8, balance kept","/100 · 北京零点重置，余额保留"));
         line(1,state.ceiling>=8 ? trEnZh("Guaranteed Super or better","每抽必得超级或以上") : state.ceiling==7 ? std::string(trEnZh("Super or better within ","超级及以上保底还剩 "))+
             num(kHuntPity-state.misses)+trEnZh(" draws"," 抽") :
             trEnZh("Super collection unlocks pity","持有超级花瓣后开启 30 抽保底"),0xFFE289u);
@@ -606,13 +614,13 @@ bool MedalPanel::render(MenuContext& ctx) {
         const auto colour=secret ? 0x85A9A5u : achievementDifficultyColor(a.difficulty);
         fillQuadRound(c,{x,top,w,step-6},7,worn?0x15544Cu:skin.border);
         fillQuadRound(c,{x+5,top+7,5,step-20},2,colour);
-        label(secret?trEnZh("Hidden medal","隐藏成就"):(zh?medalNames[i]:a.name),
+        label(medalListTitle(i, done, zh),
               x+18,top+step*.27,w-140,17,worn?0xFFE289u:0xFFFFFFu);
-        label(secret?trEnZh("Discover its secret to unlock.","达成条件后揭晓"):(zh?medalGoals[i]:a.description),
+        label(worn ? (a.goal == AchievementGoal::RankHonor ? trEnZh("Title beside name","称号显示在名字旁") : trEnZh("Name colour active","已改变名字颜色，需开启名称显示")) : secret?trEnZh("Discover its secret to unlock.","达成条件后揭晓"):(zh?medalGoals[i]:a.description),
               x+18,top+step*.66,w-140,14,0xCAEEE7u);
         if (done) {
             if (action({x+w-102,top+(step-36)/2,92,30},
-                       worn?trEnZh("Remove","卸下"):trEnZh("Equip","佩戴"),
+                       worn ? trEnZh("Remove","卸下") : (a.goal == AchievementGoal::RankHonor ? trEnZh("Use title","佩戴称号") : trEnZh("Tint name","名字变色")),
                        ctx.timeSeconds>=nextAction_,worn?0xD49329u:0x46AB69u))
                 send("/style "+std::to_string(worn?0:i+1));
         } else if (!secret) {

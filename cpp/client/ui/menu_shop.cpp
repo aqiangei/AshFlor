@@ -969,7 +969,10 @@ bool ShopPanel::render(MenuContext& ctx) {
         if (toggleHot) cursor = CursorShape::Hand;
         drawFlorrButton(canvas, bonusToggle, hasBonusTime ? 0x55B8D4u : kButtonIdle,
                         kButtonBorder, kButtonRadius, toggleHot, toggleHot && pressing(bonusToggle));
-        std::string label = trEnZh("Pause bonus", "暂停加成");
+        std::string label;
+        if (!hasBonusState) label = trEnZh("Checking…", "同步中…");
+        else if (!hasBonusTime) label = canClaim ? trEnZh("Not claimed", "今日未领取")
+                                                : trEnZh("Bonus used up", "今日加成已用完");
         if (hasBonusTime) {
             label = ctx.net.dropBonusPaused ? trEnZh("Resume", "继续") : trEnZh("Pause", "暂停");
             label += ctx.net.dropBonusMultiplier == 3 ? trEnZh(" enhanced bonus · ", "强化加成 · ")

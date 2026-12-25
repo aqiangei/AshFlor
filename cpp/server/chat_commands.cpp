@@ -1552,6 +1552,13 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
 
         std::ostringstream report;
         report << escapedMarkup(content().mob(type.configIndex).name) << " · 个人伤害排行";
+        const auto showPercent = [&](double damage) {
+            if (maximum > 0.0 && std::isfinite(maximum) && std::isfinite(damage)) {
+                // Truncate at hundredths so a near miss never rounds up to the drop threshold.
+                const double pct = std::floor(damage / maximum * 10000.0) / 100.0;
+                report << " (" << std::fixed << std::setprecision(2) << pct << "%)";
+            }
+        };
         constexpr std::size_t displayed = 5;
         for (std::size_t i = 0; i < ranked.size() && i < displayed; ++i) {
             const auto& share = ranked[i];
@@ -1564,10 +1571,15 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
             }
             report << "<br/>" << i + 1 << ". " << escapedMarkup(name) << " · "
                    << std::fixed << std::setprecision(1) << share.damage;
+            showPercent(share.damage);
         }
         report << "<br/>你的排名 ";
         if (personal == ranked.end()) report << "暂无个人伤害";
         else report << (personal - ranked.begin() + 1) << " / " << ranked.size();
+        if (personal != ranked.end() && maximum > 0.0 && std::isfinite(maximum)) {
+            report << " · 个人伤害占最大生命";
+            showPercent(personal->damage);
+        }
         report << " · 常规掉落资格预计" << (selected ? "有" : "无")
                << " · 图鉴击杀预计" << (selected && personal != ranked.end() ? "有" : "无")
                << "<br/>当前伤害快照，最终以击杀时结算为准。";
@@ -1575,6 +1587,17 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
         return true;
     }
 
+    if (verb == "/calamity") {
+        const auto now = database_.nowMillis();
+        const auto ready = database_.storedTable("calamity")["readyAt"].asDouble();
+        if (world_.isAlive(calamityBoss_)) {
+            const auto* at = world_.tryGet<Transform>(calamityBoss_);
+            out(std::string("世界讨伐进行中") + (at ? " · " + std::string(biomeLabel(biomeOfRealm(at->realm))) : ""));
+        } else if (now <= 0) out("暂时无法查询讨伐冷却。");
+        else if (ready > now) out("世界讨伐冷却剩余 " + clockWaitLabel(ready - now) + "，结束后需手动开启，请等公告。");
+        else out("世界讨伐可手动开启，具体时间请等公告。");
+        return true;
+    }
     if (verb == "/boss-timers") {
         // A wild unique or apex is a super its biome's clock upgraded, so
         // "when is the next unique" is a question about these clocks.
@@ -1696,7 +1719,7 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
         help += "/magnetism - 查看拾取和戒指牵引范围。 / View pickup and ring pull ranges.<br/>";
         help += "/dps / /dps reset - \u67e5\u770b\u6216\u6e05\u7a7a\u4e2a\u4eba\u6728\u6869\u4f24\u5bb3\u7edf\u8ba1<br/>";
         help += "/biome - Show the most populated biome <br/>";
-        help += "/boss-timers - Show each biome's unique/apex cooldown <br/>";
+        help += "/calamity - 世界讨伐状态和冷却<br/>/boss-timers - Show each biome's unique/apex cooldown <br/>";
         help += "/mob-damage - 查看附近已受伤害怪物的排行和当前常规奖励资格<br/>";
         help += "/level-from-string &lt;name&gt; - Show what level a bot named &lt;name&gt; would "
                 "roll <br/>";
@@ -2180,6 +2203,41 @@ void GameServer::runAdminCommand(Session& session, net::Connection& connection,
         std::string answer;
         releaseFlower(session, answer);
         out(answer);
+        return;
+    }
+
+    // A verified purchase award is permanent, like other rank honors. Never
+    // infer paid value from item grants, display names or redeemed codes.
+    if (verb == "supporter_award") {
+        const auto& db = std::as_const(database_);
+        const auto* issuer = db.findUserById(session.userId);
+        if (!session.admin || !issuer || !issuer->adminActive() ||
+            !adminTierAllows(issuer->adminTier, AdminPower::GivePetals) ||
+            lacks(AdminPower::GivePetals)) {
+            out("A permanent admin with grant permission is required.");
+            return;
+        }
+        if (words.size() != 2 || database_.authoritative() || config_.authorityAuth ||
+            pendingLocalHyper_ || persistenceFrozen_ || transferBlocksLogin(words[1])) {
+            out("Supporter award unavailable.");
+            return;
+        }
+        const auto* target = db.findUserById(words[1]);
+        const auto* current = db.findProgress(words[1]);
+        if (!target || target->admin || !current) {
+            out("Supporter account unavailable.");
+            return;
+        }
+        if (current->extra["rankHonors"]["supporter1"].asInt() == 1 &&
+            current->extra["medals"]["supporter1"].asBool()) {
+            out("Supporter already awarded.");
+            return;
+        }
+        auto& record = database_.progress(words[1]);
+        record.extra["rankHonors"]["supporter1"] = 1;
+        record.extra["medals"]["supporter1"] = true;
+        database_.markDirty();
+        out("Supporter awarded.");
         return;
     }
 

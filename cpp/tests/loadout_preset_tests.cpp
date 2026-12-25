@@ -665,3 +665,30 @@ TEST(clear_loadout_is_atomic_if_any_returned_stack_is_full) {
     CHECK(slotIs(client,kLoadoutActiveSlots,"leaf",Rarity::Rare));
     CHECK_EQ(client.profile().stackCount(content().petalIndex("rock"),Rarity::Common),0u);
 }
+
+#include "client/dead_menu_input.h"
+TEST(dead_menu_hb0343) {
+    ClientSettings settings;
+    auto panel = [&](Key key, bool blocked = false) {
+        return deadMenuShortcut(settings, blocked, [&](Key k) { return k == key; });
+    };
+    CHECK(panel(Key::Z) == MenuId::Inventory);
+    CHECK(panel(Key::X) == MenuId::Talents);
+    CHECK(panel(Key::C) == MenuId::Crafting);
+    CHECK(panel(Key::X, true) == MenuId::None);
+    CHECK(panel(Key::C, true) == MenuId::None);
+    CHECK(panel(Key::F) == MenuId::None);
+    settings.bindControl(ControlAction::Skills, Key::V);
+    CHECK(panel(Key::V) == MenuId::Talents);
+    CHECK(panel(Key::X) == MenuId::None);
+    settings.bindControl(ControlAction::Crafting, Key::Unknown);
+    CHECK(panel(Key::Unknown) == MenuId::None);
+    CHECK(panel(Key::C) == MenuId::None);
+    MenuSystem menus;
+    menus.toggle(panel(Key::V));
+    CHECK(menus.open() == MenuId::Talents);
+    menus.toggle(panel(Key::Z));
+    CHECK(menus.open() == MenuId::Inventory);
+    menus.toggle(panel(Key::Z));
+    CHECK(!menus.anyOpen());
+}

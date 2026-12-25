@@ -10075,6 +10075,24 @@ TEST(hyper_final_break_and_defense_effects_use_existing_field_rules) {
     }
 }
 
+TEST(hyper_coin_kill_never_grants_a_timer_to_a_destroyed_or_recycled_owner) {
+    const auto& registry = testsupport::shippedContent();
+    for (const auto rarity : {Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant}) {
+        Rig rig(registry);
+        const auto coin = hyperContactPetal(rig, "coin", rarity);
+        const auto mob = hyperContactMob(rig, coin);
+        rig.world.get<Health>(mob).current = 1.0;
+        const auto old = rig.player;
+        CHECK(rig.world.destroy(old));
+        const auto replacement = rig.world.create();
+        rig.world.add<PlayerTag>(replacement);
+        CombatSystem combat;
+        ricochetCombatTick(rig, combat);
+        CHECK(!rig.world.has<HyperPetalTimers>(replacement));
+        CHECK(!rig.world.isAlive(old));
+    }
+}
+
 TEST(hyper_final_coin_kill_grants_bounded_pickup_range_without_stacking) {
     const auto& registry = testsupport::shippedContent();
     for (const auto rarity : {Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant}) {
@@ -10623,5 +10641,126 @@ TEST(feedback272_current_first_slot_rarity_unlock_matrix) {
             CHECK_EQ(rig.petals(0).size(), expected);
             CHECK_EQ(rig.petals(1).size(), std::size_t(1));
         }
+    }
+}
+
+TEST(hb0650_volleys) {
+    const auto& registry = testsupport::shippedContent();
+    for(auto id:{"magic_peas","arctic_blueberries","magic_arctic_blueberries","peas","grapes"})
+    for(auto r:{Rarity::Common,Rarity::Super,Rarity::PermanentHyper})
+    for(int leaves:{0,1,3}) {
+        Rig rig(registry);
+        rig.equip(0,id,r);
+        rig.equip(1,"mana_orb",Rarity::Ascendant);
+        for(int i=0;i<leaves;++i) rig.equip(i+2,"golden_leaf",Rarity::PermanentHyper);
+        rig.world.add<PlayerSkillTree>(rig.player);
+        auto& skills=rig.world.get<PlayerSkillTree>(rig.player).skills;
+        skills.set(SkillId::Reload,8);
+        rig.settleEquips();
+        rig.setFlags(net::InputAttack);
+        double prev=0,loaded=0;
+        int count=0;
+        for(int j=0;j<200 && count<4;++j){
+            if(auto* p=rig.world.tryGet<ManaPool>(rig.player)) p->current=p->max;
+            rig.tick();
+            if(!rig.petals(0).empty())loaded=rig.world.get<PetalInstance>(rig.petals(0).front()).spawnedAtMillis;
+            auto shots=Query<ProjectileTag,Projectile>{rig.world}.collect();
+            if(shots.empty())continue;
+            for(auto e:shots)rig.world.destroy(e);
+            if(count>0) {
+                const double ms=registry.petalStats(registry.petalIndex(id),r).reloadMillis;
+                const double scale=skills.reloadScale()*std::pow(.75,leaves)*kPetalReloadFeelScale;
+                const double ticks=std::ceil(std::max(50.0,ms*scale)/50.0);
+                CHECK_NEAR(rig.now-prev,(ticks+1)*50+(hasBerryLoadAnimation(id)?kBerryLoadMillis:0),.001);
+                if(std::string(id)=="arctic_blueberries") CHECK_EQ(shots.size(),std::size_t(4));
+            }
+            if(count==2)std::printf("%s %d leaves=%d base=%.1f load=%.1f cycle=%.1f\n",id,int(r),leaves,registry.petalStats(registry.petalIndex(id),r).reloadMillis,loaded-prev,rig.now-prev);
+            ++count;prev=rig.now;
+        }
+        CHECK_EQ(count,4);
+    }
+}
+
+TEST(hb0748_leaf) {
+    const auto& registry=testsupport::shippedContent();
+    for(auto r:{Rarity::Common,Rarity::Super,Rarity::Unique,Rarity::Apex,Rarity::PermanentHyper,Rarity::Ascendant,Rarity::Zenith}) {
+        Rig rig(registry);
+        rig.equip(0,"magic_leaf",r);
+        rig.settleEquips();
+        rig.settleRing();
+        const auto measure=[&](double fill){
+            auto& p=rig.world.get<ManaPool>(rig.player);
+            double start=p.current=p.max*fill;
+            rig.tick();
+            return (rig.world.get<ManaPool>(rig.player).current-start)/net::kTickSeconds;
+        };
+        auto live=measure(.25), high=measure(.75);
+        auto max=rig.world.get<ManaPool>(rig.player).max;
+        CHECK(!rig.petals(0).empty());
+        for(auto e:rig.petals(0)) rig.world.destroy(e);
+        rig.tick();
+        CHECK(rig.petals(0).empty());
+        auto broken=measure(.25);
+        CHECK_NEAR(rig.world.get<ManaPool>(rig.player).max,max,0.001);
+        std::printf("LEAF %d low=%.4f high=%.4f broken=%.4f max=%.2f\\n",int(r),live,high,broken,max);
+        CHECK_NEAR(live,broken,0.001);
+        CHECK(high>0);
+        double gain=0;
+        for(auto id:{"mana_orb","magic_leaf"}) {
+            Rig full(registry);
+            full.equip(0,id,r);
+            full.settleEquips();
+            gain=0;
+            for(int i=0;i<1200;++i) {
+                full.world.get<ManaPool>(full.player).current=0;
+                full.tick();
+                gain+=full.world.get<ManaPool>(full.player).current;
+            }
+            std::printf("MIN %d %s %.3f\\n",int(r),id,gain);
+        }
+    }
+}
+
+TEST(hb0845_mimic_summons) {
+    const auto& reg=testsupport::shippedContent();
+    for(auto id:{"void_scythe","beetle_egg","void_alien_egg","void_ufo_egg","void_unabomber_egg","jurassic_raptor_egg","jurassic_stegosaurus_egg","jurassic_ankylosaurus_egg","arctic_ice_dragon_egg","arctic_frost_digger_egg","void_cicada_3301_egg","void_eye_egg","jurassic_elasmosaurus_egg","jurassic_meteor_egg","void_grave_digger_egg","void_black_hole_egg","bio_stem_cell_egg"})
+    for(int slots:{9,10}) for(bool wrap:{false,true}) {
+        Rig rig(reg);
+        auto& bar=rig.world.get<Loadout>(rig.player);
+        bar.activeSlots=slots;
+        rig.world.add<PlayerSkillTree>(rig.player);
+        auto& skills=rig.world.get<PlayerSkillTree>(rig.player).skills;
+        skills.set(SkillId::Loadout,slots-6);
+        skills.set(SkillId::Duplicator,3);
+        const int source=wrap?slots-1:0,copy=wrap?0:1;
+        const auto r=std::string(id)=="void_cicada_3301_egg" ? Rarity::PermanentHyper : Rarity::Unique;
+        rig.equip(source,id,r);
+        rig.equip(copy,"mimic",r);
+        rig.settleEquips();
+        const auto idx=reg.petalIndex(id);
+        CHECK_EQ(equippedPetal(reg,rig.world.get<Loadout>(rig.player),copy).configIndex,idx);
+        const auto& c=reg.petal(idx);
+        if(std::string(id)=="void_scythe") {
+            CHECK_EQ(rig.petals(0).size(),std::size_t(2));
+            CHECK_EQ(rig.petals(wrap?source:copy).size(),std::size_t(1));
+            continue;
+        }
+        int sizes[2]={};
+        auto count=[&](){
+            sizes[0]=sizes[1]=0;
+            Query<Pet,MobType>{rig.world}.each([&](Entity,Pet& pet,MobType& m){
+                if(pet.owner==rig.player && m.configIndex==c.petMobIndex)
+                    ++sizes[pet.slot==copy?0:1];
+            });
+            return sizes[0]+sizes[1];
+        };
+        const auto* tree=&rig.world.get<PlayerSkillTree>(rig.player).skills;
+        const int a=configuredSummonCount(c,r,tree,copy),b=configuredSummonCount(c,r,tree,source);
+        rig.tickUntil([&]{return count()>=a+b;},1600);
+        rig.tick(4);
+        count();
+        std::printf("egg %s %d wrap=%d mimic=%d source=%d wanted=%d+%d\n",id,slots,int(wrap),sizes[0],sizes[1],a,b);
+        CHECK_EQ(sizes[0],a);
+        CHECK_EQ(sizes[1],b);
     }
 }

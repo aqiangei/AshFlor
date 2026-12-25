@@ -31,7 +31,7 @@ TEST(flow_hunt_caps_daily_grants_and_reward_tiers) {
 
 TEST(flow_medals_restore_and_secret_goals) {
     PlayerRecord r;
-    CHECK_EQ(kAchievementCount,57);
+    CHECK_EQ(kAchievementCount,58);
     CHECK_EQ(achievement_detail::publicCount(),46);
     r.recordKill("bee",Rarity::Common);
     r.addItem(Rarity::Rare,"petal_basic",1);
@@ -113,6 +113,8 @@ TEST(flow_collection_commands_and_new_content) {
     CHECK_EQ(world.get<PlayerVisuals>(player).disguise,0);
     command("/ach","成就手册");
     command("/style 1","已佩戴");
+    CHECK_EQ(world.get<PlayerVisuals>(player).medalStyle,1);
+    command("/calamity","可手动开启");
     CHECK(client.collection.ready);
     CHECK_EQ(client.collection.style,1);
     CHECK_EQ(client.collection.coins,55u);
@@ -162,6 +164,14 @@ TEST(flow_calamity_grants_one_personal_bounty_and_charges_cooldown) {
     if (!ready) std::fprintf(stderr,"admin response %s\n",transcript(client).c_str());
     CHECK(ready>0);
     if(!ready) return;
+    auto query=[&](const std::string& expected) {
+        h.step(22,{&client});
+        auto mark=client.chatSequence();
+        client.sendChat("/calamity");
+        CHECK(h.stepUntil({&client},[&]{return sawTextSince(client,mark,expected);},60));
+        CHECK_EQ(h.server.database().storedTable("calamity")["readyAt"].asDouble(),ready);
+    };
+    query("进行中");
     Entity boss=NULL_ENTITY;
     Query<MobType,Health,Transform>{world}.each([&](Entity e,MobType& t,Health& health,Transform& at) {
         if (t.rarity==Rarity::Ascendant && t.configIndex==content().mobIndex("bee") &&
@@ -176,6 +186,8 @@ TEST(flow_calamity_grants_one_personal_bounty_and_charges_cooldown) {
     CHECK(GameServerPeer::practiceCombat(h.server).applyDamage(world,boss,player,hp.max*10,h.clock).killed);
     GameServerPeer::bankKills(h.server);
     CHECK_EQ(huntingCoins(*h.server.database().findProgress(session->userId)),before+20);
+    h.step(4,{&client});
+    query("冷却剩余");
     client.sendChat("/admin calamity ladybug");
     h.step(10,{&client});
     CHECK_EQ(h.server.database().storedTable("calamity")["readyAt"].asDouble(),ready);
@@ -238,6 +250,19 @@ TEST(flow_honor_days_survive_transfer_and_do_not_gate_completion) {
     CHECK_EQ(AchievementSnapshot(copy).claimed,0);
 }
 
+TEST(flow_supporter_honor_is_independent) {
+    PlayerRecord r;
+    recordRankHonor(r,1,10,true);
+    unlockMedals(r,AchievementSnapshot(r));
+    CHECK(!r.extra["medals"]["supporter1"].asBool());
+    r.extra["rankHonors"]["supporter1"]=1;
+    auto copy=parsePlayerRecord(playerRecordJson(r));
+    CHECK_EQ(unlockMedals(copy,AchievementSnapshot(copy)),1);
+    CHECK(copy.extra["medals"]["supporter1"].asBool());
+    CHECK_EQ(unlockMedals(copy,AchievementSnapshot(copy)),0);
+    CHECK_EQ(AchievementSnapshot(copy).claimed,0);
+}
+
 TEST(flow_rank_excludes_admin_and_rejects_stale_awards) {
     Harness h("rank_honors");
     auto& db=GameServerPeer::authorityDb(h.server);
@@ -275,6 +300,7 @@ TEST(flow_rank_excludes_admin_and_rejects_stale_awards) {
 }
 
 TEST(flow_hunt_top_pool_has_legal_permanent_rewards_that_survive_saves) {
+    std::string err; CHECK(loadContent(dataDir(), err));
     PlayerRecord r;
     for (auto tier : {Rarity::Super,Rarity::Unique,Rarity::PermanentHyper,Rarity::Ascendant}) {
         int eligible=0;
@@ -312,4 +338,40 @@ TEST(flow_hunt_full_bag_does_not_consume_pity_or_coins) {
     CHECK(h.stepUntil({&client},[&]{return sawTextSince(client,0,"背包已满");},80));
     CHECK_EQ(huntingCoins(db.progress(id)),50);
     CHECK_EQ(huntingMisses(db.progress(id)),29);
+}
+
+#include "shared/game/garbage_contents.h"
+TEST(feedback10829_sources){
+    std::string err;CHECK(loadContent(dataDir(),err));auto& c=content();
+    auto fiss=c.petalIndex("fission");
+    CHECK(shopSellsPetal(fiss));
+    for(auto r:{Rarity::Common,Rarity::Ultra,Rarity::Super,Rarity::Unique,Rarity::Apex,Rarity::PermanentHyper,Rarity::Ascendant}){
+        int hunt=0,tree=0,eggs=0;
+        auto pool=garbageEligiblePetals(c,r);
+        for(auto i:c.petalDisplayOrder()){
+            auto& p=c.petal(i);
+            if(shopSellsPetal(i)&&petalComesAt(p,r))++hunt;
+            if(petalIsCanopyReward(p)){++tree;CHECK(!shopSellsPetal(i));}
+        }
+        for(auto i:pool)eggs+=petalIsEgg(c.petal(i));
+        printf("POOL %d %d %d %d %zu %d %d\n",rarityIndex(r),hunt,tree,eggs,pool.size(),int(petalComesAt(c.petal(fiss),r)),int(std::count(pool.begin(),pool.end(),fiss)));
+    }
+    for(auto id:{"bee","ladybug","centipede","sandstorm","spider"}){
+        auto i=c.mobIndex(id); if(i==kInvalidIndex)continue;
+        printf("HEALTH %s",id);for(auto r:{Rarity::Unique,Rarity::Apex,Rarity::Ascendant})printf(" %.0f",c.mobStats(i,r).health);puts("");
+    }
+}
+
+TEST(feedback10833_bag_comparison){
+ std::string err;CHECK(loadContent(dataDir(),err));auto& c=content();
+ for(auto id:{"mimic","arctic_fission","fission"}) printf("PRICE %s %.0f\n",id,shopPrice(c.petalIndex(id),Rarity::Unique));
+ for(auto r:{Rarity::Common,Rarity::Super,Rarity::Ascendant}){
+    auto full=garbageEligiblePetals(c,r);auto trim=full;
+    trim.erase(std::remove_if(trim.begin(),trim.end(),[&](auto i){return petalIsEgg(c.petal(i));}),trim.end());
+    for(auto& pool:{full,trim}){
+        int total=0,eggs=0;
+        for(unsigned i=1;i<=10000;++i)for(auto p:garbageContents(pool,i,{100,100},&c)){total++;eggs+=petalIsEgg(c.petal(p.index));}
+        printf("DRAW %d %zu %d %d\n",rarityIndex(r),pool.size(),total,eggs);
+    }
+ }
 }

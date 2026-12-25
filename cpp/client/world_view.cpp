@@ -386,6 +386,7 @@ bool WorldView::applySnapshot(ByteReader& reader, double receivedMillis, bool ke
     }
 
     if (selfMask & net::SelfLuck) luck = reader.f64();
+    const float reach = (selfMask & net::SelfPickupReach) ? reader.f32() : self_.pickupReach;
 
     // The viewer's own reloading and damaged slots, in wire order with the rest
     // of the self block. A slot that has reloaded or is back at full health is
@@ -641,6 +642,7 @@ bool WorldView::applySnapshot(ByteReader& reader, double receivedMillis, bool ke
     self_.health = health;
     self_.maxHealth = maxHealth;
     self_.luck = std::isfinite(luck) ? luck : 1.0;
+    self_.pickupReach = std::isfinite(reach) ? std::max(0.f, reach) : 0.f;
     self_.mana = mana;
     self_.maxMana = maxMana;
     self_.splitNetId = splitNetId;

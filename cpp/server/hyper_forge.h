@@ -254,7 +254,11 @@ inline HyperForgePlan planHyperForge(const Database& db,const std::string& userI
         bool remaining=changed.itemCount(outputTier,key)>0;
         for(const auto& slot:changed.loadout)remaining=remaining||(slot&&slot->rarity==outputTier&&slot->petalType==petal);
         if(!remaining)for(auto& [name,slots]:changed.loadoutPresets)
-            for(auto& slot:slots)if(slot&&slot->rarity==outputTier&&slot->petalType==petal)slot.reset();
+            for(auto& slot:slots)if(slot&&slot->rarity==outputTier&&slot->petalType==petal) {
+                if (q && lost && refundPerCopy > 0 && previousInput == petal && previousInput != "fragment")
+                    slot->rarity = materialTier;
+                else slot.reset();
+            }
         const int refund=static_cast<int>(std::min<std::int64_t>(
             static_cast<std::int64_t>(lost)*refundPerCopy,kMaxStackCount));
         if (q && (!lost || previousInput != input ||
@@ -270,9 +274,10 @@ inline HyperForgePlan planHyperForge(const Database& db,const std::string& userI
             changed.addItem(materialTier, refundMaterial, refund);
         }
 
-        // Move one newly credited Eternal from the bag. Forge fragments are
+        // Move one newly credited same-type Apex or Eternal from the bag. Forge fragments are
         // materials only, and a capped stack may not have received a refund.
-        if (materialTier == Rarity::Unique && previousInput != "fragment" &&
+        if ((materialTier == Rarity::Unique || (q && previousInput == petal)) &&
+            previousInput != "fragment" &&
             vacatedSlot >= 0 && vacatedSlot < kLoadoutSlots &&
             vacatedSlot % kLoadoutActiveSlots < changed.loadoutSlotCount() &&
             changed.itemCount(materialTier, refundMaterial) > beforeRefund) {

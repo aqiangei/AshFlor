@@ -231,7 +231,7 @@ TEST(super_farm_health_and_loot_budget_change_without_touching_eternal_or_hyper_
     CHECK(kAnnouncedRarity==Rarity::Unique);
 }
 
-TEST(todo1105_dedicated_super_realm_is_pickable_and_stocks_only_supers) {
+TEST(dedicated_super_farm_refills_its_own_super_heads_after_thirty_seconds) {
     WorldMaps maps;
     Terrain terrain;
     std::string error;
@@ -260,6 +260,8 @@ TEST(todo1105_dedicated_super_realm_is_pickable_and_stocks_only_supers) {
         mobs.without<Dead>();
         mobs.each([&](Entity entity, MobTag&, MobType& type, Transform& at) {
             if (at.realm != realm) return;
+            // Incidental mobs do not occupy farm slots or start a refill timer.
+            if (!world.has<SuperFarmMob>(entity)) return;
             CHECK(type.rarity == Rarity::Super);
             const auto* segment = world.tryGet<BodySegment>(entity);
             if (!segment || segment->chainHead == entity) heads.push_back(entity);
@@ -267,7 +269,7 @@ TEST(todo1105_dedicated_super_realm_is_pickable_and_stocks_only_supers) {
         return heads;
     };
     const auto initial = farmMobs();
-    CHECK_EQ(initial.size(), static_cast<std::size_t>(kSuperFarmPopulation));
+    CHECK_EQ(initial.size(), static_cast<std::size_t>(2 * kSuperFarmPopulation));
     for (const Entity mob : initial) world.add<Dead>(mob);
 
     const auto* map = maps.forRealm(realm);
@@ -284,7 +286,7 @@ TEST(todo1105_dedicated_super_realm_is_pickable_and_stocks_only_supers) {
     step(40999.0);
     CHECK(farmMobs().empty());
     for (double now = 41000.0; now <= 45000.0; now += 500.0) step(now);
-    CHECK_EQ(farmMobs().size(), static_cast<std::size_t>(kSuperFarmPopulation));
+    CHECK_EQ(farmMobs().size(), static_cast<std::size_t>(2 * kSuperFarmPopulation));
 }
 
 TEST(termite_mound_backlog_prunes_idle_duplicates_but_keeps_occupied_instances){

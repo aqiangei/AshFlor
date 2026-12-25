@@ -166,23 +166,22 @@ bool craftingMaterialGreyed(const ContentRegistry& registry, std::uint16_t petal
            (rarity == Rarity::PermanentHyper && !petalCraftsToApex(registry, petalIndex));
 }
 
-/// Clovers raise the roll, so they have to raise the number the panel prints
-/// or the two disagree in front of the player.
-int equippedClovers(const Profile& profile, Rarity rarity) {
-    const std::uint16_t clover = content().petalIndex("clover");
-    if (clover == kInvalidIndex) return 0;
-    int count = 0;
-    const std::size_t slots = std::min(profile.loadout.size(), static_cast<std::size_t>(kLoadoutActiveSlots));
-    for (std::size_t i = 0; i < slots; ++i) {
-        const Profile::Slot& slot = profile.loadout[i];
-        if (!slot.empty() && slot.petalIndex == clover && slot.rarity == rarity) {
-            ++count;
-        }
-    }
-    return count;
+
+
+
+
+std::string craftingOdds(const Profile& profile, Rarity tier) {
+    const auto percent = percentText(100.0 * equippedCraftChance(tier, equippedClovers(profile, tier)));
+    return language() == Language::Zh ? "成功率：" + percent : percent + " success chance";
 }
 
-
+// Previewing a stack must not reserve items or replace a staged roll.
+std::string craftPreview(const Profile& profile, std::uint16_t petal, Rarity tier) {
+    if (tier == Rarity::Super) return trEnZh("Titan forge, no ordinary roll", "超级请到泰坦工坊，不参与普通合成");
+    if (!craftsOutOf(tier) || (tier == Rarity::PermanentHyper && !petalCraftsToApex(content(), petal)))
+        return {};
+    return craftingOdds(profile, tier) + trEnZh(" · 5 per attempt", " · 每次需5个");
+}
 } // namespace
 
 Vec2 CraftingPanel::size(const Profile& profile) {
@@ -573,8 +572,7 @@ bool CraftingPanel::render(MenuContext& ctx) {
     // a percent; a zero means nothing is staged, which reads as "?%".
     std::string odds = language() == Language::Zh ? "成功率：?%" : "?% success chance";
     if (stagedPetal_ != kNoPetal) {
-        const double percent = 100.0 * equippedCraftChance(stagedRarity_, equippedClovers(profile, stagedRarity_));
-        odds = language() == Language::Zh ? "成功率：" + percentText(percent) : percentText(percent) + " success chance";
+        odds = craftingOdds(profile, stagedRarity_);
     }
     drawSlotChance(canvas, card, odds);
     auto attemptCard = card;
@@ -791,6 +789,12 @@ bool CraftingPanel::render(MenuContext& ctx) {
             (1.0 - barReloadCut(content(), [&](int i) { return profile.equipped(content(), i); }, &profile.skills));
         auto lines = petalTooltipLines(inspected.petalIndex, inspected.rarity, profile.skills, reloadScale);
         appendDnaLuckTooltip(lines, inspected.petalIndex, ctx.net);
+        const auto preview = craftPreview(profile, inspected.petalIndex, inspected.rarity);
+        if (!preview.empty()) {
+            TooltipLine note{preview, 12.0, kPaper, 6.0};
+            note.maxWidth = 260.0;
+            lines.push_back(note);
+        }
         if (inspected.rarity == Rarity::PermanentHyper && !petalCraftsToApex(content(), inspected.petalIndex)) {
             TooltipLine note{tr(Msg::ApexOwnSource), 12.0, kPaper, 6.0};
             note.alpha = 0.78;

@@ -356,3 +356,146 @@ TEST(hyper_magic_basil_recovers_more_mana_below_half) {
         }
     }
 }
+
+TEST(hb0547_bubble) {
+    for(bool leaf:{false,true}) for(auto id:{"bubble","magic_bubble"}) for(int n=0;n<=14;++n) {
+    if(n==10 || n==11)continue;
+    auto r=static_cast<Rarity>(n);
+    World world;
+    PetalSystem petals;
+    CommandBuffer commands{world};
+    const auto& registry = shippedContent();
+    const Entity player = world.create();
+    world.add<PlayerTag>(player);
+    world.add<Transform>(player, Transform{{900.0, 900.0}, 0.0});
+    world.add<Motion>(player);
+    world.add<Body>(player, Body{kPlayerBaseRadius, 1.0});
+    world.add<Health>(player, Health{100.0, 100.0});
+    world.add<Faction>(player, Faction{Team::Players, true});
+    world.add<PlayerInput>(player);
+    world.add<PlayerModifiers>(player);
+    world.add<PetalRing>(player);
+    auto& slots = world.add<Loadout>(player).slots;
+    slots[0].configIndex = registry.petalIndex("mana_orb");
+    slots[0].rarity=Rarity::Ascendant; slots[1].configIndex = registry.petalIndex(id); slots[1].rarity = r;
+    const double cost = registry.petalStats(registry.petalIndex(id), r).requiredMana;
+    double scale=1.0;
+    if(leaf) {
+        slots[2].configIndex=registry.petalIndex("magic_golden_leaf");
+        slots[2].rarity=Rarity::Unique;
+        scale-=registry.petalStats(slots[2].configIndex,Rarity::Unique).reloadCut;
+    }
+    double last=0; const double reload=registry.petalStats(registry.petalIndex(id),r).reloadMillis;
+
+    const auto bubbles = [&] {
+        int n = 0;
+        Query<PetalInstance>{world}.each([&](Entity, PetalInstance& petal) {
+            if (petal.owner == player && petal.slot == 1) ++n;
+        });
+        return n;
+    };
+    int formed = 0;
+    int paid = 0;
+    int pops = 0;
+    for (double now = 1000.0; now < 60000.0 && formed < 4; now += net::kTickMillis) {
+        // Topped up every tick, so a payment is the only way below the top.
+        // The pool is made part-filled on the first tick, which is no payment.
+        const bool hadPool = world.tryGet<ManaPool>(player) != nullptr;
+        if (auto* pool = world.tryGet<ManaPool>(player)) pool->current = pool->max;
+        const int before = bubbles();
+        auto& input = world.get<PlayerInput>(player).current;
+        input.flags = before > 0 ? net::InputDefend : 0;
+        input.moveStrength = before > 0 ? 1.0 : 0.0;
+        if (before > 0) {++pops; last=now;}
+
+        petals.run(world, registry, now, net::kTickSeconds, commands);
+        commands.flush();
+        std::vector<Entity> doomed;
+        Query<Dead>{world}.collect(doomed);
+        for (const Entity e : doomed) world.destroy(e);
+
+        if (before == 0 && bubbles() > 0) {
+            if (formed>0) {
+                const double steps=std::ceil(std::max(net::kTickMillis, reload*scale*kPetalReloadFeelScale)/net::kTickMillis);
+                CHECK_NEAR(now-last,(steps+(id[0]=='m'?0:1))*net::kTickMillis,0.001);
+            }
+            if(formed==1 && !leaf) std::printf("%s %d cost=%.2f reload=%.2f observed=%.2f\n",id,int(r),cost,reload,now-last);
+            ++formed;
+        }
+        if (const auto* pool = world.tryGet<ManaPool>(player); hadPool && pool && pool->max - pool->current > cost * 0.5) ++paid;
+    }
+    CHECK(formed>=4);
+    }
+}
+
+TEST(hb0952_bubble) {
+    for(int level=0;level<=8;++level) for(bool leaf:{false,true}) for(auto id:{"bubble","magic_bubble"}) for(int n=0;n<=14;++n) {
+    if(n==10 || n==11)continue;
+    auto r=static_cast<Rarity>(n);
+    World world;
+    PetalSystem petals;
+    CommandBuffer commands{world};
+    const auto& registry = shippedContent();
+    const Entity player = world.create();
+    world.add<PlayerTag>(player);
+    world.add<Transform>(player, Transform{{900.0, 900.0}, 0.0});
+    world.add<Motion>(player);
+    world.add<Body>(player, Body{kPlayerBaseRadius, 1.0});
+    world.add<Health>(player, Health{100.0, 100.0});
+    world.add<Faction>(player, Faction{Team::Players, true});
+    world.add<PlayerInput>(player);
+    world.add<PlayerModifiers>(player);
+    world.add<PetalRing>(player);
+    auto& tree=world.add<PlayerSkillTree>(player);tree.skills.set(SkillId::Reload,level);double scale=tree.skills.reloadScale();
+    auto& slots = world.add<Loadout>(player).slots;
+    slots[0].configIndex = registry.petalIndex("mana_orb");
+    slots[0].rarity=Rarity::Ascendant; slots[1].configIndex = registry.petalIndex(id); slots[1].rarity = r;
+    const double cost = registry.petalStats(registry.petalIndex(id), r).requiredMana;
+    if(leaf) {
+        slots[2].configIndex=registry.petalIndex("magic_golden_leaf");
+        slots[2].rarity=Rarity::Unique;
+        scale*=1.0-registry.petalStats(slots[2].configIndex,Rarity::Unique).reloadCut;
+    }
+    double last=0; const double reload=registry.petalStats(registry.petalIndex(id),r).reloadMillis;
+
+    const auto bubbles = [&] {
+        int n = 0;
+        Query<PetalInstance>{world}.each([&](Entity, PetalInstance& petal) {
+            if (petal.owner == player && petal.slot == 1) ++n;
+        });
+        return n;
+    };
+    int formed = 0;
+    int paid = 0;
+    int pops = 0;
+    for (double now = 1000.0; now < 60000.0 && formed < 4; now += net::kTickMillis) {
+        // Topped up every tick, so a payment is the only way below the top.
+        // The pool is made part-filled on the first tick, which is no payment.
+        const bool hadPool = world.tryGet<ManaPool>(player) != nullptr;
+        if (auto* pool = world.tryGet<ManaPool>(player)) pool->current = pool->max;
+        const int before = bubbles();
+        auto& input = world.get<PlayerInput>(player).current;
+        input.flags = before > 0 ? net::InputDefend : 0;
+        input.moveStrength = before > 0 ? 1.0 : 0.0;
+        if (before > 0) {++pops; last=now;}
+
+        petals.run(world, registry, now, net::kTickSeconds, commands);
+        commands.flush();
+        std::vector<Entity> doomed;
+        Query<Dead>{world}.collect(doomed);
+        for (const Entity e : doomed) world.destroy(e);
+
+        if (before == 0 && bubbles() > 0) {
+            if (formed>0) {
+                const double steps=std::ceil(std::max(net::kTickMillis, reload*scale*kPetalReloadFeelScale)/net::kTickMillis);
+                if(formed==1) std::printf("OBS %s %d %d %d %.6f %.0f %.0f\n",id,n,level,leaf,scale,now-last,(steps+(id[0]==109?0:1))*50);
+                CHECK_NEAR(now-last,(steps+(id[0]=='m'?0:1))*net::kTickMillis,0.001);
+            }
+            if(formed==1 && !leaf) std::printf("level=%d %s %d cost=%.2f reload=%.2f observed=%.2f\n",level,id,int(r),cost,reload,now-last);
+            ++formed;
+        }
+        if (const auto* pool = world.tryGet<ManaPool>(player); hadPool && pool && pool->max - pool->current > cost * 0.5) ++paid;
+    }
+    CHECK(formed>=4);
+    }
+}

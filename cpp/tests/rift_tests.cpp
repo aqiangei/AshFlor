@@ -25,7 +25,7 @@ TEST(rift_cooldown_uses_thirty_to_sixty_minutes_and_clamps_old_saves) {
     }
 }
 
-static void verifyRiftEliminationAndPrizes(bool duringAdmission) {
+static void verifyRiftEliminationAndPrizes(bool duringAdmission, bool solo = false) {
     Harness h(duringAdmission ? "rift-admission-death" : "rift-round", [](const std::string& path) {
         seedUser(path, "riftwinner", "password7");
         seedUser(path, "riftsecond", "password7");
@@ -35,6 +35,7 @@ static void verifyRiftEliminationAndPrizes(bool duringAdmission) {
     if (!h.ready) return;
     NetClient winner, second;
     winner.setWorldMaps(&h.server.worldMaps());
+    second.setWorldMaps(&h.server.worldMaps());
     const std::vector<NetClient*> clients{&winner, &second};
     if (!connectClient(h, winner) || !connectClient(h, second)) {
         CHECK(false);
@@ -46,7 +47,7 @@ static void verifyRiftEliminationAndPrizes(bool duringAdmission) {
         return winner.status() == NetClient::Status::LoggedIn &&
                second.status() == NetClient::Status::LoggedIn;
     }));
-    winner.joinGame(1280, 720, "pvp", "Winner", false);
+    winner.joinGame(1280, 720, "pvp", duringAdmission ? "RiftWinner" : "Winner", false);
     second.joinGame(1280, 720, "", "Second", false);
     CHECK(h.stepUntil(clients, [&] {
         return winner.status() == NetClient::Status::Playing &&
@@ -88,6 +89,24 @@ static void verifyRiftEliminationAndPrizes(bool duringAdmission) {
     }));
     // Keep each flower within the charging radius despite player shoves and
     // wandering ambient mobs during this accelerated-clock test.
+    if (solo) {
+        for (int attempt = 0; attempt < 100 && !winner.inRiftMap(); ++attempt) {
+            for (const auto body : bodies) {
+                auto* at = h.server.world().tryGet<Transform>(body);
+                if (!at || at->realm != Realm::Overworld) continue;
+                const bool first = h.server.world().get<NetId>(body).value == winner.view().self().netId;
+                at->position = pad->centre() + Vec2{first ? -32.0 : 450.0, 0};
+            }
+            h.step(1, clients);
+        }
+        CHECK(h.stepUntil(clients, [&] { return winner.riftStanding() == 1; }));
+        CHECK_EQ(second.riftStanding(), 0);
+        h.clock += 3.0 * 60 * 1000;
+        CHECK(h.stepUntil(clients, [&] { return !winner.riftOpen() && !winner.inRiftMap(); }));
+        CHECK_EQ(winner.riftStanding(), 0);
+        CHECK(!sawText(winner, "已进入奖励房"));
+        return;
+    }
     bool bothEntered = false;
     for (int attempt = 0; attempt < 100 && !bothEntered; ++attempt) {
         for (std::size_t i = 0; i < bodies.size(); ++i) {
@@ -99,6 +118,14 @@ static void verifyRiftEliminationAndPrizes(bool duringAdmission) {
         bothEntered = winner.view().realm() == main && second.view().realm() == main;
     }
     CHECK(bothEntered);
+    h.clock += 2200;
+    CHECK(h.stepUntil(clients, [&] {
+        int hidden = 0;
+        for (const auto& row : winner.onlineRoster())
+            if (row.location == "Rift" && !row.placed && !row.insideDungeon) ++hidden;
+        return hidden == 2;
+    }));
+    CHECK(h.stepUntil(clients, [&] { return winner.riftStanding() == 2 && second.riftStanding() == 2; }));
     winner.sendChat("/rift");
     CHECK(h.stepUntil(clients, [&] {
         for (const auto& line : winner.chat())
@@ -161,6 +188,7 @@ static void verifyRiftEliminationAndPrizes(bool duringAdmission) {
     CHECK(h.stepUntil(clients, [&] { return sawText(second, "你已被淘汰"); }));
     if (duringAdmission) {
         CHECK(winner.riftOpen());
+        CHECK(h.stepUntil(clients, [&] { return winner.riftStanding() == 1 && second.riftStanding() == 1; }));
         const auto* eliminated = GameServerPeer::sessionOf(h.server, "riftsecond");
         CHECK(eliminated && eliminated->riftEliminated);
         endAdmission();
@@ -173,6 +201,33 @@ static void verifyRiftEliminationAndPrizes(bool duringAdmission) {
     const Realm victory = maps.realmOfId("rift_victory", found);
     CHECK(found);
     CHECK(h.stepUntil(clients, [&] { return winner.view().realm() == victory; }));
+    CHECK_EQ(winner.riftStanding(), 0);
+    CHECK_EQ(second.riftStanding(), 0);
+    CHECK(h.stepUntil(clients, [&] {
+        return sawText(winner, duringAdmission ? "冠军已进入奖励房" : "冠军「Winner」已进入奖励房");
+    }));
+    CHECK(!sawText(winner, "冠军「riftwinner」"));
+    CHECK(!sawText(winner, "冠军「RiftWinner」"));
+    auto pendingCount=[](const NetClient& client){
+        int total=0;
+        for(const auto& line:client.chat()){
+            if(line.text.find("裂隙待拾取 · ")!=0)continue;
+            ++total;
+            for(auto pos=line.text.find("、");pos!=std::string::npos;pos=line.text.find("、",pos+3))++total;
+        }
+        return total;
+    };
+    CHECK_EQ(pendingCount(winner),12);
+    bool sawFission=false;
+    int permanentLines=0;
+    for(const auto& line:winner.chat()){
+        if(line.text.find("裂隙待拾取 · 永恒：")==0 && line.text.find("孢核裂变")!=std::string::npos)
+            sawFission=true;
+        if(line.text.find("裂隙待拾取 · 永久超凡：")==0) ++permanentLines;
+    }
+    CHECK(sawFission);
+    CHECK_EQ(permanentLines,1);
+    CHECK_EQ(pendingCount(second),0);
     const auto prizeDrops = [&] {
         std::vector<Entity> drops;
         Query<DropItem, Transform>{world}.each([&](Entity e, DropItem& item, Transform& at) {
@@ -220,6 +275,8 @@ static void verifyRiftEliminationAndPrizes(bool duringAdmission) {
     CHECK(h.stepUntil({&returning}, [&] { return returning.view().realm() == victory; }));
     CHECK_EQ(prizeDrops().size(), std::size_t{11});
     CHECK_EQ(returning.profile().inventory.size(), std::size_t{0});
+    CHECK_EQ(pendingCount(returning),11);
+    CHECK_EQ(pendingCount(second),0);
     for (int i = 0; i < 11 && !prizeDrops().empty(); ++i) {
         if (championBody() == NULL_ENTITY) break;
         world.get<Transform>(championBody()).position = world.get<Transform>(prizeDrops().front()).position;
@@ -570,3 +627,5 @@ TEST(rift_admits_the_steered_split_body_and_removes_both_original_bodies) {
     CHECK_EQ(GameServerPeer::authorityDb(h.server).progress(session->userId).loadout[0]->petalType,
              kSplitterPetalId);
 }
+
+TEST(rift_solo_returns_without_a_prize) { verifyRiftEliminationAndPrizes(false, true); }

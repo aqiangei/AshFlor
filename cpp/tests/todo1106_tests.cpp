@@ -386,7 +386,7 @@ TEST(todo1106_arena_respawn_uses_spawn_instead_of_corpse) {
     CHECK(h.ready);if(!h.ready)return;
     NetClient client;CHECK(connectClient(h,client));client.requestRegister("gladiator","password9");
     CHECK(h.stepUntil({&client},[&]{return client.haveSession();}));
-    client.joinGame(1280,720,kArenaSpawnChoice,"gladiator");
+    client.joinGame(1280,720,kClassicArenaSpawnChoice,"gladiator");
     CHECK(h.stepUntil({&client},[&]{return client.status()==NetClient::Status::Playing&&client.view().self().netId!=0;}));
     auto& world=h.server.world();const auto old=bodyNamed(world,"gladiator");
     CHECK(old!=NULL_ENTITY);if(old==NULL_ENTITY)return;

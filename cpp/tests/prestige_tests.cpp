@@ -1948,6 +1948,12 @@ TEST(only_active_corruption_affects_pvp_respawn) {
         victimVisuals.corrupted = scenario == CorruptionCase::PassiveVictim;
         victimVisuals.nearbyCorruption = scenario == CorruptionCase::AuraVictim;
         world.get<Transform>(victim).position = deathAt;
+        auto* sourceSession = GameServerPeer::sessionOf(h.server, "attacker");
+        CHECK(sourceSession != nullptr);
+        if (!sourceSession) return;
+        const bool show = scenario == CorruptionCase::ApexKiller;
+        sourceSession->displayName = show ? "小花" : scenario == CorruptionCase::PassiveKiller
+            ? "attacker" : scenario == CorruptionCase::PassiveVictim ? "AtTaCkEr" : "";
         world.add<Dead>(victim, Dead{killer});
         // Exercise the death reporter in the same tick as the aura state.
         GameServerPeer::reportDeaths(h.server);
@@ -1956,6 +1962,7 @@ TEST(only_active_corruption_affects_pvp_respawn) {
         CHECK_EQ(session->corruptionRespawnReadyMillis, 0.0);
         CHECK(session->hasDeathSite);
         CHECK(h.stepUntil(clients, [&] { return survivor.dead(); }));
+        CHECK_EQ(survivor.killerName(), show ? "PvP · 小花" : "Common Player");
         survivor.requestRespawn();
         CHECK(h.stepUntil(clients, [&] {
             return !survivor.dead() && bodyNamed(world, "survivor") != victim;
@@ -3216,7 +3223,7 @@ TEST(only_a_tree_with_prestige_joins_the_prestige_biome) {
     // The arena has no twin: the flag means nothing there.
     climber.leaveGame();
     h.step(5, {&climber, &walker});
-    CHECK(join(h, climber, "climber", true, kArenaSpawnChoice));
+    CHECK(join(h, climber, "climber", true, kClassicArenaSpawnChoice));
     CHECK(realmOf(world, bodyNamed(world, "climber")) == Realm::Arena);
 }
 

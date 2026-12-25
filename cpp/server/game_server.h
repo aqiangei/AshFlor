@@ -1164,6 +1164,8 @@ private:
     void handleRiftCommand(Session&, net::Connection&, const std::string& argument);
     void riftTeleport(Entity entity, Realm realm, Vec2 position);
     enum class RiftPhase { Cooldown, Open, Running, Results };
+    std::uint8_t riftStanding_ = 0;
+    bool riftRosterChanged_ = false;
     RiftPhase riftPhase_ = RiftPhase::Cooldown;
     double riftDeadline_ = 0.0;
     std::unordered_set<std::string> riftEntrants_;

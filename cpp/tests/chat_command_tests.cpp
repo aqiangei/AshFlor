@@ -531,6 +531,7 @@ TEST(spawn_places_a_mob_and_killall_clears_it) {
 }
 
 TEST(a_boss_from_the_console_is_announced_to_the_whole_server) {
+    const ScopedChatLanguage english(ui::Language::En);
     // The announcement is a property of the SPAWNER, not of the band fill: a
     // boss the console conjures is as much an event as one a difficulty-200
     // band rolled in a corner nobody has visited, and the same queue carries
@@ -543,13 +544,16 @@ TEST(a_boss_from_the_console_is_announced_to_the_whole_server) {
     NetClient client;
     CHECK(loginAs(h, client, "boss", "password7"));
     // The generated arena has no biome boss cooldown.
-    client.joinGame(1920, 1080, kArenaSpawnChoice, "Boss");
+    client.joinGame(1920, 1080, kClassicArenaSpawnChoice, "Boss");
     CHECK(h.stepUntil({&client}, [&] { return client.status() == NetClient::Status::Playing; }, 200));
 
     CHECK(say(h, client, "/admin spawn bee unique 1"));
     // The arena recipient is on the boss's map.
+    h.step(30, {&client});
+    CHECK(!sawText(client, "Eternal Bee has spawned"));
+    CHECK(say(h, client, "/admin spawn bee apex 1"));
     CHECK(h.stepUntil({&client}, [&] { return sawText(client, "has spawned"); }, 60));
-    CHECK(sawText(client, "A Eternal Bee has spawned!"));
+    CHECK(sawText(client, "A Hyper Bee has spawned!"));
 
     // Super is below the existing announcement threshold.
     CHECK(say(h, client, "/admin spawn bee super 1"));
@@ -4126,10 +4130,21 @@ TEST(nearby_mob_damage_command_reports_private_rank_and_current_rewards) {
     h.step(2, {&first, &second});
     CHECK(sawText(first, "1. ZRANKTWO"));
     CHECK(sawText(first, "2. ZRANKONE"));
+    CHECK(sawText(first, "200.0 (20.00%)"));
+    CHECK(sawText(first, "个人伤害占最大生命 (0.10%)"));
+    CHECK(!sawText(second, "个人伤害占最大生命"));
     CHECK(sawText(first, "你的排名 2 / 2"));
     CHECK(sawText(first, "常规掉落资格预计无"));
     CHECK(sawText(first, "图鉴击杀预计无"));
     CHECK(!sawText(second, "个人伤害排行"));
+
+    world.get<Bounty>(mob).contributors[0].damage = 4.999;
+    const auto nearMiss = first.chatSequence();
+    CHECK(say(h, first, "/mob-damage"));
+    h.step(2, {&first, &second});
+    CHECK(sawTextSince(first, nearMiss, "个人伤害占最大生命 (0.49%)"));
+    CHECK(sawTextSince(first, nearMiss, "常规掉落资格预计无"));
+    world.get<Bounty>(mob).contributors[0].damage = 1.0;
 
     CHECK(say(h, first, "/squad-invite zranktwo"));
     CHECK(say(h, second, "/squad-accept"));
@@ -4185,4 +4200,32 @@ TEST(magnetism_command_reports_live_pickup_and_ring_reach_to_the_requester) {
     asker.sendChat("/magnetism");
     CHECK(h.stepUntil({&asker, &bystander}, [&] { return sawText(asker, "Ring pull: 3190.0"); }));
     CHECK(!sawText(bystander, "Ring pull:"));
+}
+
+TEST(supporter_award_uses_stable_account_id_and_is_idempotent) {
+    Harness h("supporter-award", [](const std::string& path) {
+        seedUser(path, "boss", "password7", true, 2);
+        seedUser(path, "observer", "password7", true, 3);
+        seedUser(path, "visitor", "password7");
+    }, dataDir(), 0);
+    if (!h.ready) { CHECK(false); return; }
+    NetClient boss, visitor, observer;
+    CHECK(loginAs(h, observer, "observer", "password7"));
+    CHECK(loginAs(h, boss, "boss", "password7"));
+    CHECK(loginAs(h, visitor, "visitor", "password7"));
+    const auto& db=GameServerPeer::authorityDb(h.server);
+    const auto id=db.findUser("visitor")->id;
+    const auto cmd="/admin supporter_award "+id;
+    const auto won=[&]{const auto* p=db.findProgress(id);return p && p->extra["medals"]["supporter1"].asBool();};
+    CHECK(say(h, observer, cmd));
+    CHECK(!won());
+    CHECK(say(h, visitor, cmd));
+    CHECK(!won());
+    CHECK(say(h, boss, "/admin supporter_award visitor"));
+    CHECK(!won());
+    CHECK(say(h, boss, cmd));
+    CHECK(won());
+    CHECK(say(h, boss, cmd));
+    CHECK(sawText(boss,"Supporter already awarded."));
+    CHECK_EQ(db.findProgress(id)->extra["rankHonors"]["supporter1"].asInt(),1);
 }

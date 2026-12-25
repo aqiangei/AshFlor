@@ -139,6 +139,7 @@ inline int titanForgeCost(unsigned completed, const std::string& inputId = {}) {
 inline constexpr std::uint8_t kTitanForgeAllMode = 6;
 inline constexpr std::uint8_t kApexHammerForgeMode = 7;
 inline constexpr std::uint8_t kZenithForgeMode = 8;
+inline constexpr std::uint8_t kPermanentHyperBatchMode = 9;
 inline constexpr std::uint16_t kZenithQuery = 0x8000;
 inline bool zenithScope(const std::string& titan) {
     return titan == "zenith-garden" || titan == "zenith-jungle";

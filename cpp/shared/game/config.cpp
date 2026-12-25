@@ -1,3 +1,4 @@
+#include "shared/game/computer_set.h"
 #include "shared/game/canopy_catalog.h"
 #include "shared/game/config.h"
 #include "shared/game/hyper_petal_techniques.h"
@@ -23,7 +24,7 @@ bool traderAcceptsApexDrawIngredient(const ContentRegistry& registry, std::uint1
     if (!petalCraftsToApex(registry, petalIndex)) return false;
     const auto& petal = registry.petal(petalIndex);
     return !petal.isAdminPetal &&
-        (petal.tradable || petal.id == kTraderCoinPetal || petal.id == "basic");
+        (petal.tradable || computerPart(petal.id) != 0 || petal.id == kTraderCoinPetal || petal.id == "basic");
 }
 
 namespace {

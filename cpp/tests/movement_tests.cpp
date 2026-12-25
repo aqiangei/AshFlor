@@ -355,6 +355,72 @@ TEST(a_mobs_knockback_is_spent_as_a_recoil_and_leaves_its_velocity_alone) {
     CHECK_NEAR(fx.positionOf(light).x, settled, 1e-12);
 }
 
+static Entity addObstacle(Fixture& fx, const char* id, Vec2 at) {
+    const auto index = content().mobIndex(id);
+    const auto stats = content().mobStats(index, Rarity::Common);
+    Entity e = fx.spawnMob(at, stats.radius, stats.mass);
+    fx.world.add<MobType>(e, MobType{index, Rarity::Common, 1.0});
+    fx.world.add<MobAi>(e).kind = AiKind::Stationary;
+    return e;
+}
+
+TEST(walking_pushes_scenery_but_keeps_fixed_services_and_cutter_exempt) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    for (const char* id : {"rock", "cactus", "jurassic_fossil", "arctic_ice_cube", "ant_hole", "target_dummy"}) {
+        for (bool cutter : {false, true}) {
+            Fixture fx;
+            const Vec2 centre{5000, 5000};
+            const auto obstacle = addObstacle(fx, id, centre);
+            const double contact = fx.world.get<Body>(obstacle).radius * mobBodyContactScale(id) + kPlayerBaseRadius;
+            const auto player = fx.spawnPlayer(centre - Vec2{contact, 0});
+            if (cutter) fx.world.add<PlayerVisuals>(player).equipFlags = EquipCutter;
+            fx.drive(player, 0, 1);
+            fx.step(10);
+            const bool fixed = std::string(id) == "ant_hole" || std::string(id) == "target_dummy";
+            if (fixed || cutter) CHECK_NEAR(distance(centre, fx.positionOf(obstacle)), 0, 1e-6);
+            else {
+                CHECK(fx.positionOf(obstacle).x > centre.x);
+                CHECK(fx.positionOf(obstacle).x <= centre.x + 40.0001);
+                CHECK(distance(fx.positionOf(obstacle), fx.positionOf(player)) >= contact - 1e-5);
+            }
+        }
+    }
+}
+
+TEST(coincident_rocks_spread_without_despawning_or_drifting) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    Fixture fx;
+    std::vector<Entity> rocks;
+    for (int i = 0; i < 12; ++i) rocks.push_back(addObstacle(fx, "rock", {5000, 5000}));
+    fx.step(150);
+    const double diameter = 2 * fx.world.get<Body>(rocks.front()).radius * mobBodyContactScale("rock");
+    for (auto a : rocks) {
+        CHECK(fx.world.isAlive(a));
+        for (auto b : rocks) if (a != b) CHECK(distance(fx.positionOf(a), fx.positionOf(b)) >= diameter - 0.1);
+    }
+    const auto settled = fx.positionOf(rocks.front());
+    fx.step(20);
+    CHECK_NEAR(distance(settled, fx.positionOf(rocks.front())), 0, 0.1);
+}
+
+TEST(a_pushed_rock_stops_at_the_wall_and_still_blocks_the_flower) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    Fixture fx;
+    fx.wallColumn(10);
+    const Vec2 centre{kWallWest - 12, 5000};
+    const auto rock = addObstacle(fx, "rock", centre);
+    const double contact = fx.world.get<Body>(rock).radius * mobBodyContactScale("rock") + kPlayerBaseRadius;
+    const auto player = fx.spawnPlayer(centre - Vec2{contact, 0});
+    fx.drive(player, 0, 1);
+    fx.step(60);
+    CHECK(fx.positionOf(rock).x > centre.x);
+    CHECK(fx.positionOf(rock).x < kWallWest);
+    CHECK(fx.positionOf(player).x <= fx.positionOf(rock).x - contact + 1e-5);
+}
+
 TEST(a_stationary_mob_is_not_moved_by_knockback) {
     Fixture fx;
     const Entity nest = fx.spawnMob({5000, 5000});

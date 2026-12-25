@@ -158,9 +158,8 @@ namespace {
 
 class Parser {
 public:
-    explicit Parser(const std::string& text, const char* table = nullptr,
-                    void (*transform)(Json&) = nullptr)
-        : s_(text), rowTable_(table), rowTransform_(transform) {}
+    Parser(const std::string& text, const char* table, const Json::RowSink& sink)
+        : s_(text), rowTable_(table), sink_(sink) {}
 
     bool parse(Json& out, std::string& error) {
         skipWhitespace();
@@ -176,7 +175,7 @@ public:
 private:
     const std::string& s_;
     const char* rowTable_;
-    void (*rowTransform_)(Json&);
+    const Json::RowSink& sink_;
     std::size_t pos_ = 0;
     std::string error_;
     // Bounds recursion so a hostile or corrupt file cannot blow the C stack.
@@ -321,10 +320,11 @@ private:
             ++pos_;
             skipWhitespace();
             Json value;
-            const bool rowTable = rowTransform_ && depth_ == 1 && key == rowTable_;
+            const bool rowTable = depth_ == 1 && rowTable_ && sink_ && key == rowTable_;
+            if (rowTable) sink_(nullptr, value);
             if (!parseValue(value, rowTable)) return false;
-            if (transformRows) rowTransform_(value);
-            out[key] = std::move(value);
+            if (transformRows) sink_(&key, value);
+            else out[key] = std::move(value);
             skipWhitespace();
             if (pos_ >= s_.size()) { fail("unterminated object"); return false; }
             if (s_[pos_] == ',') { ++pos_; continue; }
@@ -338,12 +338,12 @@ private:
 } // namespace
 
 bool Json::parse(const std::string& text, Json& out, std::string& error) {
-    return parseWithRowTransform(text, out, error, nullptr, nullptr);
+    return parseWithRowSink(text, out, error, nullptr, {});
 }
 
-bool Json::parseWithRowTransform(const std::string& text, Json& out, std::string& error,
-                                 const char* table, void (*transform)(Json&)) {
-    Parser parser(text, table, transform);
+bool Json::parseWithRowSink(const std::string& text, Json& out, std::string& error,
+                            const char* table, const RowSink& sink) {
+    Parser parser(text, table, sink);
     Json parsed;
     if (!parser.parse(parsed, error)) return false;
     out = std::move(parsed);

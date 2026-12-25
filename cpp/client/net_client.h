@@ -653,6 +653,7 @@ public:
     void flush() { dialer_.flush(); }
 
     Status status() const { return status_; }
+    int riftStanding() const;
     bool riftOpen() const { return riftOpen_; }
     bool inRiftMap() const;
     std::uint32_t requestHelPlinko(HelPlinkoAction action, Rarity rarity);
@@ -792,6 +793,7 @@ public:
     void requestTitanForge(std::uint16_t petalIndex, bool hyper=false, bool eternalFragment=true, bool batch=false);
     /// Pass kNoPetal to exchange all eligible Eternal stacks in the bag.
     void requestPermanentHyperForge(std::uint16_t petalIndex);
+    void requestPermanentHyperBatch(std::uint16_t index, std::uint32_t quantity);
     void requestTitanForgeAll(const std::vector<std::uint16_t>& excluded = {}, bool permanentHyper = false);
     void requestZenithForge(std::uint16_t material, std::uint32_t cost, bool garden);
     bool zenithGarden(std::uint16_t index) const {
@@ -1289,6 +1291,7 @@ private:
     void handleJoinAccepted(ByteReader&);
     void handleRealmChange(ByteReader&);
     void handleMazeInfo(ByteReader&);
+    std::uint8_t riftStanding_ = 0;
     bool riftOpen_ = false;
     void handleChat(ByteReader&);
     /// The conversation already in progress when this account signed in, put

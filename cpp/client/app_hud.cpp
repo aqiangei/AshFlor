@@ -1,3 +1,4 @@
+#include "client/squad_portrait.h"
 // The HUD: the flower's own corner, the squad's bars under it, the boss bars
 // across the top, and an admin's announcement under those.
 //
@@ -564,7 +565,8 @@ void App::drawSquadHud(Canvas& canvas, double time, double hudBottom) {
             text(canvas,member.name.empty()?member.account:member.name,barX+barWidth*.5,centreY,label);
             const std::string location=presence ? (presence->insideDungeon ? (ui::language()==ui::Language::Zh?"白蚁丘内":"Inside mound") : presence->location) : (ui::language()==ui::Language::Zh?"其他区域":"Other area");
             text(canvas,location,barX,centreY+40*kScale,tag);
-            drawHudFlower(canvas,member.netId,kFlowerCentreX,centreY,flowerRadius,time);
+            drawHudFlower(canvas, squadPortraitId(member, net_.view().self(), net_.profile().username, wearsSplitter, false),
+                          kFlowerCentreX, centreY, flowerRadius, time);
             centreY+=kRowPitch;continue;
         }
         const RemoteEntity& body = found->second;

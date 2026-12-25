@@ -1603,6 +1603,8 @@ TEST(the_trader_accepts_five_mixed_apex_petals_during_the_daily_coin_cooldown) {
     const std::string dir = traderWorld("trader-ascendant");
     Harness h("trader-ascendant", [](const std::string& path) {
         seedAccount(path, "merchant");
+        for (const auto* id : {"cursor", "pentagon", "computer_chip", "cube", "ram"})
+            seedStack(path, "merchant", (std::string("petal_") + id).c_str(), Rarity::Ascendant, 1);
         seedStack(path, "merchant", "petal_poker_chip", Rarity::Ascendant, 5);
         seedStack(path, "merchant", "petal_leaf", Rarity::Ascendant, 5);
         seedStack(path, "merchant", "petal_magic_aztec_coin", Rarity::Ascendant, 2);
@@ -1654,6 +1656,27 @@ TEST(the_trader_accepts_five_mixed_apex_petals_during_the_daily_coin_cooldown) {
     CHECK(awaitTrade(h, client, outcome));
     CHECK(outcome.success);
     standBeside(h, client, "trader");
+    for (auto id : {"computer_chip","pentagon","cursor","ram","javascript","c++","cube","icosahedron","capacitor"})
+        CHECK(traderAcceptsApexDrawIngredient(content(), content().petalIndex(id)));
+    for (auto id : {"air","magic_air","glitch","square","splitter","fission"})
+        CHECK(!traderAcceptsApexDrawIngredient(content(), content().petalIndex(id)));
+    std::array<std::uint16_t, 5> parts{};
+    unsigned count = 0;
+    for (const auto* id : {"cursor", "pentagon", "computer_chip", "cube", "ram"}) {
+        const auto index = content().petalIndex(id);
+        CHECK(traderAcceptsApexDrawIngredient(content(), index));
+        parts[count++] = index;
+    }
+    CHECK(!content().petal(parts[0]).tradable);
+    standBeside(h, client, "trader");
+    client.requestApexDraw(parts);
+    CHECK(awaitTrade(h, client, outcome));
+    CHECK(outcome.success);
+    CHECK(awaitProfile(h, client, [&](const Profile& p) {
+        for (auto index : parts)
+            if (p.stackCount(index, Rarity::Ascendant) != unsigned(outcome.receivedIndex == index)) return false;
+        return true;
+    }));
     const auto chip = content().petalIndex("poker_chip");
     CHECK(chip != kInvalidIndex);
     client.requestApexDraw({chip, chip, chip, chip, chip});
@@ -1670,7 +1693,7 @@ TEST(the_trader_accepts_five_mixed_apex_petals_during_the_daily_coin_cooldown) {
                message.text.find("<b style=\"color: #00ff00;\">@merchant</b>") != std::string::npos &&
                message.text.find("[<b style=\"color: yellow;\">") != std::string::npos &&
                message.text.find("沙漠商人处用 5 片 Apex 花瓣换到了") != std::string::npos;
-    }), 3);
+    }), 4);
     removeDataDir(dir);
 }
 
@@ -2551,6 +2574,86 @@ TEST(permanent_hyper_single_and_bulk_forges_only_notify_the_smith) {
     removeDataDir(dir);
 }
 
+TEST(selected_permanent_hyper_batch_preserves_fragment_remainder) {
+    const std::string dir = titanWorld("ph-fragment-limit");
+    Harness h("ph-fragment-limit", [](const std::string& path) {
+        seedAccount(path, "smith");
+        seedStack(path, "smith", "petal_rose", Rarity::Unique, 121);
+        seedWorn(path, "smith", 0, "rose", Rarity::Unique);
+        seedStack(path, "smith", "petal_wing", Rarity::Unique, 60);
+        seedStack(path, "smith", "petal_wing", Rarity::PermanentHyper, kMaxStackCount - 1);
+        seedStack(path, "smith", "petal_fragment", Rarity::Unique, 20000);
+    }, dir, 0);
+    if (!h.ready) { CHECK(false); removeDataDir(dir); return; }
+    NetClient client;
+    CHECK(joinAs(h, client, "smith"));
+    const std::vector<NetClient*> clients{&client};
+    standAtTitan(h, clients, "smith");
+    TitanForgeOutcome outcome;
+    const auto rose = content().petalIndex("rose");
+    const auto wing = content().petalIndex("wing");
+    const auto fragment = content().petalIndex("fragment");
+    client.requestPermanentHyperBatch(fragment, 667);
+    CHECK(awaitForge(h, clients, client, outcome));
+    CHECK(!outcome.success);
+    client.requestPermanentHyperBatch(fragment, 666);
+    CHECK(awaitForge(h, clients, client, outcome));
+    CHECK(outcome.success);
+    CHECK_EQ(outcome.quantity, 666u);
+    CHECK(awaitProfile(h, client, [&](const Profile& p) {
+        return p.stackCount(fragment, Rarity::Unique) == 20u &&
+               p.stackCount(fragment, Rarity::PermanentHyper) == 666u &&
+               p.stackCount(wing, Rarity::Unique) == 60u &&
+               p.stackCount(rose, Rarity::Unique) == 121u;
+    }));
+    removeDataDir(dir);
+}
+
+TEST(selected_permanent_hyper_batch_only_spends_requested_same_kind) {
+    const std::string dir = titanWorld("ph-selected-batch");
+    Harness h("ph-selected-batch", [](const std::string& path) {
+        seedAccount(path, "smith");
+        seedStack(path, "smith", "petal_rose", Rarity::Unique, 121);
+        seedWorn(path, "smith", 0, "rose", Rarity::Unique);
+        seedStack(path, "smith", "petal_wing", Rarity::Unique, 60);
+        seedStack(path, "smith", "petal_wing", Rarity::PermanentHyper, kMaxStackCount - 1);
+        seedStack(path, "smith", "petal_fragment", Rarity::Unique, 90);
+    }, dir, 0);
+    if (!h.ready) { CHECK(false); removeDataDir(dir); return; }
+    NetClient client;
+    CHECK(joinAs(h, client, "smith"));
+    const std::vector<NetClient*> clients{&client};
+    standAtTitan(h, clients, "smith");
+    TitanForgeOutcome outcome;
+    const auto rose = content().petalIndex("rose");
+    const auto wing = content().petalIndex("wing");
+    const auto fragment = content().petalIndex("fragment");
+    for (auto amount : {0u, 1u, 5u, UINT32_MAX}) {
+        client.requestPermanentHyperBatch(rose, amount);
+        CHECK(awaitForge(h, clients, client, outcome));
+        CHECK(!outcome.success);
+    }
+    client.requestPermanentHyperBatch(wing, 2);
+    CHECK(awaitForge(h, clients, client, outcome));
+    CHECK(!outcome.success);
+    for (int i = 1; i <= 2; ++i) {
+        client.requestPermanentHyperBatch(rose, 2);
+        CHECK(awaitForge(h, clients, client, outcome));
+        CHECK(outcome.success);
+        CHECK_EQ(outcome.quantity, 2u);
+        CHECK(awaitProfile(h, client, [&](const Profile& p) {
+            return p.stackCount(rose, Rarity::Unique) == 121u - 60u * i &&
+                   p.stackCount(rose, Rarity::PermanentHyper) == 2u * i &&
+                   p.stackCount(wing, Rarity::Unique) == 60u &&
+                   p.stackCount(fragment, Rarity::Unique) == 90u;
+        }));
+    }
+    client.requestPermanentHyperBatch(rose, 2);
+    CHECK(awaitForge(h, clients, client, outcome));
+    CHECK(!outcome.success);
+    removeDataDir(dir);
+}
+
 TEST(permanent_hyper_forge_all_respects_recipe_and_stack_space) {
     const std::string dir = titanWorld("permanent-hyper-forge-all");
     Harness h("permanent-hyper-forge-all", [](const std::string& path) {
@@ -2598,6 +2701,24 @@ TEST(permanent_hyper_forge_all_respects_recipe_and_stack_space) {
         return updated.stackCount(fragment, Rarity::Unique) == 60 &&
                updated.stackCount(fragment, Rarity::PermanentHyper) == 1;
     }));
+    client.requestPermanentHyperBatch(wing, 1);
+    CHECK(awaitForge(h, clients, client, outcome));
+    CHECK(!outcome.success);
+    client.requestPermanentHyperBatch(fragment, 3);
+    CHECK(awaitForge(h, clients, client, outcome));
+    CHECK(!outcome.success);
+    client.requestPermanentHyperBatch(fragment, 2);
+    CHECK(awaitForge(h, clients, client, outcome));
+    CHECK(outcome.success);
+    CHECK_EQ(outcome.quantity, 2u);
+    CHECK(awaitProfile(h, client, [&](const Profile& updated) {
+        return updated.stackCount(fragment, Rarity::Unique) == 0 &&
+               updated.stackCount(fragment, Rarity::PermanentHyper) == 3 &&
+               updated.stackCount(wing, Rarity::Unique) == 30;
+    }));
+    client.requestPermanentHyperBatch(fragment, 2);
+    CHECK(awaitForge(h, clients, client, outcome));
+    CHECK(!outcome.success);
     removeDataDir(dir);
 }
 

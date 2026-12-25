@@ -470,3 +470,33 @@ TEST(previous_mob_names_setting_survives_reload) {
     ui::previousMobAnnouncements() = original;
     std::remove(path.c_str());
 }
+
+#include "client/render/art_cache.h"
+TEST(feedback10832_medals_yields_to_custom_bindings) {
+    ClientSettings s;
+    CHECK(s.menuShortcut(MenuId::Medals)==Key::U);
+    s.bindControl(ControlAction::ToggleHitboxes,Key::U);
+    CHECK(s.menuShortcut(MenuId::Medals)==Key::Unknown);
+    s.bindControl(ControlAction::ToggleHitboxes,Key::H);
+    CHECK(s.menuShortcut(MenuId::Medals)==Key::U);
+    s.bindControl(ControlAction::Inventory,Key::U);
+    CHECK(s.menuShortcut(MenuId::Medals)==Key::Unknown);
+    CHECK(s.menuShortcut(MenuId::Inventory)==Key::U);
+    s.bindControl(ControlAction::Inventory,Key::Z);
+    CHECK(s.menuShortcut(MenuId::Medals)==Key::U);
+}
+TEST(feedback10831_burr_renders_blue) {
+    std::string err; CHECK(loadContent(testsupport::dataDir(), err));
+    const auto& c=content();
+    for(auto id:{"magic_bur","bur"}) for(int side:{32,64,128}){
+        auto art=SvgDocument::fromString(c.petal(c.petalIndex(id)).image);
+        auto canvas=Canvas::createVirtual(side,side);
+        art.renderFitted(canvas,0,0,side,side,0.f);
+        auto p=canvas.getImageData(0,0,side,side);
+        int red=0,blue=0;
+        for(size_t i=0;i<p.size();i+=4) if(p[i+3]>128){
+            red+=p[i]>p[i+2]+20;blue+=p[i+2]>p[i]+20;
+        }
+        CHECK((std::string(id)=="bur"?red:blue)>side*side/4);
+    }
+}

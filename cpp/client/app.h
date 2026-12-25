@@ -1,4 +1,5 @@
 #pragma once
+#include "respawn_press.h"
 // The client application: window, screens, input, and the frame loop.
 //
 // One state machine drives the whole client. Each screen owns its layout and
@@ -749,6 +750,7 @@ private:
     /// leaving for the title screen. Close is the only one of the three that
     /// leaves the player dead: the card slides away, the world's dim fades out
     /// with it, and the HUD and the minimap keep drawing.
+    RespawnPress respawnPress_;
     bool deathCardVisible_ = true;
     /// How far the card has slid down into place, 0 to 1. The reference's
     /// container animation, which translates the whole stack down from above

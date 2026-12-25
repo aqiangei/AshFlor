@@ -103,6 +103,7 @@ public:
     struct SelfSent {
         float health = 0, maxHealth = 0;
         float mana = 0, maxMana = 0;
+        float pickupReach = 0;
         double luck = 1.0;
         std::uint32_t splitNetId = 0;
         float splitMana = 0, splitMaxMana = 0;

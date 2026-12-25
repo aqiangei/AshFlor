@@ -270,7 +270,7 @@ TEST(a_bag_is_read_by_connection_from_the_account_even_in_the_arena) {
     const std::vector<NetClient*> all{&boss, &visitor, &pirate};
     CHECK(enterWorld(h, {&boss, &visitor}, {"boss", "visitor"}, {"Boss", "Visitor"}));
     // The ring plays on a scratch kit; the dashboard must not be reading it.
-    CHECK(enterWorld(h, {&pirate}, {"pirate"}, {"Pirate"}, 1000, 800, kArenaSpawnChoice));
+    CHECK(enterWorld(h, {&pirate}, {"pirate"}, {"Pirate"}, 1000, 800, kClassicArenaSpawnChoice));
 
     CHECK(say(h, boss, "/admin give pirate rose legendary 3", all));
     CHECK(say(h, boss, "/admin give visitor basic rare 2", all));

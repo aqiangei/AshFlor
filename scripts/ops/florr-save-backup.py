@@ -12,6 +12,7 @@ import lzma
 import os
 from pathlib import Path
 import re
+import resource
 import shutil
 import stat
 import subprocess
@@ -23,7 +24,7 @@ TARGETS = {
     "two": ("154.219.105.161", "florr-fresh", "/var/lib/florr-fresh", "/var/www/florr-fresh-maintenance"),
     "three": ("154.219.105.164", "florr-third", "/var/lib/florr-third", "/var/lib/florr-third/maintenance"),
 }
-MAX_BYTES = 256 * 1024**2
+MAX_BYTES = 512 * 1024**2
 STAMP = "%Y%m%dT%H%M%S%fZ"
 
 
@@ -52,29 +53,39 @@ def snapshot_guard(service, state, gate, source):
     return status["MainPID"], status["InvocationID"]
 
 
-def inventory_summary(raw):
-    db = json.loads(raw)
-    if not isinstance(db, dict) or any(not isinstance(db.get(k), dict) for k in ("users", "players")):
-        raise ValueError("invalid inventory tables")
-    catalog = db.get("customSkins", {})
-    if not isinstance(catalog, dict):
-        raise ValueError("invalid custom skin catalog")
-    equipped = {
-        player_id: player["equippedSkinId"]
-        for player_id, player in db["players"].items()
-        if isinstance(player, dict) and player.get("equippedSkinId")
-    }
-    skin_data = json.dumps([catalog, equipped], sort_keys=True, separators=(",", ":")).encode()
-    return {
-        "users": len(db["users"]), "players": len(db["players"]),
-        "skins": {
-            "custom": len(catalog), "equipped": len(equipped),
-            "sha256": hashlib.sha256(skin_data).hexdigest(),
-        },
-    }
+def inventory_summary(stream):
+    from ashflor_inventory_stream import scan
+    text = io.TextIOWrapper(stream, encoding="utf-8")
+    try:
+        return scan(text)
+    finally:
+        text.detach()
+
+
+def read_snapshot(stream, size, output=None):
+    """Hash a bounded stream. Never build a second copy of the player database."""
+    digest = hashlib.sha256()
+    remaining = size
+    while remaining:
+        chunk = stream.read(min(1024 * 1024, remaining))
+        if not chunk:
+            raise ValueError("truncated snapshot")
+        remaining -= len(chunk)
+        digest.update(chunk)
+        if output is not None:
+            output.write(chunk)
+    if stream.read(1):
+        raise ValueError("oversized snapshot")
+    return digest.hexdigest()
 
 
 def export_snapshot(role):
+    # The SSH exporter runs beside the live game. Stop this read-only job
+    # on excessive allocation before it can exhaust the shard's RAM.
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    cap = 512 * 1024**2
+    if soft == resource.RLIM_INFINITY or soft > cap:
+        resource.setrlimit(resource.RLIMIT_AS, (cap, hard))
     os.nice(8)
     _, service, state, gate = TARGETS[role]
     source = state + "/cpp-state/inventory.json"
@@ -85,13 +96,13 @@ def export_snapshot(role):
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_BYTES:
                 raise ValueError("invalid snapshot size or file type")
-            raw = stream.read(MAX_BYTES + 1)
-        if len(raw) != info.st_size:
-            raise ValueError("snapshot size changed during read")
-        from ashflor_inventory_stream import scan
-        with io.TextIOWrapper(io.BytesIO(raw), encoding='utf-8') as stream:
-            summary = scan(stream)
-        packed = lzma.compress(raw, preset=1)
+            summary = inventory_summary(stream)
+            stream.seek(0)
+            packed = io.BytesIO()
+            with lzma.LZMAFile(packed, "wb", preset=1) as output:
+                checksum = read_snapshot(stream, info.st_size, output)
+            if os.fstat(stream.fileno()).st_mtime_ns != info.st_mtime_ns:
+                raise ValueError("snapshot changed during read")
         if snapshot_guard(service, state, gate, source) != before:
             raise ValueError("game service changed during snapshot")
     except Maintenance:
@@ -100,11 +111,11 @@ def export_snapshot(role):
     metadata = {
         "status": "captured", "role": role, "source": source,
         "sourceModifiedUtc": datetime.fromtimestamp(info.st_mtime, timezone.utc).isoformat(),
-        "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(), "encoding": "xz", **summary,
+        "bytes": info.st_size, "sha256": checksum, "encoding": "xz", **summary,
     }
     out = sys.stdout.buffer
     out.write(json.dumps(metadata).encode() + b"\n")
-    out.write(packed)
+    out.write(packed.getbuffer())
 
 
 def verify_snapshot(role, response):
@@ -122,10 +133,10 @@ def verify_snapshot(role, response):
             or type(size) is not int or not 0 < size <= MAX_BYTES):
         raise ValueError("invalid snapshot metadata")
     with lzma.LZMAFile(io.BytesIO(packed)) as stream:
-        raw = stream.read(size + 1)
-    if len(raw) != size or hashlib.sha256(raw).hexdigest() != info.get("sha256"):
-        raise ValueError("snapshot SHA256 or size mismatch")
-    summary = inventory_summary(raw)
+        if read_snapshot(stream, size) != info.get("sha256"):
+            raise ValueError("snapshot SHA256 or size mismatch")
+        stream.seek(0)
+        summary = inventory_summary(stream)
     if any(info.get(key) != summary[key] for key in ("users", "players")):
         raise ValueError("snapshot table count mismatch")
     if "skins" in info and info["skins"] != summary["skins"]:

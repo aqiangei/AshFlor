@@ -78,7 +78,7 @@ TEST(mechanics1105_computer_set_requires_distinct_equipped_parts_at_matching_tie
     petals.run(w,c,10000,.05,commands); // serve the real equip cooldown before damaging the ring
     const auto base=c.petalStats(c.petalIndex("cube"),Rarity::Apex);
     const auto boosted=computerSetStats(c,w,p,c.petalIndex("cube"),Rarity::Apex,base);
-    CHECK_NEAR(boosted.damage,base.damage*1.12,1e-6);CHECK_NEAR(boosted.health,base.health*1.15,1e-6);
+    CHECK_NEAR(boosted.damage,base.damage*1.20,1e-6);CHECK_NEAR(boosted.health,base.health*1.15,1e-6);
     CHECK_NEAR(boosted.reloadMillis,base.reloadMillis*.9,1e-6);
     const auto originalRose=c.petalStats(c.petalIndex("rose"),Rarity::Apex);
     CHECK_NEAR(computerSetStats(c,w,p,c.petalIndex("rose"),Rarity::Apex,originalRose).heal,originalRose.heal,1e-6);
@@ -238,4 +238,21 @@ TEST(feedback1105_server_rejects_super_and_eternal_bulk_without_consuming_invent
     CHECK_EQ(client.profile().stackCount(rose,Rarity::Common),100u);
     CHECK_EQ(client.profile().stackCount(rose,Rarity::Super),100u);
     CHECK_EQ(client.profile().stackCount(rose,Rarity::Unique),0u);
+}
+
+TEST(computer_set_matches_distinct_role_thresholds) {
+    const auto& c = testsupport::shippedContent();
+    const auto id = c.petalIndex("cube");
+    const double scale[] = {1, 1, 1, 1.12, 1.16, 1.20, 1.24};
+    for (unsigned mask = 0; mask < 64; ++mask) {
+        const int count = computerPartCount(mask);
+        auto stats = c.petalStats(id, Rarity::Super);
+        stats.lightningDamagePerHit = 10;
+        const auto before = stats;
+        applyComputerSet(c.petal(id), mask, stats);
+        CHECK_NEAR(stats.damage, before.damage * scale[count], 1e-6);
+        CHECK_NEAR(stats.lightningDamagePerHit, 10 * scale[count], 1e-6);
+        CHECK_NEAR(stats.health, before.health * (count >= 4 ? 1.15 : 1.), 1e-6);
+        CHECK_NEAR(stats.reloadMillis, before.reloadMillis * (count >= 5 ? .9 : 1.), 1e-6);
+    }
 }

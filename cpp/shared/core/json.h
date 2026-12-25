@@ -6,6 +6,7 @@
 // load/save round trip must not reshuffle it.
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -124,10 +125,12 @@ public:
     /// left untouched, so a caller can keep whatever it already had.
     static bool parse(const std::string& text, Json& out, std::string& error);
 
-    /// Transform each value in a named top-level object before keeping the
-    /// row in memory. The rest of the text follows the normal parse rules.
-    static bool parseWithRowTransform(const std::string& text, Json& out, std::string& error,
-                                      const char* table, void (*transform)(Json&));
+    /// Consume a named top-level object's rows instead of retaining its tree.
+    /// A null key begins a new table (last duplicate wins). Stage callback
+    /// results until the entire document has parsed successfully.
+    using RowSink = std::function<void(const std::string*, Json&)>;
+    static bool parseWithRowSink(const std::string& text, Json& out, std::string& error,
+                                 const char* table, const RowSink& sink);
 
     /// Convenience for callers with nothing to do about a parse failure.
     static Json parseOrNull(const std::string& text);

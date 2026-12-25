@@ -156,10 +156,10 @@ TEST(hyper_mana_orb_tooltip_displays_the_actual_charge_time) {
         const auto lines = ui::petalTooltipLines(orb, rarity, {}, 1.0);
         CHECK(!lines.empty());
         if (lines.empty()) continue;
-        const char* duration = rarity == Rarity::Unique ? " + 1.5s" : " + 1.0s";
+        const char* duration = rarity == Rarity::Unique ? "1.5s" : "1.0s";
         const auto& badges = lines.front().badges;
         CHECK(std::any_of(badges.begin(), badges.end(), [&](const ui::TooltipBadge& badge) {
-            return badge.icon == ui::TooltipIcon::Reload && badge.text.find(duration) != std::string::npos;
+            return badge.icon == ui::TooltipIcon::Reload && badge.text.find(duration) != std::string::npos && badge.text.find(" + ") == std::string::npos;
         }));
     }
 }

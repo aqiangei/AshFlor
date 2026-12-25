@@ -3099,3 +3099,33 @@ TEST(feedback_8635_owner_luck_delta_is_atomic_and_retained_when_unchanged) {
     f.tick(client, 6, 1250);
     CHECK_NEAR(client.self().luck, 1.0, 1e-12);
 }
+
+#include "server/systems/loot.h"
+TEST(feedback_10826_pickup_radius_delta) {
+    Fixture f;
+    auto& mods = f.world.add<PlayerModifiers>(f.viewer);
+    mods.magnetism = 1000;
+    WorldView c;
+    f.tick(c,1,1000);
+    const auto base = lootPickupReach(f.world.tryGet<Body>(f.viewer),0);
+    CHECK_NEAR(c.self().pickupReach,base+1000,0.01);
+    const auto stable = f.tick(c,2,1050);
+    mods.magnetism=1500;
+    CHECK_EQ(f.tick(c,3,1100),stable+4);
+    CHECK_NEAR(c.self().pickupReach,base+1500,0.01);
+    CHECK_EQ(f.tick(c,4,1150),stable);
+    mods.magnetism=0;
+    f.tick(c,5,1200);
+    CHECK_NEAR(c.self().pickupReach,base,0.01);
+}
+
+#include "client/minimap.h"
+TEST(feedback_10826_two_axes_pickup_map) {
+    for(auto extent : {Vec2{40000,20000}, Vec2{20000,40000}, Vec2{30000,30000}})
+    for(double radius : {50.,1050.,1550.,3190.}) {
+        auto fit=minimapFit(extent,630);
+        const auto at=fit.toBox({300,500});
+        CHECK_NEAR(fit.toBox({300+radius,500}).x-at.x,radius*fit.scale,1e-6);
+        CHECK_NEAR(fit.toBox({300,500+radius}).y-at.y,radius*fit.scale,1e-6);
+    }
+}
