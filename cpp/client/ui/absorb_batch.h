@@ -29,11 +29,13 @@ inline auto bulkAbsorbProtectedStacks(const Profile& profile) {
 inline auto bulkAbsorbCounts(const Profile& profile, const ContentRegistry& registry,
                              Rarity ceiling = Rarity::Rare,
                              const std::unordered_set<std::uint16_t>* whitelist = nullptr,
-                             Rarity floor = Rarity::Common) {
+                             Rarity floor = Rarity::Common,
+                             const std::unordered_set<std::uint16_t>* excluded = nullptr) {
     const auto protectedStacks = bulkAbsorbProtectedStacks(profile);
     std::unordered_map<std::uint32_t, std::uint32_t> counts;
     for (const auto& stack : profile.inventory) {
         if ((whitelist && !whitelist->count(stack.petalIndex)) ||
+            (excluded && excluded->count(stack.petalIndex)) ||
             stack.count <= 1 || rarityIndex(stack.rarity) < rarityIndex(floor) ||
             rarityIndex(stack.rarity) > rarityIndex(ceiling) ||
             stack.petalIndex >= registry.petalCount() ||

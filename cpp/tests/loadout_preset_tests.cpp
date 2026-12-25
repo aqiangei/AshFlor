@@ -79,6 +79,39 @@ const PlayerRecord* keeperRecord(Harness& h) {
 
 } // namespace
 
+TEST(pure_ward_rejects_corruption_in_both_orders_and_in_presets) {
+    Harness h("ward-conflict", [](const std::string& path) {
+        seedKeeper(path, [](PlayerRecord& record) {
+            std::vector<std::optional<StoredItem>> slots(kLoadoutSlots);
+            slots[0] = petal("pure_ward", Rarity::Ascendant);
+            slots[1] = petal("corruption", Rarity::Ascendant);
+            record.loadoutPresets["K2"] = slots;
+            for (const auto id : {"pure_ward", "corruption", "magic_corruption"})
+                record.addItem(Rarity::Ascendant, bagKey(id), 1);
+        });
+    }, dataDir(), 0);
+    CHECK(h.ready);
+    if (!h.ready) return;
+    NetClient client;
+    CHECK(login(h, client));
+    const auto equip = [&](int slot, const char* id) {
+        client.setLoadoutSlot(slot, content().petalIndex(id), Rarity::Ascendant);
+        h.step(8, {&client});
+    };
+    equip(0, "pure_ward");
+    CHECK(slotIs(client, 0, "pure_ward", Rarity::Ascendant));
+    equip(1, "corruption");
+    equip(2, "magic_corruption");
+    CHECK(slotEmpty(client, 1) && slotEmpty(client, 2));
+    client.loadLoadoutPreset(1);
+    h.step(8, {&client});
+    CHECK(slotIs(client, 0, "pure_ward", Rarity::Ascendant) && slotEmpty(client, 1));
+    equip(0, "corruption");
+    equip(1, "pure_ward");
+    CHECK(slotIs(client, 0, "corruption", Rarity::Ascendant) && slotEmpty(client, 1));
+    CHECK_EQ(keeperRecord(h)->itemCount(Rarity::Ascendant, bagKey("pure_ward")), 1);
+}
+
 TEST(prestige_refund_keeps_apex_wing_equipped_and_saved) {
     Harness h("wing-prestige-refund", [](const std::string& path) {
         seedKeeper(path, [](PlayerRecord& record) {

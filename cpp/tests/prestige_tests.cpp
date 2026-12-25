@@ -1907,6 +1907,83 @@ TEST(hyper_corruption_exposure_allows_retaliation_and_delays_in_place_continue) 
     }
 }
 
+TEST(corruption_account_lock_survives_logout_and_protects_bystanders) {
+    Harness h("ward-respawn", [](const std::string& path) {
+        for (const char* name : {"wardapex","wardq","wardpassive"}) {
+            seedUser(path,name,"password7");
+            seedProgress(path,name,false,25);
+        }
+    }, twoMapDataDir("corruption-lock-maps"), 0);
+    CHECK(h.ready);
+    if (!h.ready) return;
+    static std::int64_t now;
+    auto& db=GameServerPeer::authorityDb(h.server);
+    now=db.nowMillis();
+    db.setClock([]{return now;});
+    auto& world=h.server.world();
+    for (const char* name : {"wardapex","wardq","wardpassive"}) {
+        const bool passive=std::string(name)=="wardpassive";
+        NetClient player;
+        if (!logIn(h,player,name) || !join(h,player,name,false,"meadow")) { CHECK(false); return; }
+        const Entity victim=bodyNamed(world,name);
+        if (!passive) {
+            world.get<Loadout>(victim).slots[0]={content().petalIndex("corruption"),
+                std::string(name)=="wardq" ? Rarity::Zenith : Rarity::Ascendant};
+            h.step(2,{&player});
+            CHECK(world.get<PlayerVisuals>(victim).apexCorruption);
+        } else world.get<PlayerVisuals>(victim).nearbyCorruption=true;
+        world.add<Dead>(victim,Dead{NULL_ENTITY});
+        auto& petals=GameServerPeer::markPetals(h.server);
+        CHECK_EQ(petals.revivalBlocked(victim), !passive);
+        GameServerPeer::reportDeaths(h.server);
+        CHECK(h.stepUntil({&player},[&]{return player.dead();}));
+        if (!passive) {
+            world.get<Loadout>(victim).slots[0]={};
+            world.get<PlayerVisuals>(victim).apexCorruption=false;
+            CHECK(petals.revivalBlocked(victim));
+            const auto* s=GameServerPeer::sessionOf(h.server,name);
+            CHECK(s != nullptr);
+            if (!s) return;
+            const auto* record=db.findProgress(s->userId);
+            CHECK(record != nullptr);
+            if (!record) return;
+            CHECK_EQ(record->extra["corruptionDeathUntil"].asDouble(),now+15000.0);
+            player.requestRespawn();
+            h.step(8,{&player});
+            CHECK(player.dead());
+            player.leaveGame();
+            h.step(8,{&player});
+            player.joinGame(1920,1080,"meadow",name,false);
+            h.step(8,{&player});
+            CHECK(bodyNamed(world,name)==NULL_ENTITY);
+            CHECK(!player.joinPending());
+            player.authAnswered=false;
+            player.requestLogin("wardpassive","password7");
+            CHECK(h.stepUntil({&player},[&]{return player.authAnswered;}));
+            CHECK_EQ(player.profile().username,std::string("wardpassive"));
+            CHECK(join(h,player,"wardpassive",false,"meadow"));
+            player.disconnect();
+            h.step(10,{});
+            NetClient fresh;
+            if (!logIn(h,fresh,name)) { CHECK(false);return; }
+            fresh.joinGame(1920,1080,"meadow",name,false);
+            h.step(10,{&fresh});
+            CHECK(bodyNamed(world,name)==NULL_ENTITY);
+            now+=14999;
+            fresh.joinGame(1920,1080,"meadow",name,false);
+            h.step(5,{&fresh});
+            CHECK(bodyNamed(world,name)==NULL_ENTITY);
+            ++now;
+            h.clock+=15100;
+            h.step(1,{&fresh});
+            CHECK(join(h,fresh,name,false,"meadow"));
+        } else {
+            player.requestRespawn();
+            CHECK(h.stepUntil({&player},[&]{return !player.dead();}));
+        }
+    }
+}
+
 TEST(only_active_corruption_affects_pvp_respawn) {
     Harness h("corruption-aura-continue", [](const std::string& path) {
         for (const char* name : {"attacker", "survivor"}) {

@@ -100,7 +100,7 @@ void GameServer::mergeCorruptedSplitters(double nowMillis) {
         // that activation on the surviving body when the two merge.
         const auto* parked = world_.tryGet<PlayerVisuals>(session.splitOther);
         if (parked && parked->corrupted && parked->activatedMagicCorruption) {
-            if (auto* active = world_.tryGet<PlayerVisuals>(session.entity)) {
+            if (auto* active = world_.tryGet<PlayerVisuals>(session.entity); active && !active->pureWard) {
                 active->corrupted = true;
                 active->activatedMagicCorruption = true;
                 if (auto* burrow = world_.tryGet<BurrowState>(session.entity)) burrow->active = false;

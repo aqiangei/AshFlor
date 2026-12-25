@@ -18664,5 +18664,22 @@
     "invulnerable": true,
     "petMobType": "bee",
     "petLifetimeMs": 8000
+  },
+  "pure_ward": {
+    "name": "Purification",
+    "zh": "净化",
+    "damage": 0,
+    "health": null,
+    "size": 1,
+    "cooldown": 0,
+    "price": 0,
+    "count": 1,
+    "invulnerable": true,
+    "tradable": false,
+    "biomeDropOnly": true,
+    "minRarity": "ascendant",
+    "color": "#81ede1",
+    "description": "Active slots only. Only Unique Purification blocks Unique Corruption. Apex blocks lower Corruption including Apex. Cannot be equipped with Corruption or Magic Corruption.",
+    "image": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 128 128\" width=\"128\" height=\"128\"><path d=\"M64 9 Q85 24 110 26 Q110 95 64 119 Q18 95 18 26 Q43 24 64 9Z\" fill=\"#58cabc\" stroke=\"#296e7d\" stroke-width=\"8\" stroke-linejoin=\"round\"/><path d=\"M64 23 Q80 34 97 36 Q94 82 64 104Z\" fill=\"#319cae\"/><path d=\"M64 29 Q68 56 91 61 Q69 66 64 94 Q59 66 37 61 Q60 56 64 29Z\" fill=\"#efffff\"/><circle cx=\"38\" cy=\"40\" r=\"6\" fill=\"#cefff9\"/></svg>"
   }
 }

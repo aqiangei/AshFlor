@@ -356,6 +356,8 @@ private:
     /// login or a resume once the credential has checked out, and before the
     /// account is read back for the incoming connection.
     void replaceOtherSessions(const Session& incoming, const std::string& userId);
+    double corruptionWait(const Session&) const;
+    bool blocksCorruptionRescue(const Session&);
     void handleJoin(Session&, net::Connection&, ByteReader&);
     void handleLeave(Session&, net::Connection&);
     /// Takes the session's body out of the world the way LeaveGame does: its

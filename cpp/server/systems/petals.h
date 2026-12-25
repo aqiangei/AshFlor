@@ -353,6 +353,7 @@ public:
     /// its owner, and only the connection layer can retract that and clear the
     /// flag that stops a second death being announced. Left unset the flower
     /// still stands up; its own client simply is not told.
+    std::function<bool(Entity)> revivalBlocked;
     std::function<void(Entity revived, Entity reviver)> onPlayerRevived;
     const SquadEntityIndex* squads = nullptr;
     std::function<void(Entity)> onTimedSummonManaShortage;

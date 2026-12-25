@@ -358,7 +358,7 @@ bool TitanPanel::render(MenuContext& ctx) {
                 [&](std::uint16_t index, std::uint32_t count) {
                     SlotCell cell;
                     cell.count = count;
-                    cell.greyed = index == content().petalIndex("fragment") || !petalCraftsToApex(content(), index) || content().petal(index).isAdminPetal;
+                    cell.greyed = !petalForgesToZenith(content(), index);
                     cell.badge = "x" + stackCountText(count);
                     return cell;
                 }, search_);

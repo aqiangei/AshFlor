@@ -726,7 +726,7 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         line.maxWidth = 230.0;
         lines.push_back(line);
     }
-    if (rarity == Rarity::Ascendant && (petalCraftsToApex(content(), petalIndex) || config.id == "mjolnir") && !config.isAdminPetal) {
+    if (rarity == Rarity::Ascendant && (petalForgesToZenith(content(), petalIndex) || config.id == "mjolnir") && !config.isAdminPetal) {
         lines.push_back({language() == Language::Zh ? "前往泰坦查看唯一争夺价格" : "Visit a Titan for the Unique price", 12.0, kPaper});
     }
     if (!config.description.empty()) {
@@ -1315,6 +1315,13 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         special("基础灼烧伤害/秒：", "Base burn damage per second: ", petalBaseBurnRate(config, rarity));
         special("灼烧持续：", "Burn duration: ", config.burnMillis / 1000.0, "s");
     }
+    if (config.id == "magic_cherry" || config.id == "magic_grapes" ||
+        config.id == "magic_arctic_blueberries") {
+        // PetalSystem::strikeLightning counts the initial hit separately.
+        special("每目标基础雷伤：", "Base lightning per target: ", 3.0 * referenceOffenseScale(config, rarity));
+        special("最多额外跳跃：", "Max extra jumps: ", config.id == "magic_cherry" ? 5 : 3);
+        special("连锁距离：", "Chain reach: ", kChainSearchRange * .6);
+    }
     if (config.id == "magic_arctic_blueberries") {
         special("连锁闪电基础灼烧伤害/秒：", "Chain lightning base burn damage per second: ",
                 magicBlueberryLightningBurnRate(config, rarity));
@@ -1580,7 +1587,7 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
             lines.push_back({chinese ? "永久指蛋不会到期，召唤物按超凡档计算。"
                                     : "The egg never expires. Stats use the Hyper tier.", 12.0});
         }
-        const double summonContactDamage = summon.damage * summonScale * summon.petDamageScale *
+        const double summonContactDamage = hatchContactBase(config, summon) * summonScale * summon.petDamageScale *
             summonDamageScale(config, rarity) * configuredSummonDamageScale(config, rarity) *
             skills.effectScale(SkillId::PetDamage);
         if (magicStick) {
@@ -1590,6 +1597,12 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
             combatStat("召唤物生命：", "Summon health: ", summonHealth);
             combatStat("召唤物接触伤害：", "Summon contact damage: ", summonContactDamage);
         }
+        if (config.id == "jurassic_fossil_egg")
+            lines.push_back({chinese ? "外围三根骨头仅作装饰，没有独立伤害或耐久。" :
+                "The three orbiting bones are decorative. No separate damage or health.", 12.0});
+        if (config.id == "jurassic_volcano_egg")
+            lines.push_back({chinese ? "外围四块岩石仅作装饰，没有独立伤害或耐久。" :
+                "The four orbiting rocks are decorative with no damage or health.", 12.0});
         if (config.id == "arctic_nuke_egg") {
             special("每只核弹基础爆炸半径：", "Base blast radius per nuke: ", summon.deathBlastRadius);
             TooltipLine burst{chinese
@@ -2406,17 +2419,27 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         lines.push_back(dodge);
     }
 
-    // Salt. What it repays depends on who bit, so the card states the one
-    // fixed point -- an attacker of this card's own tier -- and the
-    // description says how the rest of the ladder runs from there.
     if (stats.modifiers.damageReflection > 0.0) {
-        TooltipLine reflect{std::string(chinese ? "反伤比例：" : "Reflection: ") +
-                                exactNumber(stats.modifiers.damageReflection * 100.0) +
-                                "% vs " + rarityTr(rarity),
-                            12.0};
-        reflect.alpha = 0.56;
-        reflect.labelColor = kStatReflection;
-        lines.push_back(reflect);
+        const bool wide = config.id == "magic_salt";
+        const auto hint = [&](const char* zh, const char* en) {
+            TooltipLine line{chinese ? zh : en, 12.0};
+            line.maxWidth = 245.0;
+            lines.push_back(line);
+        };
+        special("同档基础反伤：", "Base reflection at equal tier: ",
+                stats.modifiers.damageReflection * 100.0, "%");
+        hint("按自身直接损失的生命计算，不含持续毒伤或延迟扣血。",
+             "Based on HP lost to direct hits. Poison ticks and deferred damage do not count.");
+        hint("按来袭物品质计，低一档乘 3，高一档除以 3，逐档累乘。超凡及以上按同档。",
+             "Per tier of the incoming hit: ×3 for each tier below, ÷3 for each above. Hyper and higher share a tier.");
+        if (wide) {
+            special("范围反伤半径：", "Reflection radius: ", kSeaSaltRadius);
+            hint("以自身为中心，反伤范围内的非宠物怪物，不直接反击玩家。",
+                 "Hits nearby non-pet mobs around you, not the attacking player.");
+        } else {
+            hint("反击伤害来源。海盐晶生效时改为范围反伤。",
+                 "Returns damage to the attacker. Active Sea Salt switches this to area reflection.");
+        }
     }
 
     // The magic petals. Every one of these figures moves with rarity and none

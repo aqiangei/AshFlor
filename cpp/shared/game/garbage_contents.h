@@ -21,7 +21,7 @@ inline std::vector<std::uint16_t> garbageEligiblePetals(const ContentRegistry& c
         const auto& petal = content.petal(i);
         // Filter before the shared draw so the bag, gallery and payout agree.
         // Other special-source petals (e.g. Splitter) remain eligible.
-        if (petal.isAdminPetal || petal.id == "timed_mjolnir" || petalIsCanopyReward(petal) ||
+        if (petal.id == "pure_ward" || petal.isAdminPetal || petal.id == "timed_mjolnir" || petalIsCanopyReward(petal) ||
             rarityIndex(petal.minRarity) > highest) continue;
         const auto& id = petal.id;
         if (id.size() > 4 && id.compare(id.size()-4,4,"_egg") == 0) {

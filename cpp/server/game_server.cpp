@@ -698,7 +698,7 @@ Json transferableProgress(const PlayerRecord& record) {
             "titanHammerLeases", "titanHammerExpiresAt", "temporaryHyperHammer",
             "waveBonusHammerDay", "waveStars", "waveBestCleared", "medals", "medalStyle", "craftedUltra", "huntingCoins", "huntingDay", "huntMisses", "rankHonors", "riftPrizes", "practiceRecords",
             "bioAssemblerReadyAt", "traderReadyAt", "hidePetalTypes", "magicDropConversionOff", "social", "activeLoadoutPreset",
-            "activeLoadoutPresetSkillsLocked", "loadoutPresetRotation", "hyperHistory"}) {
+            "activeLoadoutPresetSkillsLocked", "loadoutPresetRotation", "hyperHistory", "corruptionDeathUntil"}) {
         if (source.contains(field)) result[field] = source[field];
     }
     if (result["inventory"].isObject()) result["inventory"].erase("admin");
@@ -1342,6 +1342,7 @@ bool GameServer::start(const ServerConfig& config, std::string& errorOut) {
         return {};
     };
     dungeons_->waveRevived = [this](Entity entity) {
+        if (auto* s = sessionForEntity(entity); s && blocksCorruptionRescue(*s)) return;
         auto& health = world_.get<Health>(entity);
         health.current = health.max;
         health.invulnerableUntilMillis = clockMillis_ + kRespawnInvulnerabilitySeconds * 1000.0;
@@ -1396,6 +1397,10 @@ bool GameServer::start(const ServerConfig& config, std::string& errorOut) {
     // Mana-short timed summons fail quietly: no chat spam when the stick
     // cannot pay for a cast. The petal system still skips the summon.
     petals_->onTimedSummonManaShortage = nullptr;
+    petals_->revivalBlocked = [this](Entity entity) {
+        auto* s = sessionForEntity(entity);
+        return s && blocksCorruptionRescue(*s);
+    };
     petals_->onPlayerRevived = [this](Entity revived, Entity reviver) {
         onPlayerRevived(revived, reviver);
     };
@@ -3119,10 +3124,19 @@ void GameServer::reapDead() {
                 session->deathReported = true;
                 const Entity killer = CombatSystem::creditedPlayer(world_, world_.get<Dead>(e).killer);
                 const auto* visuals = world_.tryGet<PlayerVisuals>(e);
+                // Capture the wearer's state once, before corpse loadout edits.
+                // Aura recipients alone never acquire this account restriction.
+                const bool active = !session->arena && !session->inRift &&
+                    visuals && visuals->apexCorruption;
+                if (active) {
+                    auto& account = database_.progress(session->userId);
+                    account.extra["corruptionDeathUntil"] = static_cast<double>(database_.nowMillis()) + 15000.0;
+                    database_.markDirty();
+                }
                 const bool corruptionDeath = !session->arena && !session->inRift &&
                     killer != NULL_ENTITY && killer != e && visuals &&
                     (visuals->optedIntoCorruptionPvp() || visuals->hyperCorruptionExposed);
-                session->corruptionRespawnReadyMillis = corruptionDeath ? clockMillis_ + 15000.0 : 0.0;
+                session->corruptionRespawnReadyMillis = (active || corruptionDeath) ? clockMillis_ + 15000.0 : 0.0;
                 if (const auto* at = world_.tryGet<Transform>(e)) {
                     session->hasDeathSite = true;
                     session->deathRealm = at->realm;
@@ -5003,6 +5017,23 @@ void GameServer::sendChatHistory(net::Connection& connection) {
     connection.send(w);
 }
 
+double GameServer::corruptionWait(const Session& s) const {
+    const auto* account = database_.findProgress(s.userId);
+    const double expiry = account ? account->extra["corruptionDeathUntil"].asDouble() : 0.0;
+    return std::max(s.corruptionRespawnReadyMillis - clockMillis_,
+                    expiry > 0 ? expiry - static_cast<double>(database_.nowMillis()) : 0.0);
+}
+
+bool GameServer::blocksCorruptionRescue(const Session& s) {
+    if (s.arena || s.inRift) return false;
+    // Petal and wave revivals can run before reapDead stamps the deadline.
+    if (!s.deathReported) {
+        const auto* v = world_.tryGet<PlayerVisuals>(s.entity);
+        return v && v->apexCorruption;
+    }
+    return corruptionWait(s) > 0;
+}
+
 void GameServer::handleJoin(Session& session, net::Connection& connection, ByteReader& reader) {
     const double width = reader.u16();
     const double height = reader.u16();
@@ -5012,6 +5043,12 @@ void GameServer::handleJoin(Session& session, net::Connection& connection, ByteR
     if (!reader.ok()) return;
     if (!session.authenticated()) return;
     if (session.playing()) return;
+
+    if (const double wait = corruptionWait(session); wait > 0) {
+        sendNotice(connection, net::NoticeSeverity::Bad, "腐化倒地后，还需 " +
+                   std::to_string(static_cast<int>(std::ceil(wait / 1000.0))) + " 秒才能进入游戏。");
+        return;
+    }
 
     // The nameplate, not the account. Kept on the session so a respawn keeps
     // the name the player typed rather than reverting to their login. An empty
@@ -5434,6 +5471,19 @@ bool GameServer::sendLocalChat(const Session& speaker, const std::string& text,
     return hasListener;
 }
 
+static bool wardConflict(const std::vector<std::optional<StoredItem>>& items,
+                         int replacing = -1, std::string_view incoming = {}) {
+    bool ward = false, corruption = false;
+    auto add = [&](std::string_view id) {
+        ward |= id == "pure_ward";
+        corruption |= id == "corruption" || id == "magic_corruption";
+    };
+    add(incoming);
+    for (int i = 0; i < static_cast<int>(items.size()); ++i)
+        if (i != replacing && items[i]) add(items[i]->petalType);
+    return ward && corruption;
+}
+
 void GameServer::handleSetLoadout(Session& session, ByteReader& reader) {
     const std::uint8_t slot = reader.u8();
     const std::uint16_t petalIndex = reader.u16();
@@ -5462,6 +5512,13 @@ void GameServer::handleSetLoadout(Session& session, ByteReader& reader) {
     if (loadoutLockedInMaze(session)) return;
 
     PlayerRecord& record = liveRecord(session);
+    if (petalIndex != kNoPetal && wardConflict(record.loadout, slot, content().petal(petalIndex).id)) {
+        if (auto* peer = listener_.find(session.connection)) {
+            sendNotice(*peer, net::NoticeSeverity::Warning, "净化不能与腐化或魔法腐化同时装备，请先卸下冲突花瓣。");
+            sendProfile(session, *peer);
+        }
+        return;
+    }
     if (petalIndex != kNoPetal && slot % kLoadoutActiveSlots >= record.loadoutSlotCount()) {
         if (auto* peer = listener_.find(session.connection))
             sendNotice(*peer, net::NoticeSeverity::Warning, "该槽位尚未解锁。第 11、12、13 槽需要满槽位天赋，并分别达到 245、295、310 级。");
@@ -5683,6 +5740,11 @@ void GameServer::handleLoadLoadoutPreset(Session& session, net::Connection& conn
     const std::vector<std::optional<StoredItem>> slots =
         saved != record.loadoutPresets.end() ? saved->second
                                              : std::vector<std::optional<StoredItem>>(kLoadoutSlots);
+    if (wardConflict(slots)) {
+        sendNotice(connection, net::NoticeSeverity::Warning, "配装中净化与腐化冲突，未切换。");
+        sendProfile(session, connection);
+        return;
+    }
     // An untouched preset has no saved talent allocation. Keep the current
     // tree when selecting it; an explicitly saved empty tree still loads.
     const Json& presetSkills = std::as_const(record.extra)["loadoutPresetSkills"][name];
@@ -6849,7 +6911,7 @@ void GameServer::handleTitanForge(Session& session, net::Connection& connection,
     }
     if (eternalFragment && petal.id != "fragment") { reply(false,"该配方仅用于永恒碎片。"); return; }
     if (timedHammer && petal.id != "fragment") { reply(false,"限时锤配方仅接受超级碎片。"); return; }
-    if (zenith && (petal.isAdminPetal || !petalCraftsToApex(content(),petalIndex) ||
+    if (zenith && (petal.isAdminPetal || (petal.id != "fragment" && !petalForgesToZenith(content(),petalIndex)) ||
                    quoted < 5 || quoted > 1000005 || session.inRift || session.arena ||
                    session.controlledBy || session.controlling)) {
         reply(false,"无法争夺这份唯一。");return;
@@ -10470,7 +10532,7 @@ void GameServer::serviceNearbyRevives(double nowMillis) {
         }
         const auto* at = world_.tryGet<Transform>(victim);
         const auto* hp = world_.tryGet<Health>(victim);
-        if (!corpse.playing() || !world_.has<Dead>(victim) || !at || !hp) {
+        if (!corpse.playing() || !world_.has<Dead>(victim) || !at || !hp || blocksCorruptionRescue(corpse)) {
             corpse.rescueHelper = NULL_ENTITY;
             continue;
         }
@@ -10521,10 +10583,10 @@ void GameServer::serviceNearbyRevives(double nowMillis) {
 void GameServer::handleRespawn(Session& session) {
     if (!session.authenticated()) return;
     if (session.inRift) return;
-    if (clockMillis_ < session.corruptionRespawnReadyMillis) {
+    if (const double wait = corruptionWait(session); wait > 0) {
         if (auto* connection = listener_.find(session.connection)) {
             const auto seconds = static_cast<int>(std::ceil(
-                (session.corruptionRespawnReadyMillis - clockMillis_) / 1000.0));
+                wait / 1000.0));
             sendNotice(*connection, net::NoticeSeverity::Info,
                        "腐化交战倒地后，还需 " + std::to_string(seconds) + " 秒才能原地复活。");
         }
@@ -10635,6 +10697,7 @@ bool GameServer::canMarkPlayer(Entity target, Entity marker, Rarity) {
     Session* victim = sessionForEntity(target);
     Session* caster = sessionForEntity(marker);
     if (!victim || !caster || victim->entity != target || caster->entity != marker ||
+        blocksCorruptionRescue(*victim) ||
         victim->splitOther != NULL_ENTITY || caster->splitOther != NULL_ENTITY ||
         victim->userId == caster->userId) return false;
     const auto* at = world_.tryGet<Transform>(target);

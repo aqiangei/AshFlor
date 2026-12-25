@@ -43,7 +43,7 @@ bool galleryUniqueAvailable(std::uint16_t index) {
     if (index >= registry.petalCount()) return false;
     const auto& item = registry.petal(index);
     return !item.isAdminPetal && item.id != "fragment" &&
-           (item.id == "mjolnir" || petalCraftsToApex(registry, index));
+           (item.id == "mjolnir" || petalForgesToZenith(registry, index));
 }
 
 namespace {
@@ -1423,21 +1423,31 @@ bool GalleryPanel::render(MenuContext& ctx) {
         const auto paintCellTip = [&](const std::vector<TooltipLine>& rows,
                                        double minWidth, double dropsHeight) {
             const Vec2 size = measureTooltip(rows, minWidth, dropsHeight);
+            // A high-tier drop list can exceed the panel or the entire viewport.
+            // Keep the text, grid, labels and icons in a single coordinate space.
+            const double w = std::max(1.0, canvas.width() - 8.0);
+            const double h = std::max(1.0, canvas.height() - 8.0);
+            const double scale = std::min({1.0, w / size.x, h / size.y});
+            const double width = size.x * scale;
+            const double height = size.y * scale;
             double tx = cell.rect.right() + 8.0;
-            double ty = panel.y + cell.rect.y - scroll_.offset;
-            if (tx + size.x > canvas.width() - 4.0) tx = cell.rect.x - size.x - 8.0;
-            if (ty + size.y > canvas.height() - 4.0) ty = canvas.height() - size.y - 4.0;
-            if (tx < 4.0) tx = 4.0;
-            if (ty < contentTop) ty = contentTop;
-
-            return paintTooltip(canvas, tx, ty, rows, minWidth, dropsHeight);
+            if (tx + width > canvas.width() - 4.0) tx = cell.rect.x - width - 8.0;
+            tx = clamp(tx, 4.0, std::max(4.0, canvas.width() - width - 4.0));
+            const double bottom = std::max(4.0, canvas.height() - height - 4.0);
+            const double ty = clamp(panel.y + cell.rect.y - scroll_.offset,
+                                    clamp(contentTop, 4.0, bottom), bottom);
+            canvas.translate(tx, ty);
+            canvas.scale(scale, scale);
+            return paintTooltip(canvas, 0, 0, rows, minWidth, dropsHeight);
         };
         if (cell.kills == 0) {
             lines.emplace_back(trEnZh("Drop source preview. Defeat this rarity to unlock its entry.",
                                       "掉落来源预览。击败此品质的生物后可查看完整图鉴。"),
                                12.0, kPaper, 6.0);
             lines.back().maxWidth = 245.0;
+            canvas.save();
             paintCellTip(lines, 0, 0);
+            canvas.restore();
             return !closing;
         }
         const char* description = mobDescTr(config.id, config.description.c_str());
@@ -1581,6 +1591,7 @@ bool GalleryPanel::render(MenuContext& ctx) {
                      : 0.0;
         const double minWidth = hasDrops ? tableWidth : 0.0;
 
+        canvas.save();
         const Rect box = paintCellTip(lines, minWidth, dropsHeight);
 
         if (hasDrops) {
@@ -1619,6 +1630,7 @@ bool GalleryPanel::render(MenuContext& ctx) {
                 }
             }
         }
+        canvas.restore();
     }
 
     return !closing;

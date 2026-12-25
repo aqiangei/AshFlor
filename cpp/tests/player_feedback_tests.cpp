@@ -216,6 +216,124 @@ static Entity makeAuraPlayer(World& world, Vec2 position, int level, Realm realm
     return player;
 }
 
+TEST(pure_ward_aura_matches_each_source_and_clears_on_exit) {
+    CHECK(feedbackContent());
+    World world;
+    CommandBuffer commands{world};
+    PetalSystem petals;
+    const auto add = [&](double x, const char* id, Rarity tier) {
+        auto e = makeAuraPlayer(world, {x, 10000}, 25);
+        world.get<Loadout>(e).slots[0] = {content().petalIndex(id), tier};
+        return e;
+    };
+    add(10000, "corruption", Rarity::Ascendant);
+    const auto apex = add(10100, "pure_ward", Rarity::Ascendant);
+    const auto unique = add(12200, "pure_ward", Rarity::Zenith);
+    const auto source = add(11200, "corruption", Rarity::Zenith);
+    const auto step = [&](double t, bool exposed) {
+        petals.run(world, content(), t, net::kTickSeconds, commands);
+        commands.flush();
+        CHECK(world.get<PlayerVisuals>(source).zenithCorruption);
+        CHECK(world.get<PlayerVisuals>(apex).nearbyCorruption == exposed);
+        CHECK(world.get<PlayerVisuals>(unique).zenithWard);
+        CHECK(!world.get<PlayerVisuals>(unique).nearbyCorruption);
+    };
+    step(1000, false);
+    world.get<Transform>(source).position.x = 10300;
+    step(1050, true);
+    world.get<Transform>(source).position.x = 11200;
+    step(1100, false);
+}
+
+TEST(pure_ward_unique_truce_is_local_two_way_and_living_only) {
+    CHECK(feedbackContent());
+    World world;
+    CommandBuffer commands{world};
+    PetalSystem petals;
+    const auto ward = makeAuraPlayer(world, {10000, 10000}, 25);
+    const auto edge = makeAuraPlayer(world, {11200, 10000}, 25);
+    const auto outside = makeAuraPlayer(world, {11201, 10000}, 25);
+    const auto source = makeAuraPlayer(world, {11400, 10000}, 25);
+    auto& slot = world.get<Loadout>(ward).slots[0];
+    slot = {content().petalIndex("pure_ward"), Rarity::Zenith};
+    world.get<Loadout>(source).slots[0] = {content().petalIndex("corruption"), Rarity::Zenith};
+    const auto step = [&](double t, bool protectedNow) {
+        petals.run(world, content(), t, net::kTickSeconds, commands);
+        commands.flush();
+        CHECK_EQ(world.get<PlayerVisuals>(edge).nearbyCorruption, !protectedNow);
+        CHECK_EQ(CombatSystem::canDamage(world, source, edge), !protectedNow);
+        CHECK_EQ(CombatSystem::canDamage(world, edge, source), !protectedNow);
+        CHECK(CombatSystem::canDamage(world, source, outside));
+    };
+    step(1000, true);
+    world.get<Transform>(ward).realm = Realm::Maze;
+    step(1050, false);
+    world.get<Transform>(ward).realm = Realm::Overworld;
+    world.get<Loadout>(ward).slots[0].rarity = Rarity::Ascendant;
+    step(1100, false);
+    world.get<Loadout>(ward).slots[0].rarity = Rarity::Zenith;
+    step(1150, true);
+    world.add<Dead>(ward);
+    step(1200, false);
+}
+
+TEST(pure_ward_blocks_status_and_owned_damage_but_not_normal_hazards) {
+    CHECK(feedbackContent());
+    for (bool q : {false, true}) {
+        World world;
+        CommandBuffer commands{world};
+        PetalSystem petals;
+        CombatSystem combat;
+        EventQueue events;
+        const auto attacker = makeAuraPlayer(world, {10000, 10000}, 25);
+        const auto victim = makeAuraPlayer(world, {10100, 10000}, 25);
+        const auto ally = makeAuraPlayer(world, {10200, 10000}, 25);
+        const auto tier = q ? Rarity::Zenith : Rarity::Ascendant;
+        world.get<Loadout>(attacker).slots[0] = {content().petalIndex("corruption"), tier};
+        world.get<Loadout>(victim).slots[0] = {content().petalIndex("pure_ward"), tier};
+        auto& prior = world.get<PlayerVisuals>(victim);
+        prior.corrupted = prior.activatedMagicCorruption = true;
+        prior.hyperCorruptionExposureUntilMillis = 3000;
+        const auto tick = [&](double t) {
+            petals.run(world, content(), t, net::kTickSeconds, commands);
+            commands.flush();
+            combat.beginTick(world, content(), t, net::kTickSeconds, events);
+        };
+        tick(1000);
+        const auto& v = world.get<PlayerVisuals>(victim);
+        CHECK(!v.corrupted && !v.activatedMagicCorruption && !v.nearbyCorruption && !v.hyperCorruptionExposed);
+        CHECK_EQ(world.get<PlayerVisuals>(ally).nearbyCorruption, !q);
+        const auto pet = world.create();
+        world.add<Pet>(pet, Pet{attacker});
+        const auto shot = world.create();
+        world.add<Projectile>(shot, Projectile{pet, attacker});
+        const auto mob = world.create();
+        world.add<MobTag>(mob);
+        world.add<Faction>(mob, Faction{Team::Hostiles, false});
+        for (auto target : {victim, ally}) {
+            if (target == ally && !q) continue;
+            const auto before = world.get<Health>(target).current;
+            for (auto source : {attacker, pet, shot}) {
+                for (auto kind : {DamageKind::Direct, DamageKind::Periodic, DamageKind::Burn})
+                    CHECK(combat.applyDamage(world, target, source, 10, 1000, kind).refused);
+            }
+            CHECK_NEAR(world.get<Health>(target).current, before, 1e-8);
+            CHECK(combat.applyDamage(world, target, mob, 10, 1000).applied > 0);
+            CHECK(combat.applyDamage(world, target, NULL_ENTITY, 10, 2000).applied > 0);
+        }
+        world.get<Faction>(attacker).friendlyFireEnabled = true;
+        world.get<Faction>(victim).friendlyFireEnabled = true;
+        CHECK(combat.applyDamage(world, victim, attacker, 10, 3000).applied > 0);
+        world.get<Faction>(attacker).friendlyFireEnabled = false;
+        world.get<Faction>(victim).friendlyFireEnabled = false;
+        world.get<Loadout>(victim).slots[0] = {};
+        tick(4000);
+        CHECK(world.get<PlayerVisuals>(victim).nearbyCorruption);
+        CHECK(world.get<PlayerVisuals>(ally).nearbyCorruption);
+        CHECK(combat.applyDamage(world, victim, attacker, 10, 4000).applied > 0);
+    }
+}
+
 TEST(apex_corruption_aura_is_local_and_does_not_relay) {
     CHECK(feedbackContent());
     World world;

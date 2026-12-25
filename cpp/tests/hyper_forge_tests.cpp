@@ -540,6 +540,25 @@ TEST(hyper_hammer_ten_fragment_cost_applies_independently_to_both_titans_and_cou
     const auto before=f.db.serialise();CHECK(!forgeHyper(f.db,f.a,"rose",0).ok);CHECK_EQ(f.db.serialise(),before);
 }
 
+TEST(pure_ward_unique_requires_paid_apex_and_refunds_on_transfer) {
+    Fixture f;
+    const auto claim = [&](const std::string& id, int price, std::int64_t now) {
+        return forgeHyper(f.db,id,"pure_ward",now,{},"zenith-garden",false,price).ok;
+    };
+    const char* key = "petal_pure_ward";
+    f.db.progress(f.a).addItem(Rarity::Ascendant,key,4);
+    CHECK(!claim(f.a,5,0));
+    f.db.progress(f.a).addItem(Rarity::Ascendant,key,1);
+    CHECK(claim(f.a,5,0));
+    CHECK_EQ(f.db.progress(f.a).itemCount(Rarity::Ascendant,key),0);
+    CHECK_EQ(f.db.progress(f.a).itemCount(Rarity::Zenith,key),1);
+    f.db.progress(f.b).addItem(Rarity::Ascendant,key,6);
+    CHECK(!claim(f.b,6,1000));
+    CHECK(claim(f.b,6,15LL*3600000));
+    CHECK_EQ(f.db.progress(f.a).itemCount(Rarity::Ascendant,key),5);
+    CHECK_EQ(f.db.progress(f.a).itemCount(Rarity::Zenith,key),0);
+}
+
 TEST(zenith_each_titan_has_one_owner_and_reclaims_equipment_at_the_quoted_price) {
     Fixture f;
     const auto c=f.db.createUser("third","password8").account->id;
