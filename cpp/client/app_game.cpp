@@ -14,6 +14,7 @@
 #include "client/ui/mimic_art.h"
 #include "client/app.h"
 #include "client/gameplay_input.h"
+#include "client/dead_menu_input.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -484,22 +485,20 @@ void App::updateDead(double dt) {
     // scrolling. There is no camera zoom to lose the wheel to here, so nothing
     // hangs on the answer.
     scrollChat();
-    // Chat swallows the keyboard while it is open, as it does in the living
-    // game. Not returned from -- a click on Continue or Close closes the line
-    // AND presses the button, which is one click, not two.
+    // Keep focus for the entire frame, even when Enter closes chat.
+    const bool keyboardTaken = chatOpen_ || menus_.wantsText() || window_.ctrlHeld() ||
+                               minimapExpanded_ || minimapControlUsed_;
     if (chatOpen_ && !menus_.wantsText()) {
         editChatLine();
     } else if (!menus_.wantsText() && (pressedChatBox() || window_.keyPressed(Key::Enter))) {
-        // Enter is chat's, card or no card: Continue has no key, and the slot
-        // under the dimmed world still says "Press Enter to chat...".
         chatOpen_ = true;
-    } else if (!chatOpen_ && !menus_.wantsText() && !window_.ctrlHeld() &&
-               boundKeyPressed(window_, menus_.settings().controlKey(ControlAction::Inventory))) {
-        menus_.toggle(MenuId::Inventory);
     }
-    const bool blocked = chatOpen_ || menus_.wantsText() || menus_.anyOpen() ||
-                         window_.ctrlHeld() || !net_.haveSession() || !net_.dead();
-    const int preset = deadPresetShortcut(blocked, window_.keyDown(Key::K), window_.keyDown(Key::L),
+    const bool k = window_.keyDown(Key::K), l = window_.keyDown(Key::L);
+    const bool blocked = keyboardTaken || chatOpen_;
+    const auto panel = deadMenuShortcut(menus_.settings(), blocked || k || l,
+        [&](Key key) { return boundKeyPressed(window_, key); });
+    if (panel != MenuId::None) menus_.toggle(panel);
+    const int preset = deadPresetShortcut(blocked || menus_.anyOpen() || !net_.haveSession() || !net_.dead(), k, l,
         [&](int i) { return window_.keyPressed(kLoadoutKeys[i]); });
     if (preset >= 0) {
         const auto& slots = net_.profile().presets[preset];
@@ -508,29 +507,19 @@ void App::updateDead(double dt) {
         if (std::any_of(slots.begin(), slots.end(), [](const auto& slot) { return !slot.empty(); }))
             net_.loadLoadoutPreset(preset, menus_.settings().rotationStep);
     }
-    // The reference acts on the press, not the release, so the card is gone by
-    // the time the button comes back up and a pressed state is never seen.
-    if (!window_.mousePressed(MouseButton::Left)) return;
-
+    const bool pressed=window_.mousePressed(MouseButton::Left);
+    const bool down=window_.mouseDown(MouseButton::Left);
     const Vec2 mouse{window_.mouseX(), window_.mouseY()};
-    // The tutorial box is painted over the death card and swallows the click.
-    if (tutorial_.capturesMouse(mouse)) return;
-    if (!deathCardVisible_) {
-        if (deathCardSlide_ <= 0.01 && !menus_.anyOpen() && !minimapExpanded_ &&
-            !minimapControlUsed_ && hit(closedDeathRespawnBox(window_.width(), window_.height()), mouse)) {
-            net_.requestRespawn();
-        }
-        return;
-    }
-    // The ANIMATED boxes, not the resting ones: a button is only where it is
-    // painted, and during the slide-in that is on its way down the screen.
+    const bool covered=menus_.capturesMouse(mouse) || tutorial_.capturesMouse(mouse);
     const DeathCard card = deathCardLayout(window_.width(), window_.height(), deathCardSlide_);
-    if (hit(card.continueBox, mouse)) {
-        // AshFlor-style in-place respawn near the corpse -- not back to the
-        // title lobby. The server answers with Revived so the death card drops.
+    const bool inside=deathCardVisible_ ? hit(card.continueBox, mouse) :
+        deathCardSlide_ <= 0.01 && !menus_.anyOpen() && !minimapExpanded_ &&
+        !minimapControlUsed_ && hit(closedDeathRespawnBox(window_.width(), window_.height()), mouse);
+    if (respawnPress_.accept(timeSeconds_,pressed,down,inside && !covered)) {
         net_.requestRespawn();
         return;
     }
+    if (!pressed || covered || !deathCardVisible_ || inside) return;
     // Close takes the card away -- it slides back up the way it came -- and
     // the world's dim fades out with it. The player stays dead, and the HUD
     // and the minimap keep drawing behind where it was.
@@ -568,7 +557,7 @@ void App::drawDeathCard(Canvas& canvas, double time) {
     continueStyle.outlineWidth = kDeathContinueRim;
     continueStyle.radius = kDeathContinueRadius;
     continueStyle.textSize = kDeathContinueTextSize;
-    button(canvas, card.continueBox, tipContinue(), overContinue, overContinue && pressing,
+    button(canvas, card.continueBox, respawnPress_.confirm ? trEnZh("Hold 0.5s", "按住0.5秒") : tipContinue(), overContinue, overContinue && pressing,
            continueStyle);
 
     const bool overClose = hit(card.closeBox, mouse);
@@ -588,7 +577,7 @@ void App::drawClosedDeathRespawn(Canvas& canvas) {
     style.outlineWidth = kDeathContinueRim;
     style.radius = kDeathContinueRadius;
     style.textSize = 14.0;
-    button(canvas, box, trEnZh("Respawn here", "原地复活"), hover,
+    button(canvas, box, respawnPress_.confirm ? trEnZh("Hold 0.5s", "按住0.5秒") : trEnZh("Respawn here", "原地复活"), hover,
            hover && window_.mouseDown(MouseButton::Left), style);
 }
 

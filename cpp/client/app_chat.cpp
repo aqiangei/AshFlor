@@ -246,6 +246,7 @@ constexpr ChatCommand kChatCommands[] = {
     {"/style", "佩戴已解锁名牌，0 恢复默认", false},
     {"/hunt", "狩猎商店 · /hunt roll 消耗 5 币", false},
     {"/boss-timers", "Show each biome's unique/apex cooldown", false},
+    {"/calamity", "世界讨伐状态与冷却剩余时间", false},
     {"/hyper-abandon", "List or relinquish a contested Hyper claim", false},
     {"/admin save", "Save player progress", true},
     {"/admin list-players", "List online players", true},

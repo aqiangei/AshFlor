@@ -1,3 +1,4 @@
+#include "client/ui/egg_preview.h"
 #include "test.h"
 #include "test_data.h"
 #include "font.h"
@@ -106,11 +107,11 @@ TEST(equipped_card_shows_magic_golden_leaf_mana_cost_after_loadout_changes) {
     const EquippedPetal summon{stick, Rarity::Ascendant, Rarity::Ascendant};
     const EquippedPetal support{leaf, Rarity::Unique, Rarity::Unique};
     const SkillSet skills;
-    const auto read = [&](bool addLeaf, bool timedSummon) {
+    const auto read = [&](int addLeaf, bool timedSummon) {
         const auto source = timedSummon ? summon : equipped;
         const double scale = barManaCostScale(content(), [&](int slot) {
             if (slot == 0) return source;
-            if (slot == 1 && addLeaf) return support;
+            if (slot > 0 && slot <= addLeaf) return support;
             return EquippedPetal{};
         }, 5, &skills);
         const auto lines = ui::equippedPetalTooltipLines(source.configIndex, source, skills, 1.0,
@@ -130,6 +131,8 @@ TEST(equipped_card_shows_magic_golden_leaf_mana_cost_after_loadout_changes) {
     const double expected = 1.0 - leafStats.reloadCut / kMagicGoldenLeafReloadShare;
     CHECK_NEAR(read(true, false), equippedPetalStats(content(), equipped).requiredMana * expected, 0.01);
     CHECK_NEAR(read(true, true), equippedPetalStats(content(), summon).petManaCost * expected, 0.01);
+    CHECK_NEAR(read(2, false), equippedPetalStats(content(), equipped).requiredMana * expected * expected, 0.01);
+    CHECK_NEAR(read(2, true), equippedPetalStats(content(), summon).petManaCost * expected * expected, 0.01);
     CHECK_EQ(read(false, false), 0.0);
     CHECK_EQ(read(false, true), 0.0);
     ui::setLanguage(previous);
@@ -832,4 +835,243 @@ TEST(clover_crafting_tooltip_matches_primary_slots_and_excludes_special_recipes)
         }
     }
     ui::setLanguage(previous);
+}
+
+TEST(hb1442_bulb_tooltip) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto previous = ui::language();
+    for (auto lang : {ui::Language::En, ui::Language::Zh}) {
+        ui::setLanguage(lang);
+        for (auto tier : {Rarity::Common, Rarity::Super, Rarity::Ascendant, Rarity::Zenith}) {
+            auto lines = ui::petalTooltipLines(content().petalIndex("bulb"), tier, {}, 1.0);
+            CHECK(std::any_of(lines.begin(), lines.end(), [&](const auto& line) {
+                return line.text.find(lang == ui::Language::Zh ? "遁地" : "burrow") != std::string::npos;
+            }));
+        }
+    }
+    ui::setLanguage(previous);
+}
+
+TEST(hb0845_egg_cards) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(),error));
+    auto old=ui::language();
+    SkillSet skills;
+    skills.set(SkillId::Loadout,4);
+    skills.set(SkillId::Duplicator,3);
+    for(auto lang:{ui::Language::Zh,ui::Language::En}) {
+        ui::setLanguage(lang);
+        const bool zh=lang==ui::Language::Zh;
+        int tested=0;
+        for(std::uint16_t i=0;i<content().petalCount();++i) {
+            const auto& c=content().petal(i);
+            if(c.id!="mimic" && (c.petMobIndex==kInvalidIndex || c.petLifetimeMillis>0))continue;
+            for(auto r:{Rarity::Super,Rarity::Unique,Rarity::PermanentHyper}) {
+                std::string t;
+                for(auto& l:ui::petalTooltipLines(i,r,skills,1.0))t+=l.text+"\n";
+                if(c.id=="mimic")CHECK(t.find(zh?"连续拟态":"Mimics chain")!=std::string::npos);
+                else if(summonUsesDuplicator(c))CHECK(t.find(zh?"每次基础孵化":"Base hatch count")!=std::string::npos);
+                else if(c.id.find("_egg")!=std::string::npos)CHECK(t.find(zh?"重瓣不增加":"Duplicator does not increase")!=std::string::npos);
+                if(ui::fixedBroodEgg(c)) {
+                    CHECK_EQ(ui::previewPetalCopies(c,1,&skills,0,r),1);
+                    CHECK_EQ(configuredSummonCount(c,r,&skills,0),configuredSummonCount(c,r,&skills,1));
+                }
+                if(c.id=="beetle_egg" && r==Rarity::Unique) {
+                    CHECK_EQ(ui::previewPetalCopies(c,1,&skills,0,r),2);
+                    CHECK_EQ(ui::previewPetalCopies(c,1,&skills,1,r),1);
+                }
+                ++tested;
+            }
+        }
+        std::printf("cards %d\n",tested);
+    }
+    ui::setLanguage(old);
+}
+
+#include "client/ui/mimic_art.h"
+TEST(hb0845_mimic_tile) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(),error));
+    const auto idx=content().petalIndex("mimic");
+    for(int width:{9,10}) for(const char* id:{"void_eye_egg","jurassic_ankylosaurus_egg","void_scythe"}) {
+        Profile profile;
+        profile.loadout.resize(kLoadoutSlots);
+        profile.skills.set(SkillId::Loadout,width-6);
+        profile.skills.set(SkillId::Duplicator,3);
+        CHECK_EQ(profile.loadoutSlotCount(),width);
+        profile.loadout[0]={idx,Rarity::Unique};
+        const auto target=content().petalIndex(id);
+        profile.loadout[width-1]={target,Rarity::Unique};
+        auto art=mimicArt(profile,0,idx,true);
+        CHECK_EQ(art,target);
+        CHECK_EQ(ui::previewPetalCopies(content().petal(art),1,&profile.skills,0,Rarity::Unique),
+                 std::string(id)=="void_eye_egg"?1:2);
+        profile.loadout[width-1]={};
+        CHECK_EQ(mimicArt(profile,0,idx,true),idx);
+    }
+}
+
+TEST(hb0447_numbers) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(),error));
+    const auto old=ui::language();
+    for(auto lang:{ui::Language::Zh,ui::Language::En}) {
+        ui::setLanguage(lang);
+        int rows=0, abbreviated=0;
+        SkillSet skills;
+        skills.set(SkillId::PetDamage, 4);
+        for(std::uint16_t i=0;i<content().petalCount();++i)
+        for(auto r:{Rarity::Common,Rarity::Super,Rarity::Unique,Rarity::Ascendant,Rarity::Zenith})
+        for(const auto& l:ui::petalTooltipLines(i,r,skills,1.0)) {
+            for(auto label:{"召唤物生命：","召唤物接触伤害：","召唤物伤害：","单只沙暴生命：","毒气基础伤害/秒：","Summon health: ","Summon contact damage: ","Summon damage: ","HP per storm: ","Base gas poison per second: "}) {
+                if(l.text.find(label)!=0) continue;
+                ++rows;
+                CHECK(l.altText.find(label)==0);
+                const double exact = std::stod(l.altText.substr(std::string(label).size()));
+                if(exact >= 1000) CHECK(l.text.find_first_of("KMBT",std::string(label).size())!=std::string::npos);
+                if(exact >= 0.01 && exact < 999.99) {
+                    const auto numeric = l.text.substr(std::string(label).size());
+                    CHECK_NEAR(std::stod(numeric),exact,0.005001);
+                    CHECK(numeric.find('.')==std::string::npos || numeric.size()-numeric.find('.')<=3);
+                }
+                if(l.text!=l.altText && ++abbreviated<=4)
+                    std::printf("%s -> %s\n",l.text.c_str(),l.altText.c_str());
+            }
+        }
+        std::printf("rows=%d compact=%d\n",rows,abbreviated);
+        CHECK(abbreviated>10);
+    }
+    ui::setLanguage(old);
+}
+
+TEST(hb0547_bubble_cards) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(),error));
+    auto old=ui::language();
+    for(auto lang:{ui::Language::Zh,ui::Language::En}) {
+        ui::setLanguage(lang);
+        for(auto id:{"bubble","magic_bubble"})
+        for(auto rarity:{Rarity::Common,Rarity::Super,Rarity::Unique,Rarity::PermanentHyper,Rarity::Ascendant}) {
+            const bool magic=id[0]=='m';
+            std::string expected=rarity==Rarity::Common ? (magic?"1.2s":"1.05s") :
+                rarity==Rarity::Super ? "0.2s" : (magic?"0.05s":"0.1s");
+            bool found=false;
+            for(const auto& line:ui::petalTooltipLines(content().petalIndex(id),rarity,{},1.0))
+                if(line.text.find(lang==ui::Language::Zh?"破裂后重新生成":"Reforms ")!=std::string::npos) {
+                    CHECK(line.text.substr(line.text.size()-expected.size())==expected);
+                    found=true;
+                }
+            CHECK(found);
+        }
+    }
+    ui::setLanguage(old);
+}
+
+TEST(hb0650_berry_cards) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(),error));
+    const auto old=ui::language();
+    SkillSet skills;
+    skills.set(SkillId::Reload,8);
+    for(auto lang:{ui::Language::Zh,ui::Language::En}) {
+        ui::setLanguage(lang);
+        for(auto id:{"magic_peas","arctic_blueberries","magic_arctic_blueberries","grapes","peas"})
+        for(auto r:{Rarity::Common,Rarity::Super,Rarity::PermanentHyper})
+        for(int leaves:{0,1,3}) {
+            auto scale=skills.reloadScale()*std::pow(.75,leaves);
+            std::string body;
+            for(auto& l:ui::petalTooltipLines(content().petalIndex(id),r,skills,scale)) body+=l.text+"\n";
+            const std::string key=id;
+            const std::string expected=key=="magic_peas"?"0.25s":
+                key=="arctic_blueberries"?(leaves==3?"0.1s":"0.15s"):
+                key=="magic_arctic_blueberries"?(leaves?"0.15s":"0.2s"):
+                key=="grapes"?(leaves==0?"0.45s":leaves==1?"0.4s":"0.3s"):"0.15s";
+            const std::string label=key=="peas"?(lang==ui::Language::Zh?"生成后基础准备时间：":"Base preparation after spawning: "):
+                (lang==ui::Language::Zh?"持续发射间隔（资源充足时）：":"Volley interval with sufficient resources: ");
+            CHECK(body.find(label+expected)!=std::string::npos);
+        }
+    }
+    ui::setLanguage(old);
+}
+
+TEST(hb0650_leaf_scope) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(),error));
+    const auto old=ui::language();
+    for(auto lang:{ui::Language::Zh,ui::Language::En}) {
+        ui::setLanguage(lang);
+        for(auto id:{"magic_golden_leaf","golden_leaf"})
+        for(auto r:{Rarity::Common,Rarity::Super,Rarity::PermanentHyper}) {
+            const auto idx=content().petalIndex(id);
+            std::string body;
+            for(auto& l:ui::petalTooltipLines(idx,r,{},1.0)) body+=l.text+"\n";
+            CHECK((body.find(lang==ui::Language::Zh?"不减佩戴时的持续耗魔":"not ongoing upkeep")!=std::string::npos)==(id[0]=='m'));
+            std::printf("%s %d cut=%.6f\n",id,int(r),content().petalStats(idx,r).reloadCut);
+        }
+    }
+    ui::setLanguage(old);
+}
+
+TEST(hb0748_low_mana_cards) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(),error));
+    auto previous=ui::language();
+    for(auto lang:{ui::Language::Zh,ui::Language::En}) {
+        ui::setLanguage(lang);
+        for(auto id:{"magic_leaf","magic_basil","mana_orb"})
+        for(auto r:{Rarity::Super,Rarity::PermanentHyper,Rarity::Ascendant}) {
+            std::string body;
+            for(const auto& l:ui::petalTooltipLines(content().petalIndex(id),r,{},1.0))body+=l.text+"\n";
+            const std::string k=id;
+            CHECK((body.find("25%")!=std::string::npos || k!="magic_basil"));
+            if(k=="magic_leaf" && r==Rarity::Ascendant)CHECK(body.find("1921.8432")!=std::string::npos);
+            if(k=="magic_leaf" && r==Rarity::PermanentHyper)CHECK(body.find("1632")!=std::string::npos);
+            if(k=="mana_orb")CHECK(body.find("Mana/s below")==std::string::npos && body.find("魔力不足")==std::string::npos);
+        }
+    }
+    ui::setLanguage(previous);
+}
+
+TEST(hb1254_view) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(),error));
+    auto old=ui::language();
+    for(auto lang:{ui::Language::Zh,ui::Language::En}) {
+        ui::setLanguage(lang);
+        int seen=0;
+        for(auto id:{"antennae","observer","magic_antennae","magic_void_sad","basic"}) {
+            auto idx=content().petalIndex(id);
+            CHECK(idx!=kInvalidIndex);
+            if(idx==kInvalidIndex)continue;
+            for(auto r:{Rarity::Rare,Rarity::Ultra,Rarity::Super,Rarity::Unique,Rarity::PermanentHyper,Rarity::Ascendant}) {
+                std::string t;
+                for(auto& l:ui::petalTooltipLines(idx,r,SkillSet{},1.0)) t+=l.text;
+                bool note=t.find(lang==ui::Language::Zh?"大视野下":"smoother wide views")!=std::string::npos;
+                const double zoom=petalCameraZoom(content(),idx,r);
+                std::printf("%s %d %.5f %d\n",id,int(r),zoom,note);
+                CHECK_EQ(note,zoom<=0.2);
+                if(note)++seen;
+            }
+        }
+        CHECK(seen>=4);
+    }
+    ui::setLanguage(old);
+}
+
+TEST(hb1557_corruption_tip) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(),error));
+    auto old=ui::language();
+    for(auto lang:{ui::Language::Zh,ui::Language::En}) {
+        ui::setLanguage(lang);
+        for(auto id:{"corruption","magic_corruption"}) for(auto r:{Rarity::Super,Rarity::Unique,Rarity::Apex,Rarity::PermanentHyper,Rarity::Ascendant,Rarity::Zenith}) {
+            std::string t;
+            for(auto& l:ui::petalTooltipLines(content().petalIndex(id),r,SkillSet{},1.0)) t+=l.text;
+            const bool aura=std::string(id)=="corruption" && petalGameplayRarity(r)==Rarity::Ascendant;
+            CHECK_EQ(t.find(lang==ui::Language::Zh?"光环来源":"Bystanders")!=std::string::npos,aura);
+            CHECK_EQ(t.find(lang==ui::Language::Zh?"腐化对战暂停":"Corruption PvP pauses")!=std::string::npos,aura);
+        }
+    }
+    ui::setLanguage(old);
 }

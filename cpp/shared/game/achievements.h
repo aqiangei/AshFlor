@@ -218,6 +218,8 @@ inline constexpr AchievementDef kAchievements[] = {
      Rarity::Unique, AchievementDifficulty::Insane, AchievementGoal::RankHonor, 7},
     {"rank30", "Living Legend", "Top the realm on 30 days.",
      Rarity::Unique, AchievementDifficulty::Insane, AchievementGoal::RankHonor, 30},
+    {"supporter1", "Top Supporter", "Rank first in total purchases across all three realms.",
+     Rarity::Unique, AchievementDifficulty::Insane, AchievementGoal::RankHonor, 1},
 };
 
 inline constexpr int kAchievementCount =
@@ -337,7 +339,8 @@ inline constexpr const char* medalNames[] = {
     "本服至尊",
     "天下无双",
     "不败神话",
-    "一代传奇"
+    "一代传奇",
+    "氪金第一"
 };
 inline constexpr const char* medalGoals[] = {
     "击杀首只怪物",
@@ -372,7 +375,7 @@ inline constexpr const char* medalGoals[] = {
     "击杀10万只怪物",
     "击杀究极以上怪物",
     "持有神话以上花瓣",
-    "击杀25只白蚁主脑",
+    "击杀25只白蚁主宰",
     "持有25000星",
     "通过Wave第12波",
     "解锁20项公开成就",
@@ -396,7 +399,8 @@ inline constexpr const char* medalGoals[] = {
     "总经验达到本服第一",
     "三服总经验综合第一",
     "连续 7 天登顶本服经验榜",
-    "累计 30 天登顶本服经验榜"
+    "累计 30 天登顶本服经验榜",
+    "三服累计充值排名第一"
 };
 static_assert(std::size(medalGoals)==kAchievementCount && std::size(medalNames)==kAchievementCount);
 inline constexpr int kDailyHuntingCoins = 100;

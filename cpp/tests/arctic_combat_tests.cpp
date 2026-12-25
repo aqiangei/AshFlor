@@ -6326,3 +6326,39 @@ TEST(feedback5090_snowball_defend_launch_preserves_budget_and_other_shooters) {
  ArcticBlast peas("peas",Rarity::Super);peas.world.get<PlayerInput>(peas.player).current.flags=net::InputDefend;peas.tickPetals(4500);
  CHECK(!Query<Projectile>{peas.world}.without<Dead>().collect().empty());
 }
+
+TEST(hb1905_practice_thorns) {
+    std::string error;
+    if (!loadContent(testsupport::dataDir(), error)) { CHECK(false); return; }
+    for (auto rarity : {Rarity::Common, Rarity::Super, Rarity::PermanentHyper, Rarity::Ascendant}) {
+        for (auto id : {"arctic_pinecone", "spikeball"}) {
+            ArcticBlast r(id, rarity);
+            r.tickPetals(4500);
+            auto petals = r.liveIn(0);
+            CHECK(!petals.empty());
+            if (petals.empty()) continue;
+            const Entity dummy = r.dummy({5500, 5000});
+            r.world.add<Dead>(petals.front());
+            r.tickPetals(4600);
+            r.combat.resetPracticeDamage(r.player);
+            int count = 0;
+            double sum = 0;
+            for (Entity e : Query<Projectile>{r.world}.without<Dead>().collect()) {
+                const auto& shot = r.world.get<Projectile>(e);
+                CHECK_EQ(shot.petalConfigIndex, r.registry.petalIndex("spikeball"));
+                ++count;
+                sum += shot.damage;
+                r.combat.applyDamage(r.world, dummy, e, shot.damage, 4650);
+            }
+            const auto index = r.registry.petalIndex(id);
+            CHECK_EQ(count, spikeballNeedleCount(r.registry.petal(index)));
+            auto hits = r.combat.practiceDamage(r.player, 4700, dummy);
+            CHECK_EQ(hits.size(), 1u);
+            for (const auto& hit : hits) {
+                CHECK_EQ(hit.petal, index);
+                CHECK(hit.rarity == rarity);
+                CHECK_NEAR(hit.amount, sum, 0.001);
+            }
+        }
+    }
+}

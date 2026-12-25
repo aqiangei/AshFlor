@@ -188,6 +188,7 @@ void NetClient::disconnect() {
     traderAccess_ = TraderAccess::Locked;
     ++traderAccessRequest_;
     riftOpen_ = false;
+    riftStanding_ = 0;
     dialer_.disconnect();
     status_ = Status::Offline;
     clearViewOnSnapshot_ = false;
@@ -775,6 +776,15 @@ void NetClient::requestPermanentHyperForge(std::uint16_t petalIndex) {
     send(w);
 }
 
+void NetClient::requestPermanentHyperBatch(std::uint16_t index, std::uint32_t quantity) {
+    ByteWriter w;
+    beginMessage(w, net::ClientMessage::TitanForge);
+    w.u16(index);
+    w.u8(kPermanentHyperBatchMode);
+    w.u32(quantity);
+    send(w);
+}
+
 void NetClient::requestApexHammerForge(std::uint16_t fragmentIndex) {
     ByteWriter w;
     beginMessage(w, net::ClientMessage::TitanForge);
@@ -928,6 +938,12 @@ void NetClient::requestLeaderboard(bool includeAdmins, std::uint32_t hyperOffset
     w.boolean(includeAdmins);
     w.u32(hyperOffset);
     send(w);
+}
+
+int NetClient::riftStanding() const {
+    // A previously earned prize can be claimed during another round.
+    if (!inRiftMap() || worldMaps_->forRealm(view_.realm())->id() == "rift_victory") return 0;
+    return riftStanding_;
 }
 
 bool NetClient::inRiftMap() const {
@@ -1662,7 +1678,10 @@ void NetClient::onMessage(net::Connection& connection, ByteReader& reader) {
         case net::ServerMessage::GuildInviteReceived: handleGuildInviteReceived(reader); break;
         case net::ServerMessage::DebugStats:    handleDebugStats(reader); break;
         case net::ServerMessage::MazeInfo:      handleMazeInfo(reader); break;
-        case net::ServerMessage::RiftStatus:     riftOpen_ = reader.boolean(); break;
+        case net::ServerMessage::RiftStatus:
+            riftOpen_ = reader.boolean();
+            riftStanding_ = reader.u8();
+            break;
         case net::ServerMessage::RealmChange:   handleRealmChange(reader); break;
         case net::ServerMessage::Teleported:    teleported_ = true; break;
         case net::ServerMessage::ChangePasswordResult: handleChangePasswordResult(reader); break;

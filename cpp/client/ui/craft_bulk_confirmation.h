@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 
 #include "client/ui/menu_theme.h"
 #include "client/ui/menus.h"
@@ -38,6 +39,32 @@ inline std::array<std::string, 2> mythicUltraCraftLabels(const std::vector<Profi
             std::string(trEnZh("Ultra materials  ×", "究极材料  ×")) + std::to_string(ultra)};
 }
 
+/// Clovers raise the roll, so they have to raise the number the panel prints
+/// or the two disagree in front of the player.
+inline int equippedClovers(const Profile& profile, Rarity rarity) {
+    const std::uint16_t clover = content().petalIndex("clover");
+    if (clover == kInvalidIndex) return 0;
+    int count = 0;
+    const std::size_t slots = std::min(profile.loadout.size(), static_cast<std::size_t>(kLoadoutActiveSlots));
+    for (std::size_t i = 0; i < slots; ++i) {
+        const Profile::Slot& slot = profile.loadout[i];
+        if (!slot.empty() && slot.petalIndex == clover && slot.rarity == rarity) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+inline std::string mythicUltraOdds(Rarity tier, int clovers) {
+    const double base = 100.0 * craftSuccessChance(tier);
+    const double total = 100.0 * equippedCraftChance(tier, clovers);
+    char line[128];
+    std::snprintf(line, sizeof line, trEnZh("Base %.0f%% · %d clovers +%.2f pp = %.2f%%",
+                                         "基础%.0f%% · 三叶草%d枚 +%.2f百分点 = %.2f%%"),
+                  base, clovers, total - base, total);
+    return line;
+}
+
 inline Rect mythicUltraCraftEntry(Rect panel, Rect materialView) {
     return {panel.right() - 12.0 - 184.0, materialView.y + 40.0, 184.0, 30.0};
 }
@@ -53,13 +80,19 @@ inline MythicUltraCraftButtons drawMythicUltraConfirmation(
     MenuContext& ctx, const SlotCardLayout& card, const std::vector<Profile::Stack>& materials,
     bool refreshed, MythicUltraCraftState state = MythicUltraCraftState::Ready) {
     auto text = card;
-    text.lineY = card.panel.y + 82.0;
+    text.lineY = card.panel.y + 78.0;
     const auto line = [&](const std::string& label) {
         drawSlotLine(ctx.canvas, text, label);
-        text.lineY += 30.0;
+        text.lineY += 24.0;
     };
     line(trEnZh("Craft only Mythic & Ultra", "仅合成神话、究极"));
-    for (const auto& label : mythicUltraCraftLabels(materials)) line(label);
+    const auto labels = mythicUltraCraftLabels(materials);
+    const Profile& profile = ctx.net.profile();
+    for (int i = 0; i < 2; ++i) {
+        const auto tier = i == 0 ? Rarity::Mythic : Rarity::Ultra;
+        line(labels[i]);
+        line(mythicUltraOdds(tier, equippedClovers(profile, tier)));
+    }
     line(trEnZh("New Ultra petals stay in your bag.", "本次由神话合出的究极会保留。"));
     line(trEnZh("Failed attempts consume 1–4 petals.", "每次失败会消耗 1–4 件。"));
     if (materials.empty()) {

@@ -306,9 +306,9 @@ bool TitanPanel::render(MenuContext& ctx) {
         SlotCardLayout line = card;
         line.lineY = panel.y + 125;
         if (!refusal_.empty() && now < refusalUntil_) drawSlotLine(canvas, line, refusal_, kSlotCardRefusalInk);
-        else if (holder) drawSlotLine(canvas, line, std::string(garden ? "花园" : "丛林") +
+        else if (holder) drawSlotLine(canvas, line, std::string(garden ? "花园" : "丛林与镜渊共享") +
             "泰坦 · " + (holder->empty() ? "暂无持有者" : "持有者 " + *holder) + " · 下次 +1");
-        else drawSlotLine(canvas, line, trEnZh("One per Titan per type. Starts at 5 Apex, then +1.", "每座泰坦每种仅一件，首件 5 个 Apex，易主后价格 +1"));
+        else drawSlotLine(canvas, line, trEnZh("Garden separate. Jungle and Mirror share one. 5 Apex, then +1.", "花园独立，丛林与镜渊共享。首件 5 个 Apex，易主 +1"));
         if (staged) {
             const double mid = panel.x + panel.w * 0.5;
             const Rect recipe{panel.x + 20, panel.y + 153, panel.w - 40, 133};
@@ -469,8 +469,9 @@ bool TitanPanel::render(MenuContext& ctx) {
     // florr's forge wears its top tier's grey.
     const bool permanent = !eternalInput && eternalFragment_;
     Rect button = card.button;
+    const bool hyperBatch = permanentHyper_ && knownPetal(stagedPetal_);
     Rect batchButton{};
-    if (permanent) {
+    if (permanent || hyperBatch) {
         constexpr double gap = 10.0;
         constexpr double width = 110.0;
         const double centre = button.x + button.w * 0.5;
@@ -497,6 +498,16 @@ bool TitanPanel::render(MenuContext& ctx) {
         batch = titanForgeBatch(static_cast<int>(owned), kMaxStackCount - static_cast<int>(held),
                                 profile.titanForgeCount(stagedPetal_), content().petal(stagedPetal_).id);
     }
+    if (hyperBatch && canForge) {
+        const auto held = std::min(profile.stackCount(stagedPetal_, outputTier),
+                                   static_cast<std::uint32_t>(kMaxStackCount));
+        batch.quantity = std::min<int>(profile.stackCount(stagedPetal_, inputTier) / kPermanentHyperCost,
+                                       kMaxStackCount - held);
+        if (confirmBatch_ && (batch.quantity != confirmedBatchLimit_ ||
+                              confirmedBatchIndex_ != stagedPetal_)) confirmBatch_ = confirmForge_ = false;
+        if (confirmBatch_) batch.quantity = batchWanted_;
+        batch.cost = batch.quantity * kPermanentHyperCost;
+    }
     const bool canBatch = batch.quantity > 1;
     constexpr double allWidth = 230.0;
     const Rect allButton{card.button.x + (card.button.w - allWidth) * 0.5,
@@ -514,16 +525,32 @@ bool TitanPanel::render(MenuContext& ctx) {
                 profile.stackCount(stack.petalIndex, outputTier) <
                     static_cast<std::uint32_t>(kMaxStackCount);
         });
-    if (permanent) {
-        drawSlotButton(canvas, batchButton, confirmBatch_ && canBatch ? "确认批量" : "批量兑换",
+    if (permanent || hyperBatch) {
+        drawSlotButton(canvas, batchButton, confirmBatch_ && canBatch ? "确认批量" : hyperBatch ? "单种批量" : "批量兑换",
                        canBatch ? std::optional<std::uint32_t>(rarityColor(outputTier)) : std::nullopt,
                        batchButton.contains(mouse),
                        batchButton.contains(mouse) && ctx.window.mouseDown(MouseButton::Left));
     }
-    if (permanent || permanentHyper_) {
+    // While editing one type, the bulk action is neither drawn nor clickable.
+    const bool choosingCount = hyperBatch && confirmBatch_ && canBatch;
+    if (choosingCount) {
+        const char* labels[] = {"-10", "-1", "+1", "+10", "最大"};
+        for (int i = 0; i < 5; ++i) {
+            const Rect adjust{allButton.x + i * 47.0, allButton.y, 42.0, allButton.h};
+            const bool over = adjust.contains(mouse);
+            drawSlotButton(canvas, adjust, labels[i], rarityColor(outputTier), over,
+                           over && ctx.window.mouseDown(MouseButton::Left));
+            if (over && ctx.pressed()) {
+                constexpr int steps[] = {-10, -1, 1, 10, 0};
+                batchWanted_ = i == 4 ? confirmedBatchLimit_
+                                      : std::clamp(batchWanted_ + steps[i], 2, confirmedBatchLimit_);
+                return true;
+            }
+        }
+    } else if (permanent || permanentHyper_) {
         const bool working = phase_ == Phase::Forging && offeredPetal_ == kNoPetal;
         const char* label = permanentHyper_
-            ? (confirmAll_ && canForgeAll ? "确认兑换全部永久超凡" : "一键兑换全部永久超凡")
+            ? (confirmAll_ && canForgeAll ? "确认兑换（不含碎片）" : "一键兑换（不含碎片）")
             : (confirmAll_ && canForgeAll ? "确认锻造全部永恒" : "一键锻造全部永恒");
         drawSlotButton(canvas, allButton, working ? "正在兑换…" : label,
                        canForgeAll ? std::optional<std::uint32_t>(rarityColor(outputTier)) : std::nullopt,
@@ -538,9 +565,9 @@ bool TitanPanel::render(MenuContext& ctx) {
             line.lineY = panel.y + kFirstLineY + kLinePitch * static_cast<double>(i);
             if (i == 0 && confirmAll_ && canForgeAll) {
                 if (!ctx.settings.craftBlacklist.empty())
-                    drawSlotLine(canvas, line, "一键兑换会跳过批量合成黑名单中的花瓣。");
+                    drawSlotLine(canvas, line, permanentHyper_ ? "一键跳过永恒碎片和黑名单花瓣。" : "一键兑换会跳过批量合成黑名单中的花瓣。");
                 else
-                    drawSlotLine(canvas, line, permanentHyper_ ? "确认后将消耗背包内可兑换的永恒材料。"
+                    drawSlotLine(canvas, line, permanentHyper_ ? "确认后将消耗可兑换的永恒花瓣，跳过碎片。"
                                                                : "确认后将消耗背包内所有可锻造的超级材料。");
                 continue;
             }
@@ -561,7 +588,7 @@ bool TitanPanel::render(MenuContext& ctx) {
             if (permanentHyper_) {
                 constexpr std::array<const char*, 3> rules = {
                     "30 个未装备的同种永恒 → 1 个永久超凡",
-                    "碎片也可兑换，雷神之锤和限时锤不参与",
+                    "选中碎片可单独批量兑换，两种雷神锤不参与",
                     "数值与技能等同超凡，永久归属"
                 };
                 drawSlotLine(canvas, line, rules[i]);
@@ -590,8 +617,8 @@ bool TitanPanel::render(MenuContext& ctx) {
         SlotCardLayout line = card;
         line.lineY = (card.slotRect.bottom() + panel.y + kFirstLineY - kLinePitch * 0.5) * 0.5;
         if (confirmBatch_ && canBatch)
-            drawSlotLine(canvas, line, std::to_string(batch.cost) + " 个超级 → " +
-                         std::to_string(batch.quantity) + " 个永久永恒");
+            drawSlotLine(canvas, line, std::to_string(batch.cost) + (hyperBatch ? " 同种永恒 → " : " 个超级 → ") +
+                         std::to_string(batch.quantity) + (hyperBatch ? " 永久超凡" : " 个永久永恒"));
         else drawSlotLine(canvas, line, "本次消耗：" + std::to_string(costOf(stagedPetal_)) + (apexHammer_ ? " 个 Apex 碎片，成功率100%" : eternalInput ? " 个同种永恒，成功率100%" : " 个同种超级，成功率100%"));
     }
 
@@ -643,6 +670,7 @@ bool TitanPanel::render(MenuContext& ctx) {
     // On press, as the forge, the oracle and the trader answer.
     const bool rightPressed = panel.contains(mouse) && ctx.window.mousePressed(MouseButton::Right);
     if (phase_ == Phase::Idle && rightPressed) {
+        confirmForge_ = confirmBatch_ = confirmAll_ = false;
         stagedPetal_ = kNoPetal;
         askedPetal_ = kNoPetal;
         return true;
@@ -658,7 +686,7 @@ bool TitanPanel::render(MenuContext& ctx) {
         return true;
     }
 
-    if ((permanent || permanentHyper_) && allButton.contains(mouse) && ctx.pressed()) {
+    if (!choosingCount && (permanent || permanentHyper_) && allButton.contains(mouse) && ctx.pressed()) {
         if (canForgeAll) {
             if (confirmAll_) {
                 phase_ = Phase::Forging;
@@ -682,12 +710,17 @@ bool TitanPanel::render(MenuContext& ctx) {
         return true;
     }
     confirmAll_ = false;
-    const bool batchPressed = permanent && batchButton.contains(mouse);
+    const bool batchPressed = (permanent || hyperBatch) && batchButton.contains(mouse);
     if (button.contains(mouse) || batchPressed) {
         if (batchPressed ? canBatch : canForge) {
             const bool confirmed = confirmForge_ && confirmBatch_ == batchPressed;
             confirmForge_ = !confirmed;
             confirmBatch_ = !confirmed && batchPressed;
+            if (!confirmed && hyperBatch && batchPressed) {
+                confirmedBatchLimit_ = batch.quantity;
+                confirmedBatchIndex_ = stagedPetal_;
+                batchWanted_ = batch.quantity;
+            }
             if (!confirmed) return true;
             phase_ = Phase::Forging;
             phaseStarted_ = now;
@@ -696,6 +729,7 @@ bool TitanPanel::render(MenuContext& ctx) {
             resultPending_ = false;
             refusal_.clear();
             if (apexHammer_) ctx.net.requestApexHammerForge(stagedPetal_);
+            else if (hyperBatch && batchPressed) ctx.net.requestPermanentHyperBatch(stagedPetal_, batch.quantity);
             else if (permanentHyper_) ctx.net.requestPermanentHyperForge(stagedPetal_);
             else ctx.net.requestTitanForge(stagedPetal_, hyper_, eternalFragment_, batchPressed);
             // Handed over: the ring draws the offer from here, and a refusal

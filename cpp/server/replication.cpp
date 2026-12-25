@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "server/systems/combat.h"
+#include "server/systems/loot.h"
 #include "server/systems/petals.h"
 #include "shared/game/constants.h"
 #include "shared/game/spatial.h"
@@ -746,6 +747,8 @@ void Replicator::build(World& world, Entity viewer, ClientView& view,
     }
     if (const auto* modifiers = world.tryGet<PlayerModifiers>(viewer))
         self.luck = std::isfinite(modifiers->luck) ? modifiers->luck : 1.0;
+    const auto* pickupMods = world.tryGet<PlayerModifiers>(viewer);
+    self.pickupReach = static_cast<float>(lootPickupReach(world.tryGet<Body>(viewer), pickupMods ? pickupMods->magnetism : 0.0));
     self.level = 1;
     self.wave = frame.wave;
     const auto remainingMillis = [&](double until) {
@@ -783,6 +786,7 @@ void Replicator::build(World& world, Entity viewer, ClientView& view,
         self.bandageMillis != last.bandageMillis) selfMask |= net::SelfCombatTimers;
     if (self.wave != last.wave) selfMask |= net::SelfWave;
     if (!view.selfSent || self.luck != last.luck) selfMask |= net::SelfLuck;
+    if (!view.selfSent || self.pickupReach != last.pickupReach) selfMask |= net::SelfPickupReach;
     out.u8(selfMask);
     if (selfMask & net::SelfHealth) {
         out.f32(self.health);
@@ -814,6 +818,7 @@ void Replicator::build(World& world, Entity viewer, ClientView& view,
         out.u8(static_cast<std::uint8_t>(self.wave.theme));
     }
     if (selfMask & net::SelfLuck) out.f64(self.luck);
+    if (selfMask & net::SelfPickupReach) out.f32(self.pickupReach);
     view.self = self;
     view.selfSent = true;
 

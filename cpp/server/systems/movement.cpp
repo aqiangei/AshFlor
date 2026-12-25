@@ -417,6 +417,19 @@ void MovementSystem::collectNpcDiscs() {
     });
 }
 
+// Contact can displace solid scenery without enabling combat knockback or AI movement.
+// Holes, production buildings, targets and scripted hazards stay on their anchors.
+static bool pushableObstacle(const MobConfig& config) {
+    if (config.speed != 0.0 || config.noMobCollision || config.intangible) return false;
+    const auto& id = config.id;
+    return id == "rock" || id == "cactus" || id == "dandelion" || id == "bush" ||
+           id == "sponge" || id == "bubble" || id == "cube" || id == "dust" ||
+           id == "jurassic_fossil" || id == "jurassic_bush" || id == "jurassic_fern" ||
+           id == "arctic_ice_cube" || id == "arctic_snowbush" || id == "arctic_stalagmite" ||
+           id == "grove_ore_crystal" || id == "grove_sporecap" || id == "realm4_salt_nodule" ||
+           id == "realm5_prism";
+}
+
 void MovementSystem::collectStationaryMobs(World& world) {
     stationaryMobGrid_.clearForDistinctEntities();
     const auto& registry = content();
@@ -433,20 +446,29 @@ void MovementSystem::collectStationaryMobs(World& world) {
 }
 
 void MovementSystem::pushOutOfStationaryMobs(World& world, const Terrain& terrain,
-                                             Transform& transform, double radius, Entity burrowedPlayer) {
+                                             Transform& transform, double radius, Entity burrowedPlayer, Vec2 travel) {
     stationaryMobGrid_.query(transform.realm, transform.position, radius,
                              stationaryMobCandidates_, stationaryMobScratch_);
     for (const Entity mob : stationaryMobCandidates_) {
         if (burrowedPlayer != NULL_ENTITY && !canNoticeBurrowed(world, mob, burrowedPlayer)) continue;
-        const auto& at = world.get<Transform>(mob);
+        auto& at = world.get<Transform>(mob);
         const auto& type = world.get<MobType>(mob);
         const double mobRadius = sanitizeCollisionRadius(world.get<Body>(mob).radius) *
             mobBodyContactScale(content().mob(type.configIndex).id);
         const auto contact = shapedBodyContact(transform.position, radius, 0.0, 0.0,
             at.position, mobRadius, squareMobHalfExtent(world, mob), at.angle, 0.0);
-        if (contact.depth > 0.0)
+        if (!(contact.depth > 0.0)) continue;
+        const double approach = travel.x * contact.normal.x + travel.y * contact.normal.y;
+        if (approach > 0.0 && pushableObstacle(content().mob(type.configIndex))) {
+            // Only actual forward travel counts. Transfer any blocked portion back to the flower.
+            const double push = std::min({contact.depth * 0.35, approach * 0.35, 4.0});
+            softLooseContact(terrain, transform.realm, at.position, mobWallRadius(world.tryGet<Body>(mob)),
+                             push / contact.depth, transform.position, radius, true,
+                             contact.normal * -1.0, contact.depth);
+        } else {
             stepCollide(terrain, transform.realm, transform.position, contact.normal * -contact.depth,
                         radius, 1.0, true, true);
+        }
     }
 }
 
@@ -612,6 +634,7 @@ void MovementSystem::movePlayers(World& world, const Terrain& terrain,
         // projectile take the resolver's word for it. A player arrives here
         // from a contact knockback that already overlapped wall geometry
         // often enough that without it, diagonal seams are passable.
+        const Vec2 beforeWalk = transform.position;
         const StepOutcome movement = stepCollide(terrain, transform.realm, transform.position, velocity, body.radius, dt, true,
                     true);
         // Loose petals are on the surface. A burrowed flower cannot shove them
@@ -619,7 +642,8 @@ void MovementSystem::movePlayers(World& world, const Terrain& terrain,
         if (!underground && !looseDiscs_.empty()) shoveLooseBodies(terrain, transform, body);
         const auto* visuals = world.tryGet<PlayerVisuals>(e);
         if (!stationaryMobGrid_.empty() && (!visuals || !(visuals->equipFlags & EquipCutter))) {
-            pushOutOfStationaryMobs(world, terrain, transform, body.radius, underground ? e : NULL_ENTITY);
+            pushOutOfStationaryMobs(world, terrain, transform, body.radius, underground ? e : NULL_ENTITY,
+                                    input.current.moveStrength > 0.0 ? transform.position - beforeWalk : Vec2{});
         }
         if (!npcDiscs_.empty() || burrow) pushOutOfNpcs(world, terrain, transform, body.radius,
             underground, burrow, visuals && (visuals->equipFlags & EquipCutter));
@@ -1354,6 +1378,7 @@ void MovementSystem::buildSeparationSet(World& world, const Terrain& terrain) {
             const MobConfig& config = registry.mob(type->configIndex);
             entry.radius *= mobBodyContactScale(config.id);
             entry.noCollision = config.noMobCollision;
+            entry.pushableObstacle = pushableObstacle(config);
             entry.gardnChain = config.gardnChain;
             if (config.id == "garbage" && worldMaps) {
                 const auto* map = worldMaps->forRealm(transform.realm);
@@ -1406,7 +1431,8 @@ void MovementSystem::separateMobs(World& world, const Terrain& terrain, double n
         return world.get<MobType>(entity).configIndex == silverfishIndex;
     };
     const auto accumulatePush = [&](SeparationEntry& self, SeparationScratch& scratch) {
-        if (self.noCollision || (!self.garbageBag && anchoredAgainstKnockback(world, registry, self.entity))) return;
+        if (self.noCollision || (!self.garbageBag && !self.pushableObstacle &&
+                                 anchoredAgainstKnockback(world, registry, self.entity))) return;
         // The grid files a mob under every cell its own circle touches, so a
         // query of this mob's radius plus the buffer already returns every
         // neighbour that can be inside the sum of the two radii.
@@ -1456,11 +1482,14 @@ void MovementSystem::separateMobs(World& world, const Terrain& terrain, double n
             }
             if (other.emergingFrom == self.entity) continue;
             // Silverfish move their own bags through the carry constraint.
-            if (self.garbageBag && (other.garbageBag || isSilverfish(other.entity) ||
+            const bool separateBags = self.garbageBag && other.garbageBag &&
+                !world.has<WaveEnemy>(self.entity) && !world.has<WaveEnemy>(other.entity);
+            if (self.garbageBag && !separateBags && (other.garbageBag || isSilverfish(other.entity) ||
                 anchoredAgainstKnockback(world, registry, other.entity))) continue;
             self.garbageContact |= other.garbageBag && !self.garbageBag && !isSilverfish(self.entity);
             if (!(distance > 0.0)) {
-                if (self.zatanOwner != NULL_ENTITY || self.garbageBag || other.garbageBag) {
+                if (self.zatanOwner != NULL_ENTITY || self.garbageBag || other.garbageBag ||
+                    self.pushableObstacle || other.pushableObstacle) {
                     // Coincident hatchlings need opposite normals on both worker lanes.
                     const auto lo = std::min(entityIndex(self.entity), entityIndex(other.entity));
                     const auto hi = std::max(entityIndex(self.entity), entityIndex(other.entity));
@@ -1519,7 +1548,7 @@ void MovementSystem::separateMobs(World& world, const Terrain& terrain, double n
         // push is stepped, not resolved in one go: it can be longer than a
         // point is allowed to plunge into a thin wall in one substep.
         Vec2 position = entry.position;
-        stepCollide(terrain, entry.realm, position, entry.push.clampedLength(cap),
+        stepCollide(terrain, entry.realm, position, entry.push.clampedLength(entry.pushableObstacle ? 5.0 : cap),
                     entry.wallRadius, 1.0, true, entry.wallRadius > kMobWallRadius);
         if (!meteorDiscs_[realmIndex(entry.realm)].empty()) {
             stopMobAtMeteors(terrain, entry.realm, entry.position, position, entry.radius,

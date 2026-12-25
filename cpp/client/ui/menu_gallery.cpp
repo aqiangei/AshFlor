@@ -38,6 +38,14 @@ namespace flix {
 
 using namespace flix::ui;
 
+bool galleryUniqueAvailable(std::uint16_t index) {
+    const auto& registry = content();
+    if (index >= registry.petalCount()) return false;
+    const auto& item = registry.petal(index);
+    return !item.isAdminPetal && item.id != "fragment" &&
+           (item.id == "mjolnir" || petalCraftsToApex(registry, index));
+}
+
 namespace {
 
 // ---------------------------------------------------------------------------
@@ -924,7 +932,7 @@ void GalleryPanel::renderPetalPreview(MenuContext& ctx, const std::vector<std::u
          petalRow.x + petalRow.w * 0.5, petalRow.y + petalRow.h * 0.5, labelStyle);
 
     std::vector<Rarity> choices;
-    choices.reserve(kLadderRarityCount + 2);
+    choices.reserve(kLadderRarityCount + 3);
     for (int i = 0; i < kLadderRarityCount; ++i) {
         const auto tier = clampRarity(i);
         if (petalComesAt(config, tier)) choices.push_back(tier);
@@ -933,6 +941,7 @@ void GalleryPanel::renderPetalPreview(MenuContext& ctx, const std::vector<std::u
         if (petalComesAt(config, tier) || (tier == Rarity::Ascendant && config.id == "mjolnir"))
             choices.push_back(tier);
     }
+    if (galleryUniqueAvailable(petal)) choices.push_back(Rarity::Zenith);
     if (choices.empty()) return;
     const auto current = std::find(choices.begin(), choices.end(), previewRarity_);
     const auto tierIndex = current == choices.end() ? 0u
@@ -1488,6 +1497,8 @@ bool GalleryPanel::render(MenuContext& ctx) {
 
         const auto showBossDamageFloor = [&] {
             const std::string damage = fixedDecimals(std::ceil(lootDamageFloor(stats.health)), 0);
+            stat(trEnZh("One personal roll per eligible kill. Daily bonuses do not multiply it.",
+                        "每次达标击杀仅抽一次，个人额外抽取不受每日掉落加成影响。"), 0.0);
             stat(std::string(trEnZh("Personal roll: 0.5% of max HP, about ",
                                      "个人额外抽取：最大生命的 0.5%，约 ")) + damage +
                      trEnZh(" damage at the bestiary's HP.", " 点伤害（按图鉴生命值）。"), 0.0);

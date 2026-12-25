@@ -5803,6 +5803,7 @@ void PetalSystem::runBehaviour(World& world, Entity player, Entity petal,
                 Projectile shot;shot.owner=player;shot.creditTo=player;shot.damage=damage;shot.remainingDistance=1000*lifetime;
                 shot.petalConfigIndex=index;shot.rarity=rarity;shot.lastPosition=at;
                 world.add<Projectile>(needle,shot);world.add<Lifetime>(needle,Lifetime{lifetime});
+                if (pinecone) world.add<PracticePetalSource>(needle, PracticePetalSource{art.petalIndex(config.id), rarity});
                 Replicated art;art.kind=net::EntityKind::Projectile;art.typeIndex=index;art.rarity=rarity;
                 world.add<Replicated>(needle,art);assignNetId(world,needle);
             }
@@ -6495,7 +6496,7 @@ void PetalSystem::dischargeCapacitors(World& world, const ContentRegistry& regis
             std::min(instance->contactMillis * kCapacitorChargePerMillis, kCapacitorChargeLimit);
         instance->contactMillis = 0.0;
         const auto* modifiers = world.tryGet<PlayerModifiers>(player);
-        const double setScale = modifiers && computerPartCount(modifiers->computerParts[petalTier(rarity)]) >= 3 ? 1.12 : 1.0;
+        const double setScale = modifiers ? computerDamageScale(modifiers->computerParts[petalTier(rarity)]) : 1.0;
         const auto* technique = hyperTechniqueInfo("capacitor", rarity, instance->mimicked);
         const double reach = !touching && charge < kCapacitorChargeLimit - 1e-6 &&
             hyperDefending(world, player) ? hyperAmount(technique, HyperTechnique::CapacitorRelease) : 1.0;

@@ -344,6 +344,7 @@ private:
         /// Found still overlapping that parent on this pass.
         bool insideParent = false;
         bool garbageBag = false;
+        bool pushableObstacle = false;
         bool garbageContact = false;
         /// Accumulated push, applied after every pair has been evaluated.
         Vec2 push;
@@ -380,7 +381,7 @@ private:
     void collectNpcDiscs();
     void collectStationaryMobs(World& world);
     void pushOutOfStationaryMobs(World& world, const Terrain& terrain, Transform& transform,
-                                 double radius, Entity burrowedPlayer);
+                                 double radius, Entity burrowedPlayer, Vec2 travel);
     /// Rebuilds looseDiscs_ from the live transforms, and writes it back.
     void collectLooseDiscs();
     void storeLooseDiscs(World& world) const;

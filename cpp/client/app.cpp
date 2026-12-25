@@ -576,6 +576,7 @@ void App::pollNetwork() {
     if (net_.dead() && screen_ == Screen::Playing) {
         // Nothing is closed on death. An open panel and the icon strip keep
         // rendering behind the card, exactly as they do in the reference.
+        respawnPress_.onDeath();
         deathCardVisible_ = true;
         deathLootFirstRow_ = 0.0;
         screen_ = Screen::Dead;
@@ -606,6 +607,8 @@ void App::markPhaseOps(OpPhase phase) {
 }
 
 void App::frame(double dt) {
+    if ((screen_ == Screen::Playing || screen_ == Screen::Dead) && window_.mousePressed(MouseButton::Left))
+        respawnPress_.observe(timeSeconds_, window_.mouseX(), window_.mouseY());
     chatNameHits_.clear();
     // Every ease this frame steps by the smoothed frame period, not by `dt`:
     // see client/ease.h. Advanced first so nothing eases on last frame's.

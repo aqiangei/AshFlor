@@ -1,3 +1,5 @@
+#include "shared/game/prestige.h"
+#include "shared/game/difficulty.h"
 #include "test.h"
 
 #include "server/loot_eligibility.h"
@@ -1857,10 +1859,8 @@ struct SuperBand {
 } // namespace
 
 TEST(every_biome_gets_its_own_boss_clocks_scattered_over_one_cooldown) {
-    // One clock per BIOME, not per band or per map, and dealt out so that no
-    // two biomes come ready together and none is ready the moment the server
-    // starts -- which is when every band is stocking cold and placing supers
-    // by the dozen.
+    // Normal biomes stagger both clocks. Prestige families have separate
+    // clocks and start with a full Eternal cooldown.
     Sim sim;
     sim.spawner.worldMaps = &shippedMaps();
     sim.now = 50000.0;
@@ -1868,16 +1868,26 @@ TEST(every_biome_gets_its_own_boss_clocks_scattered_over_one_cooldown) {
     sim.tick({});
 
     std::set<std::string> biomes;
-    for (const MapData& map : shippedMaps().maps()) biomes.insert(map.biome());
+    for (const MapData& map : shippedMaps().maps()) {
+        const std::string prefix = map.prestige() ? prestigeMapPrefix(map.prestigeLevel()) : "";
+        biomes.insert(prefix + map.biome());
+    }
     const auto& clocks = sim.spawner.bossClocks();
     CHECK(biomes.size() > 1);
     CHECK_EQ(clocks.size(), biomes.size());
 
     const auto spacing = [&](double cooldown, bool apex) {
         std::vector<double> ready;
+        std::set<std::string> seen;
         for (const SpawnSystem::BiomeBossClock& clock : clocks) {
+            CHECK(seen.insert(clock.biome).second);
             CHECK(clock.scattered);
             CHECK(biomes.count(clock.biome) == 1);
+            if (clock.biome.rfind(kPrestigeMapPrefix, 0) == 0) {
+                CHECK_NEAR(clock.uniqueReadyMillis, start + kUniqueSpawnCooldownMillis, 1e-6);
+                CHECK(clock.apexReadyMillis <= start);
+                continue;
+            }
             ready.push_back(apex ? clock.apexReadyMillis : clock.uniqueReadyMillis);
         }
         std::sort(ready.begin(), ready.end());
@@ -6363,16 +6373,19 @@ TEST(super_quota_keeps_survivors_and_refills_only_after_thirty_seconds) {
     for(int i=0;i<40;++i)sim.tick(players);
     auto supers=[&](){std::vector<Entity> out;Query<MobTag,MobType> q{sim.world};q.without<Dead>();
         q.each([&](Entity e,MobTag&,MobType& t){if(t.rarity==Rarity::Super)out.push_back(e);});return out;};
-    const auto original=supers();CHECK_EQ(original.size(),std::size_t(5));if(original.size()!=5)return;
+    constexpr std::size_t target = 2 * SuperPopulation::target;
+    const auto original = supers();
+    CHECK_EQ(original.size(), target);
+    if (original.size() != target) return;
     Health& health=sim.world.get<Health>(original[0]);health.current*=0.5;const double damaged=health.current;
-    sim.jump(20000.0,players);CHECK_EQ(supers().size(),std::size_t(5));
+    sim.jump(20000.0,players);CHECK_EQ(supers().size(),target);
     CHECK_NEAR(sim.world.get<Health>(original[0]).current,damaged,1e-9);
-    sim.world.add<Dead>(original[0]);sim.jump(600.0,players);CHECK_EQ(supers().size(),std::size_t(4));
-    sim.jump(29000.0,players);CHECK_EQ(supers().size(),std::size_t(4));
-    sim.jump(1500.0,players);CHECK_EQ(supers().size(),std::size_t(5));
+    sim.world.add<Dead>(original[0]);sim.jump(600.0,players);CHECK_EQ(supers().size(),target - 1);
+    sim.jump(29000.0,players);CHECK_EQ(supers().size(),target - 1);
+    sim.jump(1500.0,players);CHECK_EQ(supers().size(),target);
     for(std::size_t i=1;i<original.size();++i){CHECK(sim.world.isAlive(original[i]));CHECK(!sim.world.has<Dead>(original[i]));}
 }
-TEST(shipped_combat_maps_keep_five_super_animals_with_real_terrain) {
+TEST(shipped_combat_maps_keep_separate_super_quotas_with_real_terrain) {
     Sim sim;WorldMaps maps;std::string error;
     CHECK(maps.load(testsupport::dataDir(),&sim.terrain,error));if(!error.empty())return;
     sim.spawner.worldMaps=&maps;for(int i=0;i<40;++i)sim.tick({{5000,5000}});
@@ -6382,9 +6395,18 @@ TEST(shipped_combat_maps_keep_five_super_animals_with_real_terrain) {
         if(type.rarity==Rarity::Super&&(!segment||segment->chainHead==e))++counts[at.realm];
     });
     for(const MapData& map:maps.maps()){
-        if(map.prestige()||map.id()=="dps_test"||map.templateId()=="termite_mound")continue;
-        std::printf("  super population %s: %d\n",map.id().c_str(),counts[map.realm()]);
-        CHECK_EQ(counts[map.realm()],5);
+        if (map.prestige() || map.id() == "dps_test") continue;
+        const auto& id = map.id();
+        const bool noPool = id.rfind("termite_mound", 0) == 0 || id.rfind("canopy_", 0) == 0 ||
+                            map.templateId() == "wave" || id == "rift_victory";
+        const bool dedicated = map.templateId() == "super";
+        const int ordinary = (noPool || dedicated) ? 0 : 2 * SuperPopulation::target;
+        const auto& farmId = map.biome() == "pyramid" ? map.biome() : id;
+        const int farm = (!noPool && (dedicated || (map.usesReferenceSpawnCurve() && supportsSuperFarm(farmId))))
+            ? 2 * (map.templateId() == "hel" ? 36 : kSuperFarmPopulation + (map.templateId() == "computer" ? 6 : 0))
+            : 0;
+        std::printf("  super population %s: %d expected %d\n", id.c_str(), counts[map.realm()], ordinary + farm);
+        CHECK_EQ(counts[map.realm()], ordinary + farm);
     }
 }
 

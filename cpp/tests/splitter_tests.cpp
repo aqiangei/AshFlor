@@ -434,6 +434,21 @@ TEST(clicking_the_loaded_splitter_swaps_halves_and_pays_a_reload) {
     alice.usePetal(0);
     h.step(10, {&alice});
     CHECK_EQ(alice.view().self().netId, nowSteering);
+    for(int cycle=0;cycle<5;++cycle) {
+        CHECK(h.stepUntil({&alice}, [&] {
+            for(auto half:bodiesNamed(world,"alice"))
+                if(world.get<Loadout>(half).slots[0].broken) return false;
+            return true;
+        },600));
+        const auto prior=alice.view().self().netId;
+        alice.usePetal(0);
+        CHECK(h.stepUntil({&alice},[&]{return alice.view().self().netId!=prior;},30));
+        for(int j=0;j<10;++j) {
+            alice.usePetal(0);
+            h.step(1,{&alice});
+            CHECK_EQ(bodiesNamed(world,"alice").size(),std::size_t{2});
+        }
+    }
 }
 
 TEST(taking_the_splitter_off_puts_the_flower_back_together) {
@@ -1685,4 +1700,100 @@ TEST(splitter_retains_equipped_rarity_and_innate_pool_without_an_orb) {
         CHECK(world.get<Loadout>(half).slots[0].rarity == Rarity::Common);
         CHECK_NEAR(world.get<ManaPool>(half).max, 20.0, 1e-9);
     }
+}
+
+#include <SDL.h>
+#include "client/ui/menus.h"
+#include "window.h"
+TEST(hb0748_split_key) {
+    Harness h("splitter-click", {}, flix::testsupport::dataDir(), 0);
+    if (!h.ready) { CHECK(false); return; }
+
+    NetClient alice;
+    CHECK(loginNew(h, alice, "alice", "hunter2!"));
+    alice.joinGame(1280, 720, {}, "alice");
+    CHECK(h.stepUntil({&alice}, [&] { return alice.status() == NetClient::Status::Playing; }));
+
+    World& world = h.server.world();
+    const Entity original = soleBody(world, "alice");
+    if (original == NULL_ENTITY) { CHECK(false); return; }
+    const std::uint16_t splitter = content().petalIndex(kSplitterPetalId);
+    if (splitter == kInvalidIndex) { CHECK(false); return; }
+
+    CHECK(equipSplitter(h, alice, "alice", splitter));
+    CHECK(h.stepUntil({&alice}, [&] { return bodiesNamed(world, "alice").size() == 2; }, 5));
+
+    // Which flower the client is looking through, before and after. The client
+    // learns this from the self flag on a spawn record, which is what the
+    // switch's view reset restates.
+    // This test waits through a full reload in a populated map. Keep both
+    // flowers alive so wild mobs cannot turn a switch check into a death test.
+    for(const Entity half:bodiesNamed(world,"alice"))
+        world.get<Health>(half).invulnerableUntilMillis=1e12;
+    const std::uint32_t steered = alice.view().self().netId;
+    CHECK(steered != 0);
+
+    // A click before the petal has loaded does nothing at all -- the equip
+    // cooldown is a real one, and the tile is drawn with its wedge over it.
+    alice.usePetal(0);
+    h.step(10, {&alice});
+    CHECK_EQ(alice.view().self().netId, steered);
+
+    // Loaded, and now it swaps. Budgeted past the petal's own ten seconds, and
+    // waiting on BOTH halves: they were born a tick apart, so their equip
+    // cooldowns lapse a tick apart, and "loaded" has to mean the one the click
+    // will land on as well as the one it is sent from.
+    CHECK(h.stepUntil({&alice}, [&] {
+        for (const Entity half : bodiesNamed(world, "alice")) {
+            if (world.get<Loadout>(half).slots[0].broken) return false;
+        }
+        return true;
+    }, 600));
+
+    Window window;
+    std::string error;
+    if (!window.open(800,600,"split key",error,false)) {
+        std::printf("window failed %s\n",error.c_str()); CHECK(false); return;
+    }
+    MenuSystem menus;
+    using Action=ControlAction;
+    auto key=[&](SDL_Scancode code) {
+        SDL_Event e{};
+        e.type=SDL_KEYDOWN; e.key.keysym.scancode=code;
+        CHECK_EQ(SDL_PushEvent(&e),1);
+        CHECK(window.pump());
+        const bool result=menus.handleKeys(window,alice);
+        e.type=SDL_KEYUP;
+        CHECK_EQ(SDL_PushEvent(&e),1);
+        CHECK(window.pump());
+        return result;
+    };
+    CHECK(menus.settings().controlKey(Action::SwitchSplitBody)==Key::B);
+    CHECK(!key(SDL_SCANCODE_B));
+    menus.setInGame(true);
+    menus.toggle(MenuId::Inventory);
+    CHECK(!key(SDL_SCANCODE_B));
+    menus.close();
+    menus.settings().bindControl(Action::SwitchSplitBody,Key::Unknown);
+    CHECK(!key(SDL_SCANCODE_B));
+    menus.settings().bindControl(Action::SwitchSplitBody,Key::B);
+    menus.settings().bindControl(Action::MoveUp,Key::B);
+    CHECK(!key(SDL_SCANCODE_B));
+    menus.settings().bindControl(Action::MoveUp,Key::W);
+    h.step(3,{&alice});
+    CHECK_EQ(alice.view().self().netId,steered);
+    CHECK(key(SDL_SCANCODE_B));
+    CHECK(h.stepUntil({&alice},[&]{return alice.view().self().netId!=steered;},30));
+    const auto second=alice.view().self().netId;
+    CHECK(key(SDL_SCANCODE_B));
+    h.step(4,{&alice});
+    CHECK_EQ(alice.view().self().netId,second);
+    menus.settings().bindControl(Action::SwitchSplitBody,Key::U);
+    CHECK(!key(SDL_SCANCODE_B));
+    CHECK(h.stepUntil({&alice}, [&] {
+        for(auto half:bodiesNamed(world,"alice")) if(world.get<Loadout>(half).slots[0].broken)return false;
+        return true;
+    },600));
+    CHECK(key(SDL_SCANCODE_U));
+    CHECK(h.stepUntil({&alice},[&]{return alice.view().self().netId==steered;},30));
 }

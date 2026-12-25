@@ -1,3 +1,4 @@
+#include "client/ui/egg_preview.h"
 #include "client/ui/item_tile.h"
 
 #include <algorithm>
@@ -806,10 +807,8 @@ void drawItemTile(Canvas& canvas, const SpriteCache& sprites, Rect rect, const I
                                   config.id == "arctic_fusion" ||
                                   config.id == "arctic_splitter" ||
                                   config.id == "magic_arctic_splitter";
-        const int copies = slotModifier ? 1 : tile.loadoutSlot >= 0
-            ? orbitPetalCopies(baseCount, viewerSkills, tile.loadoutSlot,
-                          petalTier(tile.rarity), config.stackable)
-            : baseCount;
+        const int copies = slotModifier ? 1 :
+            previewPetalCopies(config, baseCount, viewerSkills, tile.loadoutSlot, tile.rarity);
         canvas.save();
         canvas.translate(0.0f, static_cast<float>(-kItemTileIconRise));
         canvas.rotate(static_cast<float>(tile.iconAngle));

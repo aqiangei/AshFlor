@@ -249,6 +249,39 @@ TEST(legacy_empty_titan_forge_counts_are_removed_without_losing_progress) {
     CHECK(root["futureTable"]["smith"]["titanForgeCounts"].contains("leaf"));
 }
 
+TEST(player_rows_are_never_published_after_a_late_parse_error) {
+    const auto path = scratchPath("truncated-players");
+    Database db;
+    std::string error;
+    for (const std::string text : {
+            R"({"players":{"p":{"totalXP":123},"q":)",
+            R"({"players":{"p":{"totalXP":123}},"sessions":[]})",
+            R"({"players":{"p":{"totalXP":123}}}trailing)"}) {
+        writeFile(path, text);
+        CHECK(!db.load(path, error));
+        CHECK(db.loadFailed());
+        CHECK(db.playerIds().empty());
+        db.markDirty();
+        CHECK(!db.save());
+        CHECK_EQ(readFile(path), text);
+    }
+}
+
+TEST(duplicate_player_tables_and_rows_keep_last_value_and_first_row_order) {
+    const auto path = scratchPath("duplicate-players");
+    writeFile(path, R"({"players":{"old":{}},"players":{"b":{"stars":1},"a":{},"b":{"stars":3}}})");
+    Database db;
+    std::string error;
+    CHECK(db.load(path, error));
+    CHECK(db.playerIds() == std::vector<std::string>({"b", "a"}));
+    db.markDirty();
+    CHECK(db.save());
+    Json saved;
+    CHECK(Json::parse(readFile(path), saved, error));
+    CHECK_EQ(saved["players"]["b"]["stars"].asInt(), 3);
+    CHECK(!saved["players"].contains("old"));
+}
+
 TEST(an_unreadable_database_blocks_writes_instead_of_replacing_it) {
     const std::string path = scratchPath("corrupt");
     const std::string corrupt = "{ this is not json";

@@ -304,3 +304,30 @@ TEST(feedback267_undead_green_overrides_custom_skin_then_skin_returns) {
  CHECK(!skinPaintedTheBody(&catalog,"feedback267",FaceUndead,&green));CHECK(green>200u);
  CHECK(skinPaintedTheBody(&catalog,"feedback267",FaceNone,&green));CHECK_EQ(green,0u);
 }
+
+#include "client/squad_portrait.h"
+TEST(feedback9323_split_body_cross_map_skin_pixels) {
+    const std::vector<CustomSkin> catalog{magentaDiscSkin("sk_worn")};
+    SquadState::Member row;
+    row.account="sample";row.netId=12;
+    SelfState self;self.netId=11;self.splitNetId=12;
+    auto pick=[&](bool streamed=false,bool split=true){return squadPortraitId(row,self,"sample",split,streamed);};
+    WorldRenderer renderer;renderer.setSkinCatalog(&catalog);
+    auto paint=[&](unsigned id,const std::string& skin){
+        auto c=Canvas::createVirtual(96,96);
+        auto e=flowerWearing(skin);e.netId=id;
+        c.translate(48,48);renderer.drawFlowerBody(c,e,0);
+        auto pixels=c.getImageData(0,0,96,96);
+        int n=0;for(size_t i=0;i<pixels.size();i+=4)
+            if(pixels[i]==kSkinR&&pixels[i+1]==kSkinG&&pixels[i+2]==kSkinB)++n;
+        return n;
+    };
+    CHECK_EQ(pick(true),12u);CHECK_EQ(pick(false,false),12u);
+    CHECK_EQ(pick(),11u);
+    CHECK(paint(pick(),"sk_worn")>100);CHECK_EQ(paint(pick(),""),0);
+    self.netId=12;self.splitNetId=11;row.netId=11;
+    CHECK_EQ(pick(),12u);CHECK(paint(pick(),"sk_worn")>100);
+    self.splitNetId=0;CHECK_EQ(pick(),12u);
+    row.account="different";CHECK_EQ(pick(),11u);
+    row.bot=true;row.account="sample";CHECK_EQ(pick(),11u);
+}

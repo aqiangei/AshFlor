@@ -181,7 +181,7 @@ const std::array<MenuMeta, kMenuCount> kMenus = {{
     {"Assets", Key::Unknown},
     {"Account", Key::Unknown},
     {"Wave", Key::Unknown},
-    {"Medals", Key::Unknown},
+    {"Medals", Key::U},
 }};
 
 /// Every rebindable action, indexed by ControlAction, in the browser's
@@ -210,6 +210,7 @@ const std::array<ControlMeta, kControlCount> kControls = {{
     {"Toggle petal rarity glow", Key::Unknown,   MenuId::None},
     {"Toggle invert attack",  Key::Unknown,     MenuId::None},
     {"Toggle invert defend",  Key::Unknown,     MenuId::None},
+    {"Switch split body",     Key::B,           MenuId::None},
 }};
 
 /// The two icon groups, which are NOT the same button at two positions.
@@ -764,6 +765,16 @@ Key ClientSettings::controlKey(ControlAction action) const {
     return controls[static_cast<std::size_t>(i)];
 }
 
+Key ClientSettings::menuShortcut(MenuId menu) const {
+    const Key k = hotkeys[static_cast<std::size_t>(menu)];
+    if (menu == MenuId::Medals) {
+        // Existing custom controls take priority over the new default shortcut.
+        for (int i = 0; i < kControlCount; ++i)
+            if (controlKey(static_cast<ControlAction>(i)) == k) return Key::Unknown;
+    }
+    return k;
+}
+
 void ClientSettings::bindControl(ControlAction action, Key key) {
     const int i = static_cast<int>(action);
     if (i < 0 || i >= kControlCount) return;
@@ -775,6 +786,7 @@ void ClientSettings::bindControl(ControlAction action, Key key) {
         return;
     }
     for (int other = 1; other < kMenuCount; ++other) {
+        if (static_cast<MenuId>(other) == MenuId::Medals) continue;
         if (hotkeys[static_cast<std::size_t>(other)] == key) {
             hotkeys[static_cast<std::size_t>(other)] = Key::Unknown;
         }
@@ -1211,6 +1223,28 @@ bool MenuSystem::handleKeys(Window& window, NetClient& net) {
             pendingSwapSlot_ = i;
             return true;
         }
+        // Defer to existing custom bindings, including profiles saved before this action.
+        const Key splitKey = settings_.controlKey(ControlAction::SwitchSplitBody);
+        if (inGame_ && net.status() == NetClient::Status::Playing && open_ == MenuId::None &&
+            splitKey != Key::Unknown && window.keyPressed(splitKey)) {
+            bool taken = false;
+            for (int i = 0; i < kControlCount; ++i) {
+                const auto action = static_cast<ControlAction>(i);
+                if (action != ControlAction::SwitchSplitBody && settings_.controlKey(action) == splitKey)
+                    taken = true;
+            }
+            for (int i = 1; i < kMenuCount; ++i)
+                if (settings_.menuShortcut(static_cast<MenuId>(i)) == splitKey) taken = true;
+            if (!taken) {
+                const auto& bar = expectedLoadout_.empty() ? net.profile().loadout : expectedLoadout_;
+                const int slots = std::min(net.profile().loadoutSlotCount(), static_cast<int>(bar.size()));
+                for (int i = 0; i < slots; ++i) {
+                    if (bar[i].empty() || content().petal(bar[i].petalIndex).id != kSplitterPetalId) continue;
+                    useLoadoutSlot(net, i);
+                    return true;
+                }
+            }
+        }
         if (inGame_ && boundPressed(settings_.controlKey(ControlAction::SwapLoadoutRows))) {
             pendingRowSwap_ = true;
             return true;
@@ -1218,7 +1252,7 @@ bool MenuSystem::handleKeys(Window& window, NetClient& net) {
     }
 
     for (int i = 1; i < kMenuCount; ++i) {
-        const Key key = settings_.hotkeys[static_cast<std::size_t>(i)];
+        const Key key = settings_.menuShortcut(static_cast<MenuId>(i));
         if (!pressed(key)) continue;
         // The bug button is the only way into the debug panel in the browser,
         // and its key is gated on the same switch.
@@ -1721,7 +1755,7 @@ void MenuSystem::drawIconStrip(Canvas& canvas, Window& window, double timeSecond
         // Read live off the settings rather than off kMenus' default, so a key
         // rebound in the settings panel relabels the button it belongs to.
         if (!slot.topRow && slot.menu != MenuId::None) {
-            const Key bound = settings_.hotkeys[static_cast<std::size_t>(menuIndex(slot.menu))];
+            const Key bound = settings_.menuShortcut(slot.menu);
             if (bound != Key::Unknown) {
                 TextStyle cap;
                 cap.size = kIconKeyCapSize;

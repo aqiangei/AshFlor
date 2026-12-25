@@ -42,6 +42,14 @@ namespace flix {
 
 using namespace flix::ui;
 
+bool guildCanInvite(const GuildState::Member& member, bool self, const SquadState& squad) {
+    if (self || !member.online || !member.sameShard) return false;
+    return !squad.inSquad || std::none_of(squad.members.begin(), squad.members.end(),
+        [&](const auto& player) {
+            return !player.bot && lowerCase(member.name) == lowerCase(player.account);
+        });
+}
+
 namespace {
 
 // --- the card ----------------------------------------------------------------
@@ -790,7 +798,7 @@ bool GuildPanel::render(MenuContext& ctx) {
             const bool isSelf = sameName(member.name, me);
             const bool isLeader = sameName(member.name, guild.leader);
             const bool isDeputy = isGuildDeputy(member.name);
-            const bool canSquad = !isSelf && member.online && member.sameShard;
+            const bool canSquad = guildCanInvite(member, isSelf, ctx.net.squad());
             const bool canKick = leaderIsMe && !isSelf;
             const bool hovered = pointing && row.contains(mouse) && (canSquad || canKick);
 

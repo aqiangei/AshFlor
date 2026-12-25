@@ -66,6 +66,18 @@ namespace {
 constexpr double kWindowWidth = 610.0;
 constexpr double kWindowHeight = 432.0;
 
+std::string assemblerPreview(const AssemblyRecipe& recipe, const ContentRegistry& registry) {
+    std::string line = trEnZh("Per craft: ", "每次产出：");
+    bool first = true;
+    for (const auto& stack : recipe.outputs) {
+        if (!first) line += " + ";
+        first = false;
+        const auto& petal = registry.petal(stack.petal);
+        line += std::to_string(stack.count) + "×" + petalNameTr(petal.id, petal.name.c_str());
+    }
+    return line;
+}
+
 std::string rotationWait(double millis) {
     const int seconds = static_cast<int>(std::ceil(std::max(0.0, millis) / 1000.0));
     return std::to_string(seconds / 60) + ":" + (seconds % 60 < 10 ? "0" : "") +
@@ -529,6 +541,12 @@ bool AssemblerPanel::render(MenuContext& ctx, std::uint16_t mobIndex, Rarity tie
 
     if (!refusal_.empty() && now < refusalUntil_) {
         drawSlotLine(canvas, card, refusal_, kSlotCardRefusalInk);
+    } else if (idle && allowedTier && tierAvailable && !recipe.outputs.empty() &&
+               !lessHit.contains(mouse) && !moreHit.contains(mouse)) {
+        refusal_.clear();
+        auto preview = assemblerPreview(recipe, content());
+        if (hourly) preview += trEnZh(" · 10 min cooldown", " · 冷却 10 分钟");
+        drawSlotLine(canvas, card, preview);
     } else {
         refusal_.clear();
         drawSlotLine(canvas, card, hourly ?

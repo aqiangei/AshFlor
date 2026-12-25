@@ -376,7 +376,7 @@ TEST(a_client_that_picks_pvp_fights_in_the_ring_with_the_arena_kit) {
     if (!h.ready) { CHECK(false); return; }
 
     NetClient client;
-    CHECK(joinAs(h, client, "gladiator", kArenaSpawnChoice));
+    CHECK(joinAs(h, client, "gladiator", kClassicArenaSpawnChoice));
     CHECK(client.view().realm() == Realm::Arena);
 
     World& world = h.server.world();
@@ -587,7 +587,7 @@ TEST(an_arena_run_never_touches_the_account_it_is_played_from) {
     if (!h.ready) { CHECK(false); return; }
 
     NetClient client;
-    CHECK(joinAs(h, client, "duellist", kArenaSpawnChoice));
+    CHECK(joinAs(h, client, "duellist", kClassicArenaSpawnChoice));
     World& world = h.server.world();
     const Entity body = bodyNamed(world, "duellist");
     CHECK(body != NULL_ENTITY);

@@ -680,7 +680,48 @@ std::vector<TipRow> tooltipRows(SkillId skill, int tier, const Profile& profile,
 // -- icons --------------------------------------------------------------------
 
 /// florrclone talent SVGs (assets/talents/*.svg), not flowrix procedural marks.
-constexpr double kIconExtent = 35.0 * 0.89;
+// Ink bounds at a 100-unit SVG viewport, offsets in half units.
+// Align the visible shape, not the often asymmetric padding of the SVG.
+struct TalentInk { int span, dx, dy; };
+constexpr TalentInk kTalentInk[] = {
+    {59, 1, 3}, // 血量
+    {61, -1, -3}, // 槽位
+    {62, 2, 0}, // 转速
+    {65, -3, -11}, // 触角
+    {56, 4, 0}, // 幸运
+    {75, 8, -5}, // 治疗
+    {59, -7, -8}, // 花瓣耐久
+    {71, 1, 2}, // 剧毒
+    {67, 5, 7}, // 攻击范围
+    {59, 1, 5}, // 刷新
+    {60, 0, 0}, // 锐利边缘
+    {65, 0, 11}, // 第二次机会
+    {74, 1, 0}, // 磁性
+    {77, 6, 1}, // 重瓣
+    {78, 3, 8}, // 身体毒性
+    {70, -10, 6}, // 浓缩剧毒
+    {58, 0, 2}, // 召唤师
+    {88, -4, 4}, // 伤害
+    {91, -3, -1}, // 吸收
+    {79, 1, 0}, // 移动速度
+    {98, 0, 3}, // 声望
+    {58, 0, 2}, // 宠物伤害
+    {75, 8, -5}, // 魔力回复
+    {85, 0, 7}, // 流体范围
+    {88, 0, -2}, // 魔力上限
+    {80, 0, 0}, // 辐射范围
+    {72, 0, 5}, // 辐射增幅
+    {83, -2, 1}, // 流体频率
+    {86, 0, 4}, // 二次装填
+    {84, -11, 2}, // 火伤增幅
+    {86, 0, 0}, // 雷伤增幅
+    {90, 0, 0}, // 爆炸范围
+    {94, 0, 0}, // 腐化伤害
+    {94, 0, 0}, // 腐化装填
+    {94, 0, 0}, // 腐化范围
+    {76, 0, 6}, // 多粒子
+};
+static_assert(std::size(kTalentInk) == kSkillCount);
 
 void drawIcon(Canvas& canvas, SkillId id, int /*tier*/, Vec2 at, double size) {
     const char* svg = talentSvg(id);
@@ -702,7 +743,6 @@ void drawIcon(Canvas& canvas, SkillId id, int /*tier*/, Vec2 at, double size) {
     if (id == SkillId::Prestige) svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'><path d='M40 5L50 27L75 30L57 47L61 73L40 61L19 73L23 47L5 30L30 27Z' fill='#ffd43b' stroke='#8e7019' stroke-width='4'/><circle cx='34' cy='40' r='3' fill='#735c18'/><circle cx='46' cy='40' r='3' fill='#735c18'/><path d='M33 48Q40 55 47 48' fill='none' stroke='#735c18' stroke-width='3'/></svg>";
     if (id == SkillId::Particle)
         svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'><g fill='#fff'><circle cx='40' cy='22' r='13'/><circle cx='23' cy='53' r='13'/><circle cx='57' cy='53' r='13'/></g></svg>";
-    if (svg == nullptr || *svg == '\0') return;
     if (id == SkillId::SpillRate || id == SkillId::SecondaryReload || id == SkillId::FirePower ||
         id == SkillId::LightningPower || id == SkillId::ExplosionReach) {
         if (id == SkillId::SpillRate)
@@ -718,6 +758,7 @@ void drawIcon(Canvas& canvas, SkillId id, int /*tier*/, Vec2 at, double size) {
     }
     if (id == SkillId::CorruptDamage || id == SkillId::CorruptReload || id == SkillId::CorruptReach)
         svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'><path d='M40 5 74 25v30L40 75 6 55V25Z' fill='none' stroke='#fff' stroke-width='5'/><path d='m46 13-21 30h15l-5 23 22-31H42Z' fill='#fff'/></svg>";
+    if (svg == nullptr || *svg == 0) return;
     static std::array<std::shared_ptr<SvgDocument>, kSkillCount> cache{};
     const std::size_t idx = static_cast<std::size_t>(id);
     if (idx >= cache.size()) return;
@@ -729,6 +770,16 @@ void drawIcon(Canvas& canvas, SkillId id, int /*tier*/, Vec2 at, double size) {
     const double half = size * 0.5;
     doc.renderFitted(canvas, static_cast<float>(at.x - half), static_cast<float>(at.y - half),
                      static_cast<float>(size), static_cast<float>(size), 0.0f);
+}
+
+void drawNodeIcon(Canvas& canvas, SkillId id, int tier, bool owned) {
+    const auto i = static_cast<std::size_t>(id);
+    if (i >= std::size(kTalentInk)) return;
+    const auto ink = kTalentInk[i];
+    const double extent = 3000.0 / ink.span;
+    const double shift = owned ? 0.0 : 2.5;
+    drawIcon(canvas, id, tier, {ink.dx * extent / 200.0 - shift,
+                               ink.dy * extent / 200.0 + shift}, extent);
 }
 
 // -- the flower ---------------------------------------------------------------
@@ -1255,7 +1306,7 @@ bool TalentsPanel::render(MenuContext& ctx) {
         canvas.fillCircle(0.0f, 0.0f, static_cast<float>(kNodeRim));
         setFill(canvas, fill);
         canvas.fillCircle(0.0f, 0.0f, static_cast<float>(kNodeFace));
-        drawIcon(canvas, node.skill, node.tier, {0.0, 0.0}, kIconExtent);
+        drawNodeIcon(canvas, node.skill, node.tier, isOwned);
         if (!isOwned) {
             setFill(canvas, rim);
             canvas.fillCircle(static_cast<float>(kCostAt), static_cast<float>(-kCostAt),

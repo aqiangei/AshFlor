@@ -3137,7 +3137,20 @@ void GameServer::reapDead() {
                 if (net::Connection* connection = listener_.find(session->connection)) {
                     ByteWriter w;
                     w.u8(static_cast<std::uint8_t>(net::ServerMessage::Died));
-                    w.str(killerLabel(world_, world_.get<Dead>(e).killer));
+                    auto label = killerLabel(world_, world_.get<Dead>(e).killer);
+                    if (!session->arena && !session->inRift && killer != NULL_ENTITY &&
+                        !session->owns(killer)) {
+                        // Only the victim sees this. An empty lobby name can default to the login.
+                        if (const auto* other = sessionForEntity(killer)) {
+                            const auto& nick = other->displayName;
+                            const auto& login = other->username;
+                            const bool same = std::equal(nick.begin(), nick.end(), login.begin(), login.end(),
+                                [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); });
+                            if (!nick.empty() && nick != "Unnamed" && !same)
+                                label = "PvP · " + nick;
+                        }
+                    }
+                    w.str(label);
                     w.u32(0);
                     w.u32(tick_);
                     w.u32(static_cast<std::uint32_t>(session->runLoot.size()));
@@ -6697,16 +6710,17 @@ void GameServer::handleTitanForge(Session& session, net::Connection& connection,
     const auto forgeMode=reader.u8();
     const bool apexHammer=forgeMode==kApexHammerForgeMode;
     const bool zenith = forgeMode == kZenithForgeMode;
-    const auto quoted = zenith ? reader.u32() : 0u;
+    const bool hyperBatch = forgeMode == kPermanentHyperBatchMode;
+    const auto quoted = (zenith || hyperBatch) ? reader.u32() : 0u;
     const bool quotedGarden = zenith && reader.boolean();
     const bool hyper=forgeMode==1 || apexHammer || zenith;
     const bool eternalFragment=forgeMode==2;
     const bool timedHammer=forgeMode==3;
     const bool batch = forgeMode == 4;
-    const bool permanentHyper = forgeMode == kPermanentHyperForgeMode;
+    const bool permanentHyper = hyperBatch || forgeMode == kPermanentHyperForgeMode;
     const bool all = forgeMode == kTitanForgeAllMode ||
-                     (permanentHyper && petalIndex == kNoPetal);
-    if (forgeMode > kZenithForgeMode ||
+                     (forgeMode == kPermanentHyperForgeMode && petalIndex == kNoPetal);
+    if (forgeMode > kPermanentHyperBatchMode ||
         (forgeMode == kTitanForgeAllMode && petalIndex != kNoPetal)) return;
     if (!reader.ok() || !session.authenticated()) return;
 
@@ -6811,15 +6825,25 @@ void GameServer::handleTitanForge(Session& session, net::Connection& connection,
             reply(false, "永久超凡堆叠已满。");
             return;
         }
-        if (!takeFromInventory(record, petalIndex, Rarity::Unique, kPermanentHyperCost)) {
+        const int capacity = std::min(
+            record.itemCount(Rarity::Unique, inventoryKey(petalIndex)) / kPermanentHyperCost,
+            kMaxStackCount - record.itemCount(Rarity::PermanentHyper, inventoryKey(petalIndex)));
+        if (hyperBatch && (capacity < 2 || quoted < 2 || quoted > static_cast<std::uint32_t>(capacity))) {
+            reply(false, "该种花瓣的批量兑换数量无效或材料不足，请重新确认。");
+            resyncProfile(session, connection);
+            return;
+        }
+        const int quantity = hyperBatch ? static_cast<int>(quoted) : 1;
+        const int spent = quantity * kPermanentHyperCost;
+        if (!takeFromInventory(record, petalIndex, Rarity::Unique, spent)) {
             reply(false, "需要 30 个未装备的同种永恒花瓣。");
             resyncProfile(session, connection);
             return;
         }
-        giveToInventory(record, petalIndex, Rarity::PermanentHyper, 1);
+        giveToInventory(record, petalIndex, Rarity::PermanentHyper, quantity);
         database_.markDirty();
-        announceRareCraft(session, petalIndex, Rarity::PermanentHyper, 1, kPermanentHyperCost, true);
-        reply(true, "");
+        announceRareCraft(session, petalIndex, Rarity::PermanentHyper, quantity, spent, true);
+        reply(true, "", quantity);
         sendProfile(session, connection);
         return;
     }

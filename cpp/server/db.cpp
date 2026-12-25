@@ -94,6 +94,10 @@ bool readWholeFile(const std::string& path, std::string& out, std::string& error
     std::FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) { errorOut = path + ": cannot open for reading"; return false; }
     out.clear();
+    struct stat info{};
+    if (fstat(fileno(f), &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0 &&
+        static_cast<std::uint64_t>(info.st_size) <= 512ull * 1024 * 1024)
+        out.reserve(static_cast<std::size_t>(info.st_size));
     char chunk[64 * 1024];
     while (std::size_t got = std::fread(chunk, 1, sizeof(chunk), f)) out.append(chunk, got);
     const bool failed = std::ferror(f) != 0;
@@ -834,6 +838,7 @@ struct Database::SnapshotWriter {
         std::string sha;
         Clock::time_point completedAt;
         double queueMs = 0.0, encodeRowsMs = 0.0, assembleMs = 0.0, writeMs = 0.0;
+        bool stageDiscarded = false;
     };
     struct Rows {
         std::unordered_map<std::string, std::string> text;
@@ -993,6 +998,7 @@ private:
         SnapshotFile file(staged ? stage : path, job.finalSave);
         emitSnapshot([&](std::string_view part) { file.append(part); });
         auto outcome = file.finish();
+        bool stageDiscarded = false;
         if (staged) {
             // Keep the regular checkpoint until the main thread approves.
             const bool prepared = outcome == SnapshotOutcome::Saved;
@@ -1002,6 +1008,7 @@ private:
                 stageReady = true;
                 ready.wait(lock, [this] { return stopping || stageDecision.has_value(); });
                 publish = !stopping && stageDecision.value_or(false);
+                stageDiscarded = !publish;
             }
             outcome = finishStagedSnapshot(stage, path, publish);
             if (outcome == SnapshotOutcome::Failed) {
@@ -1019,6 +1026,7 @@ private:
         };
         Result done{outcome, job.generation, file.bytes(), users.order.size(), players.order.size(),
                     ms(completedAt - started), sha, {}};
+        done.stageDiscarded = stageDiscarded;
         if (trace) {
             done.queueMs = ms(started - job.submittedAt);
             done.encodeRowsMs = ms(encodedAt - started);
@@ -1098,6 +1106,7 @@ bool Database::load(const std::string& path, std::string& errorOut) {
     // on a box with 909 MB and nothing else to give.
     {
         Json root;
+        Table<PlayerRecord> stagedPlayers;
         {
             std::string text;
             if (!readWholeFile(path, text, errorOut)) {
@@ -1105,9 +1114,13 @@ bool Database::load(const std::string& path, std::string& errorOut) {
                 return false;
             }
             std::string parseError;
-            // Discard old empty forge entries per row, before the whole tree
-            // is resident. The old ledger had millions of these on busy realms.
-            if (!Json::parseWithRowTransform(text, root, parseError, "players", compactTitanForgeCounts)) {
+            // Materialise one player at a time. playerFromJson also compacts
+            // the obsolete forge ledger. Never expose partially parsed rows.
+            const auto consume = [&](const std::string* id, Json& row) {
+                if (!id) stagedPlayers.clear();
+                else stagedPlayers.insert(*id) = playerFromJson(row);
+            };
+            if (!Json::parseWithRowSink(text, root, parseError, "players", consume)) {
                 loadFailed_ = true;
                 errorOut = path + ": " + parseError;
                 return false;
@@ -1117,6 +1130,7 @@ bool Database::load(const std::string& path, std::string& errorOut) {
             loadFailed_ = true;
             return false;
         }
+        players_ = std::move(stagedPlayers);
     }
     // File order is not creation order, and creatorStanding walks newest first
     // and stops at its window.
@@ -1634,7 +1648,8 @@ void Database::collectSnapshotResult(bool wait) {
         writer.requested = true;
         writer.retryAt = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         std::fprintf(stderr, "[persist-worker] %s generation=%llu ms=%.1f\n",
-                     commitUncertain_ ? "rename durability unconfirmed" : "write failed",
+                     commitUncertain_ ? "rename durability unconfirmed" :
+                     (result->stageDiscarded ? "forge stage discarded before publish" : "write failed"),
                      static_cast<unsigned long long>(result->generation), result->millis);
     }
     writer.latest = std::move(result);

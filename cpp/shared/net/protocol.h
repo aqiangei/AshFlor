@@ -32,7 +32,7 @@ using ConnectionId = std::uint32_t;
 inline constexpr std::uint8_t kLevelLeaderboardRows = 100;
 inline constexpr std::uint8_t kGuildDirectoryPageSize = 8;
 inline constexpr std::uint8_t kClearLoadoutSlot = 255;
-inline constexpr std::uint16_t kProtocolVersion = 173; // CollectionState includes the hunt ledger and results.
+inline constexpr std::uint16_t kProtocolVersion = 176; // Selected Hyper quantity, owner pickup radius and Rift standing.
 inline constexpr std::size_t kBossDamageRows = 3;
 inline constexpr std::size_t kBossDamageTargets = 6;
 inline constexpr std::uint32_t kBossDamageOwnUnavailable = UINT32_MAX;
@@ -499,7 +499,7 @@ enum class ServerMessage : std::uint8_t {
     PracticeBoard,      ///< u32 own rank, then private and public ranked record lists.
     WaveRoomStatus,     ///< u8 occupied rooms, bool personal daily star cap reached.
     SkinReviewQueue,    ///< u8 count, followed by CustomSkin rows awaiting review.
-    RiftStatus,         ///< bool admissionOpen.
+    RiftStatus,         ///< bool admissionOpen, u8 standing.
     RunLoot,            ///< u32 count, {u16 petal, u8 rarity, u32 count}* (own run).
     RunKills,           ///< u32 count, {u16 mob, u8 rarity, u32 count}* (own run).
     BossDamage,         ///< u8 count, {u32 mob ID, u8 rows, {str name, f64 damage}*,
@@ -780,6 +780,7 @@ enum SelfFields : std::uint8_t {
     SelfSplitMana = 1 << 3,  ///< u32 parked body id, f32 mana, f32 maxMana
     SelfCombatTimers = 1 << 4, ///< f32 each: Second Chance, its cooldown, Bandage
     SelfWave = 1 << 5,         ///< u32 round, remaining and duration (ms), u8 theme
+    SelfPickupReach = 1 << 7, ///< f32 ordinary loot radius, owner only
     SelfLuck = 1 << 6,         ///< f64 current total Luck, owner only
 };
 

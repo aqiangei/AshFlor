@@ -61,6 +61,8 @@ void GameServer::sendRiftStatus(net::Connection& peer) {
     ByteWriter message;
     message.u8(static_cast<std::uint8_t>(net::ServerMessage::RiftStatus));
     message.boolean(riftAdmissionOpen());
+    static_assert(kRiftCapacity <= 255);
+    message.u8(riftStanding_);
     peer.send(message);
 }
 
@@ -125,6 +127,7 @@ void GameServer::enterRift(Session& session, Vec2 position) {
     session.arena->loadout[4]->petalType = "rose";
     session.arena->loadout[4]->rarity = Rarity::Common;
     riftEntrants_.insert(session.userId);
+    riftRosterChanged_ = true;
     if (riftEntrants_.size() == kRiftCapacity) broadcastRiftStatus();
     session.runLoot.clear();
     session.runKills.clear();
@@ -296,8 +299,20 @@ void GameServer::serviceRift(bool settle) {
             sendSystem(*peer, "你已被淘汰。输入 /rift leave 返回原地图。");
         }
     }
-    if (riftPhase_ != RiftPhase::Running ||
-        (wallClockMillis_ < riftDeadline_ && standing > 1)) return;
+    const bool finished = riftPhase_ == RiftPhase::Running &&
+        (wallClockMillis_ >= riftDeadline_ || standing <= 1);
+    // Reuse settlement's cross-map count. A simultaneous join and exit may
+    // leave the total unchanged, but the new entrant still needs the snapshot.
+    const int visible = finished ? 0 : standing;
+    if (riftStanding_ != visible || riftRosterChanged_) {
+        riftStanding_ = static_cast<std::uint8_t>(visible);
+        riftRosterChanged_ = false;
+        for (const auto& entry : sessions_) {
+            if (!entry.second.inRift || entry.second.riftPrizeRoom) continue;
+            if (auto* peer = listener_.find(entry.second.connection)) sendRiftStatus(*peer);
+        }
+    }
+    if (!finished) return;
     riftPhase_ = RiftPhase::Results;
     riftDeadline_ = wallClockMillis_ + kRiftResults;
     const bool hasWinner = last && !scoreTied && riftEntrants_.size() >= 2;
@@ -335,7 +350,18 @@ void GameServer::serviceRift(bool settle) {
     database_.markDirty();
 
     if (const Entity prizeBody = enterRiftPrizeRoom(*last); prizeBody != NULL_ENTITY) {
-        broadcastChat(net::ChatChannel::System, "", "本服裂隙试炼已结束，冠军已进入奖励房。");
+        // JoinGame falls back to the login name when no nickname was set.
+        const auto& nick = last->displayName;
+        auto folded = [](std::string value) {
+            for (char& c : value) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+            return value;
+        };
+        const bool visible = !nick.empty() && !last->username.empty() &&
+            folded(nick).find(folded(last->username)) == std::string::npos &&
+            nick.find_first_of("<>&") == std::string::npos;
+        broadcastChat(net::ChatChannel::System, "", visible
+            ? "本服裂隙试炼已结束，冠军「" + nick + "」已进入奖励房。"
+            : "本服裂隙试炼已结束，冠军已进入奖励房。");
         sendRealmChange(*last, world_.get<Transform>(prizeBody).position);
         if (auto* peer = listener_.find(last->connection)) {
             sendProfile(*last, *peer);
@@ -403,6 +429,18 @@ void GameServer::spawnRiftPrizes(Session& session) {
     const auto count = eternals.size() + (hyper.empty() ? 0 : 1);
     const Vec2 entry = world_.get<Transform>(session.entity).position;
     const Vec2 centre = entry + Vec2{0, 470};
+    // List only this session's outstanding drops, including duplicate rolls.
+    struct PetalLabel { const char* id; const char* name; };
+    static constexpr PetalLabel labels[] = {
+#include "shared/game/petal_names_zh.inc"
+    };
+    auto* peer = listener_.find(session.connection);
+    std::string line;
+    int listed = 0;
+    const auto flushEternals = [&] {
+        if (listed) sendSystem(*peer, line);
+        listed = 0;
+    };
     for (std::size_t i = 0; i < count; ++i) {
         const Rarity rarity = i < eternals.size() ? kRiftPrizeRarity : Rarity::PermanentHyper;
         const std::string key = i < eternals.size() ? eternals[i].asString() : hyper;
@@ -415,7 +453,23 @@ void GameServer::spawnRiftPrizes(Session& session) {
         item.riftPrize = item.singleCopy = item.humansOnly = true;
         world_.get<Lifetime>(drop).remainingSeconds = std::numeric_limits<double>::infinity();
         session.riftPrizeDrops.push_back(drop);
+        if (!peer) continue;
+        const auto& config = content().petal(petal);
+        const char* name = config.name.c_str();
+        for (const auto& label : labels) {
+            if (config.id == label.id) { name = label.name; break; }
+        }
+        if (rarity == Rarity::PermanentHyper) {
+            flushEternals();
+            sendSystem(*peer, std::string("裂隙待拾取 · 永久超凡：") + name);
+        } else {
+            if (!listed) line = "裂隙待拾取 · 永恒：";
+            else line += "、";
+            line += name;
+            if (++listed == 4) flushEternals();
+        }
     }
+    flushEternals();
 }
 
 bool GameServer::collectRiftPrize(Entity player, std::uint16_t petal, Rarity rarity) {

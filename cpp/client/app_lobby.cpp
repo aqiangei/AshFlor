@@ -300,7 +300,8 @@ void App::updateLobby() {
     if (net_.joinPending()) {
         if (timeSeconds_ - joinStartedSeconds_ > kJoinTimeoutSeconds) {
             net_.cancelJoin();
-            net_.addSystemMessage("The server did not answer. Press Ready to try again.");
+            net_.addSystemMessage(trEnZh("The server did not answer. Press Ready to try again.",
+                                       "服务器暂未响应，请再点一次「准备」。"));
         }
         return;
     }

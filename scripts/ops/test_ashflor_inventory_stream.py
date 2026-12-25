@@ -1,6 +1,10 @@
 import hashlib
 import io
 import json
+import lzma
+from pathlib import Path
+import runpy
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -32,6 +36,29 @@ class InventoryScanTest(unittest.TestCase):
                         'custom': 1, 'equipped': 1, 'sha256': hashlib.sha256(expected).hexdigest()
                     }
                 })
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux backup service')
+    def test_snapshot_integrity_and_bounded_reads(self):
+        backup = runpy.run_path(str(Path(__file__).with_name('florr-save-backup.py')))
+        raw = self.stream().getvalue().encode()
+        output = io.BytesIO()
+        with lzma.LZMAFile(output, 'wb', preset=1) as packed:
+            digest = backup['read_snapshot'](io.BytesIO(raw), len(raw), packed)
+        self.assertEqual(digest, hashlib.sha256(raw).hexdigest())
+        info = dict(role='one', source=backup['TARGETS']['one'][2] + '/cpp-state/inventory.json',
+                    encoding='xz', status='captured', bytes=len(raw), sha256=digest, **scan(self.stream()))
+
+        def verify(**changes):
+            header = json.dumps({**info, **changes}).encode()
+            return backup['verify_snapshot']('one', header + bytes([10]) + output.getvalue())
+
+        metadata, compressed = verify()
+        self.assertEqual(lzma.decompress(compressed), raw)
+        self.assertEqual(metadata, info)
+        for invalid in [dict(sha256='0'*64), dict(bytes=len(raw)-1), dict(bytes=len(raw)+1),
+                        dict(players=0), dict(skins={}), dict(bytes=backup['MAX_BYTES']+1)]:
+            with self.assertRaises(ValueError):
+                verify(**invalid)
 
     def test_invalid_snapshot_not_backed_up(self):
         valid = self.stream().read()

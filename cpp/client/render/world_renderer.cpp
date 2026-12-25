@@ -4034,14 +4034,14 @@ bool WorldRenderer::poseMob(const MobDraw& mob, const MobConfig* config, double 
 
     const bool upright = config && (config->hideRotation || (mob.pet && !mob.chasing && config->id == "void_zatan"));
     pose.rotation = upright ? 0.0 : mob.angle;
-    if (config && (config->id == "jungle_ladybug" || config->id == "mecha_wasp")) {
-        // These sprites face northwest at rest. The simulated facing is east at zero.
-        pose.rotation += 3.0 * kPi / 4.0;
-    }
-    // These chain heads point west in the artwork; zero radians points east.
+    // These SVG heads point northwest. World heading zero is east.
+    // Chain bodies use separate, rotationally symmetric art.
     if (config && !upright &&
-        (config->id == "jungle_centipede" || config->id == "hel_centipede")) {
-        pose.rotation += kPi;
+        (config->id == "jungle_ladybug" || config->id == "desert_ladybug" ||
+         config->id == "mecha_wasp" || config->id == "soldier_diver_ant" ||
+         config->id == "queen_fire_ant" || config->id == "jungle_centipede" ||
+         config->id == "hel_centipede")) {
+        pose.rotation += 3.0 * kPi / 4.0;
     }
     pose.mirrored = config && config->reversed;
     // The server points `reversed` art backwards by adding pi to the facing.

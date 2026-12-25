@@ -19,10 +19,16 @@ inline bool computerWeapon(const std::string& id) {
  return computerPart(id)!=0||id=="spaceship"||id=="glitch"||id=="bomb";
 }
 inline int computerPartCount(unsigned mask){int n=0;for(;mask;mask>>=1)n+=mask&1;return n;}
+inline double computerDamageScale(unsigned mask) {
+    const int count = computerPartCount(mask);
+    return count < 3 ? 1.0 : 1.0 + 0.04 * std::min(count, 6);
+}
 inline void applyComputerSet(const PetalConfig& config, unsigned mask, PetalStats& stats){
  if(!computerWeapon(config.id))return;
  const int n=computerPartCount(mask);
- if(n>=3){if(stats.damage>0)stats.damage*=1.12;stats.lightningDamagePerHit*=1.12;}
+ const double scale = computerDamageScale(mask);
+ if (stats.damage > 0) stats.damage *= scale;
+ stats.lightningDamagePerHit *= scale;
  if(n>=4&&std::isfinite(stats.health)&&stats.health>1)stats.health*=1.15;
  if(n>=5)stats.reloadMillis*=.9;
 }

@@ -653,6 +653,7 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
     const MinimapFit fit = minimapFit(net_.terrain().realmExtent(realm), side);
     const Vec2 me = net_.view().selfDrawnPosition();
 
+
     if (const Canvas* baked = minimapStatic(altMode_))
         paintMinimapTerrain(canvas, *baked, box, transparent);
 
@@ -662,6 +663,15 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
                 static_cast<float>(side));
     canvas.clip();
     std::vector<MapLabel> labels;
+    const double reach = net_.view().self().pickupReach * fit.scale;
+    if (expanded && reach > 0 && reach < side * 2) {
+        const Vec2 centre = fit.toBox(me);
+        canvas.save();
+        setStroke(canvas, 0x99FFDBu);
+        canvas.setLineWidth(1.6f);
+        canvas.strokeCircle(float(x + centre.x), float(y + centre.y), float(reach));
+        canvas.restore();
+    }
     std::vector<MapDot> squadDots;
     const auto dot = [&](Vec2 world, double radius, std::uint32_t fill, bool outlined,
                          const std::string& label, MapLabelPriority priority) {
@@ -873,9 +883,14 @@ void App::drawOnlineRoster(Canvas& canvas) {
     const Rect toggle = hudPanelToggle(canvas.width(), hudPanelDensity(window_));
     const bool hovered = toggle.contains({window_.mouseX(), window_.mouseY()});
     const bool zh = ui::language() == ui::Language::Zh;
-    const std::string caption = settings.hudPanelsCollapsed
+    std::string caption = settings.hudPanelsCollapsed
         ? (zh ? "展开在线列表" : "Show online list")
         : (zh ? "收起在线列表" : "Hide online list");
+    if (const int standing = net_.riftStanding(); standing > 0) {
+        const auto count = std::to_string(standing);
+        caption = zh ? "裂隙剩余 " + count + " 人" : "Rift · " + count + " left";
+        caption += settings.hudPanelsCollapsed ? "  +" : "  −";
+    }
     ui::ButtonStyle toggleStyle;
     toggleStyle.textSize = 13.0 * hudPanelScale(hudPanelDensity(window_));
     toggleStyle.shrinkToFit = true;

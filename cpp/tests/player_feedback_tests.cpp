@@ -391,17 +391,30 @@ TEST(feedback_poison_and_concentrated_poison_affect_real_poison_status) {
     CombatSystem combat;combat.applyPoison(w,victim,player,100,1200,1000);
     const auto& status=w.get<Afflictions>(victim);CHECK_NEAR(status.poisonPerSecond,187.5,1e-8);CHECK_NEAR(status.poisonUntilMillis,2000,1e-8);
 }
-TEST(feedback_static_holes_bush_and_tomb_resist_motion_and_separation) {
+TEST(feedback_static_holes_and_tomb_stay_fixed_while_bush_yields_to_contact) {
     CHECK(feedbackContent());World w;Terrain terrain;SpawnSystem spawns;Rng rng{91};MovementSystem movement;
+    Entity bush = NULL_ENTITY;
     std::vector<std::pair<Entity,Vec2>> fixed;
     for(const auto* id:{"fire_ant_hole","ant_hole","bush","tomb"}){
         const auto index=content().mobIndex(id);CHECK(index!=kInvalidIndex);CHECK(content().mob(index).ai==AiKind::Stationary);
         Vec2 at{10000.0+fixed.size()*2000.0,10000};const auto e=spawns.spawnMob(w,terrain,content(),index,Rarity::Common,at,Realm::Overworld,0,rng);CHECK(e!=NULL_ENTITY);
-        if(e==NULL_ENTITY)continue;fixed.push_back({e,w.get<Transform>(e).position});w.get<Motion>(e).velocity={500,0};w.ensure<Knockback>(e).impulse={800,600};
+        if(e==NULL_ENTITY)continue;if (std::string(id) == "bush") bush = e;
+        fixed.push_back({e,w.get<Transform>(e).position});w.get<Motion>(e).velocity={500,0};w.ensure<Knockback>(e).impulse={800,600};
         const auto other=spawns.spawnMob(w,terrain,content(),content().mobIndex("ladybug"),Rarity::Common,at+Vec2{5,0},Realm::Overworld,0,rng);CHECK(other!=NULL_ENTITY);
     }
     for(int tick=0;tick<120;++tick)movement.run(w,terrain,tick*net::kTickMillis,net::kTickSeconds);
-    for(const auto& [e,at]:fixed)CHECK_NEAR(distance(w.get<Transform>(e).position,at),0,1e-8);
+    CHECK(bush != NULL_ENTITY);
+    for (const auto& [e,at] : fixed) {
+        const auto pos = w.get<Transform>(e).position;
+        if (e == bush) {
+            // Contact moves the bush away from the ladybug. Neither the
+            // injected velocity nor the combat impulse may carry it away.
+            CHECK(pos.x < at.x);
+            CHECK(distance(pos, at) <= 40.0001);
+        } else {
+            CHECK_NEAR(distance(pos,at),0,1e-8);
+        }
+    }
 }
 TEST(feedback_mound_interiors_scale_by_rarity_with_safe_spawns) {
     CHECK(feedbackContent());WorldMaps maps;Terrain terrain;std::string error;CHECK(maps.load(testsupport::dataDir(),&terrain,error));

@@ -22,7 +22,7 @@ struct BossFloorAudit {
     std::vector<int> floorCopiesByKill;
 };
 Counts kills(const char* id,Rarity rarity,int count,bool orb=false,int bonus=1,int* maxEternal=nullptr,bool splitAccount=false,double damage=100.0,
-             BossFloorAudit* audit=nullptr, bool finisher=false,Rarity orbTier=Rarity::Mythic,std::vector<int>* eternalPerKill=nullptr){
+             BossFloorAudit* audit=nullptr, bool finisher=false,Rarity orbTier=Rarity::Mythic,std::vector<int>* eternalPerKill=nullptr, Counts* personal=nullptr){
     const auto& c=registry();World w;CommandBuffer commands{w};EventQueue events;SpatialGrid grid;Rng rng{81927};LootSystem loot;loot.bonusMultiplier=[bonus](Entity){return bonus;};
     if (audit) loot.allowsBossParticipationFloor = [audit](Realm) { return audit->enabled; };
     int priorMeaningful = 0;
@@ -53,7 +53,13 @@ Counts kills(const char* id,Rarity rarity,int count,bool orb=false,int bonus=1,i
         }
         if(maxEternal||eternalPerKill){int now=0;Query<DropTag,DropItem> q{w};q.each([&](Entity,DropTag&,DropItem& d){if(d.rarity==Rarity::Unique&&LootSystem::mayPickUp(d,p,77))now+=static_cast<int>(d.quantity);});if(maxEternal)*maxEternal=std::max(*maxEternal,now-previousEternal);if(eternalPerKill)eternalPerKill->push_back(now-previousEternal);previousEternal=now;}
     }
-    Counts out;Query<DropTag,DropItem> drops{w};drops.each([&](Entity,DropTag&,DropItem& d){out[{c.petal(d.configIndex).id,rarityIndex(d.rarity)}]+=static_cast<int>(d.quantity);});return out;
+    Counts out;
+    Query<DropTag,DropItem> drops{w};
+    drops.each([&](Entity,DropTag&,DropItem& d){
+        auto& dest = personal && d.singleCopy && d.humansOnly ? *personal : out;
+        dest[{c.petal(d.configIndex).id,rarityIndex(d.rarity)}]+=static_cast<int>(d.quantity);
+    });
+    return out;
 }
 int total(const Counts& counts,const std::string& name){int n=0;for(const auto&[key,value]:counts)if(key.first==name)n+=value;return n;}
 }
@@ -503,7 +509,14 @@ TEST(computer_hyper_soul_split_account_does_not_duplicate_eternal_entitlement){
 TEST(all_three_ladybugs_convert_to_mana_orbs_only_for_orb_wearers){
  for(const char* mob:{"ladybug","jungle_ladybug","desert_ladybug"}){
   CHECK_EQ(total(kills(mob,Rarity::Apex,80,false),"mana_orb"),0);
-  const auto withOrb=kills(mob,Rarity::Apex,80,true);
+  // Conversion caps ordinary drops. Personal boss rewards retain their own grade.
+  Counts personal;
+  const auto withOrb=kills(mob,Rarity::Apex,80,true,1,nullptr,false,100.0,
+                           nullptr,false,Rarity::Mythic,nullptr,&personal);
+  for(const auto& [key,n]:personal) if(key.first=="mana_orb")
+      CHECK_EQ(key.second,rarityIndex(personalBossRewardRarity(Rarity::Apex)));
+  CHECK_EQ(total(personal,std::string(mob)=="jungle_ladybug"?"dahlia":"rose"),0);
+  std::printf("%s ordinary=%d personal=%d\n",mob,total(withOrb,"mana_orb"),total(personal,"mana_orb"));
   CHECK(total(withOrb,"mana_orb")>0);
   for(const auto& [key,n]:withOrb)if(key.first=="mana_orb")CHECK(key.second<=5);
   // The separate H->E pool must convert too, not leak ordinary source petals.

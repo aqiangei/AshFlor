@@ -749,12 +749,12 @@ void CombatSystem::recordPracticeDamage(const World& world, Entity dummy, Entity
         }
     } else if (const auto* petal = world.tryGet<PetalInstance>(source)) {
         hit = {PracticeSource::Petal, petal->configIndex, petal->rarity, amount};
+    } else if (const auto* origin = world.tryGet<PracticePetalSource>(source)) {
+        hit = {PracticeSource::Petal, origin->configIndex, origin->rarity, amount};
     } else if (shot && shot->petalConfigIndex != kNoPetal) {
         hit = {PracticeSource::Petal, shot->petalConfigIndex, shot->rarity, amount};
     } else if (lightning && lightning->fromMagicEye) {
         hit = {PracticeSource::Petal, registry.petalIndex("magic_eye"), lightning->rarity, amount};
-    } else if (const auto* origin = world.tryGet<PracticePetalSource>(source)) {
-        hit = {PracticeSource::Petal, origin->configIndex, origin->rarity, amount};
     } else if (kind == DamageKind::Poison) {
         hit.source = PracticeSource::Poison;
     } else if (kind == DamageKind::Burn) {
@@ -5158,7 +5158,9 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
                 }
             }
 
-            if (wild && technique && hit.applied > 0.0) {
+            // A detached petal can outlive its owner. Resolve the hit normally,
+            // but never add cooldowns or pickup bonuses to a stale generation.
+            if (wild && technique && hit.applied > 0.0 && world.isAlive(source.owner)) {
                 if (technique->technique == HyperTechnique::CoinSweep && hit.killed) {
                     auto& timers = world.ensure<HyperPetalTimers>(source.owner);
                     timers.coinPickupUntilMillis = nowMillis + 4000.0;
