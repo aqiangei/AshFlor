@@ -4,6 +4,7 @@
 #include "shared/game/config.h"
 #include "shared/game/components.h"
 #include <algorithm>
+#include <cmath>
 #include <initializer_list>
 #include <string_view>
 
@@ -103,7 +104,7 @@ inline bool drawShot(Canvas& c, std::string_view id, Rarity rarity, Vec2 at,
 }
 
 inline void drawSpill(Canvas& c, GroundEffectKind kind, Vec2 at, double radius, double zoom,
-                      bool simplified) {
+                      bool simplified, double seconds = 0.0, std::uint32_t seed = 0, bool animate = true) {
     using K = GroundEffectKind;
     std::uint32_t fill, edge;
     switch (kind) {
@@ -136,6 +137,22 @@ inline void drawSpill(Canvas& c, GroundEffectKind kind, Vec2 at, double radius, 
         c.beginPath(); c.moveTo(-4,0); c.lineTo(4,0); c.moveTo(0,-4); c.lineTo(0,4); c.stroke();
     } else {
         c.strokeCircle(-4,-2,2); c.strokeCircle(3,3,1.6f); c.strokeCircle(5,-2,1);
+    }
+    // Keep the gameplay edge and the symbol fixed. Two offset ripples
+    // fade out before reaching the rim, so the loop has no visible seam.
+    if (animate && radius >= 18.0 && kind != K::Blood) {
+        const double cycle = seconds * 0.72 + (seed % 37) / 37.0;
+        for (int i = 0; i < 2; ++i) {
+            const double phase = cycle + i * 0.5;
+            const double t = phase - std::floor(phase);
+            const double start = (seed % 11) * 0.57 + i * 3.14 + t * 0.42;
+            ui::setStroke(c, 0xfffbe6, 1.52 * t * (1.0 - t));
+            c.setLineWidth(0.42f);
+            c.beginPath();
+            c.arc(0, 0, static_cast<float>(2.1 + 6.8 * t),
+                  static_cast<float>(start), static_cast<float>(start + 1.45));
+            c.stroke();
+        }
     }
     c.restore();
 }

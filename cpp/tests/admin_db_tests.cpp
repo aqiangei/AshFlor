@@ -752,6 +752,11 @@ TEST(the_database_editor_guards_identity_and_says_what_was_stored) {
     h.step(5, {&boss});
     CHECK(docNode(boss, {"account", "muted"}) == nullptr);
 
+    // Account sanctions go through the audited owner/tier-one actions only.
+    boss.adminDbSet({"account", "loginModeration"}, "{\"until\":-1}");
+    CHECK(!awaitResult(h, {&boss}, boss));
+    CHECK(docNode(boss, {"account", "loginModeration"}) == nullptr);
+
     // A real one is, and it is listed as one.
     boss.adminDbSet({"account", "muted"}, "true");
     CHECK(awaitResult(h, {&boss}, boss));
@@ -1474,7 +1479,7 @@ TEST(the_database_editor_finds_accounts_by_when_they_were_made_and_seen) {
     // Flags say nothing in the note; the counts beside them still do.
     CHECK_EQ(list("is:guest"), std::string("carol"));
     CHECK_EQ(note(0), std::string());
-    CHECK_EQ(list("not:guest stars>=100"), std::string("alice"));
+    CHECK_EQ(list("not:guest not:admin stars>=100"), std::string("alice"));
     CHECK_EQ(note(0), std::string("Stars 500"));
     CHECK_EQ(list("is:admin"), std::string("boss"));
 }

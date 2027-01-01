@@ -1,5 +1,7 @@
 #include "client/ui/content_i18n.h"
 #include "test.h"
+#include "client/ui/item_tile.h"
+#include <map>
 #include "test_data.h"
 #include "client/ui/menus.h"
 #include "client/ui/text.h"
@@ -141,4 +143,65 @@ TEST(bulk_name_filter_protects_unmatched_and_blacklisted_types) {
     q.name.clear();
     q.rarity = Rarity::Super;
     CHECK_EQ(bulkCraftExclusions(q, {}).size(), content().petalCount());
+}
+
+TEST(board11041_inventory_cached_labels_match_motion_after_toggles) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    auto lang = ui::language();
+    const bool previous = ui::usePreviousPetalNames();
+    std::map<std::uint64_t, std::string> cache;
+    for (auto mode : {ui::Language::Zh, ui::Language::En, ui::Language::Zh}) {
+        ui::setLanguage(mode);
+        for (bool old : {false, true, false, true}) {
+            ui::usePreviousPetalNames() = old;
+            int stale = 0;
+            for (std::uint16_t i=0; i<content().petalCount(); ++i) {
+                const auto& p = content().petal(i);
+                auto label = std::string(ui::petalNameTr(p.id, p.name.c_str()));
+                const auto key = ui::inventoryTileVariant(i, Rarity::Unique, 37);
+                const auto& cached = cache.emplace(key, label).first->second;
+                if (cached != label) ++stale;
+                if (p.id == "magic_mimic" && mode == ui::Language::Zh)
+                    CHECK(cached == (old ? "魔法拟态" : "拟形芽"));
+            }
+            CHECK_EQ(stale, 0);
+        }
+    }
+    ui::setLanguage(lang);
+    ui::usePreviousPetalNames() = previous;
+}
+
+TEST(board11019_craft_aliases_select_the_intended_petal) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto check = [](const char* name, const char* id) {
+        std::vector<std::uint16_t> ids;
+        for (std::uint16_t i = 0; i < content().petalCount(); ++i) ids.push_back(i);
+        filterSlotTypes(ids, name);
+        CHECK_EQ(ids.size(), 1u);
+        if (ids.size() == 1) CHECK_EQ(content().petal(ids.front()).id, std::string(id));
+    };
+    check("魔法树枝", "magic_stick");
+    check("撒担蛋", "void_zatan_egg");
+    check("聚合", "arctic_fusion");
+}
+
+TEST(feedback_2655_hammer_grid_filters_before_search_without_hiding_other_recipes) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto fragment = content().petalIndex("fragment");
+    const auto rose = content().petalIndex("rose");
+    CHECK(fragment != kInvalidIndex && rose != kInvalidIndex);
+    for (const auto tier : {Rarity::Super, Rarity::Ascendant}) {
+        Profile profile;
+        profile.inventory = {{rose, tier, 30}, {fragment, Rarity::Unique, 10}};
+        CHECK(SlotTierGrid::materials(profile, tier, "", fragment).empty());
+        profile.inventory.push_back({fragment, tier, 1});
+        const auto ids = SlotTierGrid::materials(profile, tier, "", fragment);
+        CHECK(ids.size() == 1 && ids.front() == fragment);
+        CHECK(SlotTierGrid::materials(profile, tier, "rose", fragment).empty());
+        CHECK_EQ(SlotTierGrid::materials(profile, tier, "碎片", fragment).size(), 1u);
+        CHECK_EQ(SlotTierGrid::materials(profile, tier, "", std::nullopt).size(), 2u);
+    }
 }

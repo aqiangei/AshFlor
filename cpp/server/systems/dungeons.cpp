@@ -340,6 +340,33 @@ bool DungeonSystem::waveExterior(const World& world, Entity player, Realm& realm
 std::string DungeonSystem::waveCommand(World& world, const Terrain& terrain, Entity player,
                                        const std::string& action, Rng& rng, double nowMillis) {
     if (!worldMaps || !moveToRealm) return "试炼房暂不可用。";
+    // Keep the six-digit invite private. A public alias is usable only
+    // while the host opts in, under the same checks as a regular join.
+    const auto visible = [&](const WaveRoom& room) {
+        return room.listed && !room.code.empty() && !room.members.empty() &&
+               !room.round && nowMillis < room.readyAtMillis && room.members.size() < kWaveMaxPlayers;
+    };
+    const auto alias = [&](const WaveRoom& room) {
+        return "open" + std::to_string(1 + (&room - waveRooms_.data()));
+    };
+    if (action == "list") {
+        std::string result;
+        for (const auto& room : waveRooms_) {
+            if (!visible(room)) continue;
+            result += "/wave join " + alias(room) + " · " + std::to_string(room.members.size())
+                    + "/" + std::to_string(kWaveMaxPlayers) + " 人<br/>";
+        }
+        return result.empty() ? "暂无可加入的公开试炼房。" : result;
+    }
+    if (action == "public" || action == "private") {
+        for (auto& room : waveRooms_) {
+            if (room.members.empty() || room.members.front().player != player) continue;
+            if (room.round || nowMillis >= room.readyAtMillis) return "准备期已结束。";
+            room.listed = action == "public";
+            return room.listed ? "已公开试炼房，可用 /wave private 取消公开。" : "已取消公开，仍可凭房号加入。";
+        }
+        return "只有房主可设置试炼房是否公开。";
+    }
     if (action == "leave") {
         for (auto& room : waveRooms_) {
             auto member = std::find_if(room.members.begin(), room.members.end(),
@@ -348,6 +375,7 @@ std::string DungeonSystem::waveCommand(World& world, const Terrain& terrain, Ent
             leaveWave(world, *member);
             if (inWave(world, player)) return "当前状态暂时无法离开试炼。";
             summarizeWave(room, *member, "主动退出");
+            if (member == room.members.begin()) room.listed = false;
             room.members.erase(member);
             return "已离开试炼。";
         }
@@ -367,11 +395,12 @@ std::string DungeonSystem::waveCommand(World& world, const Terrain& terrain, Ent
         if (!found) return "可选主题 garden desert ocean jungle computer hel sewers pyramid veil_void veil_arctic jurassic";
     }
     const bool join = action.rfind("join ", 0) == 0;
-    if (!start && !join) return "/wave chaos 每五波轮换，/wave start 地图名 指定主题，/wave start 按等级开房，/wave resume 按等级开房，/wave join 房号 加入，/wave leave 退出。";
+    if (!start && !join) return "/wave chaos 每五波轮换，/wave start 地图名 指定主题，/wave start 按等级开房，/wave resume 按等级开房，/wave join 房号 加入，/wave leave 退出。组队按进入前的地图判断，请先在同一地图组队再进房。清波记录成绩，不发固定星星。";
     if (const auto* room = waveRoomFor(world, player))
         return "你已在 试炼房内，房号 " + room->code + "。";
     const auto* at = world.tryGet<Transform>(player);
-    if (!at || !isStanding(world, player) || world.has<RiftPlayer>(player) ||
+    if (at && !isStanding(world, player)) return "请先复活，再从主世界地图进入试炼。";
+    if (!at || world.has<RiftPlayer>(player) ||
         world.has<WavePlayer>(player) || at->realm == Realm::Arena ||
         at->realm == Realm::Maze || isInstance(at->realm)) return "请从主世界地图进入试炼。";
 
@@ -397,7 +426,8 @@ std::string DungeonSystem::waveCommand(World& world, const Terrain& terrain, Ent
         selected->theme = theme;
     } else {
         selected = std::find_if(waveRooms_.begin(), waveRooms_.end(), [&](const auto& room) {
-            return !room.code.empty() && action.compare(5, std::string::npos, room.code) == 0;
+            return (!room.code.empty() && action.compare(5, std::string::npos, room.code) == 0) ||
+                   (visible(room) && action.compare(5, std::string::npos, alias(room)) == 0);
         });
         if (selected == waveRooms_.end()) return "试炼房号无效。";
         if (!meetsWaveLevelGate(world, player, selected->round)) return "第 400 波起需要达到 250 级。";
@@ -470,6 +500,7 @@ void DungeonSystem::runWave(WaveRoom& room, World& world, const Terrain& terrain
     room.members.erase(std::remove_if(room.members.begin(), room.members.end(), [&](const auto& member) {
         const auto* at = world.tryGet<Transform>(member.player);
         if (at && at->realm == room.realm) return false;
+        if (&member == &room.members.front()) room.listed = false;
         if (world.has<WavePlayer>(member.player)) {
             world.remove<WavePlayer>(member.player);
             world.remove<TotemRegeneration>(member.player);

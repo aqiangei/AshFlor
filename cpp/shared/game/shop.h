@@ -71,6 +71,11 @@ inline double shopPrice(const std::string& petalId, Rarity rarity) {
     return index == kInvalidIndex ? 0.0 : shopPrice(index, rarity);
 }
 
+// Per purchase, independent of the price, discount and available stock.
+inline constexpr int shopPurchaseLimit(Rarity rarity) {
+    return rarity == Rarity::Super ? 100'000 : 10'000;
+}
+
 /// The rotating shop sells through Eternal.
 /// Ultra is no longer sold. Lower tiers retain their legacy direct-buy prices.
 inline bool shopSellsRarity(Rarity rarity) {

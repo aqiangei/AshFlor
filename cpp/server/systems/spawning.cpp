@@ -689,6 +689,22 @@ Entity SpawnSystem::spawnMob(World& world, const Terrain& terrain, const Content
                       scope == MobSpawnScope::DungeonBrood, scope == MobSpawnScope::Wave);
 }
 
+static bool uniqueSpecies(const MobConfig& c) {
+    return !c.segmentCount && !c.chainBody && !c.dungeon.present && !harmlessOnContact(c) &&
+        !c.neverAmbient && c.id != "ghost" && c.spawnWaves.empty() && c.hurtSpawn.empty() &&
+        c.initialSpawns.empty() && !c.petalRing.present && c.wildSpeedScale != 0.0 &&
+        (c.speed > 0 || c.chaseSpeed > 0);
+}
+
+static void applyUniqueStats(World& world, Entity e) {
+    world.get<Replicated>(e).rarity = Rarity::Zenith;
+    auto& hp = world.get<Health>(e);
+    hp.max *= kUniqueMobHealthScale;
+    hp.current = hp.max;
+    world.get<Bounty>(e).xp *= kUniqueMobXpScale;
+    world.get<ContactDamage>(e).amount *= kUniqueMobDamageScale;
+}
+
 SpawnSystem::Sacrifice SpawnSystem::planSacrifice(World& world, const ContentRegistry& content,
                                                   Rarity rarity, Vec2 at, Realm realm, Rng& rng) {
     bind(world);
@@ -704,6 +720,59 @@ SpawnSystem::Sacrifice SpawnSystem::planSacrifice(World& world, const ContentReg
     }
     if (zone == nullptr) return Sacrifice{SacrificeOutcome::NoBand};
     if (!groundTakesSacrifice(zone->difficulty)) return Sacrifice{SacrificeOutcome::LowGround};
+
+    if (rarity == Rarity::Zenith) {
+        if (prestigeRealm(realm)) return Sacrifice{SacrificeOutcome::Prestige};
+        if (topBossTaken(world, rarity, realm)) return Sacrifice{SacrificeOutcome::Taken};
+
+        // Filter the local distribution before drawing. A rare valid species
+        // must not fail just because eight ordinary rolls chose fixtures.
+        const auto* rows = &zone->resolved;
+        if (rows->empty()) {
+            for (const auto& region : regions_) {
+                if (region.realm != realm || !zoneContains(region.bounds, region.polygon, at)) continue;
+                rows = &region.resolved;
+                break;
+            }
+        }
+        const auto eligible = [&](std::uint16_t id) {
+            return id < content.mobCount() && uniqueSpecies(content.mob(id)) &&
+                content.mobStats(id, Rarity::Ascendant).damage > 0 &&
+                content.mob(id).minRarity <= Rarity::Ascendant;
+        };
+        double total = 0;
+        std::uint16_t selected = kInvalidIndex;
+        auto consider = [&](std::uint16_t id, double weight) {
+            if (!(weight > 0)) return;
+            total += weight;
+            if (rng.unit() * total < weight) selected = id;
+        };
+        auto group = [&](std::uint16_t index, double weight) {
+            if (index >= content.mobGroupCount() || !(weight > 0)) return;
+            const auto& members = content.mobGroup(index).members;
+            double sum = 0;
+            for (const auto& m : members)
+                if (m.weight > 0 && content.mobStats(m.mob, Rarity::Ascendant).ambient) sum += m.weight;
+            if (sum <= 0) return;
+            for (const auto& m : members)
+                if (m.weight > 0 && eligible(m.mob) && content.mobStats(m.mob, Rarity::Ascendant).ambient)
+                    consider(m.mob, weight * m.weight / sum);
+        };
+        if (rows->empty()) {
+            const auto* map = worldMaps ? worldMaps->forRealm(realm) : nullptr;
+            if (map) group(content.mobGroupIndex(map->defaultMobGroup()), 1);
+        } else {
+            for (const auto& row : *rows) {
+                if (row.group != kInvalidIndex) group(row.group, row.weight);
+                else if (eligible(row.mob)) consider(row.mob, row.weight);
+            }
+        }
+        if (selected == kInvalidIndex) return Sacrifice{SacrificeOutcome::NoMob};
+        Sacrifice plan{SacrificeOutcome::Summoned};
+        plan.mobIndex = selected;
+        plan.rarity = rarity;
+        return plan;
+    }
 
     if (rarity != Rarity::Ascendant) rarity = ladderRarity(rarity);
     // A prestige biome raises the summons a tier as it raises every mob, and
@@ -763,6 +832,18 @@ Entity SpawnSystem::spawnSacrifice(World& world, const Terrain& terrain,
         return NULL_ENTITY;
     }
     bind(world);
+    if (plan.rarity == Rarity::Zenith) {
+        if (prestigeRealm(realm) || topBossTaken(world, plan.rarity, realm, false) ||
+            !uniqueSpecies(content.mob(plan.mobIndex)) ||
+            !(content.mobStats(plan.mobIndex, Rarity::Ascendant).damage > 0)) return NULL_ENTITY;
+        const Entity boss = spawnMobAt(world, terrain, content, plan.mobIndex, Rarity::Ascendant,
+            at, realm, nowMillis, rng, 0, kInvalidIndex, std::nullopt, false);
+        if (boss == NULL_ENTITY) return NULL_ENTITY;
+        applyUniqueStats(world, boss);
+        if (!bossSpawns.empty() && bossSpawns.back().entity == boss)
+            bossSpawns.back().rarity = Rarity::Zenith;
+        return boss;
+    }
     if ((plan.rarity == Rarity::Unique || plan.rarity == Rarity::Apex || plan.rarity == Rarity::Ascendant) &&
         topBossTaken(world, plan.rarity, realm, false)) return NULL_ENTITY;
     // Nobody's band: the summon is not part of any band's population, and like
@@ -1354,7 +1435,10 @@ Entity SpawnSystem::spawnEscort(World& world, const Terrain& terrain, const Cont
     Rarity childRarity=minionRarity(nestRarity);
     if(const auto* type=world.tryGet<MobType>(parent)){
         const auto& id=content.mob(type->configIndex).id;
-        if(id=="ant_hole"||id=="queen_ant")
+        // Periodic escorts already include the queen's configured -1 offset.
+        // Only the hole passes its own unadjusted tier to this helper.
+        if (id == "queen_ant") childRarity = nestRarity;
+        else if (id == "ant_hole")
             childRarity=content.mob(childIndex).id=="queen_ant"?nestRarity:downgradeRarity(nestRarity);
     }
     const Entity child = spawnMobAt(world, terrain, content, childIndex, childRarity,
@@ -2446,7 +2530,7 @@ void SpawnSystem::rebuildZones(const ContentRegistry& content) {
         const bool prestigeSewers = map.prestige() && map.templateId() == "sewers";
         const bool prestigeHel = map.prestige() && map.templateId() == "hel" &&
                                  map.usesReferenceSpawnCurve();
-        if (prestigeJungle && map.prestigeLevel() <= 2) prestigeJungleRealm_ = map.realm();
+        if (prestigeJungle && map.prestigeLevel() == 1) prestigeJungleRealm_ = map.realm();
         if (ordinaryJungle) ordinaryJungleRealm_ = map.realm();
         if (prestigeSewers && map.prestigeLevel() >= 1 && map.prestigeLevel() <= 2)
             prestigeSewersRealms_[map.prestigeLevel() - 1] = map.realm();
@@ -2723,6 +2807,21 @@ std::uint32_t SpawnSystem::biomeKey(Realm realm) const {
 }
 
 bool SpawnSystem::topBossTaken(World& world, Rarity rarity, Realm realm, bool includeRituals) {
+    if (rarity == Rarity::Zenith) {
+        bool occupied = false;
+        if (includeRituals) {
+            rituals_->each([&](Entity, SacrificeRitual& ritual, Transform&) {
+                if (ritual.mob == NULL_ENTITY && ritual.rarity == rarity) occupied = true;
+            });
+            if (occupied) return true;
+        }
+        ambient_->each([&](Entity e, MobTag&, Transform&, Body&, MobType& mob, AmbientMob&) {
+            if (mob.rarity != Rarity::Ascendant || world.has<Dead>(e)) return;
+            const auto* wire = world.tryGet<Replicated>(e);
+            if (wire && wire->rarity == rarity) occupied = true;
+        });
+        return occupied;
+    }
     const std::uint32_t key = biomeKey(realm);
     int standing = 0;
     ambient_->each([&](Entity e, MobTag&, Transform& transform, Body&, MobType& type,
@@ -3645,7 +3744,8 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
         // their own screen too.
         double delay = 0.0;
         if (slot == Slot::Killed) {
-            const bool jungleDelay = (zone.realm == ordinaryJungleRealm_ || zone.realm == prestigeJungleRealm_) &&
+            const bool jungleDelay = (zone.realm == ordinaryJungleRealm_ || zone.realm == prestigeJungleRealm_ ||
+                                      (authoredMap && authoredMap->prestigeLevel() == 2 && isPrestigeJungle(*authoredMap))) &&
                 !zone.singular && forcedTier < 0;
             const bool sewersRefill = authoredMap && authoredMap->prestige() && authoredMap->templateId() == "sewers" &&
                 zone.difficulty >= kPrestigeSewersBoxDifficulty && !zone.singular && forcedTier < 0;
@@ -3726,6 +3826,12 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
                                       nowMillis, rng, 0, zoneIndex, facing, !(advancedAmbient && rarity == Rarity::Unique), true,
                                       prestigePromotion || (advancedAmbient && rarity == Rarity::Unique));
     if (spawned == NULL_ENTITY) return false;
+    if (rarity == Rarity::Ascendant && !zone.singular && !zone.prestige && forcedTier < 0) {
+        // Keep the subsequent world spawn sequence unchanged.
+        Rng fork = rng;
+        Rng uniqueRoll(fork.next() ^ 0x554e49515545ULL);
+        promoteNaturalUnique(world, mob, spawned, uniqueRoll.unit());
+    }
     if (!zone.singular && forcedTier < 0 && mob.id == "leech")
         protectNewLeech(world, spawned, nowMillis);
     auto& ambient = world.get<AmbientMob>(spawned);
@@ -3747,6 +3853,31 @@ bool SpawnSystem::stockZone(World& world, const Terrain& terrain, const ContentR
     // what it has just placed rather than against the last census alone --
     // in the band's realm, or crowdedAt() would never see it.
     noteLiveBandMob(world, spawned, zoneIndex,content);
+    return true;
+}
+
+bool SpawnSystem::promoteNaturalUnique(World& world, const MobConfig& config, Entity candidate, double roll) {
+    // Exclude composite bodies, scripted health thresholds and invisible bosses.
+    if (!(roll >= 0 && roll < kNaturalUniqueChance) || !uniqueSpecies(config) ||
+        world.has<Dead>(candidate) || world.has<Pet>(candidate)) return false;
+    auto* contact = world.tryGet<ContactDamage>(candidate);
+    if (!contact || contact->amount <= 0) return false;
+    auto* wire = world.tryGet<Replicated>(candidate);
+    auto* hp = world.tryGet<Health>(candidate);
+    auto* bounty = world.tryGet<Bounty>(candidate);
+    const auto* type = world.tryGet<MobType>(candidate);
+    if (!type || type->rarity != Rarity::Ascendant || !wire || wire->rarity != Rarity::Ascendant ||
+        !hp || hp->current != hp->max || !hp->alive() || !bounty) return false;
+    const auto event = std::find_if(bossSpawns.rbegin(), bossSpawns.rend(),
+        [&](const BossSpawn& boss) { return boss.entity == candidate; });
+    if (event == bossSpawns.rend()) return false;
+
+    // Reuse the ambient query so the cap covers all maps, including unloaded
+    // player views. No new per-tick scan, timer or persistent boss registry.
+    bind(world);
+    if (topBossTaken(world, Rarity::Zenith, event->realm)) return false;
+    event->rarity = Rarity::Zenith;
+    applyUniqueStats(world, candidate);
     return true;
 }
 
@@ -3838,7 +3969,10 @@ void SpawnSystem::bankCasualties(World& world, const Terrain& terrain,
             // roster slot. Reroll their vacancy instead of pinning the quota
             // to a species that none of the authored habitats accepts.
             const auto& standIns = content.standInMobs();
-            if (type && type->rarity != Rarity::Ascendant &&
+            // Natural Hyper slots share the biome clock. Draw their next
+            // occupant from the eligible habitats, just as on initial spawn.
+            // Keeping the species here can pin the biome to one drop table.
+            if (type && type->rarity != Rarity::Ascendant && type->rarity != Rarity::Apex &&
                 std::find(standIns.begin(), standIns.end(), type->configIndex) == standIns.end())
                 managedVacancies_.push_back({casualty.zone, type->configIndex, type->rarity,
                                              world.has<SuperFarmMob>(casualty.entity)});
@@ -4005,10 +4139,14 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
     // At saturation, these areas may borrow existing escort headroom for
     // nearby enemies. The shared live-mob ceiling still applies.
     std::array<Realm, 2> prestigeHelWakeRealms{Realm::Arena, Realm::Arena};
+    Realm prestigeTwoJungle = Realm::Arena;
     Realm prestigeThreeSewers = Realm::Arena;
+    Realm prestigeThreeJungle = Realm::Arena;
     if (worldMaps) for (const auto& map : worldMaps->maps()) {
+        if (isPrestigeJungle(map) && map.prestigeLevel() == 3) prestigeThreeJungle = map.realm();
         if (map.templateId() == "sewers" && map.prestigeLevel() == 3)
             prestigeThreeSewers = map.realm();
+        if (isPrestigeJungle(map) && map.prestigeLevel() == 2) prestigeTwoJungle = map.realm();
         if (map.templateId() == "hel" && map.usesReferenceSpawnCurve() &&
             map.prestigeLevel() >= 1 && map.prestigeLevel() <= 2)
             prestigeHelWakeRealms[map.prestigeLevel() - 1] = map.realm();
@@ -4016,11 +4154,11 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
     constexpr std::array reserveMin{kJungleMinAwake, kJungleMinAwake, kPrestigeSewersMinAwake,
                                     kPrestigeHelMinAwake, kPrestigeHelMinAwake,
                                     kPrestigeFactoryMinAwake, kPrestigeFactoryMinAwake,
-                                    kPrestigeSewersMinAwake, kPrestigeSewersMinAwake};
+                                    kPrestigeSewersMinAwake, kPrestigeSewersMinAwake, kJungleMinAwake, 4};
     const std::array reserveRealms{ordinaryJungleRealm_, prestigeJungleRealm_, prestigeSewersRealms_[0],
                                   prestigeHelWakeRealms[0], prestigeHelWakeRealms[1],
                                   prestigeFactoryRealm_, prestigeTwoFactoryRealm_,
-                                  prestigeSewersRealms_[1], prestigeThreeSewers};
+                                  prestigeSewersRealms_[1], prestigeThreeSewers, prestigeTwoJungle, prestigeThreeJungle};
     constexpr int prestigeThreeSewersSlot = 8;
     const auto usesPrestigeThreeSewersReserve = [&](const SpawnZone& zone) {
         return zone.prestige && zone.realm == prestigeThreeSewers &&
@@ -4031,6 +4169,8 @@ void SpawnSystem::promoteLatent(World& world, const Terrain& terrain,
     const auto prioritySlot = [&](const SpawnZone& zone) {
         if (zone.realm == ordinaryJungleRealm_) return 0;
         if (zone.realm == prestigeJungleRealm_) return 1;
+        if (zone.realm == prestigeTwoJungle) return 9;
+        if (zone.prestige && zone.realm == prestigeThreeJungle && !zone.singular && zone.forceRarity < 0) return 10;
         if (zone.prestige && zone.difficulty >= kPrestigeSewersBoxDifficulty) {
             if (zone.realm == prestigeSewersRealms_[0]) return 2;
             if (zone.realm == prestigeSewersRealms_[1]) return 7;

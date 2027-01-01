@@ -12,6 +12,7 @@
 // card (player stays dead) -- its dim and its Enter shortcut go with it.
 
 #include "client/ui/mimic_art.h"
+#include "client/ui/touch_scroll.h"
 #include "client/app.h"
 #include "client/gameplay_input.h"
 #include "client/dead_menu_input.h"
@@ -631,8 +632,10 @@ void App::drawRunLoot(Canvas& canvas, double time) {
 
     const Rect panel{left, top, width, height};
     const Vec2 pointer{window_.mouseX(), window_.mouseY()};
-    if (net_.dead() && panel.contains(pointer))
-        deathLootFirstRow_ -= window_.wheelDelta();
+    if (net_.dead() && deathCardVisible_ && !menus_.anyOpen() && wantRows > rows) {
+        if (panel.contains(pointer)) deathLootFirstRow_ -= window_.wheelDelta();
+        deathLootFirstRow_ -= touchScroll(window_, panel, true) / kRunLootPitch;
+    }
     deathLootFirstRow_ = std::clamp(deathLootFirstRow_, 0.0, static_cast<double>(wantRows - rows));
     const int firstVisibleRow = static_cast<int>(deathLootFirstRow_);
 
@@ -650,6 +653,14 @@ void App::drawRunLoot(Canvas& canvas, double time) {
     title.align = Align::Centre;
     text(canvas, tr(Msg::CollectedThisRun), left + width * 0.5, top + kRunLootTitleY, title);
 
+    if (wantRows > rows) {
+        title.size = 13;
+        text(canvas, std::to_string(firstVisibleRow + 1) + "-" +
+             std::to_string(firstVisibleRow + rows) + " / " + std::to_string(wantRows),
+             left + width * 0.5, top + kRunLootGridY - 11, title);
+    }
+    std::vector<Rect> cells;
+    cells.reserve(rows * kRunLootColumns);
     for (int row = 0; row < rows; ++row) {
         const int first = (firstVisibleRow + row) * kRunLootColumns;
         const int inRow = std::min(kRunLootColumns, static_cast<int>(shown.size()) - first);
@@ -663,12 +674,27 @@ void App::drawRunLoot(Canvas& canvas, double time) {
             tile.rarity = loot.rarity;
             if (loot.count > 1) tile.badge = "x" + stackCountText(loot.count);
             tile.timeSeconds = time;
-            drawItemTile(canvas, sprites_,
-                         Rect{rowLeft + i * kRunLootPitch, rowTop, kRunLootTile, kRunLootTile},
-                         tile);
+            cells.push_back({rowLeft + i * kRunLootPitch, rowTop, kRunLootTile, kRunLootTile});
+            drawItemTile(canvas, sprites_, cells.back(), tile);
         }
     }
     canvas.setGlobalAlpha(1.0f);
+    if (!net_.dead()) return;
+    const int offset = firstVisibleRow * kRunLootColumns;
+    const auto hit = [&](Vec2 pos) { return deathLootHit(cells, pos, offset); };
+    const auto& pan = window_.touchPan();
+    const bool held = deathLootInspect_.touch(window_, time, hit,
+        pan.active && panel.contains({pan.originX, pan.originY}));
+    const int index = held ? deathLootInspect_.target : window_.pointerIsTouch() ? -1 : hit(pointer);
+    if (index < offset || index >= offset + static_cast<int>(cells.size())) return;
+    const auto& loot = shown[index];
+    const auto& profile = net_.profile();
+    const double reload = profile.skills.reloadScale() *
+        (1.0 - barReloadCut(content(), [&](int i) { return profile.equipped(content(), i); }, &profile.skills));
+    auto lines = petalTooltipLines(loot.petalIndex, loot.rarity, profile.skills, reload);
+    appendDnaLuckTooltip(lines, loot.petalIndex, net_);
+    const Vec2 at = tooltipAnchor(cells[index - offset], measureTooltip(lines), canvas.width(), canvas.height());
+    paintTooltip(canvas, at.x, at.y, lines);
 }
 
 void App::drawDisconnectBanner(Canvas& canvas) {

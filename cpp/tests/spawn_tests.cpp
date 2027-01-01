@@ -467,7 +467,7 @@ TEST(the_shipped_door_stands_on_open_ground) {
     Rng rng(0xD00D);
     for (int i = 0; i < 200; ++i) {
         Vec2 placed{};
-        CHECK(world->spawnAt("garden", rng, terrain, placed));
+        CHECK(world->spawnAt("spawn", rng, terrain, placed));
         CHECK(door.contains(placed));
         if (terrain.blocked(placed, Realm::Overworld)) {
             ::testing::reportFailure(__FILE__, __LINE__,
@@ -495,7 +495,7 @@ TEST(a_player_joins_on_the_beginner_ground) {
 
     // Joining with NO choice at all lands in the map's first door in button
     // order, which on the shipped data is its only one.
-    CHECK(inSpawnPoint(overworld(h), "garden", at));
+    CHECK(inSpawnPoint(overworld(h), "spawn", at));
     CHECK(!onDangerousGround(overworld(h), at));
     CHECK(!h.server.terrain().blocked(at, Realm::Overworld));
     CHECK(h.server.world().get<Transform>(body).realm == Realm::Overworld);
@@ -938,6 +938,10 @@ TEST(shipped_map_arrivals_can_clear_every_portal) {
         }
         for (const MapElement& pad : source.elements()) {
             if (pad.kind != MapElementKind::Teleporter || pad.targetMap.empty()) continue;
+            const double radius = kPlayerBaseRadius;
+            const Vec2 origin = source.arrivalOffTeleporters(pad.centre(), radius, terrain);
+            CHECK(distanceSq(source.splitLanding(origin, pad.centre(), radius), origin) == 0.0);
+            CHECK(distanceSq(source.splitLanding(pad.centre(), origin, radius), origin) == 0.0);
             // Cover the actual portal footprint as well as configured routes.
             verify(source, pad.centre(), source.id() + ":" + pad.padId);
             WorldMaps::Destination arrival;
@@ -1131,7 +1135,7 @@ TEST(a_spawn_choice_the_maps_do_not_define_falls_back) {
     const Entity body = onlyPlayer(h.server.world());
     CHECK(body != NULL_ENTITY);
     if (body == NULL_ENTITY) return;
-    CHECK(inSpawnPoint(overworld(h), "garden", h.server.world().get<Transform>(body).position));
+    CHECK(inSpawnPoint(overworld(h), "spawn", h.server.world().get<Transform>(body).position));
 }
 
 // ---------------------------------------------------------------------------

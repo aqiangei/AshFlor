@@ -3313,6 +3313,7 @@
   },
   "mecha_wasp": {
     "name": "Mecha Wasp",
+    "visual_scale": 1.32,
     "damage": 50,
     "health": 60,
     "size": 0.8,

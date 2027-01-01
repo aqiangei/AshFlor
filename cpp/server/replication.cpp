@@ -200,6 +200,7 @@ std::uint8_t ownershipFlags(World& world, Entity e, Entity viewer,
         if (side == nullptr || side->team != Team::Players) return 0;
         player = shot->creditTo;
         if (shot->owner != shot->creditTo) flags |= net::SpawnIsPet;
+        else if (player != NULL_ENTITY && isViewer(player)) flags |= net::SpawnOwnShot;
     } else if (const GroundEffect* field = world.tryGet<GroundEffect>(e)) {
         player = field->owner;
         if (const Pet* pet = world.tryGet<Pet>(player)) {
@@ -738,9 +739,13 @@ void Replicator::build(World& world, Entity viewer, ClientView& view,
         self.mana = static_cast<float>(mana->current);
         self.maxMana = static_cast<float>(mana->max);
     }
-    if (const ManaPool* mana = world.tryGet<ManaPool>(frame.splitOther); mana && mana->max > 0.0) {
-        if (const NetId* id = world.tryGet<NetId>(frame.splitOther)) {
-            self.splitNetId = id->value;
+    if (const auto* id = world.tryGet<NetId>(frame.splitOther)) {
+        self.splitNetId = id->value;
+        if (const auto* health = world.tryGet<Health>(frame.splitOther); health && health->max > 0)
+            self.splitHealthRatio = static_cast<float>(clamp(health->current / health->max, 0.0, 1.0));
+        if (const auto* transform = world.tryGet<Transform>(frame.splitOther))
+            self.splitRealm = static_cast<std::uint8_t>(transform->realm);
+        if (const auto* mana = world.tryGet<ManaPool>(frame.splitOther); mana && mana->max > 0) {
             self.splitMana = static_cast<float>(mana->current);
             self.splitMaxMana = static_cast<float>(mana->max);
         }
@@ -778,7 +783,8 @@ void Replicator::build(World& world, Entity viewer, ClientView& view,
         selfMask |= net::SelfProgress;
     }
     if (self.splitNetId != last.splitNetId || self.splitMana != last.splitMana ||
-        self.splitMaxMana != last.splitMaxMana) {
+        self.splitMaxMana != last.splitMaxMana || self.splitRealm != last.splitRealm ||
+        self.splitHealthRatio != last.splitHealthRatio) {
         selfMask |= net::SelfSplitMana;
     }
     if (self.secondChanceMillis != last.secondChanceMillis ||
@@ -805,6 +811,8 @@ void Replicator::build(World& world, Entity viewer, ClientView& view,
         out.u32(self.splitNetId);
         out.f32(self.splitMana);
         out.f32(self.splitMaxMana);
+        out.f32(self.splitHealthRatio);
+        out.u8(self.splitRealm);
     }
     if (selfMask & net::SelfCombatTimers) {
         out.f32(self.secondChanceMillis);

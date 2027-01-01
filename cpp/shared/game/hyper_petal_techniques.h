@@ -258,7 +258,7 @@ inline constexpr HyperTechniqueInfo kHyperTechniques[] = {
      "装备至少三类超凡电脑部件后，攻击会发射一枚脚本弹，射程 330 单位，对野怪造成基础接触伤害的 45%。", 0.45},
     {"jelly", HyperTechnique::JellyWake,
      "While defending, Jelly slows a wild mob by up to 15% for 0.4 seconds if it survives and is not already slowed.",
-     "防御时，水母让撞到它后仍存活、且未被减速的野怪减速最多 15%，持续 0.4 秒。", 0.85},
+     "防御时，果冻让撞到它后仍存活、且未被减速的野怪减速最多 15%，持续 0.4 秒。", 0.85},
     {"laser", HyperTechnique::LaserPulse,
      "Attack fires a brief straight pulse up to 390 units, for 45% base contact damage against wild mobs.",
      "攻击时放出一道短促直线脉冲，射程 390 单位，对野怪造成基础接触伤害的 45%。", 0.45},
@@ -502,6 +502,9 @@ static_assert([] {
 }(), "Hyper technique IDs must be sorted and unique for binary search");
 
 inline constexpr HyperTechniqueInfo kApexTechniqueOverrides[] = {
+    {"cursor", HyperTechnique::CommandApex,
+     "Your own summons up to and including Apex follow your pointer.",
+     "自己的 Apex 及以下召唤物都能服从光标指挥。", 0},
     {"observer", HyperTechnique::Existing,
      "See 9.4 times the default width while retaining Mecha Missile tracking.",
      "可见范围宽度为默认的 9.4 倍，机甲导弹仍可锁定目标。", 9.4},
@@ -576,7 +579,7 @@ inline constexpr HyperTechniqueInfo kApexTechniqueOverrides[] = {
      "攻击时，加速花瓣原有的转速加成提高 28%。", 1.28},
     {"jelly", HyperTechnique::JellyWake,
      "While defending, Jelly slows a wild mob by up to 17% for 0.4 seconds if it survives and is not already slowed.",
-     "防御时，水母让撞到它后仍存活、且未被减速的野怪减速最多 17%，持续 0.4 秒。", 0.83},
+     "防御时，果冻让撞到它后仍存活、且未被减速的野怪减速最多 17%，持续 0.4 秒。", 0.83},
     {"lightning", HyperTechnique::WideArc,
      "Lightning searches 33% farther for its next target.",
      "闪电寻找下一个目标的距离增加 33%。", 1.33},
@@ -862,6 +865,9 @@ inline constexpr HyperTechniqueInfo kApexTechniqueOverrides[] = {
 };
 
 inline constexpr HyperTechniqueInfo kUniqueTechniqueOverrides[] = {
+    {"cursor", HyperTechnique::CommandApex,
+     "Your own summons up to and including Unique follow your pointer.",
+     "自己的唯一及以下召唤物都能服从光标指挥。", 0},
     {"antennae", HyperTechnique::WideSight, "See 11.6 times the default width.", "可见宽度提高到默认的 11.6 倍。", 11.6},
     {"observer", HyperTechnique::Existing, "See 10 times the default width.", "可见宽度提高到默认的 10 倍。", 10.0},
     {"paranormal_goggles", HyperTechnique::GhostSight, "Lose only 10% of your view.", "视野损失减至 10%。", 1.0 / 0.90},

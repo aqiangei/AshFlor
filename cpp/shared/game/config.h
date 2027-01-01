@@ -1438,8 +1438,17 @@ inline double baseRadiationRadius(const PetalConfig& config, Rarity rarity) {
            (config.radiation.radius + stardustGrowth + highTierStep * std::max(0, tier - 7));
 }
 
+inline constexpr double voidElementalDamageBonus(Rarity rarity) {
+    const int tier = ladderIndex(rarity);
+    return (tier + std::max(0, tier - rarityIndex(Rarity::Super)) * 6) / 100.0;
+}
+inline double voidElementalShieldPerSecond(Rarity rarity) {
+    return 2.5 * petalHealScale(rarity);
+}
 // Original boostUpwards / passiveBoost curves, expressed in native movement
 // units. These are directional additions, never multipliers of walking speed.
+
+
 inline constexpr double voidElementalSpeedBonus(Rarity rarity) {
     const int tier = ladderIndex(rarity);
     const int beyondSuper = std::max(0, tier - rarityIndex(Rarity::Super));
@@ -1904,8 +1913,7 @@ inline double palmLeafShieldPerSecond(Rarity rarity) { return 1.25 * petalHealSc
 
 inline bool petalIsCompass(const PetalConfig& config) { return config.id == "compass"; }
 
-/// A cursor walks its flower's pets of a LOWER tier to the pointer instead of
-/// letting them fight on their own (MobAiSystem::steerPet).
+/// petPointer resolves each control item's rank and input rules.
 inline bool petalControlsPets(const PetalConfig& config) { return config.id == "cursor" || config.id == "coordinate"; }
 // Shared by summoned bodies and the loadout stat preview.
 // Was 5.0 pre-1119; halved to 2.5 on 11-19. Partial restore toward player

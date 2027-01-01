@@ -1163,3 +1163,45 @@ TEST(shipped_wild_jellyfish_shock_players_in_range) {
         CHECK(sim.health(flower) < 1e9);
     }
 }
+
+TEST(simplified_explosion_keeps_the_outer_ring_only) {
+    constexpr int side = 320;
+    const auto camera = testsupport::frameCamera(side, kStrikeAt);
+    WorldRenderer renderer;
+    renderer.options.simplifyCombatEffects = true;
+    WorldView view;
+    view.setRealm(Realm::Overworld);
+    auto frame = [&]() {
+        Canvas canvas = Canvas::createVirtual(side, side);
+        renderer.draw(canvas, view, camera, kStrikeAt, 0.0);
+        return canvas.getImageData(0, 0, side, side);
+    };
+    const auto blank = frame();
+    ViewEvent event;
+    event.kind = net::EventKind::Explosion;
+    event.position = kStrikeAt;
+    event.radius = 160.0 / camera.zoom();
+    view.events().push_back(event);
+    renderer.ingestEvents(view);
+    renderer.update(0.5);
+    const auto simple = frame();
+    renderer.options.simplifyCombatEffects = false;
+    const auto doubleRing = frame();
+    int outer = 0, inner = 0;
+    for (int y = 0; y < side; ++y) for (int x = 0; x < side; ++x) {
+        const double r = std::hypot(x - 160, y - 160);
+        const int i = (y * side + x) * 4;
+        if (simple[i] != blank[i]) {
+            CHECK(std::abs(r - 80) < 6);
+            ++outer;
+        }
+        if (simple[i] != doubleRing[i]) {
+            CHECK(std::abs(r - 40) < 6);
+            ++inner;
+        }
+    }
+    CHECK(outer > 20);
+    CHECK(inner > 20);
+    renderer.update(0.6);
+    CHECK_EQ(testsupport::differingPixels(frame(), blank), 0);
+}

@@ -208,6 +208,9 @@ private:
     void updateSessionReplaced();
 
     void drawLogin(Canvas&, double time);
+    void drawModeration(Canvas&);
+    double moderationSentAt_ = -10;
+    bool moderationPressed_ = false;
     void drawLobby(Canvas&, double time);
     /// What the lobby becomes between Ready and the server's answer: the
     /// connecting screen's layout with "Loading..." under the title.
@@ -757,6 +760,7 @@ private:
     /// the screen and eases it back up again when the card goes away.
     double deathCardSlide_ = 0.0;
     double deathLootFirstRow_ = 0.0;
+    ui::TouchInspectDelay deathLootInspect_;
     // -- HUD -----------------------------------------------------------------
     /// When invulnerability last ended, in app seconds; negative before the
     /// first time it does. The health bar fades from the invulnerable colour
@@ -809,6 +813,7 @@ private:
         std::string name;
         bool rift;
         bool arcane;
+        bool practice = false;
     };
     std::vector<MinimapPortal> minimapPortals_;
     const MapData* minimapPortalMap_ = nullptr;
@@ -821,6 +826,9 @@ private:
     /// the single blocky rectangle on an otherwise crisp screen.
     double minimapDensity_ = 0.0;
     bool minimapExpanded_ = false;
+    double mapMagnification_ = 1.0;
+    Vec2 mapOffset_{}, mapDragAnchor_{};
+    bool mapDragging_ = false;
     bool minimapControlUsed_ = false;
     std::vector<std::int64_t> hudPanelTouches_;
     Rect bossBarToggle_{};

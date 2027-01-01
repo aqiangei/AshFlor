@@ -1,3 +1,4 @@
+#include <unordered_map>
 // The forge's other side: Absorb.
 //
 // florr's old web client (~/florr_images/client_old.wasm, archived from before
@@ -208,6 +209,7 @@ Vec2 AbsorbPanel::size(const Profile& profile) {
 }
 
 void AbsorbPanel::reopen() {
+    barKnown_ = false; // Resume at the current XP without replaying hidden frames.
     searchField_.blur();
     grid_.reset();
     heldPetal_ = kNoPetal;
@@ -225,13 +227,6 @@ void AbsorbPanel::updateSession(const NetClient& net) {
     if (account_ == account) return;
     *this = AbsorbPanel{};
     account_ = account;
-}
-
-std::uint32_t AbsorbPanel::staged(std::uint16_t petalIndex, Rarity rarity) const {
-    for (const Staged& s : staged_) {
-        if (s.petalIndex == petalIndex && s.rarity == rarity) return s.count;
-    }
-    return 0;
 }
 
 void AbsorbPanel::stage(const Profile& profile, std::uint16_t petalIndex, Rarity rarity,
@@ -255,9 +250,8 @@ void AbsorbPanel::stepBar(const std::string& account, double totalXp, double dtM
     const LevelProgress now = levelFromTotalXp(totalXp);
     const double fraction =
         now.xpForNext > 0.0 ? clamp(now.xpIntoLevel / now.xpForNext, 0.0, 1.0) : 0.0;
-    // Another account, or the first look: the bar starts where the account
-    // stands rather than climbing to it.
-    if (!barKnown_ || account != barAccount_) {
+    // Only animate one level gained while this panel is visible.
+    if (!barKnown_ || account != barAccount_ || now.level < barLevel_ || now.level > barLevel_ + 1) {
         barKnown_ = true;
         barAccount_ = account;
         barLevel_ = now.level;
@@ -272,7 +266,7 @@ void AbsorbPanel::stepBar(const std::string& account, double totalXp, double dtM
         barFill_ -= barFill_ * step;
         if (barFill_ < 0.001) barFlash_ = false;
     } else if (now.level > barLevel_) {
-        // Behind the account: fill to the end, one level at a time.
+        // Animate the last step of a single level gain.
         barFill_ += (1.0 - barFill_) * step;
         if (barFill_ > 0.999) {
             barFlash_ = true;
@@ -350,8 +344,16 @@ bool AbsorbPanel::render(MenuContext& ctx) {
     // those petals are the server's, and a profile landing a frame before the
     // answer would empty the ring under its own burst.
     if (!waiting_ && !bulkSelected_) {
-        for (Staged& s : staged_) {
-            s.count = std::min(s.count, profile.stackCount(s.petalIndex, s.rarity));
+        if (staged_.size() > 16) {
+            std::unordered_map<std::uint32_t, std::uint32_t> owned;
+            owned.reserve(profile.inventory.size());
+            for (const auto& stack : profile.inventory)
+                owned.emplace(absorbStackKey(stack.petalIndex, stack.rarity), stack.count);
+            for (Staged& s : staged_)
+                s.count = std::min(s.count, owned[absorbStackKey(s.petalIndex, s.rarity)]);
+        } else {
+            for (Staged& s : staged_)
+                s.count = std::min(s.count, profile.stackCount(s.petalIndex, s.rarity));
         }
         staged_.erase(std::remove_if(staged_.begin(), staged_.end(),
                                      [](const Staged& s) { return s.count == 0; }),
@@ -376,23 +378,29 @@ bool AbsorbPanel::render(MenuContext& ctx) {
     // --- the ring --------------------------------------------------------------
     // A stack taken back leaves the way the craft ring's do; one staged since
     // last frame lands at the slot's centre and makes its way out to its place.
-    for (auto it = ring_.begin(); it != ring_.end();) {
-        const bool kept = std::any_of(staged_.begin(), staged_.end(), [&](const Staged& s) {
-            return absorbStackKey(s.petalIndex, s.rarity) == it->key;
-        });
-        if (kept) {
-            ++it;
-            continue;
+    // Snapshot before drawing. Keep tile order and animation state across frames.
+    struct Selection { std::uint32_t count; bool shown; };
+    std::unordered_map<std::uint32_t, Selection> selected;
+    selected.reserve(staged_.size());
+    for (const auto& s : staged_)
+        selected.emplace(absorbStackKey(s.petalIndex, s.rarity), Selection{s.count, false});
+    const auto staged = [&](std::uint16_t index, Rarity tier) {
+        const auto it = selected.find(absorbStackKey(index, tier));
+        return it == selected.end() ? 0u : it->second.count;
+    };
+    ring_.erase(std::remove_if(ring_.begin(), ring_.end(), [&](const RingTile& tile) {
+        auto it = selected.find(tile.key);
+        if (it != selected.end()) {
+            it->second.shown = true;
+            return false;
         }
-        if (it->side > 0.0) fx_.vanish(it->centre, it->side, it->tile);
-        it = ring_.erase(it);
-    }
+        if (tile.side > 0.0) fx_.vanish(tile.centre, tile.side, tile.tile);
+        return true;
+    }), ring_.end());
     for (const Staged& s : staged_) {
-        if (bulkSelected_) break;  // A bulk preview uses a count, not a ring of hundreds of tiles.
-        const std::uint32_t key = absorbStackKey(s.petalIndex, s.rarity);
-        const bool shown = std::any_of(ring_.begin(), ring_.end(),
-                                       [&](const RingTile& t) { return t.key == key; });
-        if (shown) continue;
+        if (bulkSelected_) break;
+        const auto key = absorbStackKey(s.petalIndex, s.rarity);
+        if (std::exchange(selected.at(key).shown, true)) continue;
         RingTile tile;
         tile.key = key;
         tile.tile.petalIndex = s.petalIndex;
@@ -421,7 +429,14 @@ bool AbsorbPanel::render(MenuContext& ctx) {
     fx_.drawGrains(canvas, dtMs);
     fx_.drawVanishing(canvas, ctx.sprites, dtMs);
 
-    const std::size_t count = ring_.size();
+    constexpr std::size_t pageSize = 10;
+    const auto pages = (ring_.size() + pageSize - 1) / pageSize;
+    if (previewPage_ >= pages) previewPage_ = 0;
+    const auto first = previewPage_ * pageSize;
+    const auto count = std::min(pageSize, ring_.size() - first);
+    const bool paged = pages > 1;
+    for (std::size_t i = 0; i < ring_.size(); ++i)
+        if (i < first || i >= first + count) ring_[i].side = 0.0;
     const double place = settle(0.8, dtMs);
     const double grow = settle(0.7, dtMs);
     const double shrink = 1.0 - kRingShrink * disc_;
@@ -430,22 +445,23 @@ bool AbsorbPanel::render(MenuContext& ctx) {
                                          kShudderRadius * std::sin(kPi * shudder_));
     std::optional<std::uint32_t> overTile;
     for (std::size_t i = 0; i < count; ++i) {
-        RingTile& t = ring_[i];
+        RingTile& t = ring_[first + i];
         // On the ring once there are two; held where it is while an absorb is
         // out, so nothing slides about under the shudder.
         Vec2 target{0.0, 0.0};
-        if (count > 1) {
+        if (count > 1 || paged) {
             target = waiting_ ? t.at
                               : Vec2::fromAngle(kTau * static_cast<double>(i) /
                                                     static_cast<double>(count),
-                                                kRingRadius);
+                                                paged ? 52.0 : kRingRadius);
         }
-        t.at += (target - t.at) * place;
+        if (paged) t.at = target;
+        else t.at += (target - t.at) * place;
         t.grow += (1.0 - t.grow) * grow;
 
         const bool growing = t.grow < 0.99999;
         const double turn = growing ? -kTau * t.grow : 0.0;
-        const double scale = shrink * t.grow;
+        const double scale = (paged ? 0.34 : shrink) * t.grow;
         const Vec2 offset = shudder + Vec2{kTileNudge, kTileNudge} * swell;
         t.centre = slot + t.at + turned(offset, turn) * scale;
         t.side = kSlotSide * scale * swell;
@@ -459,6 +475,13 @@ bool AbsorbPanel::render(MenuContext& ctx) {
         ItemTile drawn = t.tile;
         drawn.alpha = clamp(t.grow, 0.0, 1.0);
         if (t.side > 0.0) drawSlotTile(canvas, ctx.sprites, t.centre, t.side, turn, drawn);
+    }
+
+    const Rect prev{slot.x - 32, slot.y - 12, 28, 24};
+    const Rect next{slot.x + 4, slot.y - 12, 28, 24};
+    if (paged && !waiting_) {
+        drawSlotButton(canvas, prev, "<", 0x5A9FDBu, prev.contains(mouse), false);
+        drawSlotButton(canvas, next, ">", 0x5A9FDBu, next.contains(mouse), false);
     }
 
     // --- the button --------------------------------------------------------------
@@ -508,6 +531,12 @@ bool AbsorbPanel::render(MenuContext& ctx) {
                         batch.h + kButtonBorder};
     const bool canBatch = !waiting_;
     const auto whitelist = resolveAbsorbWhitelist(ctx.settings);
+    auto& blacklist = ctx.settings.absorbBlacklist;
+    std::unordered_set<std::uint16_t> exclusions;
+    for (const auto& id : blacklist) {
+        const auto index = content().petalIndex(id);
+        if (index != kInvalidIndex) exclusions.insert(index);
+    }
     const Rect whitelistButton{panel.x + 20.0, button.y, 112.0, button.h};
     const bool overWhitelist = !waiting_ && staged_.empty() && whitelistButton.contains(mouse);
     const Rect exclusionsButton{whitelistButton.x, whitelistButton.y - button.h - 7.0,
@@ -530,9 +559,10 @@ bool AbsorbPanel::render(MenuContext& ctx) {
                      panelLabel(12.0, Align::Centre, Baseline::Middle), 1.0);
     };
     drawFlorrButton(canvas, whitelistButton,
-                    ctx.settings.absorbWhitelistEnabled ? 0x397566u : 0x53778Bu, kButtonBorder, kButtonRadius,
+                    editingExclusions_ ? 0xAC5148u : ctx.settings.absorbWhitelistEnabled ? 0x397566u : 0x53778Bu, kButtonBorder, kButtonRadius,
                     overWhitelist, overWhitelist && mouseDown);
-    const std::string whitelistLabel = ctx.settings.absorbWhitelistEnabled
+    const std::string whitelistLabel = editingExclusions_ ? trEnZh("Clear list", "清空黑名单")
+        : ctx.settings.absorbWhitelistEnabled
         ? std::string(trEnZh("List: ", "白名单：")) + std::to_string(whitelist.size())
         : trEnZh("Whitelist", "白名单");
     outlinedText(canvas, whitelistLabel, whitelistButton.x + whitelistButton.w * 0.5,
@@ -542,7 +572,7 @@ bool AbsorbPanel::render(MenuContext& ctx) {
                     editingExclusions_ ? 0xA36849u : 0x53778Bu, kButtonBorder, kButtonRadius,
                     overExclusions, overExclusions && mouseDown);
     const std::string exclusionLabel = std::string(trEnZh("Bulk exclusions: ", "批选黑名单：")) +
-                                       std::to_string(absorbExclusions_.size());
+                                       std::to_string(exclusions.size());
     outlinedText(canvas, exclusionLabel, exclusionsButton.x + exclusionsButton.w * 0.5,
                  exclusionsButton.y + exclusionsButton.h * 0.5,
                  panelLabel(12.0, Align::Centre, Baseline::Middle), 1.0);
@@ -637,10 +667,21 @@ bool AbsorbPanel::render(MenuContext& ctx) {
         for (const Staged& s : staged_) count += s.count;
         xpBreakdown = std::string(trEnZh("Batch: ", "已批选：")) + stackCountText(count) +
                       trEnZh(" petals, +", " 个花瓣，+") + florrShort(plannedXp) + " XP";
+        if (absorbXpScale(profile.skills) > 1.0)
+        {
+            const auto display = [](double xp) { return xp < 1000000.0 ? formatWhole(xp) : florrShort(xp); };
+            xpBreakdown = stackCountText(count) + trEnZh(" petals: ", " 个：") +
+                          display(units) + trEnZh(" + talent ", " + 天赋 ") +
+                          display(plannedXp - units) + " XP";
+        }
     } else if (!staged_.empty() && absorbXpScale(profile.skills) > 1.0) {
         xpBreakdown = std::string(trEnZh("Base ", "基础 ")) + florrShort(units) +
                       trEnZh(" + talent ", " + 天赋 ") + florrShort(plannedXp - units) + " XP";
     }
+    if (paged)
+        xpBreakdown = std::to_string(previewPage_ + 1) + "/" + std::to_string(pages) +
+            trEnZh(" · All stacks: ", " · 全选合计：") + std::to_string(staged_.size()) +
+            trEnZh(" · +", " 叠 · +") + florrShort(plannedXp) + " XP";
     outlinedText(canvas, xpBreakdown, centreX, panel.y + kLine1Y,
                  panelLabel(kLineSize, Align::Centre, Baseline::Middle), 1.0);
     // A refusal says why where the warning stands, for as long as it is news.
@@ -684,22 +725,26 @@ bool AbsorbPanel::render(MenuContext& ctx) {
             cell.count = owned > inSlot ? owned - inSlot : 0;
             cell.greyed =
                 !knownPetal(petalIndex) || !absorbable(content().petal(petalIndex), rarity);
-            if (editingExclusions_ && absorbExclusions_.count(petalIndex) && cell.count > 0)
+            if (editingExclusions_ && exclusions.count(petalIndex) && cell.count > 0)
                 cell.badge = "× " + stackCountText(cell.count);
             else if (ctx.settings.absorbWhitelistEnabled && whitelist.count(petalIndex) && cell.count > 0)
                 cell.badge = "✓ " + stackCountText(cell.count);
             else if (cell.count > 1) cell.badge = "x" + stackCountText(cell.count);
             return cell;
-        }, expanded_, &inspected, {}, &filter, expanded_);
+        }, true, &inspected, {}, &filter, expanded_);
     if (inspected.petalIndex != kNoPetal && !ctx.scrollbarOwnsPointer &&
         bulkAbsorbProtectedStacks(profile).count(absorbStackKey(inspected.petalIndex, inspected.rarity)) != 0) {
         TooltipLine message{trEnZh("Bulk absorb keeps this tier because a loadout or saved preset uses it.",
                                    "当前配装或预设含此品质，批量吸收会保留整叠。"), 12.0};
         message.maxWidth = 230.0;
         const std::vector<TooltipLine> lines{message};
-        const auto size = measureTooltip(lines);
-        const auto at = tooltipAnchor(inspected.bounds, size, canvas.width(), canvas.height());
-        paintTooltip(canvas, at.x, at.y, lines);
+        if (ctx.window.pointerIsTouch()) {
+            paintTouchCard(canvas, inspected.bounds, lines);
+        } else {
+            const auto size = measureTooltip(lines);
+            const auto at = tooltipAnchor(inspected.bounds, size, canvas.width(), canvas.height());
+            paintTooltip(canvas, at.x, at.y, lines);
+        }
     }
 
     // --- input -------------------------------------------------------------------
@@ -743,6 +788,13 @@ bool AbsorbPanel::render(MenuContext& ctx) {
         refusal_.clear();
         return true;
     }
+    if (overWhitelist && editingExclusions_) {
+        blacklist.clear();
+        ctx.settings.settingsDirty = true;
+        refusal_.clear();
+        heldPetal_ = kNoPetal;
+        return true;
+    }
     if (overWhitelist) {
         ctx.settings.absorbWhitelistEnabled = !ctx.settings.absorbWhitelistEnabled;
         editingExclusions_ = false;
@@ -770,7 +822,7 @@ bool AbsorbPanel::render(MenuContext& ctx) {
             const Rarity ceiling = (overTierBatch || overThroughTier) ? bulkTier_
                 : (overEternalBatch ? Rarity::Unique : Rarity::Rare);
             const Rarity floor = overTierBatch ? bulkTier_ : Rarity::Common;
-            const auto counts = bulkAbsorbCounts(profile, content(), ceiling, allowed, floor, &absorbExclusions_);
+            const auto counts = bulkAbsorbCounts(profile, content(), ceiling, allowed, floor, &exclusions);
             if (counts.empty() || counts.size() > kMaxAbsorbStacks) {
                 refusal_ = counts.empty() ? trEnZh("No eligible spare petals.", "所选品质范围内没有可批选的重复花瓣。")
                                           : trEnZh("Too many stacks for one batch.", "可选种类过多，请分开吸收。");
@@ -787,7 +839,7 @@ bool AbsorbPanel::render(MenuContext& ctx) {
     }
     if (overButton) {
         if (bulkSelected_) {
-            const auto counts = bulkAbsorbCounts(profile, content(), Rarity::Unique, allowed, Rarity::Common, &absorbExclusions_);
+            const auto counts = bulkAbsorbCounts(profile, content(), Rarity::Unique, allowed, Rarity::Common, &exclusions);
             for (const Staged& s : staged_) {
                 const auto at = counts.find(absorbStackKey(s.petalIndex, s.rarity));
                 if (at != counts.end() && at->second >= s.count) continue;
@@ -836,6 +888,10 @@ bool AbsorbPanel::render(MenuContext& ctx) {
         return true;
     }
     if (bulkSelected_) return true;
+    if (paged && !waiting_ && (prev.contains(mouse) || next.contains(mouse))) {
+        previewPage_ = (previewPage_ + (prev.contains(mouse) ? pages - 1 : 1)) % pages;
+        return true;
+    }
     if (overTile) {
         // The whole stack back, florr's way.
         staged_.erase(std::remove_if(staged_.begin(), staged_.end(),
@@ -850,7 +906,12 @@ bool AbsorbPanel::render(MenuContext& ctx) {
     }
     if (hovered) {
         if (editingExclusions_) {
-            if (!absorbExclusions_.erase(hovered->petalIndex)) absorbExclusions_.insert(hovered->petalIndex);
+            const auto& id = content().petal(hovered->petalIndex).id;
+            if (exclusions.count(hovered->petalIndex))
+                blacklist.erase(std::remove(blacklist.begin(), blacklist.end(), id), blacklist.end());
+            else
+                blacklist.push_back(id);
+            ctx.settings.settingsDirty = true;
             refusal_.clear();
             return true;
         }

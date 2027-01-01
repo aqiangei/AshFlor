@@ -328,7 +328,7 @@ constexpr Pair kNameTr[] = {
     {"Sparkle Petal", "闪光花瓣"},
     {"Spider", "蜘蛛"},
     {"Spider Egg", "蜘蛛蛋"},
-    {"Splitter", "分裂器"},
+    {"Splitter", "灵魂分裂"},
     {"Sponge", "海绵"},
     {"Sponge Egg", "海绵蛋"},
     {"Square", "方块"},
@@ -460,6 +460,7 @@ std::string localizePlain(std::string text) {
         {"You are not in a squad.", "你不在小队中。"},
         {"You cannot invite yourself.", "不能邀请自己。"},
         {"No other players are nearby.", "附近没有其他玩家。"},
+        {"No matching guild members.", "本公会没有匹配的成员。"},
         {"You are not in a guild.", "你不在公会中。"},
         {"You were revived.", "你已复活。"},
         {"Rift is entered through the portals in Garden, Desert or Jungle. /rift shows the schedule.",
@@ -501,7 +502,7 @@ std::string localizePlain(std::string text) {
         swap(" petal at a lower rarity", " 枚花瓣使用较低品质");
         swap(" petals not found", " 枚花瓣缺失");
         swap(" petal not found", " 枚花瓣缺失");
-        return "已切换配装 " + detail + "。保存的天赋点数超出当前预算，已保留当前天赋。";
+        return "已切换配装 " + detail + "。当前点数不够用这套预设，已保留当前天赋。调好天赋后，长按原配装格保存。";
     }
     if (text.rfind(loaded, 0) == 0 && endsWith(text, ".")) {
         std::string detail = text.substr(loaded.size(), text.size() - loaded.size() - 1);
@@ -585,13 +586,16 @@ std::string announcedPetalName(const std::string& id, const std::string& name) {
         if (index < content().petalCount()) {
             const auto& petal = content().petal(index);
             const bool legacyFrozenBlueberries = id == "arctic_blueberries" && name == "Blueberries";
-            if (petal.name == name || legacyFrozenBlueberries)
+            if (petal.name == name || legacyFrozenBlueberries ||
+                (id == "arctic_stick" && name == "Stick") ||
+                (id == "void_eyeball" && name == "Eyeball"))
                 return petalNameTr(petal.id, petal.name.c_str());
         }
         return nameTr(name);
     }
     // Before the frozen variant was renamed, this label identified either petal.
-    if (name == "Blueberries") return name;
+    if (name == "Blueberries" || name == "Stick") return name;
+    if (name == "Eyeball") return petalNameTr("void_eyeball", "Farseeing Eye");
     // Old chat history has only the English name. Treat a shared name as
     // ambiguous rather than choosing a different petal's translation.
     const PetalConfig* match = nullptr;
@@ -786,13 +790,17 @@ std::string localizeMarkupAware(std::string text) {
                 // rest may be "!", " somewhere!", " in MAP!", " by MARKUP", " by MARKUP!</b>" already cut
                 std::string zhBody;
                 if (std::string(enVerb) == " has spawned") {
-                    if (startsWith(rest, " somewhere in Prestige II!")) {
+                    if (startsWith(rest, " somewhere in Prestige III!")) {
+                        zhBody = entity + " 已在声望 III 的某处生成！";
+                    } else if (startsWith(rest, " somewhere in Prestige II!")) {
                         zhBody = entity + " 已在声望 II 的某处生成！";
                     } else if (startsWith(rest, " somewhere in Prestige I!")) {
                         zhBody = entity + " 已在声望 I 的某处生成！";
                     } else if (startsWith(rest, " somewhere")) {
                         zhBody = entity + (startsWith(rest, " somewhere in Prestige")
                             ? " 已在声望层的某处生成！" : " 已在某处生成！");
+                    } else if (startsWith(rest, " in Prestige III!")) {
+                        zhBody = entity + " 已在声望 III 生成！";
                     } else if (startsWith(rest, " in Prestige II!")) {
                         zhBody = entity + " 已在声望 II 生成！";
                     } else if (startsWith(rest, " in Prestige I!")) {
@@ -905,6 +913,9 @@ std::string localizeMarkupAware(std::string text) {
 } // namespace
 
 std::string localizeChatText(std::string text) {
+    if (!zh() && startsWith(text, "Loaded loadout ") &&
+        endsWith(text, ". Current talents kept: the saved talents cost too many points."))
+        return text + " Adjust talents, then hold the same preset tile to save.";
     if (!zh() || text.empty()) return text;
     constexpr char batchCraftPrefix[] = "一键合成完成：本次各档产出 ";
     if (startsWith(text, batchCraftPrefix)) {

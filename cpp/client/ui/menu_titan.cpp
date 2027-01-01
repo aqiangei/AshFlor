@@ -186,7 +186,7 @@ bool TitanPanel::render(MenuContext& ctx) {
         }
     }
     const bool forged = phase_ == Phase::Result && knownPetal(resultPetal_);
-    motion_.stepRoll(dtMs, phase_ == Phase::Forging, forged, kSpinTarget, kSpinRate, kSpinRate);
+    motion_.stepRoll(dtMs, phase_ == Phase::Forging && offeredPetal_ != kNoPetal, forged, kSpinTarget, kSpinRate, kSpinRate);
 
     // The slot cannot hold five the account no longer has, nor a petal it now
     // holds at universal -- but never while a forge is out: those five are the
@@ -330,7 +330,7 @@ bool TitanPanel::render(MenuContext& ctx) {
             text(canvas, "→", mid, recipe.y + 61, caption);
             caption.size = 13;
             text(canvas, "背包持有 " + stackCountText(owned), fromX, recipe.y + 112, caption);
-            text(canvas, !holder ? "查询中" : wait > 0 ? "保护剩余 " + std::to_string(int(std::ceil(wait / 60000))) + " 分钟" : "可争夺", toX, recipe.y + 112, caption);
+            text(canvas, !holder ? "查询中" : wait > 0 ? "保护剩余 " + std::to_string(int(std::ceil(wait / 60000))) + " 分钟" : "争夺后保护 " + std::to_string(ctx.net.nextProtectionHours(query)) + " 小时", toX, recipe.y + 112, caption);
             const Rect action{mid - 115, recipe.bottom() + 15, 230, 42};
             bool held = profile.stackCount(stagedPetal_, Rarity::Zenith) > 0;
             for (const auto& slot : profile.loadout)
@@ -351,7 +351,7 @@ bool TitanPanel::render(MenuContext& ctx) {
             }
         } else {
             line.lineY = panel.y + 198;
-            drawSlotLine(canvas, line, "从下方背包选择 Apex 花瓣");
+            drawSlotLine(canvas, line, "选择 Apex 花瓣，未持有也可搜索查价");
         }
         if (!uniqueHammer_) {
             const auto pick = grid_.render(ctx, card, kTitanSkin, Rarity::Ascendant, kColumns, kGridTop,
@@ -361,7 +361,7 @@ bool TitanPanel::render(MenuContext& ctx) {
                     cell.greyed = !petalForgesToZenith(content(), index);
                     cell.badge = "x" + stackCountText(count);
                     return cell;
-                }, search_);
+                }, search_, true);
             if (ctx.pressed() && pick && !pick->greyed) {
                 stagedPetal_ = pick->petalIndex;
                 approvedCost_ = 0;
@@ -371,9 +371,13 @@ bool TitanPanel::render(MenuContext& ctx) {
             const double reload = profile.skills.reloadScale() * (1.0 - barReloadCut(
                 content(), [&](int i) { return profile.equipped(content(), i); }, &profile.skills));
             const auto lines = petalTooltipLines(stagedPetal_, Rarity::Zenith, profile.skills, reload);
-            const auto size = measureTooltip(lines, 0.0, 0.0, ctx.altMode);
-            const auto at = tooltipAnchor(preview, size, canvas.width(), canvas.height());
-            paintTooltip(canvas, at.x, at.y, lines, 0.0, 0.0, ctx.altMode);
+            if (ctx.window.pointerIsTouch()) {
+                paintTouchCard(canvas, preview, lines, ctx.altMode);
+            } else {
+                const auto size = measureTooltip(lines, 0.0, 0.0, ctx.altMode);
+                const auto at = tooltipAnchor(preview, size, canvas.width(), canvas.height());
+                paintTooltip(canvas, at.x, at.y, lines, 0.0, 0.0, ctx.altMode);
+            }
         }
         return !(ctx.pressed() && card.close.contains(mouse));
     }
@@ -619,7 +623,12 @@ bool TitanPanel::render(MenuContext& ctx) {
         if (confirmBatch_ && canBatch)
             drawSlotLine(canvas, line, std::to_string(batch.cost) + (hyperBatch ? " 同种永恒 → " : " 个超级 → ") +
                          std::to_string(batch.quantity) + (hyperBatch ? " 永久超凡" : " 个永久永恒"));
-        else drawSlotLine(canvas, line, "本次消耗：" + std::to_string(costOf(stagedPetal_)) + (apexHammer_ ? " 个 Apex 碎片，成功率100%" : eternalInput ? " 个同种永恒，成功率100%" : " 个同种超级，成功率100%"));
+        else {
+            const auto hours = contested && holder ? ctx.net.nextProtectionHours(quoteIndex(stagedPetal_)) : 0;
+            const std::string material = apexHammer_ ? " 个 Apex 碎片" : eternalInput ? " 个同种永恒" : " 个同种超级";
+            drawSlotLine(canvas, line, "本次消耗：" + std::to_string(costOf(stagedPetal_)) + material +
+                         "，成功率100%" + (hours ? "，争夺后保护 " + std::to_string(hours) + " 小时" : ""));
+        }
     }
 
     if (contested && knownPetal(stagedPetal_)) {
@@ -646,7 +655,9 @@ bool TitanPanel::render(MenuContext& ctx) {
     }
 
     // --- the grid ----------------------------------------------------------
-    // Same-kind Super stacks; each cell uses its own persistent forge price.
+    // Restrict dedicated hammer recipes before scrolling and hit testing.
+    std::optional<std::uint16_t> only;
+    if (apexHammer_ || (!eternalInput && !eternalFragment_)) only = content().petalIndex("fragment");
     const std::optional<SlotTierGrid::Pick> hovered = grid_.render(
         ctx, card, kTitanSkin, inputTier, kColumns, kGridTop,
         [&](std::uint16_t petalIndex, std::uint32_t owned) {
@@ -661,7 +672,7 @@ bool TitanPanel::render(MenuContext& ctx) {
             // A lone petal carries no badge, as in the inventory.
             if (cell.count > 1) cell.badge = "x" + stackCountText(cell.count);
             return cell;
-        }, search_);
+        }, search_, false, only);
 
     // Tiles on their way out go over everything but the words.
     motion_.drawVanishing(canvas, ctx.sprites, dtMs);

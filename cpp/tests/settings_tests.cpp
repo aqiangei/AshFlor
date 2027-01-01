@@ -272,6 +272,13 @@ TEST(the_hide_other_petals_and_pets_switches_survive_the_settings_file) {
     // Off until the player turns them on: a fresh client draws everybody's.
     ClientSettings fresh;
     CHECK(!fresh.render.hideOtherProjectiles);
+    CHECK(!fresh.render.hideOwnProjectiles);
+    ClientSettings mine, restored;
+    mine.render.hideOwnProjectiles = true;
+    CHECK(mine.save(path));
+    CHECK(restored.load(path));
+    CHECK(restored.render.hideOwnProjectiles);
+    CHECK(!restored.render.hideOtherProjectiles && !restored.render.hideOwnPetals);
     ClientSettings shots, loaded;
     shots.render.hideOtherProjectiles = true;
     CHECK(shots.save(path));

@@ -990,7 +990,9 @@ TEST(dashboard_requests_are_billed_like_the_console_commands_they_stand_in_for) 
         helper.adminControl(id, "visitor");
         helper.adminRelease();
     }
-    h.step(10, all);
+    // At 20 Hz ten ticks already refill one full command. Check the
+    // refusal before that boundary, then check recovery below.
+    h.step(7, all);
     const int notices = steeringNotices();
     CHECK(notices > 0);
     CHECK(notices <= 12);

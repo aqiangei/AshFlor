@@ -48,6 +48,14 @@ namespace flix {
 using namespace flix::ui;
 
 namespace {
+// Only the painted count changes. Keep the grid and authoritative inventory intact.
+std::uint32_t inventoryVisibleStack(const DragState& drag, std::uint16_t index,
+                                    Rarity tier, std::uint32_t count, bool catalog) {
+    if (catalog || !count || drag.source != DragState::Source::Inventory ||
+        drag.petalIndex != index || drag.rarity != tier) return count;
+    return count - 1;
+}
+
 
 /// The stack toggle's knob: a quarter of the way per 60 fps frame, the
 /// browser's rate.
@@ -89,16 +97,8 @@ constexpr double kControlsRightPad = 22.0;
 constexpr double kToggleLabelSize = 16.0;
 constexpr double kSectionLabelSize = 15.0;
 
-/// The height the scroll range, the cull and the scrollbar are all measured
-/// against. Deliberately the panel's own bottom padding rather than the
-/// kMenuBorder the content is CLIPPED to: the wider strip is reserved, so the
-/// last few units of the clip rect are never scrolled into.
-///
-/// Sized past a single cell so a trailing row that would otherwise sit flush
-/// against the panel's floor -- and read as stacked on the row above -- is
-/// pushed into the scroll range instead. Smaller than this and a short bag
-/// still fits without a thumb; at one cell the thumb appears as soon as a
-/// second row would crowd the bottom.
+/// Keep one row of end padding for the scrollbar and final scroll position.
+/// Painting and pointer input use the full clipped viewport.
 constexpr double kViewBottomPad = kCellSize + kCellGap;
 
 /// One wheel notch is a raw ~100px deltaY in the browser; SDL reports ±1, so
@@ -152,7 +152,7 @@ struct Grid {
 /// one inventory panel in the client, so one timer is the right number.
 TooltipDelay tooltipDelay;
 TooltipDelay runLootTooltipDelay;
-TouchInspectDelay runKillTouchInspect;
+TouchInspectDelay runListTouchInspect;
 
 std::vector<ui::TooltipLine> runKillTooltipLines(const NetClient::RunKill& kill, int orbTier) {
     const auto& mob = content().mob(kill.mobIndex);
@@ -222,7 +222,7 @@ bool matchesSearch(std::uint16_t petalIndex, const std::string& needle) {
     if (needle.empty()) return true;
     const PetalConfig& config = content().petal(petalIndex);
     const std::string name = titleCase(config.name);
-    const std::string english = lowerCase(name);
+    const std::string english = lowerCase(petalNameEn(config.id, name.c_str()));
     return lowerCase(petalNameTr(config.id, name.c_str())).find(needle) != std::string::npos ||
            english.find(needle) != std::string::npos ||
            lowerCase(config.id).find(needle) != std::string::npos ||
@@ -284,7 +284,7 @@ void layoutRun(Grid& grid, const std::vector<Cell>& entries, double left, double
 /// build's speed boosts, health potions and shields became powder, roses and
 /// shells where an account loads (server/db.cpp).
 using InventoryCounts = std::vector<std::array<std::uint32_t, kRarityCount>>;
-enum class InventorySort { Default, Quantity, Reload };
+enum class InventorySort { Default, Quantity, Reload, Durability, EnglishName };
 
 InventoryCounts snapshotInventoryCounts(const Profile& profile) {
     InventoryCounts counts(content().petalCount());
@@ -311,7 +311,6 @@ std::vector<TooltipLine> inventoryQuantityLines(const Profile& profile, const Ce
 }
 
 Grid buildGrid(const Profile& profile, double innerWidth, bool stacked, InventorySort sort,
-               const InventoryCounts& order,
                const std::string& needle, const std::vector<bool>* dropTypes) {
     const auto query = parseCraftSearch(needle);
     const int highestTier = query.rarity ? rarityIndex(*query.rarity) : kRarityCount - 1;
@@ -324,29 +323,33 @@ Grid buildGrid(const Profile& profile, double innerWidth, bool stacked, Inventor
     };
 
     const auto layoutEntries = [&](std::vector<Cell>& entries) {
-        if (sort == InventorySort::Reload) {
-            const auto reloadTime = [](const Cell& cell) {
+        if (sort == InventorySort::EnglishName) {
+            // Internal IDs can differ from the English names shown on the cards.
+            std::vector<std::string> names(content().petalCount());
+            for (const Cell& cell : entries) {
+                const auto& petal = content().petal(cell.petalIndex);
+                names[cell.petalIndex] = lowerCase(titleCase(petalNameEn(petal.id, petal.name.c_str())));
+            }
+            std::stable_sort(entries.begin(), entries.end(), [&](const Cell& a, const Cell& b) {
+                return names[a.petalIndex] < names[b.petalIndex];
+            });
+        } else if (sort == InventorySort::Reload || sort == InventorySort::Durability) {
+            const auto sortValue = [sort](const Cell& cell) {
+                if (sort == InventorySort::Durability)
+                    return -static_cast<double>(content().petalStats(cell.petalIndex, cell.rarity).health);
                 return content().petal(cell.petalIndex).noPhysics
                     ? std::numeric_limits<double>::infinity()
                     : content().petalStats(cell.petalIndex, cell.rarity).reloadMillis;
             };
             std::stable_sort(entries.begin(), entries.end(), [&](const Cell& a, const Cell& b) {
-                return reloadTime(a) < reloadTime(b);
+                const double av = sortValue(a), bv = sortValue(b);
+                return av == bv ? a.petalIndex < b.petalIndex : av < bv;
             });
         } else if (sort == InventorySort::Quantity) {
-            const auto initialCount = [&](const Cell& cell) {
-                const auto& counts = order[cell.petalIndex];
-                if (!stacked || query.rarity) return counts[rarityIndex(cell.rarity)];
-                for (int tier = highestTier; tier >= lowestTier; --tier) {
-                    if (counts[tier] != 0) return counts[tier];
-                }
-                return std::uint32_t{0};
-            };
-            std::stable_sort(entries.begin(), entries.end(), [&](const Cell& a, const Cell& b) {
-                const auto beforeA = initialCount(a);
-                const auto beforeB = initialCount(b);
-                if (beforeA == 0 && beforeB == 0) return a.count > b.count;
-                return beforeA > beforeB;
+            // Compare the quantity printed on this card. In stacked mode
+            // the displayed tier can change when its last copy is equipped.
+            std::stable_sort(entries.begin(), entries.end(), [](const Cell& a, const Cell& b) {
+                return a.count > b.count;
             });
         }
         layoutRun(grid, entries, kGridPadding, innerWidth, y);
@@ -462,6 +465,7 @@ std::string tooltipStatNumber(double value) {
 std::string compactCombatStat(double value) {
     if (std::abs(value) < 0.01) return tooltipStatNumber(value);
     const double rounded = std::round(value * 100.0) / 100.0;
+    if (language() == Language::Zh) return std::abs(rounded) < 9999.5 ? tooltipStatNumber(rounded) : abbreviate(rounded);
     if (std::abs(rounded) < 1000.0) return tooltipStatNumber(rounded);
     for (double unit : {1e6, 1e9, 1e12})
         if (std::abs(rounded) >= unit * 0.99995 && std::abs(rounded) < unit)
@@ -550,6 +554,16 @@ std::string colourMarkup(const std::string& text, std::uint32_t rgb) {
 } // namespace
 
 namespace ui {
+
+std::uint64_t inventoryTileVariant(std::uint16_t index, Rarity rarity, std::uint32_t badge) {
+    // Scrolling paints live text. Settled frames must reuse only the matching name mode.
+    const auto lang = language();
+    const bool previous = lang == Language::Zh && usePreviousPetalNames();
+    return (std::uint64_t{badge} << 32) | (std::uint64_t{previous} << 31) |
+           (static_cast<std::uint64_t>(lang) << 24) |
+           (static_cast<std::uint64_t>(rarity) << 16) | index;
+}
+
 
 void appendDnaLuckTooltip(std::vector<TooltipLine>& lines, std::uint16_t petalIndex, const NetClient& net) {
     if (petalIndex >= content().petalCount()) return;
@@ -689,7 +703,7 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     if (!config.noPhysics) {
         if (stats.requiredMana > 0.0) {
             // Paid on spawn, not on use -- see PetalConfig::requiredMana.
-            title.badges.push_back({oneDecimal(stats.requiredMana), kStatMana, TooltipIcon::Mana});
+            title.badges.push_back({tooltipStatNumber(stats.requiredMana), kStatMana, TooltipIcon::Mana});
             title.badges.push_back({" +"});
         }
         const double reloadMillis = ordinaryPetalReloadMillis(baseReloadMillis.value_or(stats.reloadMillis), reloadScale);
@@ -699,8 +713,8 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
                                                                          : 0.0;
         if (config.id == "mana_orb" && charge > 0.0)
             reload = std::string(trEnZh("Charge ", "蓄力 ")) + petalTimerSeconds(charge * chargeScale);
-        else if (config.id == "magic_marble")
-            reload += " + " + petalTimerSeconds(kMagicMarblePreparationMillis);
+        else if (config.id == "marble" || config.id == "magic_marble")
+            reload += " + " + petalTimerSeconds(config.id == "marble" ? kMarblePreparationMillis : kMagicMarblePreparationMillis);
         else if (charge > 0.0)
             reload += " + " + petalTimerSeconds(charge * chargeScale);
         title.badges.push_back({reload, kPaper, TooltipIcon::Reload});
@@ -855,8 +869,14 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
                       : "Computer set: count distinct part types of this tier or higher on the active bar.");
         addSetLine(zh ? "六类组件：程序、内存、芯片、电容器、光标、几何体。"
                       : "Six part types: software, RAM, chip, capacitor, cursor, and geometry.");
-        addSetLine(zh ? "3 类：基础伤害 +12%；4 类：额外增加 15% 耐久（原耐久须大于 1）；5 类：再缩短 10% 重装。"
-                      : "3 types: +12% base damage. 4: also +15% durability if above 1. 5: also 10% shorter reload.");
+        addSetLine(zh ? "3/4/5/6 类分别提升 12%/16%/20%/24% 正伤害（含电容放电）。拟态不计数。"
+                      : "3/4/5/6 types boost positive damage by 12%/16%/20%/24%, including discharge. Mimic does not count.");
+        addSetLine(zh ? "4 类起耐久 +15%（原耐久须大于 1），5 类起装填时间缩短 10%。"
+                      : "4+ types give +15% durability if above 1. 5+ types shorten reload by 10%.");
+        if (config.id == "bomb") {
+            addSetLine(zh ? "普通炸弹的固定爆炸伤害不受套装增幅。"
+                          : "Fixed bomb blast damage receives no set damage bonus.");
+        }
         if (!computerPart(config.id)) {
             addSetLine(zh ? "这枚花瓣享受套装加成，自身不计作组件。"
                           : "This petal receives set bonuses and contributes no part type.");
@@ -1126,6 +1146,13 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         special("满蓄力基础放电伤害：", "Base discharge at full charge: ",
                 kCapacitorChargeLimit * petalDamageScale(rarity));
     }
+    if (config.id == "mimic" || config.id == "magic_mimic" || config.id == "fission" ||
+        config.id == "arctic_fission" || config.id == "magic_arctic_fission") {
+        TooltipLine note{chinese ? "拟态复制裂变时，按拟态品质判断能否裂变。右侧花瓣保留自身品质。"
+                                 : "When Mimic copies Fission, its tier limits eligible targets. The petal on the right keeps its own tier.", 12.0};
+        note.maxWidth = kTooltipWrapWidth;
+        lines.push_back(note);
+    }
     if (config.id == "mimic") {
         lines.push_back({chinese ? "首槽从主栏最后一个已解锁槽向左找。连续拟态可接力，遇空槽停止。" :
             "The first slot wraps to the last unlocked primary slot. Mimics chain left until a gap.",12.0});
@@ -1288,6 +1315,9 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         special("复活目标获得的无敌时间：", "Invulnerability granted to revived allies: ",
                 kRespawnInvulnerabilitySeconds, "s");
     if (config.id == "magic_arctic_fission") {
+        special("裂变自身基础生成耗魔：", "Base mana to form Fission: ", stats.requiredMana, "", "%.8g");
+        lines.push_back({chinese ? "宝珠回蓝不算破碎，魔法棉花也不会触发分裂。"
+                                 : "Mana Orb delivery and Magic Cotton do not trigger splits.", 12.0});
         const std::string second = std::to_string(magicFissionFragmentBudget(rarity) - 2);
         lines.push_back({chinese ? "每个原花瓣的两批碎片：2 片、" + second + " 片"
                                  : "Fragments per original petal: 2 in the first wave, " + second +
@@ -1566,6 +1596,14 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         if (config.petLifetimeMillis <= 0.0 && summonUsesDuplicator(config)) {
             special("每次基础孵化数量：", "Base hatch count: ",
                     configuredSummonCount(config, rarity, nullptr, -1));
+            const auto brood = config.rarityOverrides[ladderIndex(rarity)].petCount.value_or(config.petCount);
+            if (brood == 1 && config.stackable) {
+                const bool high = petalTier(rarity) >= rarityIndex(Rarity::Unique);
+                lines.push_back({chinese
+                    ? (high ? "单枚蛋：重瓣四级仅主栏最左槽生效。" : "单枚蛋：重瓣三级起仅主栏最左槽生效。")
+                    : (high ? "Single egg: Duplicator IV, first active slot only." :
+                              "Single egg: Duplicator III+, first active slot only."), 12.0});
+            }
             if (slot < 0) {
                 const int first = configuredSummonCount(config, rarity, &skills, 0);
                 const int other = configuredSummonCount(config, rarity, &skills, 1);
@@ -1596,6 +1634,13 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         } else {
             combatStat("召唤物生命：", "Summon health: ", summonHealth);
             combatStat("召唤物接触伤害：", "Summon contact damage: ", summonContactDamage);
+        }
+        const auto& species = content().mob(config.petMobIndex);
+        if (species.segmentCount > 0 && !species.sharedSegmentHealth &&
+            species.segmentBodyIndex != kInvalidIndex) {
+            const auto count = std::to_string(species.segmentCount);
+            lines.push_back({chinese ? "以上为头部数值，另有最多 " + count + " 节身体，各自受伤。"
+                                     : "Head stats shown. Up to " + count + " body segments take damage separately.", 12.0});
         }
         if (config.id == "jurassic_fossil_egg")
             lines.push_back({chinese ? "外围三根骨头仅作装饰，没有独立伤害或耐久。" :
@@ -1666,10 +1711,6 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         special("每人召唤上限：", "Summon cap per player: ", config.projectile.summonMax);
         combatStat("召唤物生命：", "Summon health: ", summon.health * scale * summon.petHealthScale * kSummonedMobHealthScale * skills.healthScale(SkillId::Summoner) * ascendantSummonHealthScale(rarity));
         combatStat("召唤物伤害：", "Summon damage: ", summon.damage * scale * summon.petDamageScale * skills.effectScale(SkillId::PetDamage) * ascendantSummonDamageScale(rarity));
-    }
-    if(computerWeapon(config.id)) {
-        lines.push_back({chinese?"电脑联动（只计算主槽、同阶或更高阶配件）：程序/内存/芯片/电容/光标/几何体为6种部件，重复不计。":"Computer synergy: active parts at this tier or higher; software/memory/chip/capacitor/cursor/geometry are six distinct roles.",12.0});
-        lines.push_back({chinese?"3/4/5/6种：正伤害分别+12%/16%/20%/24%（含电容放电）。4种起耐久+15%，5种起装填时间−10%。低阶配件不会增幅高阶花瓣，拟态不补部件。":"3/4/5/6 roles: positive damage +12/16/20/24% including discharge. 4+: health +15%. 5+: reload time −10%. Lower-tier parts cannot boost higher tiers; Mimic does not count as hardware.",12.0});
     }
     if (config.id == "domino") {
         lines.push_back({chinese ? "伤害栏为平均值；每次重装独立掷两端0至6点，伤害随点数乘积变化，与幸运无关。" : "Damage shows the mean. Each reload rolls two independent ends from 0 to 6; their product determines damage, unaffected by Luck.",12.0});
@@ -1781,6 +1822,10 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     if (config.id == "magic_peas") {
         special("每颗蓝莓的基础生成耗魔：", "Base mana per blueberry formed: ", stats.requiredMana);
         special("整组基础生成耗魔：", "Base mana for the full cluster: ", stats.requiredMana * stats.count);
+        TooltipLine repeat{chinese ? "蓝莓命中算闪电伤害。红宝石可追加电击，不改变面板单发伤害。"
+                                   : "Blueberry hits deal lightning damage. Ruby can add strikes without changing the damage shown per hit.", 12.0};
+        repeat.maxWidth = kTooltipWrapWidth;
+        lines.push_back(repeat);
     }
     if (config.id == "magic_blood_stinger" && stats.count > 1)
         special("每根血刺的基础生成耗魔：", "Base mana per stinger formed: ", stats.requiredMana);
@@ -1835,8 +1880,8 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     }
     if (config.id == "magic_bone") {
         TooltipLine stacking{chinese
-            ? "每多一根就绪的魔法骨头，每根对野怪和训练木桩的接触伤害加算 50%。"
-            : "Each additional ready Magic Bone adds 50% contact damage to every Magic Bone against wild mobs and training dummies.", 12.0};
+            ? "每多一个就绪的龙骨符装备槽，所有龙骨符对野怪和训练木桩的接触伤害加算 50%。重瓣不额外计槽。"
+            : "Each additional ready Dragonbone Rune slot adds 50% contact damage to all runes against wild mobs and training dummies. Extra copies in one slot do not count.", 12.0};
         stacking.maxWidth = 290.0;
         lines.push_back(std::move(stacking));
     }
@@ -1951,7 +1996,14 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
             lines.push_back({chinese ? "射弹耐久耗尽会提前碎裂。"
                                      : "The projectile can shatter early if it runs out of durability.", 12.0});
         } else {
-            special("基础飞行距离：", "Base projectile travel distance: ", config.projectile.distance);
+            if (config.id == "marble")
+                special("最大飞行路程：", "Maximum travel distance: ", config.projectile.distance);
+            else
+                special("基础飞行距离：", "Base projectile travel distance: ", config.projectile.distance);
+        }
+        if (config.id == "marble" || config.id == "magic_marble") {
+            lines.push_back({chinese ? "反弹前后共用总路程，攻击范围天赋不会延长路程。"
+                                     : "Bounces share the same travel budget. Attack range does not extend it.", 12.0});
         }
         if (config.projectile.seekRange > 0)
             special("基础锁定半径：", "Base targeting radius: ", config.projectile.seekRange);
@@ -2117,8 +2169,12 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     if (config.id == "magic_void_singularity")
         special("单片花朵体型减幅：", "Flower size reduction per petal: ",
                 magicPetalAndFlowerSizeReduction(rarity) * 100.0, "%");
-    if (config.id == "void_elemental")
+    if (config.id == "void_elemental") {
         special("单片基础移速加成：", "Base movement speed bonus per source: ", voidElementalSpeedBonus(rarity) * 100.0, "%");
+        special("单片护盾回复：", "Shield recovery per source: ", voidElementalShieldPerSecond(rarity), "/s");
+        if (voidElementalDamageBonus(rarity) > 0)
+            special("单片花瓣伤害加成：", "Petal damage bonus per source: ", voidElementalDamageBonus(rarity) * 100.0, "%");
+    }
     if (config.id == "void_antimatter") {
         special("死亡爆炸基础伤害：", "Base death blast damage: ", kVoidAntimatterBaseBlastDamage * referenceOffenseScale(config, rarity));
         special("死亡爆炸基础半径：", "Base death blast radius: ", voidAntimatterBlastRadius(rarity));
@@ -2242,7 +2298,10 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
     if(stats.lightningRepeatChance>0){
         special("闪电重复概率：", "Lightning repeat chance: ",stats.lightningRepeatChance*100.0,"%");
         special("最多追加电击：", "Maximum extra strikes: ",stats.maxLightningRepeats);
-        lines.push_back({chinese?"只取最强红宝石；每次追加重新判定，不额外开启新连锁。":"Only the strongest Ruby applies. Extra strikes roll independently without starting another chain.",12.0});
+        TooltipLine repeat{chinese ? "只取最强红宝石。对野怪和训练木桩的闪电伤害可追加电击。每次重判，失败即停，不另开连锁。"
+                                   : "Only the strongest Ruby applies. Lightning hits on wild mobs and training dummies can repeat. Each repeat rolls again. A failed roll stops repeats. No new chain starts.", 12.0};
+        repeat.maxWidth = kTooltipWrapWidth;
+        lines.push_back(repeat);
     }
 
     // Relic. The whole petal is this one number.
@@ -2302,7 +2361,7 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
 
     // Disc, florr's line, and the whole of what the petal does.
     if (stats.collisionResist > 0.0) {
-        TooltipLine resist{std::string(chinese ? "碰撞伤害减免：+" : "Collision Damage Resistance: +") +
+        TooltipLine resist{std::string(chinese ? "碰撞伤害减免：" : "Collision Damage Resistance: ") +
                                percentNumber(stats.collisionResist) + "%",
                            12.0};
         resist.alpha = 0.56;
@@ -2517,6 +2576,10 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         const double base = stats.passiveManaPerSecond * manaTalent;
         regen.altText = std::string(chinese ? "魔法恢复/秒：" : "Mana/s: ") + tooltipStatNumber(base);
         lines.push_back(regen);
+        TooltipLine passive{chinese ? "主栏被动回魔在花瓣破碎、装填期间仍生效，移出主栏后停止。"
+                                    : "Passive mana recovery continues while broken or reloading. Moving the petal out of the active row stops it.", 12.0};
+        passive.maxWidth = kTooltipWrapWidth;
+        lines.push_back(passive);
         const double low = hyperAmount(technique, HyperTechnique::ManaLeafRecovery);
         const bool basil = config.id == "magic_basil";
         if (low > 1.0) {
@@ -2540,6 +2603,13 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
         slam.labelColor = kStatDamage;
         slam.altText = std::string(tipBodyDamage()) + "+" + exactNumber(body);
         lines.push_back(slam);
+        if (config.id == "cutter" || config.id == "magic_cutter") {
+            TooltipLine rule{trEnZh(
+                "Regular Cutters use the highest body bonus. Active Magic Cutters add their highest bonus separately.",
+                "普通切割器的体伤加值只取最高。生效中的魔法切割器另取最高值，与前者相加。"), 12.0};
+            rule.maxWidth = kTooltipWrapWidth;
+            lines.push_back(rule);
+        }
     }
     if (Fonts::dataDirectory().empty()) return lines;
     // The gallery enumerates potential sources across tiers, including magic conversion.
@@ -2581,7 +2651,32 @@ static std::vector<TooltipLine> petalTooltipLinesForCombination(std::uint16_t pe
 
 } // namespace ui
 
+
+// Plan in server request order. Never take a higher tier from another slot.
+static auto upgradePlan(const Profile& profile, unsigned skipped) {
+    std::array<Profile::Slot,kLoadoutSlots> plan{};
+    auto bag=profile.inventory;
+    for (int i=0; i<kLoadoutSlots && i<int(profile.loadout.size()); ++i) {
+        auto old=profile.loadout[i];
+        if (old.empty() || i%kLoadoutActiveSlots>=profile.loadoutSlotCount() || (skipped&(1u<<i))) continue;
+        Profile::Stack *best=nullptr, *returned=nullptr;
+        for (auto& stack:bag) {
+            if (stack.petalIndex!=old.petalIndex) continue;
+            if (stack.rarity==old.rarity) returned=&stack;
+            if (stack.count && petalRank(stack.rarity)>petalRank(best?best->rarity:old.rarity))
+                best=&stack;
+        }
+        if (!best || (returned && returned->count>=kMaxStackCount)) continue;
+        plan[i]={old.petalIndex,best->rarity};
+        --best->count;
+        if (returned) ++returned->count;
+        else bag.push_back({old.petalIndex,old.rarity,1});
+    }
+    return plan;
+}
 struct InventoryPanel::LayoutCache {
+    bool upgrade=false;
+    unsigned skipped=0;
     std::string runQuery;
     std::vector<Profile::Stack> runStacks;
     std::vector<std::size_t> runMatches;
@@ -2595,7 +2690,6 @@ struct InventoryPanel::LayoutCache {
     double width = -1;
     bool stacked = false;
     InventorySort sort = InventorySort::Default;
-    InventoryCounts frozenCounts;
     Language lang = Language::Zh;
     const std::vector<bool>* drops = nullptr;
 
@@ -2609,8 +2703,7 @@ struct InventoryPanel::LayoutCache {
             std::equal(stacks.begin(), stacks.end(), profile.inventory.begin(),
                        profile.inventory.end(), sameStack)) return grid;
 
-        if (sort == InventorySort::Quantity && frozenCounts.empty()) frozenCounts = snapshotInventoryCounts(profile);
-        grid = buildGrid(profile, nextWidth, nextStacked, sort, frozenCounts,
+        grid = buildGrid(profile, nextWidth, nextStacked, sort,
                          trimmed(lowerCase(nextSearch)), nextDrops);
         stacks = profile.inventory;
         inventoryTotals.fill(0);
@@ -2636,7 +2729,7 @@ double InventoryPanel::preferredWidth() {
 
 void InventoryPanel::reset() {
     if (layout_) {
-        layout_->frozenCounts.clear();
+        layout_->upgrade=false;
         layout_->width = -1;
     }
     confirmUnequipAll_ = false;
@@ -2657,7 +2750,7 @@ void InventoryPanel::reset() {
 
 void InventoryPanel::openRunLoot(DragState& drag) {
     runLootTooltipDelay.reset();
-    runKillTouchInspect.reset();
+    runListTouchInspect.reset();
     confirmUnequipAll_ = false;
     searchField_.blur();
     drag.clear();
@@ -2700,7 +2793,7 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
         runLootField_.blur();
         showRunLoot_ = false;
         runLootTooltipDelay.reset();
-        runKillTouchInspect.reset();
+        runListTouchInspect.reset();
         return true;
     }
 
@@ -2713,7 +2806,7 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
             runLootField_.blur();
             showRunKills_ = kills;
             runLootTooltipDelay.reset();
-            runKillTouchInspect.reset();
+            runListTouchInspect.reset();
             runLootScroll_ = {};
         }
         const char* label = kills ? (zh ? "本局击杀" : "Kills") : (zh ? "本局收集" : "Collected");
@@ -2749,6 +2842,7 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
             if (previous != runLootSearch_) {
                 runLootScroll_ = {};
                 runLootTooltipDelay.reset();
+                runListTouchInspect.reset();
             }
             if (ctx.window.keyPressed(Key::Enter) || ctx.window.keyPressed(Key::Escape)) runLootField_.blur();
         }
@@ -2773,7 +2867,7 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
     const std::size_t size = filtering ? filtered.size() : ready ? (showRunKills_ ? kills->size() : loot->size()) : 0;
     if (size == 0) {
         runLootTooltipDelay.reset();
-        runKillTouchInspect.reset();
+        runListTouchInspect.reset();
         TextStyle style;
         style.size = 16.0;
         style.align = Align::Centre;
@@ -2809,7 +2903,7 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
     const auto first = static_cast<std::size_t>(runLootScroll_.offset / pitch) * columns;
     const Profile::Stack* hovered = nullptr;
     const NetClient::RunKill* hoveredKill = nullptr;
-    std::vector<std::pair<std::size_t, Rect>> visibleKills;
+    std::vector<std::pair<std::size_t, Rect>> visibleEntries;
     Rect hoveredCell;
     for (std::size_t i = first; i < size; ++i) {
         const double y = body.y + (i / columns) * pitch - runLootScroll_.offset;
@@ -2821,7 +2915,7 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
         tile.timeSeconds = ctx.timeSeconds;
         if (showRunKills_) {
             const auto& kill = (*kills)[i];
-            if (ctx.window.pointerIsTouch()) visibleKills.emplace_back(i, cell);
+            if (ctx.window.pointerIsTouch()) visibleEntries.emplace_back(i, cell);
             if (body.contains(mouse) && cell.contains(mouse)) {
                 hoveredKill = &kill;
                 hoveredCell = cell;
@@ -2848,7 +2942,9 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
             label.baseline = Baseline::Top;
             text(canvas, count, cell.x + side * 0.5, cell.y + 4.0, label);
         } else {
-            const auto& item = (*loot)[filtering ? filtered[i] : i];
+            const auto lootIndex = filtering ? filtered[i] : i;
+            const auto& item = (*loot)[lootIndex];
+            if (ctx.window.pointerIsTouch()) visibleEntries.emplace_back(lootIndex, cell);
             if (body.contains(mouse) && cell.contains(mouse)) {
                 hovered = &item;
                 hoveredCell = cell;
@@ -2861,15 +2957,20 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
     }
     canvas.restore();
     drawListScrollbar(canvas, view, runLootScroll_, kPaper);
-    if (showRunKills_ && runKillTouchInspect.touch(ctx.window, ctx.timeSeconds, [&](Vec2 point) {
+    bool heldLoot = false;
+    if (runListTouchInspect.touch(ctx.window, ctx.timeSeconds, [&](Vec2 point) {
             if (!body.contains(point)) return -1;
-            const auto hit = std::find_if(visibleKills.begin(), visibleKills.end(),
+            const auto hit = std::find_if(visibleEntries.begin(), visibleEntries.end(),
                 [&](const auto& entry) { return entry.second.contains(point); });
-            return hit == visibleKills.end() ? -1 : static_cast<int>(hit->first);
+            return hit == visibleEntries.end() ? -1 : static_cast<int>(hit->first);
         }, ctx.window.touchScrolling() || ctx.scrollbarOwnsPointer)) {
-        const auto inspected = std::find_if(visibleKills.begin(), visibleKills.end(),
-            [&](const auto& entry) { return entry.first == static_cast<std::size_t>(runKillTouchInspect.target); });
-        if (inspected != visibleKills.end()) {
+        const auto inspected = std::find_if(visibleEntries.begin(), visibleEntries.end(),
+            [&](const auto& entry) { return entry.first == static_cast<std::size_t>(runListTouchInspect.target); });
+        if (inspected != visibleEntries.end() && !showRunKills_) {
+            hovered = &(*loot)[inspected->first];
+            hoveredCell = inspected->second;
+            heldLoot = true;
+        } else if (inspected != visibleEntries.end()) {
             const auto lines = runKillTooltipLines((*kills)[inspected->first], galleryOrbTier(ctx.net.profile()));
             const Vec2 size = measureTooltip(lines);
             const Vec2 at = tooltipAnchor(inspected->second, size, canvas.width(), canvas.height());
@@ -2883,7 +2984,8 @@ bool InventoryPanel::renderRunLoot(MenuContext& ctx) {
         hoverKey = (static_cast<int>(content().petalCount()) + hoveredKill->mobIndex) *
             kRarityCount + rarityIndex(hoveredKill->rarity);
     }
-    if (runLootTooltipDelay.update(hoverKey, ctx.timeSeconds, ctx.window.mouseDown(MouseButton::Left)) &&
+    if ((heldLoot || (!ctx.window.pointerIsTouch() &&
+        runLootTooltipDelay.update(hoverKey, ctx.timeSeconds, ctx.window.mouseDown(MouseButton::Left)))) &&
         (hovered || hoveredKill) && !ctx.scrollbarOwnsPointer) {
         const auto& profile = ctx.net.profile();
         if (hoveredKill) {
@@ -2959,6 +3061,48 @@ bool InventoryPanel::render(MenuContext& ctx) {
     if (hasEquippedPetals && !riftBag && ctx.net.view().realm() != Realm::Arena &&
         ctx.net.view().realm() != Realm::Maze) {
         const Rect clear{panel.right() - kControlsRightPad - 136.0, panel.y + 62.0, 136.0, 26.0};
+
+        if (!layout_) layout_=std::make_shared<LayoutCache>();
+        auto button=[&](Rect r,const char* label,uint32_t tint) {
+            const bool hot=r.contains(mouse);
+            drawSlotButton(canvas,r,label,tint,hot,hot && ctx.pressed());
+            return hot && ctx.pressed();
+        };
+        const Rect upgrade{clear.x-clear.w-6,clear.y,clear.w,clear.h};
+        if (layout_->upgrade) {
+            const auto plan=upgradePlan(profile,layout_->skipped);
+            if (button(clear,trEnZh("Cancel","取消"),kInventorySkin.fill) || ctx.window.keyPressed(Key::Escape)) {
+                layout_->upgrade=false;
+                return true;
+            }
+            if (button(upgrade,trEnZh("Apply","确认换装"),0x48A96Bu)) {
+                layout_->upgrade=false;
+                for (int i=0;i<kLoadoutSlots;++i)
+                    if (!plan[i].empty()) ctx.net.setLoadoutSlot(i,plan[i].petalIndex,plan[i].rarity);
+                return true;
+            }
+            const double w=(panel.w-44)/5;
+            for (int i=0;i<kLoadoutSlots;++i) {
+                const int j=i%kLoadoutActiveSlots;
+                if (j>=profile.loadoutSlotCount() || i>=int(profile.loadout.size()) || profile.loadout[i].empty()) continue;
+                const bool skip=layout_->skipped&(1u<<i);
+                const bool reserve=i>=kLoadoutActiveSlots;
+                const Rect r{panel.x+22+w*(j%5),panel.y+134+(3*reserve+j/5)*38.0,w-3,34};
+                const auto label=std::string(reserve?trEnZh("R","备"):trEnZh("M","主"))+std::to_string(j+1)
+                    +(skip?" ×":plan[i].empty()?" –":" ↑");
+                if (button(r,label.c_str(),skip?0xAB674Du:plan[i].empty()?kInventorySkin.fill:0x48A96Bu))
+                    layout_->skipped^=1u<<i;
+            }
+            drawSlotButton(canvas,{panel.x+22,panel.y+95,panel.w-44,28},
+                trEnZh("Tap to skip · ↑ Upgrade · – Keep","点击跳过或恢复 · ↑ 升档 · – 不变"),kInventorySkin.fill,false,false);
+            return true;
+        }
+        if (!confirmUnequipAll_ && button(upgrade,trEnZh("Best tier","一键换最高"),kInventorySkin.fill)) {
+            searchField_.blur();
+            layout_->upgrade=true;
+            layout_->skipped=0;
+            return true;
+        }
         const bool hovered = clear.contains(mouse);
         if (ctx.window.keyPressed(Key::Escape)) confirmUnequipAll_ = false;
         const char* label = confirmUnequipAll_ ? trEnZh("Cancel", "取消") : trEnZh("Unequip all", "卸下全部");
@@ -3079,9 +3223,10 @@ bool InventoryPanel::render(MenuContext& ctx) {
         switch (layout_->sort) {
             case InventorySort::Default: layout_->sort = InventorySort::Quantity; break;
             case InventorySort::Quantity: layout_->sort = InventorySort::Reload; break;
-            case InventorySort::Reload: layout_->sort = InventorySort::Default; break;
+            case InventorySort::Reload: layout_->sort = InventorySort::Durability; break;
+                case InventorySort::Durability: layout_->sort = InventorySort::EnglishName; break;
+            case InventorySort::EnglishName: layout_->sort = InventorySort::Default; break;
         }
-        layout_->frozenCounts.clear();
         layout_->width = -1;
         scroll_.offset = 0.0;
         tooltipDelay.reset();
@@ -3089,7 +3234,9 @@ bool InventoryPanel::render(MenuContext& ctx) {
     }
     const char* order = trEnZh("Sort: Default", "排序：默认");
     if (layout_->sort == InventorySort::Quantity) order = trEnZh("Sort: Quantity", "排序：数量");
+    if (layout_->sort == InventorySort::Durability) order = trEnZh("Sort: Base HP", "排序：基础耐久");
     if (layout_->sort == InventorySort::Reload) order = trEnZh("Sort: Reload time", "排序：装填时间");
+    if (layout_->sort == InventorySort::EnglishName) order = trEnZh("Sort: A-Z", "排序：英文 A-Z");
     drawSlotButton(canvas, sortButton, order, kInventorySkin.fill,
                    sortHovered, sortHovered && ctx.pressed());
 
@@ -3164,7 +3311,7 @@ bool InventoryPanel::render(MenuContext& ctx) {
 
     const double originX = panel.x;
     const double originY = view.y - scroll_.offset;
-    const double viewBottom = view.y + visibleH;
+    const double viewBottom = view.bottom();
 
     // The browser rejects the header strip and then tests every laid-out cell,
     // including one the cull below will not paint, so the hit test is its own
@@ -3178,7 +3325,7 @@ bool InventoryPanel::render(MenuContext& ctx) {
     Rect hoveredRect{};
     const bool touchPointer = ctx.window.pointerIsTouch();
     const bool touchScrolling = ctx.window.touchScrolling();
-    if (panel.contains(mouse) && mouse.y >= view.y && !drag.active &&
+    if (view.contains(mouse) && !drag.active &&
         !(touchPointer && touchScrolling) && !track.contains(mouse)) {
         const double localY = mouse.y - originY;
         const auto row = std::lower_bound(grid.cells.begin(), grid.cells.end(), localY,
@@ -3253,7 +3400,10 @@ bool InventoryPanel::render(MenuContext& ctx) {
         if (rect.y >= viewBottom) break;
         if (rect.bottom() <= view.y) continue;
 
-        const std::uint32_t badgeCount = !ctx.net.isSkinAdmin() && cell.count > 1 ? cell.count : 0;
+        const bool catalog = ctx.net.isSkinAdmin();
+        const auto remaining = inventoryVisibleStack(ctx.drag, cell.petalIndex, cell.rarity, cell.count, catalog);
+        if (!catalog && cell.count && !remaining) continue;
+        const std::uint32_t badgeCount = !catalog && remaining > 1 ? remaining : 0;
         const auto paintTile = [&](Canvas& target, Rect bounds) {
             ItemTile tile;
             tile.petalIndex = cell.petalIndex;
@@ -3267,9 +3417,7 @@ bool InventoryPanel::render(MenuContext& ctx) {
             // Only inventory cells have this fixed appearance. The padding
             // includes the tilted count badge outside the upper corner.
             static const char inventoryArt = 0;
-            const std::uint64_t variant = (std::uint64_t{badgeCount} << 32) |
-                (static_cast<std::uint64_t>(language()) << 24) |
-                (static_cast<std::uint64_t>(cell.rarity) << 16) | cell.petalIndex;
+            const auto variant = inventoryTileVariant(cell.petalIndex, cell.rarity, badgeCount);
             const double pad = rect.w * 0.25;
             if (drawCachedPicture(canvas, &inventoryArt, variant, rect.x - pad, rect.y - pad,
                                   rect.w + 2 * pad, rect.h + 2 * pad, [&](Canvas& bitmap) {
@@ -3354,23 +3502,18 @@ bool InventoryPanel::render(MenuContext& ctx) {
             showTimedHammerExpiry(lines, profile, -1);
         }
         const bool alt = ctx.altMode;
-        const Vec2 size = measureTooltip(lines, 0.0, 0.0, alt);
         const Rect tipRect{originX+cell.rect.x,originY+cell.rect.y,cell.rect.w,cell.rect.h};
-        const double scale = holdTip
-            ? std::min({1.0, std::max(1.0, canvas.width() - 16.0) / size.x,
-                        std::max(1.0, canvas.height() - 16.0) / size.y})
-            : 1.0;
-        const Vec2 at = tooltipAnchor(tipRect, size * scale, canvas.width(), canvas.height());
-        canvas.save();
-        canvas.translate(at.x, at.y);
-        canvas.scale(scale, scale);
-        paintTooltip(canvas, 0.0, 0.0, lines, 0.0, 0.0, alt);
-        canvas.restore();
+        if (holdTip) {
+            paintTouchCard(canvas, tipRect, lines, alt);
+        } else {
+            const Vec2 at = tooltipAnchor(tipRect, measureTooltip(lines, 0.0, 0.0, alt), canvas.width(), canvas.height());
+            paintTooltip(canvas, at.x, at.y, lines, 0.0, 0.0, alt);
+        }
     }
 
     const double lookupWidth = std::min(206.0, view.w);
     const Rect lookupButton{view.x, view.bottom() - 36.0, lookupWidth, 32.0};
-    if (inspectedDropPetal_ && view.h >= lookupButton.h) {
+    if (!holdTip && inspectedDropPetal_ && view.h >= lookupButton.h) {
         if (ctx.pressed()) {
             dropLookupPressed_ = lookupButton.contains(mouse);
             if (!dropLookupPressed_) inspectedDropPetal_.reset();

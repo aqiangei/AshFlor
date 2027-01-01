@@ -7,6 +7,7 @@
 // fields below; nothing in the renderer talks to a socket.
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -46,6 +47,7 @@ struct Profile {
     bool presetAutosave = true;
     bool hidePetalTypes = false;
     bool magicDropConversionOff = false;
+    bool tutorialCompleted = false;
     double totalXp = 0;
     int talentPointBonus = 0;
     int level = 1;
@@ -278,6 +280,11 @@ struct SquadInvite {
     /// Toast closed with ×; invite still pending for /squad-accept.
     bool dismissed = false;
     double expiresAtMillis = 0.0;
+
+    int remainingSeconds(double nowMillis) const {
+        if (!waiting || expiresAtMillis <= 0 || nowMillis >= expiresAtMillis) return 0;
+        return static_cast<int>(std::ceil((expiresAtMillis - nowMillis) / 1000.0));
+    }
 
     bool expired(double nowMillis) const {
         return waiting && expiresAtMillis > 0.0 && nowMillis >= expiresAtMillis;
@@ -723,6 +730,7 @@ public:
     /// stores the whole loadout on the account; loading re-equips it, and the
     /// server answers both with a Notice.
     void saveLoadoutPreset(int preset, int rotationStep = 4);
+    void setTutorialCompleted(bool completed);
     void setPresetAutosave(bool enabled);
     void setPetalPrivacy(bool hidden);
     void setMagicDropConversion(bool enabled);
@@ -810,10 +818,14 @@ public:
     /// or null when none has come back since it was last forgotten.
     const std::string* titanHolder(std::uint16_t petalIndex) const;
     /// Forgets the answer for this petal, so the next look asks again.
-    void forgetTitanHolder(std::uint16_t petalIndex) { titanHolders_.erase(petalIndex); }
+    void forgetTitanHolder(std::uint16_t petalIndex) { titanHolders_.erase(petalIndex); nextProtectionHours_.erase(petalIndex); }
     double hyperProtectionLeft(std::uint16_t index) const;
     int hyperInputCost(std::uint16_t index) const {const auto i=hyperInputCosts_.find(index);return i==hyperInputCosts_.end()?5:i->second;}
-    void clearTitanQuotes(){titanHolders_.clear();hyperProtectedUntil_.clear();hyperInputCosts_.clear();zenithGardens_.clear();}
+    int nextProtectionHours(std::uint16_t index) const {
+        const auto it = nextProtectionHours_.find(index);
+        return it == nextProtectionHours_.end() ? 0 : it->second;
+    }
+    void clearTitanQuotes(){nextProtectionHours_.clear();titanHolders_.clear();hyperProtectedUntil_.clear();hyperInputCosts_.clear();zenithGardens_.clear();}
     int hyperHoldings() const {return hyperHoldings_;}
     void requestRespawn();
     void requestDungeonEntry();
@@ -1137,6 +1149,7 @@ public:
     /// (ServerMessage::OnlineRoster). Same session universe as the admin crown
     /// Players tab, pushed to everyone.
     struct OnlineRosterEntry {
+        std::size_t locationCount = 1;
         std::uint8_t shard=0;
         bool sameShard=true;
         std::string name;
@@ -1263,6 +1276,9 @@ public:
     bool authAnswered = false;
     net::AuthStatus authStatus = net::AuthStatus::Ok;
     std::string authMessage;
+    std::string warningReceipt, moderationMessage;
+    bool moderationBanned = false;
+    void acknowledgeWarning();
 
     /// The content hash this client loaded, sent in the handshake so a server
     /// with different mob/petal data can say so instead of quietly disagreeing.
@@ -1457,7 +1473,7 @@ private:
     std::unordered_map<std::uint16_t, std::string> titanHolders_;
     std::unordered_map<std::uint16_t,double> hyperProtectedUntil_;
     std::unordered_map<std::uint16_t,bool> zenithGardens_;
-    std::unordered_map<std::uint16_t,int> hyperInputCosts_;
+    std::unordered_map<std::uint16_t,int> hyperInputCosts_, nextProtectionHours_;
     int hyperHoldings_=0;
     ShopOutcome shopOutcome_;
     PasswordOutcome passwordOutcome_;

@@ -151,6 +151,7 @@ private:
         Realm realm = Realm::Overworld;
         Realm sourceRealm = Realm::Overworld;
         bool chaos = false;
+        bool listed = false;
         std::string theme;
         std::vector<std::pair<std::uint16_t, double>> roster;
         std::string code;

@@ -812,13 +812,13 @@ TEST(mob_contact_is_paced_by_the_flowers_post_hit_window_alone) {
     CHECK_NEAR(a.world.get<Health>(player).hitCooldownUntilMillis,
                kPostHitInvulnerabilityMillis, 1e-9);
 
-    // 50 ms spans one 33 ms tick but not two, so resting contact costs a hit
-    // every other tick -- not one a tick, and not one every 500 ms.
-    for (int tick = 1; tick <= 10; ++tick) a.step(tick * net::kTickMillis);
+    // Contact is suppressed only before the 50 ms boundary.
+    a.step(kPostHitInvulnerabilityMillis - 1.0);
+    CHECK_NEAR(a.health(player), 90.0, 1e-9);
+    a.step(kPostHitInvulnerabilityMillis);
+    CHECK_NEAR(a.health(player), 80.0, 1e-9);
+    for (int tick = 2; tick <= 5; ++tick) a.step(tick * kPostHitInvulnerabilityMillis);
     CHECK_NEAR(a.health(player), 40.0, 1e-9);
-
-    a.step(500.0);
-    CHECK_NEAR(a.health(player), 30.0, 1e-9);
 }
 
 TEST(guarded_disc_reduces_only_the_remaining_wild_contact_hit_by_tier) {
@@ -3460,15 +3460,16 @@ TEST(a_burs_strip_rides_the_plain_three_times_ladder) {
     }
 }
 
-TEST(mob_armor_triples_per_tier_and_flattens_above_ultra) {
+TEST(mob_armor_triples_then_plateaus_before_hyper) {
     const Fixture& f = fixture();
     CHECK(f.ok);
     if (f.grunt == kInvalidIndex) return;
 
     // `grunt` states no armour, so it wears the default 1 at common.
     static const double kExpected[kLadderRarityCount] = {
-        1.0, 3.0, 9.0, 27.0, 81.0, 243.0, 729.0, 729.0, 729.0, 729.0,
+        1.0, 3.0, 9.0, 27.0, 81.0, 243.0, 729.0, 729.0, 729.0, 2916.0,
     };
+    CHECK_NEAR(f.registry.mobStats(f.grunt, Rarity::Ascendant).armor,2916.0,1e-9);
     for (int t = 0; t < kLadderRarityCount; ++t) {
         CHECK_NEAR(f.registry.mobStats(f.grunt, clampRarity(t)).armor, kExpected[t], 1e-9);
     }
@@ -3531,9 +3532,12 @@ TEST(a_drip_neither_spends_a_root_stack_nor_is_blunted_by_one) {
     CHECK_NEAR(a.health(player), 90.0, 1e-9);
     CHECK_EQ(a.world.get<ArmorStackState>(player).stacks, 3);
 
-    // A strike is a landed hit in every other respect, so it spends one.
+    // Lightning has its own reduction and bypasses Root.
     a.combat.applyDamage(a.world, player, mob, 20.0, 1200.0, DamageKind::Lightning);
-    CHECK_NEAR(a.health(player), 82.0, 1e-9);
+    CHECK_NEAR(a.health(player), 70.0, 1e-9);
+    CHECK_EQ(a.world.get<ArmorStackState>(player).stacks, 3);
+    a.combat.applyDamage(a.world, player, mob, 20.0, 1300.0, DamageKind::Direct);
+    CHECK_NEAR(a.health(player), 62.0, 1e-9);
     CHECK_EQ(a.world.get<ArmorStackState>(player).stacks, 2);
 }
 
@@ -5473,4 +5477,112 @@ TEST(blueberry_shot_lightning_talent_scales_actual_hit) {
         a.step(0.0, registry);
         CHECK_NEAR(1000.0 - a.health(mob), level < 0 ? 90.0 : level == 0 ? 103.5 : 117.0, 1e-7);
     }
+}
+
+TEST(unique_mob_contact_poison_and_lightning_scale_without_changing_apex_cache) {
+    ContentRegistry registry;
+    std::string error;
+    const bool loaded = test::loadFixtureContent(registry, testsupport::tempDir("unique_strike"),
+        R"({"sample":{"name":"Sample","health":10,"damage":1,"size":1,"speed":0.2,"poisonDuration":2000,"poison":0.001,"lightning":{"radius":300}}})",
+        R"({"basic":{"name":"Basic","damage":1,"health":5,"size":1}})", error);
+    CHECK(loaded);
+    if (!loaded) return;
+    const auto index = registry.mobIndex("sample");
+    Arena arena;
+    auto& w = arena.world;
+    auto attacker = arena.mob({1000, 1000}, 500);
+    w.add<MobType>(attacker, MobType{index, Rarity::Ascendant});
+    w.add<Replicated>(attacker);
+    w.add<ContactDamage>(attacker, ContactDamage{1, 0});
+    double now = 10000;
+    double base = 0;
+    for (auto label : {Rarity::Ascendant, Rarity::Zenith, Rarity::Ascendant}) {
+        const double factor = label == Rarity::Zenith ? 3.0 : 1.0;
+        w.get<Replicated>(attacker).rarity = label;
+        auto player = arena.player({1010, 1000});
+        auto distant = arena.player({1170, 1000});
+        w.get<Health>(player) = Health{1e10, 1e10};
+        w.get<Health>(distant) = Health{1e10, 1e10};
+        arena.step(now, registry);
+        CHECK(w.has<LightningClock>(attacker));
+        const double strike = 1e10 - arena.health(distant);
+        CHECK(strike > 0);
+        if (base == 0) base = strike;
+        CHECK_NEAR(strike, base * factor, 1e-4);
+        auto* status = w.tryGet<Afflictions>(player);
+        CHECK(status != nullptr);
+        if (status) CHECK_NEAR(status->poisonPerSecond,
+            registry.mobStats(index, Rarity::Ascendant).poisonPerSecond * factor, 1e-8);
+        w.destroy(player);
+        w.destroy(distant);
+        now += 10000;
+    }
+}
+
+TEST(xp_threshold_cache_preserves_subtractive_curve) {
+    auto check = [](double xp) {
+        double remaining = std::floor(xp);
+        int level = 1;
+        while (remaining >= xpForNextLevel(level)) {
+            remaining -= xpForNextLevel(level);
+            ++level;
+        }
+        const auto got = levelFromTotalXp(xp);
+        CHECK_EQ(got.level, level);
+        CHECK_EQ(got.xpIntoLevel, remaining);
+        CHECK_EQ(got.xpForNext, xpForNextLevel(level));
+    };
+    double total = 0;
+    for (int level = 1; level <= 430; ++level) {
+        total += xpForNextLevel(level);
+        for (double diff : {-1., -.25, 0., 1.}) check(total + diff);
+    }
+    check(1e30);
+    check(1e200);
+}
+
+TEST(dense_body_bucket_cache_preserves_serial_projectile_hits) {
+    const auto replay = [](unsigned lanes, bool bodyGridOnly) {
+        Arena a;
+        ServerWorkers pool(lanes);
+        a.combat.workers = &pool;
+        a.combat.workerLimit = lanes;
+        auto owner = a.player({50,50});
+        auto other = a.player({90,50});
+        std::vector<Entity> trace;
+        for (int i = 0; i < 2200; ++i) {
+            const Vec2 at{500.0 + (i % 40) * 120, 500.0 + (i / 40) * 120};
+            if (i % 4 == 0) {
+                auto flower = a.player(at);
+                if (i % 8) a.world.get<Faction>(flower).friendlyFireEnabled = true;
+                trace.push_back(flower);
+            } else if (i % 4 == 1) {
+                auto mob = a.mob(at, 100);
+                a.world.add<Knockback>(mob);
+                trace.push_back(mob);
+            }
+            auto p = i%2 ? owner : other;
+            trace.push_back(spawnDurableShot(a,at,{},2,500,p,p,200));
+        }
+        std::vector<double> result;
+        for (int tick = 0; tick < 3; ++tick) {
+            double now = 1000 + tick * 1100;
+            a.grid.clear();
+            Query<Transform,Body> bodies(a.world);
+            bodies.without<ProjectileTag>();
+            bodies.each([&](Entity e, Transform& t, Body& b) {
+                if (tick == 1 && a.world.has<MobTag>(e)) t.position.x += 120;
+                a.grid.insert(e,t.realm,t.position,b.radius);
+            });
+            a.combat.beginTick(a.world,a.noContent,now,net::kTickSeconds,a.events);
+            a.combat.runWorldPhase(a.world,a.grid,a.noContent,now,net::kTickSeconds,bodyGridOnly);
+            for (auto e : trace) result.push_back(a.health(e));
+        }
+        CHECK(result[0] == 100);
+        CHECK(result[2] < 100);
+        return result;
+    };
+    auto reference = replay(0,false);
+    CHECK(reference == replay(0,true));
+    CHECK(reference == replay(3,true));
 }

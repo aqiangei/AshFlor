@@ -551,14 +551,18 @@ void stepDialog(ShopState& state, double dt) {
     }
 }
 
-void paintOfferTooltip(Canvas& canvas, Rect tile, const std::vector<TooltipLine>& lines, bool alt) {
+Rect shopScreenTile(Rect tile, Vec2 offset, double fit) {
+    return {offset.x + tile.x * fit, offset.y + tile.y * fit, tile.w * fit, tile.h * fit};
+}
+
+Rect shopTooltipBounds(Rect tile, Vec2 natural, double width, double height) {
     constexpr double margin = 8.0;
     constexpr double gap = 10.0;
-    const double right = canvas.width() - margin;
-    const double bottom = canvas.height() - margin;
-    if (right <= margin || bottom <= margin) return;
+    const double right = width - margin;
+    const double bottom = height - margin;
+    if (right <= margin || bottom <= margin || natural.x <= 0 || natural.y <= 0) return {};
 
-    const Vec2 natural = measureTooltip(lines, 0.0, 0.0, alt);
+
     const double scale = std::min({1.0, (right - margin) / natural.x,
                                   (bottom - margin) / natural.y});
     const Vec2 size{natural.x * scale, natural.y * scale};
@@ -582,6 +586,14 @@ void paintOfferTooltip(Canvas& canvas, Rect tile, const std::vector<TooltipLine>
         at.y = std::clamp(above, margin, maxY);
     }
 
+    return {at.x, at.y, size.x, size.y};
+}
+
+void paintOfferTooltip(Canvas& canvas, Rect tile, const std::vector<TooltipLine>& lines, bool alt) {
+    const Vec2 natural = measureTooltip(lines, 0.0, 0.0, alt);
+    const Rect at = shopTooltipBounds(tile, natural, canvas.width(), canvas.height());
+    if (at.w <= 0 || at.h <= 0) return;
+    const double scale = at.w / natural.x;
     canvas.save();
     canvas.translate(static_cast<float>(at.x), static_cast<float>(at.y));
     canvas.scale(static_cast<float>(scale), static_cast<float>(scale));
@@ -851,9 +863,9 @@ bool ShopPanel::render(MenuContext& ctx) {
 
             const Rect tileRect{plateAt.x + kTileLeft, plateAt.y + kTileTop, kTile, kTile};
             if (live && state.shown == ShopState::Modal::None &&
-                offer.petalIndex < content().petalCount()) offerTiles[i] = tileRect;
+                offer.petalIndex < content().petalCount()) offerTiles[i] = shopScreenTile(tileRect, offset, fit);
             if (state.shown == ShopState::Modal::None && !ctx.window.pointerIsTouch() &&
-                offerTiles[i].contains(under)) {
+                !modalUp && offerTiles[i].contains(pointer)) {
                 hoveredOffer = static_cast<int>(i);
             }
             ItemTile tile;
@@ -1038,7 +1050,7 @@ bool ShopPanel::render(MenuContext& ctx) {
         for (char c : state.quantity) {
             if (c < '0' || c > '9') return 0;
             count = count * 10 + c - '0';
-            if (count > 10000) return 0;
+            if (count > state.pendingLimit) return 0;
         }
         return count;
     }();
@@ -1197,7 +1209,8 @@ bool ShopPanel::render(MenuContext& ctx) {
         const ShopOffer& offer = state.offers[index];
         auto lines = petalTooltipLines(offer.petalIndex, offer.rarity, SkillSet{}, 1.0);
         appendDnaLuckTooltip(lines, offer.petalIndex, ctx.net);
-        paintOfferTooltip(canvas, offerTiles[index], lines, ctx.altMode);
+        if (touchTooltip) paintTouchCard(canvas, offerTiles[index], lines, ctx.altMode);
+        else paintOfferTooltip(canvas, offerTiles[index], lines, ctx.altMode);
     }
 
     // The whole window has now been laid out, so this is the last word on what
@@ -1359,7 +1372,8 @@ bool ShopPanel::render(MenuContext& ctx) {
         state.pendingPrice = offer.price;
         state.quantity = "1";
         state.quantityField = {};
-        state.pendingLimit = offer.remaining < 0 ? 10000 : clamp(offer.remaining, 1, 10000);
+        const int limit = shopPurchaseLimit(offer.rarity);
+        state.pendingLimit = offer.remaining < 0 ? limit : clamp(offer.remaining, 1, limit);
         break;
     }
     return true;

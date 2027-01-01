@@ -1,3 +1,5 @@
+#include <unordered_set>
+#include <string_view>
 // The forge.
 //
 // Five slots in a ring, a Craft button beside them, and a grid of everything
@@ -669,9 +671,10 @@ bool CraftingPanel::render(MenuContext& ctx) {
         drawSlotButton(canvas, mythicUltraEntry, trEnZh("Craft Mythic & Ultra", "仅合成神话、究极"),
                        tint, canOpenMythicUltra && mythicUltraEntry.contains(mouse), false);
     }
+    const auto& blacklist = ctx.settings.craftBlacklist;
+    const std::unordered_set<std::string_view> excludedIds(blacklist.begin(), blacklist.end());
     const auto isExcluded = [&](std::uint16_t index) {
-        const auto& ids = ctx.settings.craftBlacklist;
-        return std::find(ids.begin(), ids.end(), content().petal(index).id) != ids.end();
+        return excludedIds.count(content().petal(index).id) != 0;
     };
     const Rect searchRect{panel.x + 12.0, bulkCard.listView.y - kSearchBandHeight,
                           panel.w - 240.0, 28.0};
@@ -705,15 +708,21 @@ bool CraftingPanel::render(MenuContext& ctx) {
         ? ctx.released() && !ctx.window.touchScrolling() && !touchInspect_.downBefore
         : ctx.pressed());
     if (quantityPressed) {
-        quantityOrder_ = !quantityOrder_;
+        switch (craftOrder_) {
+            case CraftOrder::Default: craftOrder_ = CraftOrder::Quantity; break;
+            case CraftOrder::Quantity: craftOrder_ = CraftOrder::EnglishName; break;
+            case CraftOrder::EnglishName: craftOrder_ = CraftOrder::Default; break;
+        }
         grid_.reset();
         searchField_.blur();
     }
 
-    query.quantityOrder = canFilter && quantityOrder_;
+    query.order = canFilter ? craftOrder_ : CraftOrder::Default;
     if (canFilter && onlyCraftable_) query.minimumCraftMaterials = kBatch;
-    drawSlotButton(canvas, quantityRect, trEnZh("Quantity", "按数量"),
-                   query.quantityOrder ? std::optional<std::uint32_t>{kFillAllOnTint} : std::nullopt,
+    const auto sortLabel = query.order == CraftOrder::EnglishName ? "A-Z"
+        : query.order == CraftOrder::Quantity ? trEnZh("Quantity", "按数量") : trEnZh("Sort", "排序");
+    drawSlotButton(canvas, quantityRect, sortLabel,
+                   query.order != CraftOrder::Default ? std::optional<std::uint32_t>{kFillAllOnTint} : std::nullopt,
                    quantityHover, quantityPressed);
     const auto craftableTint = query.minimumCraftMaterials > 0
         ? std::optional<std::uint32_t>{kFillAllOnTint} : std::nullopt;
@@ -801,9 +810,13 @@ bool CraftingPanel::render(MenuContext& ctx) {
             note.maxWidth = 230.0;
             lines.push_back(note);
         }
-        const Vec2 size = measureTooltip(lines, 0.0, 0.0, ctx.altMode);
-        const Vec2 anchor = tooltipAnchor(inspected.bounds, size, canvas.width(), canvas.height());
-        paintTooltip(canvas, anchor.x, anchor.y, lines, 0.0, 0.0, ctx.altMode);
+        if (touchTooltip) {
+            paintTouchCard(canvas, inspected.bounds, lines, ctx.altMode);
+        } else {
+            const Vec2 size = measureTooltip(lines, 0.0, 0.0, ctx.altMode);
+            const Vec2 anchor = tooltipAnchor(inspected.bounds, size, canvas.width(), canvas.height());
+            paintTooltip(canvas, anchor.x, anchor.y, lines, 0.0, 0.0, ctx.altMode);
+        }
     }
 
     // --- input -------------------------------------------------------------

@@ -1,3 +1,5 @@
+#include "client/ui/i18n.h"
+#include <limits>
 #include "client/ui/menu_widgets.h"
 
 #include <algorithm>
@@ -365,6 +367,22 @@ Vec2 measureTooltip(const std::vector<TooltipLine>& lines, double minWidth, doub
             layout.textHeight + extraHeight + kTooltipPadY * 2};
 }
 
+Vec2 fitTooltipRows(std::vector<TooltipLine>& lines, double width, double height, bool alt) {
+    const Vec2 original = measureTooltip(lines, 0, 0, alt);
+    if (width <= 2 * kTooltipPadX || height <= 0 ||
+        (original.x <= width && original.y <= height)) return original;
+    // Reflow before shrinking. Wide screens can also save height by
+    // unwrapping prose. Preserve the original layout if it reads larger.
+    auto trial = lines;
+    for (auto& line : trial)
+        if (line.badges.empty()) line.maxWidth = width - 2 * kTooltipPadX;
+    const Vec2 fitted = measureTooltip(trial, 0, 0, alt);
+    const auto scale = [&](Vec2 s) { return std::min({1.0, width / s.x, height / s.y}); };
+    if (scale(fitted) <= scale(original)) return original;
+    lines.swap(trial);
+    return fitted;
+}
+
 Rect paintTooltip(Canvas& canvas, double x, double y, const std::vector<TooltipLine>& lines,
                   double minWidth, double extraHeight, bool alt) {
     TextCaptureScope off(false);
@@ -427,6 +445,40 @@ Rect paintTooltip(Canvas& canvas, double x, double y, const std::vector<TooltipL
             y + size.y - kTooltipPadY - textBottom};
 }
 
+Vec2 touchCardAnchor(Rect cell, Vec2 size, double width, double height) {
+    constexpr double edge = 8.0, clearance = 16.0;
+    const double right = std::max(edge, width - size.x - edge);
+    const double bottom = std::max(edge, height - size.y - edge);
+    Vec2 best{right, edge};
+    double leastOverlap = std::numeric_limits<double>::max();
+    for (const Vec2 corner : {Vec2{right, edge}, Vec2{edge, edge},
+                              Vec2{right, bottom}, Vec2{edge, bottom}}) {
+        const double w = std::min(corner.x + size.x, cell.right() + clearance)
+                       - std::max(corner.x, cell.x - clearance);
+        const double h = std::min(corner.y + size.y, cell.bottom() + clearance)
+                       - std::max(corner.y, cell.y - clearance);
+        if (w <= 0 || h <= 0) return corner;
+        if (w * h < leastOverlap) {
+            leastOverlap = w * h;
+            best = corner;
+        }
+    }
+    return best;
+}
+
+void paintTouchCard(Canvas& canvas, Rect cell, const std::vector<TooltipLine>& lines, bool alt) {
+    const Vec2 size = measureTooltip(lines, 0.0, 0.0, alt);
+    if (size.x <= 0 || size.y <= 0 || canvas.width() <= 16 || canvas.height() <= 16) return;
+    const double scale = std::min({1.0, (canvas.width() - 16.0) / size.x,
+                                  (canvas.height() - 16.0) / size.y});
+    const Vec2 at = touchCardAnchor(cell, size * scale, canvas.width(), canvas.height());
+    canvas.save();
+    canvas.translate(at.x, at.y);
+    canvas.scale(scale, scale);
+    paintTooltip(canvas, 0.0, 0.0, lines, 0.0, 0.0, alt);
+    canvas.restore();
+}
+
 Vec2 tooltipAnchor(Rect anchor, Vec2 size, double viewWidth, double viewHeight) {
     double x = anchor.right() + 10.0;
     if (x + size.x > viewWidth) x = anchor.x - size.x - 10.0;
@@ -459,7 +511,11 @@ std::string abbreviate(double value) {
     if (!std::isfinite(value)) return "inf";
     const double magnitude = std::fabs(value);
     char buffer[32];
-    if (magnitude < 1000.0) {
+    if (language() == Language::Zh && magnitude >= 9999.5) {
+        if (magnitude >= 999995000000.0) std::snprintf(buffer, sizeof buffer, "%.1f万亿", value / 1e12);
+        else if (magnitude >= 99999500.0) std::snprintf(buffer, sizeof buffer, "%.1f亿", value / 1e8);
+        else std::snprintf(buffer, sizeof buffer, "%.1f万", value / 1e4);
+    } else if (language() == Language::Zh || magnitude < 1000.0) {
         std::snprintf(buffer, sizeof buffer, "%.0f", value);
     } else if (magnitude < 1e6) {
         std::snprintf(buffer, sizeof buffer, "%.1fK", value / 1e3);
@@ -509,12 +565,20 @@ std::string formatCompact(double value) {
     return std::to_string(static_cast<long long>(std::llround(value)));
 }
 
-std::string formatWhole(double value) {
+static std::string roundedWhole(double value) {
     if (std::fabs(value) < 9.2e18) return std::to_string(static_cast<long long>(std::llround(value)));
     // DBL_MAX is 309 digits.
     char buf[320];
     std::snprintf(buf, sizeof buf, "%.0f", value);
     return buf;
+}
+
+std::string formatWhole(double value) {
+    std::string digits = roundedWhole(value);
+    const std::size_t first = digits.front() == '-' ? 1 : 0;
+    for (auto end = digits.size(); end > first + 3; end -= 3)
+        digits.insert(end - 3, 1, ',');
+    return digits;
 }
 
 std::string ellipsize(const std::string& text, double size, double width) {

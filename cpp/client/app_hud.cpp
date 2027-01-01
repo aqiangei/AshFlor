@@ -559,11 +559,21 @@ void App::drawSquadHud(Canvas& canvas, double time, double hudBottom) {
         if (found == net_.view().entities().end()) {
             if(member.netId==net_.view().self().netId)continue;
             const NetClient::OnlineRosterEntry* presence=nullptr;
-            for(const auto& row:net_.onlineRoster())if(row.sameShard && (row.name==member.name || row.name==member.account)){presence=&row;break;}
-            HealthBarEase presenceBar;presenceBar.snap(presence?presence->healthRatio:0,0);
+            const auto& owner = net_.view().self();
+            const bool parked = member.netId == owner.splitNetId;
+            for (const auto& row : net_.onlineRoster())
+                if (row.sameShard && row.bodyNetId == member.netId) { presence = &row; break; }
+            HealthBarEase presenceBar;presenceBar.snap(parked ? owner.splitHealthRatio : presence?presence->healthRatio:0,0);
             flowerBar(canvas,barX,centreY-barHeight*.5,barWidth,barHeight,presenceBar,kHealth,kScale);
             text(canvas,member.name.empty()?member.account:member.name,barX+barWidth*.5,centreY,label);
-            const std::string location=presence ? (presence->insideDungeon ? (ui::language()==ui::Language::Zh?"白蚁丘内":"Inside mound") : presence->location) : (ui::language()==ui::Language::Zh?"其他区域":"Other area");
+            std::string location=presence ? (presence->insideDungeon ? (ui::language()==ui::Language::Zh?"白蚁丘内":"Inside mound") : presence->location) : (ui::language()==ui::Language::Zh?"其他区域":"Other area");
+            if (parked) {
+                const auto realm = static_cast<Realm>(owner.splitRealm);
+                if (const auto* map = worldMaps_.forRealm(realm))
+                    location = ui::biomeTr(map->id(), map->displayName().c_str());
+                else if (realm == Realm::Maze) location = ui::language()==ui::Language::Zh ? "迷宫" : "Maze";
+                else if (realm == Realm::Arena) location = ui::language()==ui::Language::Zh ? "竞技场" : "Arena";
+            }
             text(canvas,location,barX,centreY+40*kScale,tag);
             drawHudFlower(canvas, squadPortraitId(member, net_.view().self(), net_.profile().username, wearsSplitter, false),
                           kFlowerCentreX, centreY, flowerRadius, time);
@@ -690,7 +700,7 @@ double App::drawBossBars(Canvas& canvas, bool altHeld, double hudBottom) {
     if (menus_.settings().render.hideMobHealthBars) return 0.0;
     const auto* map = worldMaps_.forRealm(net_.view().realm());
     if (map && map->prestigeLevel() == 3) return 0.0;
-    // Hyper and Apex only. Eternal and Super farming mobs keep the ordinary
+    // Hyper, Apex and wild Unique only. Eternal and Super farming mobs keep the ordinary
     // bar under their body, which is also where their name is.
     // A pet is somebody's summon and a target dummy is a permanent DPS-test
     // fixture, so neither earns the screen-top bar whatever tier it wears.
@@ -775,7 +785,9 @@ double App::drawBossBars(Canvas& canvas, bool altHeld, double hudBottom) {
         // Max health is not on the wire -- only the fraction is -- so it is
         // recomputed from the same config the server sized the mob from. The
         // two cannot disagree: nothing scales a mob's pool after it spawns.
-        const double maxHealth = content().mobStats(boss.typeIndex, boss.rarity).health;
+        const Rarity rewardTier = boss.rarity == Rarity::Zenith ? Rarity::Ascendant : boss.rarity;
+        const double maxHealth = content().mobStats(boss.typeIndex, rewardTier).health *
+            (boss.rarity == Rarity::Zenith ? kUniqueMobHealthScale : 1.0);
         const double health = std::max(0.0, clamp(boss.healthFraction, 0.0, 1.0) * maxHealth);
         HealthBar bar;
         bar.x = centreX - barWidth * 0.5;
@@ -808,7 +820,7 @@ double App::drawBossBars(Canvas& canvas, bool altHeld, double hudBottom) {
         tier.size = kTierSize;
         tier.align = Align::Centre;
         tier.baseline = Baseline::Alphabetic;
-        tier.fill = rarityColor(boss.rarity);
+        tier.fill = boss.rarity == Rarity::Zenith ? 0xe4dbffu : rarityColor(boss.rarity);
         const double fraction = std::isfinite(boss.healthFraction)
             ? clamp(boss.healthFraction, 0.0, 1.0) : 0.0;
         const std::string percentage = fixedDecimals(fraction * 100.0, 1) + "%";
@@ -833,7 +845,9 @@ double App::drawBossBars(Canvas& canvas, bool altHeld, double hudBottom) {
         const double rankSize = clamp(10.0 / pointsPerUnit, 16.0, 30.0);
         const double rankWidth = clamp(205.0 / pointsPerUnit, barWidth,
                                        std::max(barWidth, window_.width() * .55));
-        const char* floor = personalBossDamageCaption(boss.rarity);
+        const char* floor = boss.rarity == Rarity::Zenith
+            ? trEnZh("0.5% personal damage for bonus loot and XP", "个人伤害达 0.5% 获额外掉落和经验")
+            : personalBossDamageCaption(rewardTier);
         const double rankHeight = ((showOwnLine ? 5.0 : 3.8) + (floor ? 1.2 : 0.0)) * rankSize;
         const double y = bottom + 4.0;
         const double x = centreX - rankWidth * .5;

@@ -19,6 +19,9 @@ const char* petalSearchAliases(const std::string& id);
 bool& usePreviousPetalNames();
 bool& previousMobAnnouncements();
 const char* previousPetalName(const std::string& id);
+inline const char* petalNameEn(const std::string& id, const char* fallback) {
+    return id == "mysterious_stick" ? "Mysterious Stick" : fallback;
+}
 const char* petalNameTr(const std::string& id, const char* fallback);
 const char* petalDescTr(const std::string& id, const char* fallback);
 const char* mobNameZh(const std::string& id);

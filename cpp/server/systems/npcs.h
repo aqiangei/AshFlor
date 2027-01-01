@@ -46,6 +46,7 @@
 #include "shared/core/types.h"
 #include "shared/core/world.h"
 #include "shared/game/components.h"
+#include "shared/game/assembler.h"
 #include "shared/game/config.h"
 #include "shared/game/map_elements.h"
 #include "shared/game/realm.h"
@@ -59,7 +60,6 @@ namespace flix {
 /// than an about-face.
 inline constexpr double kNpcLeashRadius = 260.0;
 inline constexpr double kNpcLeashTurn = 0.08;
-inline constexpr double kAssemblerRecipeRefreshMillis = 10.0 * 60.0 * 1000.0;
 
 class NpcSystem {
 public:

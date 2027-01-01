@@ -75,6 +75,9 @@ TEST(wave_rank_command_returns_current_and_previous_week_over_chat) {
     if (!loginAs(h, player, "wave_ranker", "password7")) { CHECK(false); return; }
     player.joinGame(1280, 720);
     CHECK(h.stepUntil({&player}, [&] { return player.status() == NetClient::Status::Playing; }));
+    CHECK(say(h, player, "/wave"));
+    CHECK(sawText(player, "同一地图组队"));
+    CHECK(sawText(player, "不发固定星星"));
     CHECK(say(h, player, "/wave rank"));
     CHECK(sawText(player, "1. wave_ranker"));
     CHECK(sawText(player, "16"));
@@ -2115,6 +2118,56 @@ TEST(a_squad_invite_is_refused_when_it_should_be) {
     CHECK(sawText(one, "That player is already in a squad."));
 }
 
+TEST(squad_invite_reports_the_selected_member_before_their_leader) {
+    const ScopedChatLanguage english(ui::Language::En);
+    // A squad is a party you are PLAYING with: the party bar, the pink
+    // minimap dots and the shared loot ranking all say "these people are
+    // here". Two flowers on two maps are none of that, and a squad across
+    // them was a way to rank for loot on ground you were not standing on.
+    Harness h("cmd-selected-member",
+              [](const std::string& path) {
+                  seedUser(path, "here", "password7");
+                  seedUser(path, "captain", "password7");
+                  seedUser(path, "away", "password7");
+              },
+              dataDir(), 0);
+    if (!h.ready) { CHECK(false); return; }
+
+    NetClient here;
+    NetClient away;
+    CHECK(loginAs(h, here, "here", "password7"));
+    CHECK(loginAs(h, away, "away", "password7"));
+    here.joinGame(1280, 720, "garden:spawn", "here");
+    away.joinGame(1280, 720, "desert:spawn", "away");
+    CHECK(h.stepUntil({&here, &away}, [&] {
+        return here.status() == NetClient::Status::Playing &&
+               away.status() == NetClient::Status::Playing;
+    }));
+    bool foundDesert = false;
+    const Realm desert = h.server.worldMaps().realmOfId("desert", foundDesert);
+    CHECK(foundDesert && away.view().realm() == desert);
+    CHECK(here.view().realm() == Realm::Overworld);
+
+
+    NetClient captain;
+    CHECK(loginAs(h, captain, "captain", "password7"));
+    captain.joinGame(1280, 720, "desert:spawn", "captain");
+    CHECK(h.stepUntil({&here, &away, &captain}, [&] {
+        return captain.status() == NetClient::Status::Playing;
+    }));
+    CHECK(say(h, captain, "/squad-create public"));
+    CHECK(say(h, captain, "/squad-invite away"));
+    h.step(3, {&here, &away, &captain});
+    CHECK(say(h, away, "/squad-accept"));
+    h.step(3, {&here, &away, &captain});
+    CHECK_EQ(away.squad().members.size(), 2u);
+    CHECK(say(h, here, "/squad-create public"));
+    CHECK(say(h, here, "/squad-invite away"));
+    CHECK(sawText(here, "away is in Desert"));
+    CHECK(!sawText(here, "captain is in Desert"));
+    CHECK(sawText(here, "A squad cannot span biomes."));
+}
+
 TEST(a_squad_cannot_span_biomes) {
     const ScopedChatLanguage english(ui::Language::En);
     // A squad is a party you are PLAYING with: the party bar, the pink
@@ -2808,6 +2861,13 @@ TEST(guild_commands_reach_the_same_logic_as_the_guild_panel) {
     CHECK(sawText(leader, "AB12"));
     CHECK(sawText(leader, "member"));
 
+    const auto filterStart = leader.chatSequence();
+    CHECK(say(h, leader, "/guild-info EMB"));
+    CHECK(sawTextSince(leader, filterStart, "@member"));
+    CHECK(!sawTextSince(leader, filterStart, "@leader"));
+    CHECK(say(h, leader, "/guild-info nobody"));
+    CHECK(sawText(leader, "No matching guild members.") || sawText(leader, "本公会没有匹配的成员。"));
+
     // A guild message reaches the guild.
     const std::size_t before = member.chat().size();
     leader.sendChat("/g meeting at the lake");
@@ -3413,56 +3473,10 @@ TEST(an_apex_termite_mound_accepts_entry_and_returns_its_party) {
 }
 
 TEST(a_termite_mound_leads_into_its_own_dungeon_and_falls_when_it_is_cleared) {
-    // The whole dungeon through the shipping loop: in by standing on the
-    // mound, out by the copy's pad (beside the mound, not wherever the pad's
-    // targetMap says), back in to the SAME copy, and the mound falling with
-    // loot the moment the last thing inside dies -- then everyone carried out.
-    //
-    // The shipped mound has no pad any more -- clearing it is the only way
-    // out, since "fix termites" (5ffec410) took the pad off its map -- but a
-    // copy's own pad still leads out beside the nest it was entered through,
-    // and that is half of what this walks. So it boots on the shipped world
-    // with the pad the mound had until then put back, where it stood.
-    const std::string dir = stageShippedDataDir("termite-dungeon", "termite_mound", [](Json& map) {
-        const int id = map["nextobjectid"].asInt(1);
-        for (Json& layer : map["layers"].items()) {
-            const Json& read = layer;
-            if (read["name"].asString() != "teleporters") continue;
-            // Drawn back in since: that pad is the one to walk.
-            if (!read["objects"].items().empty()) return true;
-            Json target = Json::object();
-            target["name"] = Json("targetMap");
-            target["type"] = Json("string");
-            target["value"] = Json("jungle");
-            Json pad = Json::object();
-            pad["id"] = Json(id);
-            pad["name"] = Json("");
-            pad["type"] = Json("");
-            pad["point"] = Json(true);
-            pad["x"] = Json(1280);
-            pad["y"] = Json(1280);
-            pad["width"] = Json(0);
-            pad["height"] = Json(0);
-            pad["rotation"] = Json(0);
-            pad["visible"] = Json(true);
-            pad["properties"] = Json::array();
-            pad["properties"].push(std::move(target));
-            layer["objects"].push(std::move(pad));
-            map["nextobjectid"] = Json(id + 1);
-            return true;
-        }
-        return false;
-    });
-    CHECK(!dir.empty());
-    if (dir.empty()) return;
-    // Removed on every way out, and only after the server reading it is gone.
-    struct Cleanup {
-        std::string dir;
-        ~Cleanup() { removeDataDir(dir); }
-    } cleanup{dir};
+    // Use the shipped tiered room, including the normal chat exit.
     Harness h("cmd-termite-dungeon", [](const std::string& path) {
         seedUser(path, "digger", "password7", true);
-    }, dir);
+    });
     if (!h.ready) { CHECK(false); return; }
 
     NetClient client;
@@ -3500,7 +3514,7 @@ TEST(a_termite_mound_leads_into_its_own_dungeon_and_falls_when_it_is_cleared) {
     const auto realmOf = [&] { return world.get<Transform>(body).realm; };
     const auto isCopy = [&](Realm realm) {
         const MapData* map = h.server.worldMaps().forRealm(realm);
-        return map != nullptr && map->templateId() == "termite_mound";
+        return map != nullptr && map->templateId() == "termite_mound_t1";
     };
     const auto dwellers = [&](Realm realm, std::uint16_t onlyType = kInvalidIndex) {
         std::vector<Entity> out;
@@ -3514,8 +3528,12 @@ TEST(a_termite_mound_leads_into_its_own_dungeon_and_falls_when_it_is_cleared) {
         return out;
     };
 
-    // In: stand on it.
+    // Standing in reach without requesting entry must leave the player outside.
     world.get<Transform>(body).position = moundAt;
+    h.step(30, {&client});
+    CHECK(realmOf() == home);
+    world.get<Transform>(body).position = moundAt;
+    client.requestDungeonEntry();
     CHECK(h.stepUntil({&client}, [&] { return isCopy(realmOf()); }, 120));
     const Realm inside = realmOf();
     if (!isCopy(inside)) return;
@@ -3583,22 +3601,9 @@ TEST(a_termite_mound_leads_into_its_own_dungeon_and_falls_when_it_is_cleared) {
     // The mound outside is unhurt and still there.
     CHECK(world.isAlive(mound) && !world.has<Dead>(mound));
 
-    // Out by the pad, which puts the flower down beside the mound.
-    const MapData* map = h.server.worldMaps().forRealm(inside);
-    Vec2 pad;
-    bool padFound = false;
-    for (const MapElement& element : map->elements()) {
-        if (element.kind != MapElementKind::Teleporter) continue;
-        pad = element.centre();
-        padFound = true;
-    }
-    CHECK(padFound);
-    if (!padFound) return;
-    h.step(160, {&client});   // past the arrival's pad lockout
+    client.sendChat("/dungeon-leave");
     CHECK(h.stepUntil({&client}, [&] {
-        if (realmOf() == home) return true;
-        world.get<Transform>(body).position = pad;
-        return false;
+        return realmOf() == home && client.view().realm() == home;
     }, 200));
     const double rim = world.get<Body>(mound).radius;
     CHECK(distance(world.get<Transform>(body).position, moundAt) > rim);
@@ -3606,6 +3611,8 @@ TEST(a_termite_mound_leads_into_its_own_dungeon_and_falls_when_it_is_cleared) {
 
     // Back in: the same copy, with the same brood.
     h.step(160, {&client});
+    world.get<Transform>(body).position = moundAt;
+    client.requestDungeonEntry();
     CHECK(h.stepUntil({&client}, [&] {
         if (isCopy(realmOf())) return true;
         world.get<Transform>(body).position = moundAt;
@@ -3617,7 +3624,7 @@ TEST(a_termite_mound_leads_into_its_own_dungeon_and_falls_when_it_is_cleared) {
     // A fight from slivers is worth slivers, though, and the loot floor is 1%
     // of the mound -- so the ledger is handed a real fight's worth first.
     const double handedCredit = world.get<Health>(mound).max;
-    world.get<Bounty>(mound).credit(body, handedCredit);
+    world.get<Bounty>(mound).credit(body, handedCredit, world.get<PlayerAccount>(body).connection);
     double ledgerCredit = 0.0;
 
     // Clear it: every termite at a sliver and brought to the flower, so its

@@ -503,6 +503,13 @@ void App::pollNetwork() {
     if (net_.authAnswered) {
         net_.authAnswered = false;
         auto& shards=menus_.shardSelection();
+        if (net_.moderationBanned) {
+            shards.switching = false;
+            shardSwitchWaiting_ = false;
+            autoLogin_ = AutoLogin::Failed;
+            storedToken_.clear();
+            screen_ = Screen::Login;
+        }
         if(shards.switching) {
             shardSwitchWaiting_=false;shardSwitchRetry_=timeSeconds_+1;
             if(net_.authStatus==net::AuthStatus::Ok) {
@@ -579,6 +586,7 @@ void App::pollNetwork() {
         respawnPress_.onDeath();
         deathCardVisible_ = true;
         deathLootFirstRow_ = 0.0;
+        deathLootInspect_.reset();
         screen_ = Screen::Dead;
     }
     // A yggdrasil put the body back on its feet. Read as a one-shot flag
@@ -753,6 +761,15 @@ void App::frame(double dt) {
     const float uiScale = static_cast<float>(window_.uiScale());
     canvas.scale(uiScale, uiScale);
     camera_.setViewport(window_.width(), window_.height(), window_.uiScaleMultiplier());
+    if (!net_.moderationMessage.empty() &&
+        (net_.moderationBanned || net_.haveSession())) {
+        drawModeration(canvas);
+        net_.flush();
+        window_.present();
+        return;
+    }
+    moderationPressed_ = false;
+    moderationSentAt_ = -10;
     // Polling continues above, but no menu, keyboard or gameplay actions run
     // until the destination confirms account ownership (or rollback finishes).
     if (menus_.shardSelection().switching) {
@@ -810,7 +827,9 @@ void App::frame(double dt) {
         gestures.inventoryOpen = menus_.open() == MenuId::Inventory;
         gestures.craftingOpen = menus_.open() == MenuId::Crafting;
         tutorial_.noteGestures(gestures);
+        const bool wasComplete = menus_.settings().tutorialCompleted;
         tutorial_.update(window_, menus_.settings(), net_.profile(), timeSeconds_);
+        if (!wasComplete && menus_.settings().tutorialCompleted) net_.setTutorialCompleted(true);
     }
 
     minimapControlUsed_ = false;

@@ -419,6 +419,7 @@ inline constexpr int kPrestigeEternalPopulationTarget = 2;
 inline constexpr int kHyperPopulationTarget = 3;
 inline constexpr int kNaturalApexPopulationTarget = 3;
 inline constexpr double kNaturalApexChance = 0.15;
+inline constexpr double kNaturalUniqueChance = 0.03;
 // Natural Apex and the shared Hyper spawn budget use the biome's Apex clock.
 inline constexpr double kApexSpawnCooldownMillis = 20.0 * 60.0 * 1000.0;
 inline constexpr double kHyperUpgradeChance = 0.15;
@@ -567,6 +568,9 @@ public:
     /// Drained by the runtime. Bounded rather than unbounded, so a server that
     /// never drains it keeps the newest announcements instead of growing.
     std::vector<BossSpawn> bossSpawns;
+
+    // Only called on a successfully placed natural Apex, before announcements drain.
+    bool promoteNaturalUnique(World&, const MobConfig&, Entity, double roll);
 
     /// `players` is every flower with a body -- bots included, because a bot
     /// standing in a band is something the band has to be awake for. The

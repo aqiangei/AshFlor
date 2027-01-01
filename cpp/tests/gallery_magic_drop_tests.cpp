@@ -115,3 +115,26 @@ TEST(gallery_shows_personal_boss_rewards_at_two_percent_total) {
         CHECK_NEAR(total, 100.0 * kApexPetalDropChance, 1e-8);
     }
 }
+
+TEST(gallery_nuke_shows_per_trial_odds_for_fission_and_fusion) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    CHECK(ui::Fonts::init(testsupport::dataDir(), error));
+    for (auto tier : {Rarity::Super, Rarity::Unique, Rarity::Apex}) {
+        const auto drops = galleryDropPreview(content().mobIndex("arctic_nuke"), tier, kRarityCount);
+        CHECK_EQ(baseLootTrialsForRarity(tier), tier == Rarity::Super ? 20 : tier == Rarity::Unique ? 38 : 30);
+        for (auto id : {"arctic_fission", "arctic_fusion"}) {
+            int matched = 0;
+            for (const auto& drop : drops) {
+                if (drop.petalIndex != content().petalIndex(id)) continue;
+                if (drop.rarity != Rarity::Ultra && drop.rarity != Rarity::Super) continue;
+                const bool ultra = drop.rarity == Rarity::Ultra;
+                const double expected = tier == Rarity::Super ? (ultra ? 0.7562 : 0.0038)
+                                                              : (ultra ? 0.7486 : 0.0114);
+                CHECK_NEAR(drop.probability, expected, 1e-8);
+                ++matched;
+            }
+            CHECK_EQ(matched, 2);
+        }
+    }
+}

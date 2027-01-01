@@ -31,6 +31,8 @@
 #include "shared/game/domino.h"
 #include "server/hyper_petal_loadout.h"
 
+#include "server/split_burrow.h"
+
 namespace flix {
 
 int activeMagicEmeraldTier(const World& world, const ContentRegistry& registry, Entity player) {
@@ -1206,6 +1208,19 @@ void PetalSystem::run(World& world, const ContentRegistry& registry, double nowM
             }
         }
     }
+    // First let recoverDistantPets relocate the active slots and broods.
+    // Only then reap strays still separated from their owner. A distant
+    // pet in the same realm can still be following a valid command.
+    // Finish the query before removing bodies, ahead of combat and pet AI.
+    mobScratch_.clear();
+    Query<Pet, Transform>{world}.each([&](Entity e, Pet& pet, Transform& at) {
+        const auto* owner = world.tryGet<Transform>(pet.owner);
+        if (!owner || owner->realm != at.realm || !isStanding(world, pet.owner))
+            mobScratch_.push_back(e);
+    });
+    for (Entity e : mobScratch_) world.destroy(e);
+    mobScratch_.clear();
+
     // Rebuild from living Apex wearers each tick. Aura recipients never relay it.
     struct CorruptionSource { Vec2 position; Realm realm; bool zenith = false; };
     std::vector<CorruptionSource> sources;
@@ -1293,6 +1308,24 @@ void PetalSystem::renewShovelBeforeMovement(World& world, const ContentRegistry&
         if (item.configIndex != instance->configIndex || item.rarity != instance->rarity) continue;
         const auto& config = registry.petal(instance->configIndex);
         if (config.burrowDurationMillis <= 0) continue;
+        // A newly created ring starts empty. Share only the renewal actually
+        // paid by the original ordinary shovel, never a fresh dive or mana.
+        if (auto* link = world.tryGet<SplitBurrowRenewal>(player);
+            link && link->remaining > 0 && link->deadline == burrow->untilMillis && config.id == "shovel" &&
+            world.isAlive(link->other) && !playerIsDown(world, link->other)) {
+            auto* twin = world.tryGet<BurrowState>(link->other);
+            const auto* ring = world.tryGet<Loadout>(link->other);
+            const auto* control = world.tryGet<PlayerInput>(link->other);
+            if (twin && twin->active && twin->untilMillis == link->deadline &&
+                control && control->current.defending() && ring && instance->slot < ring->activeSlots) {
+                const auto copy = equippedPetal(registry, *ring, instance->slot);
+                if (copy.configIndex == item.configIndex && copy.rarity == item.rarity) {
+                    twin->untilMillis = nowMillis + config.burrowDurationMillis;
+                    link->deadline = twin->untilMillis;
+                    --link->remaining;
+                }
+            }
+        }
         startShovelBurrow(world, registry, player, petal, *instance, config.burrowDurationMillis,
                           instanceStats(world, registry, *instance), nowMillis);
         return;
@@ -1305,6 +1338,11 @@ void PetalSystem::startShovelBurrow(World& world, const ContentRegistry& registr
     const auto slot = instance.slot;
     const auto sub = instance.subIndex;
     auto& burrow = world.ensure<BurrowState>(player);
+    // Both movement renewal and normal use come through here. One surface
+    // window per flower, even when several slots are ready simultaneously.
+    constexpr double riftSurfaceMillis = 1000.0;
+    if (world.has<RiftPlayer>(player) && burrow.untilMillis > 0 &&
+        nowMillis < burrow.untilMillis + riftSurfaceMillis) return;
     burrow.active = true;
     burrow.untilMillis = nowMillis + duration;
     burrow.predatorIndices.fill(kInvalidIndex);
@@ -2719,11 +2757,9 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                     hasToiletPaper |= worn.id == "toilet_paper";
                 }
                 if (worn.id == "void_elemental") {
-                    const int tier = ladderIndex(equipped.rarity);
-                    const int beyondSuper = std::max(0, tier - rarityIndex(Rarity::Super));
-                    elementalDamageBonus += (tier + beyondSuper * 6) / 100.0;
+                    elementalDamageBonus += voidElementalDamageBonus(equipped.rarity);
                     aggregate.modifiers.speedScale += voidElementalSpeedBonus(equipped.rarity);
-                    aggregate.elementalShieldPerSecond += 2.5 * petalHealScale(equipped.rarity);
+                    aggregate.elementalShieldPerSecond += voidElementalShieldPerSecond(equipped.rarity);
                 }
                 if (worn.id == "avocado" && !slot.broken)
                     aggregate.modifiers.avocadoTier =
@@ -3048,8 +3084,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
             if (petalSharesFlowerDamage(registry.petal(equipped.configIndex))) {
                 aggregate.modifiers.sharesDamage = true;
             }
-            // A cursor is worn too, and it does not stack: the best one sets
-            // the tier a pet has to be below to answer the pointer.
+            // Keep the strongest cursor. petPointer applies its tier boundary.
             if (petalControlsPets(registry.petal(equipped.configIndex))) {
                 PlayerModifiers& out = aggregate.modifiers;
                 const auto commandTier = technique && technique->technique == HyperTechnique::CommandApex &&
@@ -3058,7 +3093,7 @@ PetalSystem::Aggregate PetalSystem::recomputeModifiers(World& world,
                 if (registry.petal(equipped.configIndex).id == "coordinate") {
                     out.coordinateControlTier = std::max(out.coordinateControlTier, petalTier(equipped.rarity));
                 } else {
-                    if (petalTier(commandTier) > petalTier(out.petControlRarity))
+                    if (petalRank(commandTier) > petalRank(out.petControlRarity))
                         out.petControlRarity = commandTier;
                 }
                 out.controlsPets = true;

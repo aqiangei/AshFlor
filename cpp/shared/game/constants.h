@@ -10,6 +10,7 @@
 // built from.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <string>
@@ -204,6 +205,22 @@ inline LevelProgress levelFromTotalXp(double totalXp) {
     LevelProgress out;
     double remaining =
         std::floor(std::min(std::max(0.0, totalXp), std::numeric_limits<double>::max()));
+    // One auto-absorbed stack can call this once per pickup. Cache only
+    // exact integer thresholds. Above the safe prefix preserve the original
+    // subtraction order, including its floating-point rounding at huge XP.
+    static const auto thresholds = [] {
+        std::array<double, 401> start{};
+        for (std::size_t i = 1; i < start.size(); ++i)
+            start[i] = start[i-1] + xpForNextLevel(static_cast<int>(i));
+        return start;
+    }();
+    if (remaining < thresholds.back() && thresholds.back() <= 0x1p53) {
+        const auto next = std::upper_bound(thresholds.begin(), thresholds.end(), remaining);
+        out.level = static_cast<int>(next - thresholds.begin());
+        out.xpIntoLevel = remaining - next[-1];
+        out.xpForNext = *next - next[-1];
+        return out;
+    }
     for (;;) {
         const double need = xpForNextLevel(out.level);
         if (remaining < need) { out.xpForNext = need; break; }

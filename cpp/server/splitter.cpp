@@ -37,7 +37,95 @@
 #include "shared/game/constants.h"
 #include "shared/game/terrain.h"
 
+#include "split_burrow.h"
+
+#include <cstdio>
+
 namespace flix {
+
+// A replacement spawns beside the survivor. Only count travel back to a
+// distant lost body, with movement input accounting for most of the trip.
+void RespawnGuard::loss(const std::string& id, Realm realm, Vec2 from, Vec2 to, double now) {
+    if (id.empty()) return;
+    if (now >= routeSweep_) {
+        routeSweep_ = now + 60000;
+        for (auto i = routes_.begin(); i != routes_.end(); ) {
+            if (now - i->second.first > window) i = routes_.erase(i);
+            else ++i;
+        }
+    }
+    if (distance(from, to) < 800) return cancel(id);
+    const auto check = trails_.find(id);
+    if (check != trails_.end() && check->second.until) return;
+    if (routes_.size() >= 8192 && !tracking(id)) return;
+    auto& r = routes_[id];
+    if (!r.matches || r.watching || now - r.first > window || realm != r.realm ||
+        distance(from, r.origin) > 100 || distance(to, r.target) > 100) {
+        r = {};
+        r.first = now;
+        r.realm = realm;
+        r.origin = from;
+        r.target = to;
+    }
+    r.watching = true;
+    r.lost = now;
+    r.walker = NULL_ENTITY;
+    r.points = 0;
+    r.walked = 0;
+    r.last = from;
+}
+
+bool RespawnGuard::walk(const std::string& id, Realm realm, Entity body, Vec2 pos,
+                        double strength, double angle, double now) {
+    auto it = routes_.find(id);
+    if (it == routes_.end() || !it->second.watching) return false;
+    auto& r = it->second;
+    if (realm != r.realm || now - r.lost > 90000 || now - r.first > window ||
+        (r.walker != NULL_ENTITY && body != r.walker) || distance(pos, r.last) > 150) {
+        routes_.erase(it);
+        return false;
+    }
+    const Vec2 delta = pos - r.last;
+    r.last = pos;
+    if (strength < 0.2 || delta.lengthSq() < 0.01 ||
+        delta.x * std::cos(angle) + delta.y * std::sin(angle) < delta.length() * 0.7) return false;
+    if (r.walker == NULL_ENTITY) {
+        if (distance(pos, r.origin) > 150) { routes_.erase(it); return false; }
+        r.walker = body;
+        r.started = now;
+    }
+    r.walked += delta.length();
+    const double span = distance(r.target, r.origin);
+    const double left = distance(pos, r.target);
+    if (r.points < 3 && left <= span * (3 - r.points) / 4) r.samples[r.points++] = pos;
+    if (left > 90) return false;
+    r.watching = false;
+    if (r.points != 3 || r.walked < span * 0.8) { routes_.erase(it); return false; }
+    const double duration = now - r.started;
+    bool same = r.matches && std::abs(duration - r.duration) <= 400;
+    for (unsigned i = 0; i < 3; ++i)
+        same = same && distance(r.samples[i], r.baseline[i]) <= 65;
+    if (!same) {
+        r.matches = 0;
+        r.first = r.lost;
+        r.baseline = r.samples;
+        r.duration = duration;
+    }
+    if (++r.matches < 5) return false;
+    routes_.erase(it);
+    if (trails_.size() >= 8192 && !trails_.count(id)) return false;
+    auto& t = trails_[id];
+    if (t.until) return false;
+    t = {};
+    t.split = true;
+    t.last = now;
+    t.until = now + timeout;
+    t.code = 1000 + prompts_.below(9000);
+    std::fprintf(stderr, "[afk-review] repeated-split-return account=%s realm=%d duration_ms=%.0f\n",
+                 id.c_str(), static_cast<int>(realm), duration);
+    return true;
+}
+
 
 namespace {
 
@@ -275,7 +363,9 @@ bool GameServer::splitSession(Session& session) {
     const double radius = shape != nullptr ? shape->radius : kPlayerBaseRadius;
     const auto safeHalf = [&](Vec2 proposed) {
         const Vec2 resolved = terrain_->resolveCircle(proposed, radius, realm);
-        return terrain_->segmentBlocked(centre, resolved, realm) ? centre : resolved;
+        if (terrain_->segmentBlocked(centre, resolved, realm)) return centre;
+        const auto* map = worldMaps_.forRealm(realm);
+        return map ? map->splitLanding(centre, resolved, radius) : resolved;
     };
     left = safeHalf(left);
     right = safeHalf(right);
@@ -287,10 +377,29 @@ bool GameServer::splitSession(Session& session) {
         sharedBurrow.overlappingTrainingDummy = NULL_ENTITY;
     }
 
+    // Mark revives a single flower. Its first re-split must keep the
+    // return route on either body, without copying a charged portal.
+    TeleporterState mark;
+    if (const auto* pads = world_.tryGet<TeleporterState>(session.entity);
+        pads && pads->markReturnAvailable) {
+        mark.markReturnAvailable = true;
+        mark.markOrigin = pads->markOrigin;
+        mark.markHoldUntilMillis = pads->markHoldUntilMillis;
+    }
+
     const Entity clone = createPlayerBody(session, realm, right);
     if (clone == NULL_ENTITY) return false;
+    if (mark.markReturnAvailable) {
+        auto& pads = world_.ensure<TeleporterState>(clone);
+        pads.markOrigin = mark.markOrigin;
+        pads.markReturnAvailable = true;
+        pads.markHoldUntilMillis = mark.markHoldUntilMillis;
+    }
     // Both halves inherit the same remaining time and predator rules.
-    if (sharedBurrow.active) world_.add<BurrowState>(clone, sharedBurrow);
+    if (sharedBurrow.active) {
+        world_.add<BurrowState>(clone, sharedBurrow);
+        world_.ensure<SplitBurrowRenewal>(session.entity) = {clone, sharedBurrow.untilMillis};
+    }
     if (world_.has<WavePlayer>(session.entity)) world_.add<WavePlayer>(clone);
 
     // ONE FLOWER CUT IN TWO, not a second flower issued free. The clone
@@ -426,6 +535,16 @@ bool GameServer::settleSplitDeaths(Session& session, double nowMillis) {
     if (!session.split()) return false;
     const bool activeGone = bodyFinished(world_, session.entity);
     const bool parkedGone = bodyFinished(world_, session.splitOther);
+    if (activeGone != parkedGone) {
+        const Entity survivor = activeGone ? session.splitOther : session.entity;
+        const auto* from = world_.tryGet<Transform>(survivor);
+        const auto* to = world_.tryGet<Transform>(activeGone ? session.entity : session.splitOther);
+        if (from && to && from->realm == to->realm && isWorldRealm(from->realm) &&
+            !session.arena && !session.inRift && !session.controlledBy && !session.controlling &&
+            !config_.workshopPreview && !(dungeons_ && dungeons_->inWave(world_, survivor)))
+            respawnGuard_.loss(session.userId, from->realm, from->position, to->position, wallClockMillis_);
+        else respawnGuard_.cancel(session.userId);
+    } else if (activeGone) respawnGuard_.cancel(session.userId);
     if (activeGone && !parkedGone) {
         // The steered half died and the other one is still standing.
         // The person is not dead -- they are the flower that is left
@@ -473,10 +592,23 @@ void GameServer::serviceSplitters(double nowMillis) {
         if (bodyFinished(world_, session.entity)) continue;
         const int slot = splitterSlotOf(session.entity);
 
+        if (respawnGuard_.tracking(session.userId)) {
+            const auto* at = world_.tryGet<Transform>(session.entity);
+            const auto* activeInput = world_.tryGet<PlayerInput>(session.entity);
+            if (slot < 0 || !activeInput || !at || session.arena || session.inRift || session.controlledBy ||
+                session.controlling || (dungeons_ && dungeons_->inWave(world_, session.entity))) {
+                respawnGuard_.cancel(session.userId);
+            } else if (respawnGuard_.walk(session.userId, at->realm, session.entity, at->position,
+                       activeInput->current.moveStrength, activeInput->current.moveAngle, wallClockMillis_)) {
+                if (auto* c = listener_.find(session.connection)) checkRespawnGuard(session, *c, false);
+            }
+        }
+
         if (session.split()) {
             // Taken off the bar: the halves come back together. The one left
             // is the one being steered, wherever the other was parked.
             if (slot < 0) {
+                respawnGuard_.cancel(session.userId);
                 endSplit(session, nowMillis, false);
                 continue;
             }

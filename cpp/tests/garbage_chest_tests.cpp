@@ -1,3 +1,7 @@
+#include "client/render/sprites.h"
+#include "client/render/world_renderer.h"
+#include "client/world_view.h"
+#include "render_rig.h"
 #include "test.h"
 #include "test_data.h"
 #include "server/systems/loot.h"
@@ -166,4 +170,35 @@ TEST(garbage_guarantee_pays_each_type_when_all_normal_trials_miss){
     ContentRegistry c;std::string error;CHECK(c.load(dir.string(),error));const auto result=openBag(c,Rarity::Common,27);
     CHECK_EQ(result.loot[0].size(),result.visible.size());for(const auto&[id,n]:result.loot[0])CHECK_EQ(n,1u);
     std::filesystem::remove(dir/"mobs.json");std::filesystem::remove(dir/"petals.json");std::filesystem::remove(dir/"mob_drops.json");std::filesystem::remove(dir);
+}
+
+TEST(garbage_compact_preview_only_applies_to_distant_bags_in_simplified_mode) {
+    const auto& registry = testsupport::shippedContent();
+    SpriteCache sprites;
+    CHECK(sprites.build(registry, testsupport::dataDir()));
+    WorldRenderer renderer;
+    renderer.setContent(&registry);
+    renderer.setSprites(&sprites);
+    const auto camera = testsupport::frameCamera(160, {});
+    const auto draw = [&](double diameter, bool simplified) {
+        WorldView view;
+        view.setRealm(Realm::Overworld);
+        RemoteEntity bag;
+        bag.kind = net::EntityKind::Mob;
+        bag.netId = 4;
+        bag.typeIndex = registry.mobIndex("garbage");
+        bag.rarity = Rarity::Super;
+        bag.radius = diameter * 0.5 / camera.zoom();
+        bag.needsSnap = false;
+        view.seedForTest(bag);
+        renderer.options.simplifyCombatEffects = simplified;
+        Canvas canvas = Canvas::createVirtual(160, 160);
+        renderer.draw(canvas, view, camera, {}, 0.0);
+        return canvas.getImageData(0, 0, 160, 160);
+    };
+    for (double diameter : {20., 31., 32., 64., 120.}) {
+        const auto detailed = draw(diameter, false);
+        CHECK((draw(diameter, true) != detailed) == (diameter < 32.));
+        CHECK(draw(diameter, false) == detailed);
+    }
 }

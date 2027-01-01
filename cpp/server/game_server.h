@@ -26,6 +26,7 @@
 #include "server/replication.h"
 #include "server/parallel_snapshots.h"
 #include "server/session.h"
+#include "server/respawn_guard.h"
 #include "server/simulation_pacing.h"
 #include "server/squads.h"
 #include "shared/core/world.h"
@@ -934,6 +935,9 @@ private:
     /// tier that may no longer use the database editor locks it again.
     void restateAdminStanding(const Account&, const std::string& notice);
 
+    std::string loginWarning(Session&, const Account&);
+    void acknowledgeWarning(Session&, net::Connection&, const std::string&);
+    std::string moderateAccount(Session&, const std::string&, const std::string&);
     void sendAuthResult(net::Connection&, net::AuthStatus, const std::string& token,
                         const std::string& username, const std::string& reason);
     /// The Account panel's change-password reply. `token` is the replacement
@@ -1208,7 +1212,7 @@ private:
     /// Broadcasts "An Apex <petal> has been collected by @handle [Flower]!"
     /// for a ground pickup at apex or above, the player credited exactly as a
     /// boss kill credits them. Anything below apex is silent.
-    void announceRarePickup(const Session&, std::uint16_t petalIndex, Rarity rarity);
+    void announceRarePickup(const Session&, Entity collector, std::uint16_t petalIndex, Rarity rarity);
     /// The world half of a yggdrasil revival has already happened when this is
     /// called; the SESSION half is here -- a body whose death was announced
     /// needs that announcement retracted, or its next death is silent, and the
@@ -1555,7 +1559,8 @@ private:
     void applyVoidGravity(double dt, bool mobsOnly = false);
 
     /// Moves what the loot system handed out into the owning accounts.
-    void bankPickups(std::size_t first = 0);
+    struct PickupNotice { Entity player; std::uint16_t petal; Rarity rarity; };
+    void bankPickups(std::size_t first = 0, std::vector<PickupNotice>* notices = nullptr);
     void collectLeavingLoot(Session&);
     void tick(double wallMillis, double worldMillis);
     void replicate(double nowMillis, double wallMillis);
@@ -1913,6 +1918,10 @@ private:
         double wall = 0.0;
         double cpu = -1.0;
     };
+    struct BankingProbe {
+        double pickups = 0, kills = 0, announcements = 0;
+        Database::SnapshotEditTiming edits;
+    } bankingProbe_;
     struct SaveProbe {
         bool periodic = false;
         ProbeTiming capture, prune, request, poll, other;
@@ -2058,6 +2067,8 @@ private:
     /// The client's own transcript cap (NetClient::kMaxChatLines): a longer
     /// backlog would be sent only to be trimmed off on arrival.
     static constexpr std::size_t kChatHistoryLines = 100;
+    RespawnGuard respawnGuard_;
+    bool checkRespawnGuard(const Session&, net::Connection&, bool joining);
 };
 
 } // namespace flix

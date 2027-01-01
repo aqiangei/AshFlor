@@ -1,6 +1,13 @@
 #pragma once
 #include "client/net_client.h"
 namespace flix {
+inline bool showMagicFissionTarget(const ContentRegistry& registry, const EquippedPetal& modifier,
+                                   const EquippedPetal& target) {
+    if (!magicFissionCanAffect(registry, modifier, target)) return false;
+    // Orb delivery and passive cotton have no break event to start a fragment wave.
+    const auto& id = registry.petal(target.configIndex).id;
+    return id != "mana_orb" && id != "magic_cotton";
+}
 inline std::uint16_t mimicArt(const Profile& profile, int slot, std::uint16_t original, bool linked) {
     const auto& registry = content();
     if (!linked || slot < 0 || slot >= kLoadoutSlots || slot % kLoadoutActiveSlots >= profile.loadoutSlotCount() ||

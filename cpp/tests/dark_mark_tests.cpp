@@ -11,7 +11,8 @@ namespace {
 struct MarkFixture {
     GameServer server;
     net::Connection caster{-1, 81, "127.0.0.1"};
-    net::Connection victim{-1, 82, "127.0.0.2"};
+    net::Dialer victimDialer;
+    net::Connection* victim = nullptr;
     Entity owner = NULL_ENTITY, target = NULL_ENTITY;
     bool ready = false;
     MarkFixture() {
@@ -23,11 +24,15 @@ struct MarkFixture {
         ready = server.start(config, error);
         CHECK(ready);
         if (!ready) return;
-        join(caster); join(victim);
+        join(caster);
+        victim = Peer::acceptLoopback(server, victimDialer, config.port);
+        CHECK(victim != nullptr);
+        if (!victim) { ready = false; return; }
+        join(*victim, true);
         Query<PlayerTag, PlayerAccount> players{server.world()};
         players.each([&](Entity e, PlayerTag&, PlayerAccount& a) {
             if (a.connection == 81) owner = e;
-            if (a.connection == 82) target = e;
+            if (a.connection == victim->id()) target = e;
         });
         CHECK(owner != NULL_ENTITY); CHECK(target != NULL_ENTITY);
         ready = owner && target;
@@ -43,17 +48,17 @@ struct MarkFixture {
         target = NULL_ENTITY;
         Query<PlayerTag, PlayerAccount> players{server.world()};
         players.each([&](Entity e, PlayerTag&, PlayerAccount& account) {
-            if (account.connection == victim.id()) target = e;
+            if (account.connection == victim->id()) target = e;
         });
         CHECK(target != NULL_ENTITY);
     }
     void command(net::ClientMessage action) {
         ByteWriter request;
         request.u8(static_cast<std::uint8_t>(action));
-        send(victim, request);
+        send(*victim, request);
     }
-    void join(net::Connection& connection) {
-        server.onConnect(connection);
+    void join(net::Connection& connection, bool accepted = false) {
+        if (!accepted) server.onConnect(connection);
         ByteWriter hello; hello.u8(static_cast<std::uint8_t>(net::ClientMessage::Hello));
         hello.u16(net::kProtocolVersion); hello.u32(content().contentHash()); send(connection, hello);
         ByteWriter guest; guest.u8(static_cast<std::uint8_t>(net::ClientMessage::RegisterGuest)); send(connection, guest);
@@ -69,7 +74,7 @@ struct MarkFixture {
         Peer::reportDeaths(server);
     }
     void returnCommand() {
-        ByteWriter w; w.u8(static_cast<std::uint8_t>(net::ClientMessage::Chat)); w.str("/mark-return"); send(victim, w);
+        ByteWriter w; w.u8(static_cast<std::uint8_t>(net::ClientMessage::Chat)); w.str("/mark-return"); send(*victim, w);
     }
 };
 }
@@ -234,7 +239,7 @@ TEST(apex_and_unique_marks_hold_all_destinations_for_their_wall_clock_duration) 
         CHECK(w.get<Transform>(f.target).realm == destination);
 
         f.command(net::ClientMessage::LeaveGame);
-        f.enterGarden(f.victim);
+        f.enterGarden(*f.victim);
         f.refreshTarget();
         CHECK(w.get<Transform>(f.target).realm == destination);
         CHECK_NEAR(w.get<TeleporterState>(f.target).markHoldUntilMillis, deadline, 0);
@@ -671,4 +676,35 @@ TEST(corruption_account_lock_vetoes_rescues_and_survives_database_reload) {
     CHECK(Peer::canMark(f.server,f.target,f.owner,Rarity::Zenith));
     Peer::rescueDungeons(f.server).waveRevived(f.target);
     CHECK(!w.has<Dead>(f.target));
+}
+
+TEST(mark_split_return_respects_hold_and_independent_routes) {
+    MarkFixture f; if (!f.ready) return;
+    auto& w = f.server.world();
+    const auto origin = w.get<Transform>(f.target);
+    Peer::markWallClock(f.server, 1000000);
+    f.kill();
+    CHECK(Peer::applyMark(f.server, f.target, f.owner, Rarity::Ascendant));
+    const auto destination = w.get<Transform>(f.target).realm;
+    const auto until = w.get<TeleporterState>(f.target).markHoldUntilMillis;
+    CHECK(until > 1000000);
+    w.get<TeleporterState>(f.target).pad = 47;
+    const Entity clone = Peer::splitMarked(f.server, f.target);
+    CHECK(clone != NULL_ENTITY);
+    if (!clone) return;
+    const auto* copy = w.tryGet<TeleporterState>(clone);
+    CHECK(copy && copy->markReturnAvailable && copy->markHoldUntilMillis == until);
+    CHECK(copy && copy->pad != 47);
+    Peer::switchMarked(f.server, f.target);
+    f.returnCommand();
+    CHECK(w.get<Transform>(clone).realm == destination);
+    Peer::markWallClock(f.server, until + 1);
+    f.returnCommand();
+    CHECK(w.get<Transform>(clone).realm == origin.realm);
+    CHECK(w.get<Transform>(f.target).realm == destination);
+    Peer::switchMarked(f.server, clone);
+    f.returnCommand();
+    CHECK(w.get<Transform>(f.target).realm == origin.realm);
+    CHECK(!w.get<TeleporterState>(f.target).markReturnAvailable);
+    CHECK(!w.has<TeleporterState>(clone) || !w.get<TeleporterState>(clone).markReturnAvailable);
 }

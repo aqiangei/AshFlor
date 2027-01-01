@@ -107,7 +107,8 @@ const WorldView::DisplayLists& WorldView::displayLists() const {
         case net::EntityKind::Npc: lists.npcs.push_back(&e); break;
         case net::EntityKind::Mob:
             ++lists.mobCount;
-            if (e.rarity == Rarity::Apex || e.rarity == Rarity::Ascendant)
+            if (e.rarity == Rarity::Apex || e.rarity == Rarity::Ascendant ||
+                (e.rarity == Rarity::Zenith && !(e.spawnFlags & net::SpawnIsPet)))
                 lists.bosses.push_back(&e);
             break;
         case net::EntityKind::Drop:
@@ -348,6 +349,8 @@ bool WorldView::applySnapshot(ByteReader& reader, double receivedMillis, bool ke
     double mana = self_.mana, maxMana = self_.maxMana;
     double luck = self_.luck;
     std::uint32_t splitNetId = self_.splitNetId;
+    auto splitRealm = self_.splitRealm;
+    auto splitHealthRatio = self_.splitHealthRatio;
     double splitMana = self_.splitMana, splitMaxMana = self_.splitMaxMana;
     double secondChanceMillis = self_.secondChanceMillis;
     double secondChanceCooldownMillis = self_.secondChanceCooldownMillis;
@@ -372,6 +375,8 @@ bool WorldView::applySnapshot(ByteReader& reader, double receivedMillis, bool ke
         splitNetId = reader.u32();
         splitMana = reader.f32();
         splitMaxMana = reader.f32();
+        splitHealthRatio = reader.f32();
+        splitRealm = reader.u8();
     }
     if (selfMask & net::SelfCombatTimers) {
         secondChanceMillis = reader.f32();
@@ -648,6 +653,8 @@ bool WorldView::applySnapshot(ByteReader& reader, double receivedMillis, bool ke
     self_.splitNetId = splitNetId;
     self_.splitMana = splitMana;
     self_.splitMaxMana = splitMaxMana;
+    self_.splitRealm = splitRealm;
+    self_.splitHealthRatio = splitHealthRatio;
     self_.secondChanceMillis = secondChanceMillis;
     self_.secondChanceCooldownMillis = secondChanceCooldownMillis;
     self_.bandageMillis = bandageMillis;

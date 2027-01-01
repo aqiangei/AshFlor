@@ -945,8 +945,15 @@ TEST(a_petal_orbits_a_mob_its_ring_passes_and_goes_back_after) {
         if (radius == 10.0) CHECK(around < -2.0 * kPi * 0.8);
         CHECK(worst < 20000.0);
         // Gone on round the ring, and not yet back to the mob: on the ring.
-        rig.tick(30);
-        CHECK_NEAR(rig.radiusOf(petal), kRestOrbit, 1.0);
+        // Sample the return window so residual spring motion at a single
+        // tick cannot mask a return to the ring.
+        rig.tick(25);
+        double nearest = kRestOrbit;
+        for (int tick = 0; tick < 10; ++tick) {
+            rig.tick();
+            nearest = std::min(nearest, std::abs(rig.radiusOf(petal) - kRestOrbit));
+        }
+        CHECK(nearest <= 1.0);
     }
 }
 
@@ -1880,7 +1887,7 @@ TEST(a_petal_at_zero_health_breaks_and_returns_on_its_cooldown) {
 
     CHECK(rig.slot(0).broken);
     CHECK_EQ(rig.petals(0).size(), std::size_t(0));
-    CHECK_NEAR(rig.slot(0).reloadReadyAtMillis, brokenAt + 1200.0, 1e-9);
+    CHECK_NEAR(rig.slot(0).reloadReadyAtMillis, brokenAt + feedbackNaturalReload("basic"), 1e-9);
 
     // Not a tick early: the cooldown is the whole cost of losing a petal.
     while (rig.now + net::kTickMillis < rig.slot(0).reloadReadyAtMillis) {
@@ -4872,11 +4879,13 @@ TEST(a_duplicated_unclumped_petal_takes_a_ring_place_per_copy) {
     Rig rig;
     buyDuplicator(rig, 0);
     rig.equip(0, "pollen", Rarity::Uncommon);
-    rig.freezeRing();
+    // The talent tree locks the last slot. Keep the anchor on the active bar.
+    rig.equip(3, "anchor");
     rig.settleEquips();
     rig.settleRing();
 
     const std::vector<Entity> pollen = rig.petals(0);
+    CHECK_EQ(rig.petals(3).size(), std::size_t(1));
     CHECK_EQ(pollen.size(), std::size_t(3));
     const double wedge = kTau / 4.0;
     const double spin = rig.ring().spin;
@@ -6642,14 +6651,15 @@ TEST(defending_amulet_converts_its_tiers_extra_overheal_into_shield) {
 }
 
 TEST(an_amulet_turns_its_tiers_share_of_overheal_into_shield) {
-    if (!contentLoaded()) return;
-    Rig rig;
+    // The conversion curve comes from the shipped per-rarity overrides.
+    const auto& registry = testsupport::shippedContent();
+    Rig rig(registry);
     rig.equip(0, "amulet", Rarity::Epic);
     rig.equip(1, "amulet", Rarity::Common);
     rig.settleEquips();
     // +6.25% a tier, a quarter over florr's figure: 25% at epic. The better one, not the sum.
     CHECK_NEAR(rig.modifiers().overhealShield, 0.25, 1e-9);
-    CHECK_NEAR(fixture().registry.petalStats(petalId("amulet"), Rarity::Ultra).overhealShield,
+    CHECK_NEAR(registry.petalStats(registry.petalIndex("amulet"), Rarity::Ultra).overhealShield,
                0.4375, 1e-9);
 
     Health& health = rig.world.get<Health>(rig.player);
@@ -7388,7 +7398,11 @@ TEST(wiki_mechanism_egg_hatches_with_bandage_and_while_undead){
                     CHECK(combat.applyDamage(rig.world,shell,enemy,1e9,rig.now).refused);}
             }
             count=0;Query<Pet,Health,ContactDamage> pets{rig.world};pets.each([&](Entity,Pet& tag,Health& hp,ContactDamage& hit){
-            if(tag.owner!=rig.player||tag.slot!=1)return;++count;CHECK_NEAR(hp.max,125,1e-8);CHECK_NEAR(hit.amount,2.0,1e-8);
+            if(tag.owner!=rig.player||tag.slot!=1)return;
+            ++count;
+            // Critter base health, egg strength, summon health, egg health.
+            CHECK_NEAR(hp.max,10.0 * 2.0 * 2.5 * 3.0,1e-8);
+            CHECK_NEAR(hit.amount,2.0,1e-8);
         });return count==4;},150));
     }
 }
@@ -7997,7 +8011,7 @@ TEST(large_black_hole_egg_can_hatch_beside_a_fixed_summon) {
     const Vec2 owner{(col + 0.5) * kTileSize, (row + 0.5) * kTileSize};
     rig.world.get<Transform>(rig.player).position = owner;
     const Entity whiteHole = addMob(rig, owner + Vec2{90, 0}, "void_white_hole");
-    rig.world.add<Pet>(whiteHole);
+    rig.world.add<Pet>(whiteHole).owner = rig.player;
     rig.world.add<Motion>(whiteHole);
     rig.world.get<Body>(whiteHole).radius = 145.0;
     CHECK(anchoredAgainstKnockback(rig.world, registry, whiteHole));
@@ -8089,7 +8103,7 @@ TEST(mobile_summons_use_a_safe_fallback_inside_a_wall_bounded_pocket) {
     const Vec2 owner{4.5 * kTileSize, 4.5 * kTileSize};
     crowded.world.get<Transform>(crowded.player).position = owner;
     const Entity fixed = addMob(crowded, owner, "void_white_hole");
-    crowded.world.add<Pet>(fixed);
+    crowded.world.add<Pet>(fixed).owner = crowded.player;
     crowded.world.add<Motion>(fixed);
     crowded.world.get<Body>(fixed).radius = 145.0;
     const Entity mobile = addMob(crowded, owner, "crab");
@@ -10186,6 +10200,34 @@ TEST(apex_claw_follows_up_and_orange_spreads_while_attacking) {
     CHECK_NEAR(spread(net::InputAttack), spread(net::InputDefend) * 1.33, 1e-6);
 }
 
+TEST(privet_replays_only_the_last_four_poison_ticks_without_compounding) {
+    for (auto tier : {Rarity::Mythic, Rarity::Super, Rarity::Unique,
+                      Rarity::PermanentHyper, Rarity::Ascendant}) {
+        for (int elapsed : {0, 50, 150, 200, 250}) {
+            Rig rig(testsupport::shippedContent());
+            rig.equip(0, "privet_berry", tier);
+            rig.equip(1, "privet_berry", tier);
+            rig.settleEquips();
+            const auto at = rig.position(rig.petals(0).front());
+            rig.world.get<Transform>(rig.petals(1).front()).position = at;
+            const Entity mob = addMob(rig, at, "ladybug");
+            CombatSystem combat;
+            combat.applyPoison(rig.world, mob, rig.player, 200, 2000, rig.now - 300);
+            for (int i = 4; i > 0; --i)
+                combat.beginTick(rig.world, rig.registry, rig.now - i * 50, 0.05, rig.events);
+            if (elapsed > 0) {
+                rig.world.get<Afflictions>(mob) = {};
+                rig.now += elapsed - 50;
+            }
+            const double before = rig.world.get<Health>(mob).current;
+            ricochetCombatTick(rig, combat);
+            const double original = elapsed == 0 ? 10 : 0;
+            const double perBerry = std::max(0, 4 - elapsed / 50) * 10;
+            CHECK_NEAR(before - rig.world.get<Health>(mob).current, original + 2 * perBerry, 1e-6);
+        }
+    }
+}
+
 TEST(hyper_technique_privet_berry_saves_short_poison_and_cleanses_long_poison) {
     for (const auto tier : {Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant}) {
         Rig rig(testsupport::shippedContent());
@@ -10762,5 +10804,39 @@ TEST(hb0845_mimic_summons) {
         std::printf("egg %s %d wrap=%d mimic=%d source=%d wanted=%d+%d\n",id,slots,int(wrap),sizes[0],sizes[1],a,b);
         CHECK_EQ(sizes[0],a);
         CHECK_EQ(sizes[1],b);
+    }
+}
+
+TEST(rift_shovels_share_one_surface_interval_without_changing_regular_play) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    for (bool rift : {false, true}) {
+        for (auto tier : {Rarity::Common, Rarity::Epic, Rarity::Mythic, Rarity::Super}) {
+            Rig rig(content());
+            rig.withMovement();
+            if (rift) rig.world.add<RiftPlayer>(rig.player);
+            for (int i = 0; i < 3; ++i) rig.equip(i, "shovel", tier);
+            rig.settleEquips();
+            rig.setFlags(net::InputDefend);
+            int active = 0, transitions = 0;
+            double ended = 0;
+            bool wasActive = false;
+            for (int i = 0; i < 1400; ++i) {
+                rig.tick();
+                const auto* state = rig.world.tryGet<BurrowState>(rig.player);
+                const bool down = state && state->active;
+                if (wasActive && !down) ended = rig.now;
+                if (!wasActive && down && ended > 0) {
+                    ++transitions;
+                    if (rift) CHECK(rig.now - ended >= 1000.0);
+                }
+                if (i >= 200 && down) ++active;
+                wasActive = down;
+            }
+            if (rift) {
+                CHECK(transitions > 5);
+                CHECK_EQ(active, 960);
+            } else CHECK_EQ(active, 1200);
+        }
     }
 }

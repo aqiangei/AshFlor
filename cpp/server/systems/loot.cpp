@@ -14,6 +14,8 @@
 #include "shared/core/json.h"
 #include "shared/game/garbage_contents.h"
 
+#include "server/orb_filter.h"
+
 namespace flix {
 
 // ---------------------------------------------------------------------------
@@ -157,6 +159,9 @@ void DropTables::resolve(const ContentRegistry& content) {
     unresolved_.clear();
 
     for (const SourceEntry& source : source_) {
+        // Never let a future fixed or magic drop row fund another ritual,
+        // even indirectly via lower-tier Blood Sacrifice crafting.
+        if (source.petalId == kSacrificePetalId || source.magicPetalId == kSacrificePetalId) continue;
         const std::uint16_t mobIndex = content.mobIndex(source.mobId);
         if (mobIndex == kInvalidIndex || mobIndex >= byMob_.size()) {
             unresolved_.push_back(std::string("mob '") + source.mobId +
@@ -363,6 +368,11 @@ namespace {
 /// Active slots only, for the reason every other worn bonus reads only those:
 /// a stashed orb is not a worn one. The BEST of several rather than the first,
 /// because two orbs are one conversion, at the better tier.
+int filteredTier(const World& world, Entity player, std::uint16_t source, int tier) {
+    const auto* filter = world.tryGet<OrbFilter>(player);
+    return filter && filter->keep.count(source) ? kRarityCount : tier;
+}
+
 int wornOrbTier(const World& world, const ContentRegistry& content, Entity player,
                 std::uint16_t orbIndex) {
     if (orbIndex == kInvalidIndex) return kRarityCount;
@@ -856,6 +866,9 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
         }
         return granted;
     };
+    // Multiply stack quantities after eligibility, never the personal jackpot roll.
+    int stackCopies = 1;
+    std::vector<Entity> passengers, ordinaryClaims, bonusClaims;
     const auto stackDrop = [&](std::uint16_t petal, Rarity rarity, Vec2 at, Realm realm,
                                const std::vector<Entity>& claimants) {
         rarity=payoutDropRarity(rarity,hyperKill?Rarity::Apex:Rarity::Common);
@@ -887,49 +900,62 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
         if (rarityIndex(rarity) >= rarityIndex(Rarity::Ultra)) anyUltraOrHigher = true;
         if (bossFloor != Rarity::Common && rarityIndex(rarity) >= rarityIndex(bossFloor))
             for (const Entity player : eligible) markBossFloorPaid(player);
-        StackEntry* merge = nullptr;
-        std::size_t first = stackOrder;
-        const int cellX=static_cast<int>(std::floor(at.x/150.0));
-        const int cellY=static_cast<int>(std::floor(at.y/150.0));
-        for(int dx=-1;dx<=1;++dx)for(int dy=-1;dy<=1;++dy) {
-          const auto bucket=stackable.find({static_cast<unsigned>(realm),petal,rarityIndex(rarity),cellX+dx,cellY+dy});
-          if(bucket==stackable.end())continue;
-          for (auto& entry : bucket->second) {
-            if (entry.order >= first) break;
-            const Entity e = entry.entity;
-            auto& item = world.get<DropItem>(e);
-            const auto& position = world.get<Transform>(e);
-             if (item.configIndex != petal || item.rarity != rarity || position.realm != realm ||
-                 item.quantity >= kMaxStackCount ||
-                distanceSq(position.position, at) > 150.0 * 150.0 ||
-                item.eligible.size() != eligible.size()) continue;
-            bool same = true;
-            for (Entity player : eligible) {
-                const auto* account = world.tryGet<PlayerAccount>(player);
-                if (!claimed(item.eligible, player, account ? account->connection : 0)) same = false;
+        const auto emit = [&](const std::vector<Entity>& eligible, int copies) {
+            StackEntry* merge = nullptr;
+            std::size_t first = stackOrder;
+            const int cellX=static_cast<int>(std::floor(at.x/150.0));
+            const int cellY=static_cast<int>(std::floor(at.y/150.0));
+            for(int dx=-1;dx<=1;++dx)for(int dy=-1;dy<=1;++dy) {
+              const auto bucket=stackable.find({static_cast<unsigned>(realm),petal,rarityIndex(rarity),cellX+dx,cellY+dy});
+              if(bucket==stackable.end())continue;
+              for (auto& entry : bucket->second) {
+                if (entry.order >= first) break;
+                const Entity e = entry.entity;
+                auto& item = world.get<DropItem>(e);
+                const auto& position = world.get<Transform>(e);
+                 if (item.configIndex != petal || item.rarity != rarity || position.realm != realm ||
+                     item.quantity > static_cast<std::uint32_t>(kMaxStackCount - copies) ||
+                    distanceSq(position.position, at) > 150.0 * 150.0 ||
+                    item.eligible.size() != eligible.size()) continue;
+                bool same = true;
+                for (Entity player : eligible) {
+                    const auto* account = world.tryGet<PlayerAccount>(player);
+                    if (!claimed(item.eligible, player, account ? account->connection : 0)) same = false;
+                }
+                if (!same) continue;
+                merge = &entry;
+                first = entry.order;
+                break;
+              }
             }
-            if (!same) continue;
-            merge = &entry;
-            first = entry.order;
-            break;
-          }
-        }
-        // Preserve the old first-match ordering even across cell boundaries.
-        if (merge != nullptr) {
-            const Entity e = merge->entity;
-            auto& item=world.get<DropItem>(e);
-            ++item.quantity;
-            world.get<Lifetime>(e).remainingSeconds =
-                kDropLifetimeByRarity[static_cast<std::size_t>(rarityIndex(rarity))];
-            if (!merge->fresh) {
-                fresh_.push_back(e);
-                merge->fresh = true;
+            // Preserve the old first-match ordering even across cell boundaries.
+            if (merge != nullptr) {
+                const Entity e = merge->entity;
+                auto& item=world.get<DropItem>(e);
+                item.quantity += copies;
+                world.get<Lifetime>(e).remainingSeconds =
+                    kDropLifetimeByRarity[static_cast<std::size_t>(rarityIndex(rarity))];
+                if (!merge->fresh) {
+                    fresh_.push_back(e);
+                    merge->fresh = true;
+                }
+                return;
             }
-            return;
+            const Entity e = spawnDrop(world, petal, rarity, at, realm, eligible);
+            world.get<DropItem>(e).quantity = copies;
+            fresh_.push_back(e);
+            indexStack(e, world.get<DropItem>(e), world.get<Transform>(e), true);
+        };
+        if (passengers.empty()) return emit(eligible, stackCopies);
+        // Split only after thinning. Keep the same shared roll and RNG order.
+        ordinaryClaims.clear();
+        bonusClaims.clear();
+        for (auto player : eligible) {
+            const bool carried = std::find(passengers.begin(), passengers.end(), player) != passengers.end();
+            (carried ? ordinaryClaims : bonusClaims).push_back(player);
         }
-        const Entity e = spawnDrop(world, petal, rarity, at, realm, eligible);
-        fresh_.push_back(e);
-        indexStack(e, world.get<DropItem>(e), world.get<Transform>(e), true);
+        if (!ordinaryClaims.empty()) emit(ordinaryClaims, 1);
+        if (!bonusClaims.empty()) emit(bonusClaims, stackCopies);
     };
     // Once for the tick, not once per corpse: the conversion below asks for it
     // on every drop of every kill.
@@ -960,6 +986,8 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
             continue;
         }
         const bool apexKill = type->rarity == Rarity::Ascendant;
+        const auto* wire = apexKill ? world.tryGet<Replicated>(corpse) : nullptr;
+        stackCopies = wire && wire->rarity == Rarity::Zenith ? kUniqueMobDropCopies : 1;
         const auto* finisher = apexKill ? world.tryGet<PlayerAccount>(world.get<Dead>(corpse).killer) : nullptr;
         const std::string finisherAccount = finisher ? finisher->userId : std::string{};
         hyperKill = type->rarity == Rarity::Apex || apexKill;
@@ -1087,6 +1115,15 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
         // from everybody else. kRarityCount is "no orb worn", which is almost
         // every flower in the game, and then nothing splits.
         const auto baseEligible=eligible_;
+        passengers.clear();
+        if (stackCopies > 1) {
+            for (auto player : baseEligible) {
+                if (maxHealth <= 0 || std::none_of(ranked_.begin(), ranked_.end(),
+                        [&](const Bounty::Share& share) {
+                            return share.player == player && share.damage >= damageFloor;
+                        })) passengers.push_back(player);
+            }
+        }
         // The support petal uses the same recipients and high-tier copy budget.
         if (waveNumber >= 101) {
             const auto avocado = content.petalIndex("avocado");
@@ -1146,7 +1183,7 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
                 if (petal == kInvalidIndex) continue;
                 const auto magic = entry->magicPetal != kNoPetal
                     ? entry->magicPetal : content.magicFormOf(petal);
-                const int orbTier = wornOrbTier(world, content, claimant, magicOrb);
+                const int orbTier = filteredTier(world, claimant, petal, wornOrbTier(world, content, claimant, magicOrb));
                 if (magic < content.petalCount() && orbTier != kRarityCount &&
                     orbTier >= rarityIndex(content.petal(magic).minRarity)) petal = magic;
                 if (reserveWaveCopies(rewardRarity, 1) == 0) continue;
@@ -1203,6 +1240,13 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
             (apexKill ? kAscendantEternalDropBudget : kHyperEternalDropBudget) / baseTrials);
         const bool grouped=std::any_of(table.begin(),table.end(),[](const auto& e){return e.rollGroup!=0;});
         const bool legacy=std::any_of(table.begin(),table.end(),[](const auto& e){return e.rates.empty();});
+        // Regroup independently per original item, preserving the shared roll.
+        std::vector<int> rowOrbs;
+        const auto filterRow = [&](std::uint16_t source) {
+            rowOrbs.resize(eligible_.size());
+            for (std::size_t i = 0; i < eligible_.size(); ++i)
+                rowOrbs[i] = filteredTier(world, eligible_[i], source, eligibleOrbs_[i]);
+        };
         for (int trial=0;trial<trials;++trial) {
             eligible_.clear();eligibleOrbs_.clear();bool anyOrb=false;
             for(std::size_t i=0;i<baseEligible.size();++i) {
@@ -1226,7 +1270,7 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
                 if(!visibleGarbage)for(const auto& entry:table)
                     if(entry.petalIndex==petal && entry.magicPetal!=kNoPetal){magic=entry.magicPetal;break;}
                 for(std::size_t i=0;i<eligible_.size();++i){
-                    const int tier=eligibleOrbs_[i];
+                    const int tier=filteredTier(world, eligible_[i], petal, eligibleOrbs_[i]);
                     const bool convert=magic!=kInvalidIndex&&tier!=kRarityCount&&tier>=rarityIndex(content.petal(magic).minRarity);
                     stackDrop(convert?magic:petal,convert?clampRarity(std::min(tier,rarityIndex(Rarity::Unique))):Rarity::Unique,at,realm,std::vector<Entity>{eligible_[i]});
                 }
@@ -1254,10 +1298,11 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
                     const auto magic=visibleGarbage?kInvalidIndex:entry->magicPetal!=kNoPetal?entry->magicPetal:content.magicFormOf(ordinary);
                     // Same underlying trial for every claimant. Orb groups
                     // receive their own conditional conversion and cap only.
+                    filterRow(ordinary);
                     for(std::size_t first=0;first<eligible_.size();++first){
-                        const int tier=eligibleOrbs_[first];
-                        if(std::find(eligibleOrbs_.begin(),eligibleOrbs_.begin()+static_cast<std::ptrdiff_t>(first),tier)!=
-                           eligibleOrbs_.begin()+static_cast<std::ptrdiff_t>(first))continue;
+                        const int tier=rowOrbs[first];
+                        if(std::find(rowOrbs.begin(),rowOrbs.begin()+static_cast<std::ptrdiff_t>(first),tier)!=
+                           rowOrbs.begin()+static_cast<std::ptrdiff_t>(first))continue;
                         const bool convert=magic!=kInvalidIndex&&tier!=kRarityCount&&
                             tier>=rarityIndex(content.petal(magic).minRarity);
                         const auto& rates=convert&&!entry->magicRates.empty()?entry->magicRates:entry->rates;
@@ -1272,7 +1317,7 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
                         const auto rarity=clampRarity(rolled);
                         if(!petalComesAt(content.petal(petal),rarity))continue;
                         orbGroup_.clear();
-                        for(std::size_t j=first;j<eligible_.size();++j)if(eligibleOrbs_[j]==tier)orbGroup_.push_back(eligible_[j]);
+                        for(std::size_t j=first;j<eligible_.size();++j)if(rowOrbs[j]==tier)orbGroup_.push_back(eligible_[j]);
                         const Vec2 scatter{rng.range(-50.0, 50.0), rng.range(-50.0, 50.0)};
                         stackDrop(petal, rarity, scatterDrop(scatter), realm, orbGroup_);
                         if(visibleGarbage) {
@@ -1307,18 +1352,19 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
                     stackDrop(petalIndex, rarity, dropAt, realm, eligible_);
                     continue;
                 }
+                filterRow(petalIndex);
                 for (std::size_t first = 0; first < eligible_.size(); ++first) {
-                    const int tier = eligibleOrbs_[first];
+                    const int tier = rowOrbs[first];
                     // One drop per tier, placed when its first member comes up.
-                    if (std::find(eligibleOrbs_.begin(),
-                                  eligibleOrbs_.begin() + static_cast<std::ptrdiff_t>(first),
-                                  tier) != eligibleOrbs_.begin() +
+                    if (std::find(rowOrbs.begin(),
+                                  rowOrbs.begin() + static_cast<std::ptrdiff_t>(first),
+                                  tier) != rowOrbs.begin() +
                                                static_cast<std::ptrdiff_t>(first)) {
                         continue;
                     }
                     orbGroup_.clear();
                     for (std::size_t j = first; j < eligible_.size(); ++j) {
-                        if (eligibleOrbs_[j] == tier) orbGroup_.push_back(eligible_[j]);
+                        if (rowOrbs[j] == tier) orbGroup_.push_back(eligible_[j]);
                     }
                     std::uint16_t groupPetal = petalIndex;
                     Rarity groupRarity = rarity;
@@ -1371,7 +1417,7 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
                 auto petal = selected->petalIndex;
                 const auto magic = selected->magicPetal != kNoPetal
                     ? selected->magicPetal : content.magicFormOf(petal);
-                const int orbTier = wornOrbTier(world, content, claimant, magicOrb);
+                const int orbTier = filteredTier(world, claimant, petal, wornOrbTier(world, content, claimant, magicOrb));
                 if (magic < content.petalCount() && orbTier != kRarityCount &&
                     orbTier >= rarityIndex(bossFloor) && petalComesAt(content.petal(magic), bossFloor))
                     petal = magic;
@@ -1380,6 +1426,7 @@ void LootSystem::awardDeaths(World& world, const ContentRegistry& content, Rng& 
                 auto& item = world.get<DropItem>(drop);
                 item.humansOnly = true;
                 item.singleCopy = true;
+                item.quantity = stackCopies;
                 markBossFloorPaid(claimant);
                 fresh_.push_back(drop);
             }

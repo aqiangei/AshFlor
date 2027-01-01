@@ -17,7 +17,7 @@ TEST(ant_hell_fire_ant_and_termite_habitats_wake_real_mobs_when_players_arrive){
         ++pyramidBands;CHECK_EQ(e.mobDistribution.size(),std::size_t(4));
         for(const auto& row:e.mobDistribution)CHECK(row.name=="mummy_beetle"||row.name=="nazar_beetle"||row.name=="pharaoh_beetle"||row.name=="tomb");
     }
-    CHECK_EQ(pyramidBands,1);
+    CHECK_EQ(pyramidBands,15);
     std::vector<RealmPoint> viewers;Rng points{127};
     for(const std::string family:{"fire_ant","termite"}){
         const MapElement* largest=nullptr;int regions=0;

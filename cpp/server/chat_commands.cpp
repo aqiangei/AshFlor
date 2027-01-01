@@ -25,6 +25,7 @@
 //    told about, apologised for, or listed in /help.
 
 #include "server/game_server.h"
+#include "server/moderation.h"
 #include "server/achievements.h"
 #include "shared/game/shop.h"
 #include "server/systems/loot.h"
@@ -64,6 +65,8 @@
 #include "shared/game/config.h"
 #include "shared/game/constants.h"
 #include "shared/game/terrain.h"
+
+#include "server/orb_filter.h"
 
 namespace flix {
 
@@ -342,6 +345,92 @@ int GameServer::adminTier(const Session& session) const {
 
 bool GameServer::adminMay(const Session& session, AdminPower power) const {
     return adminTierAllows(adminTier(session), power);
+}
+
+std::string GameServer::moderateAccount(Session& actor, const std::string& verb,
+                                        const std::string& args) {
+    const auto* issuer = std::as_const(database_).findUserById(actor.userId);
+    if (!actor.admin || !issuer || !issuer->adminActive() || issuer->adminTier > kTopAdminTier)
+        return "仅服主和一级正式管理员可管理账号处罚。";
+    const auto words = splitWords(args);
+    if (words.empty()) return "请指定账号。";
+    auto* target = database_.findUser(words[0]);
+    if (!target || target->guest || target->admin || target->id == actor.userId)
+        return "只能指定普通注册账号。";
+    if (transferBlocksLogin(target->id)) return "账号正在转服或已迁出。";
+    const auto now = database_.nowMillis();
+    const auto& current = moderation::state(*target);
+    const bool active = moderation::banned(*target, now);
+    const auto pending = current["warningId"].asString();
+    if (verb == "penalties") {
+        const auto& events = current["events"].items();
+        std::size_t count = 0;
+        for (const auto& event : events) if (event["kind"].asString() == "warn") ++count;
+        std::string status = target->username + " 警告 " + std::to_string(count) + " 次" +
+            (pending.empty() ? "" : "（待确认）") + (active ? "，封禁中" : "，未封禁");
+        if (events.empty()) return status + "，无记录。";
+        int index = 1;
+        if (words.size() > 2 || (words.size() == 2 && !parseInteger(words[1], index)) ||
+            index < 1 || static_cast<std::size_t>(index) > events.size())
+            return "记录序号从 1 到 " + std::to_string(events.size()) + "，1 为最新。";
+        const auto& e = events[events.size() - index];
+        const auto until = e["until"].asInt64();
+        return status + " | " + std::to_string(index) + "/" + std::to_string(events.size()) +
+            " " + moderation::date(e["at"].asInt64()) + " " + e["kind"].asString() + " " +
+            e["actor"].asString() + (until > 0 ? " 至 " + moderation::date(until) :
+            until == -1 ? " 永久" : "") + " " + e["reason"].asString();
+    }
+
+    const bool ban = verb == "ban";
+    std::string reason;
+    int minutes = 0;
+    if (ban || verb == "warn") {
+        if (ban && (words.size() < 3 || (words[1] != "permanent" &&
+            (!parseInteger(words[1], minutes) || minutes < 1 || minutes > 5256000))))
+            return "用法 /admin ban 账号 分钟数或permanent 原因";
+        reason = argumentOf(args);
+        if (ban) reason = argumentOf(reason);
+        if (reason.empty() || reason.size() > 120 || reason.find_first_of("\r\n<>") != std::string::npos)
+            return "请提供单行原因，最多 120 字节，不能含尖括号。";
+    } else if (words.size() != 1) return "只需指定账号。";
+    if (verb == "warn" && !pending.empty()) return "已有待确认警告，未重复创建。";
+    if (verb == "unwarn" && pending.empty()) return "没有待确认警告。";
+    if (ban && active) return "账号仍在封禁中，如需调整请先解封。";
+    if (verb == "unban" && !active) return "账号未被封禁。";
+
+    const std::string id = target->id;
+    Json& m = target->extra["loginModeration"];
+    if (verb == "warn") {
+        m["warningId"] = "w" + std::to_string(now) + "-" + std::to_string(m["events"].size());
+        m["warning"] = reason;
+    } else if (ban) {
+        m["until"] = Json(minutes ? now + 60000LL * minutes : -1LL);
+        m["reason"] = reason;
+    } else if (verb == "unban") {
+        m.erase("until");
+        m.erase("reason");
+    }
+    moderation::record(m, verb, issuer->username, now, reason);
+    if (verb == "unwarn") {
+        moderation::clearWarning(m);
+        for (auto& entry : sessions_) {
+            auto& peer = entry.second;
+            if (peer.userId != id || peer.warningReceipt != pending) continue;
+            peer.warningReceipt.clear();
+            if (auto* socket = listener_.find(peer.connection))
+                sendNotice(*socket, net::NoticeSeverity::Good, net::kWarningConfirmed + pending);
+        }
+    }
+    database_.markDirty();
+    if (ban) {
+        const auto message = moderation::refusal(*target, now);
+        database_.revokeSessionsForUser(target->username);
+        adminDbSignOutConnections(id, message);
+    }
+    database_.maybeSave(monotonicMillis());
+    if (ban) return "已封禁并撤销登录。";
+    if (verb == "warn") return "已设置下次登录警告。";
+    return verb == "unwarn" ? "已撤回待确认警告。" : "已解封。";
 }
 
 bool GameServer::setAccountMuted(const Session& actor, Account& account, bool muted, std::string& answer) {
@@ -752,6 +841,62 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
             out("You cannot leave a dungeon in your current state.");
         else
             out("You left the termite mound.");
+        return true;
+    }
+
+    if (verb == "/orb") {
+        if (!session.authenticated() || session.userId.empty() || session.arena ||
+            session.inRift || session.controlling || session.controlledBy) {
+            out("请在普通游戏状态设置宝珠。");
+            return true;
+        }
+        const char* help = "/orb keep 触角 保留普通版，/orb auto 触角 恢复转化，/orb list 查看，/orb clear 清空。按原掉落名称设置，受总开关限制。";
+        if (argument.empty()) { out(help); return true; }
+        auto& extra = database_.progress(session.userId).extra;
+        if (argument == "list") {
+            std::string line = "保留普通掉落";
+            for (const auto& [id, value] : std::as_const(extra)["orbKeep"].members()) {
+                if (!value.asBool() || content().petalIndex(id) == kInvalidIndex) continue;
+                if (line.size() + id.size() > 175) { out(line); line = "续"; }
+                line += " " + id;
+            }
+            out(line + "。");
+            return true;
+        }
+        if (argument == "clear") {
+            extra.erase("orbKeep");
+            out("已清空宝珠保留名单。");
+        } else {
+            const bool keep = argument.rfind("keep ", 0) == 0;
+            if (!keep && argument.rfind("auto ", 0) != 0) { out(help); return true; }
+            const auto name = argument.substr(5);
+            auto index = content().petalIndex(name);
+            if (index == kInvalidIndex) {
+                struct Label { const char* id; const char* zh; };
+                static constexpr Label labels[] = {
+#include "shared/game/petal_names_zh.inc"
+                };
+                for (const auto& label : labels) if (name == label.zh) {
+                    auto match = content().petalIndex(label.id);
+                    if (match == kInvalidIndex) continue;
+                    if (index != kInvalidIndex && index != match) {
+                        out("名称重复，请用英文物品编号。"); return true;
+                    }
+                    index = match;
+                }
+            }
+            if (index == kInvalidIndex || content().petal(index).isAdminPetal) {
+                out("找不到普通掉落名称。"); return true;
+            }
+            const auto& id = content().petal(index).id;
+            if (keep) extra["orbKeep"][id] = true;
+            else extra["orbKeep"].erase(id);
+            out(std::string(keep ? "保留普通掉落 " : "跟随宝珠总开关 ") + id);
+        }
+        database_.markDirty();
+        for (Entity body : bodiesOf(session))
+            if (world_.isAlive(body) && world_.has<PlayerAccount>(body))
+                world_.ensure<OrbFilter>(body).load(extra, content());
         return true;
     }
 
@@ -1396,10 +1541,12 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
         const Json& members = guild["memberUsernames"];
         const std::string leader = lowerCase(guild["leaderUsername"].asString());
         const auto deputies = guildDeputies(guild);
+        const auto query = lowerCase(argument);
         std::string lines;
         for (std::size_t i = 0; i < members.size(); ++i) {
             const std::string member = members[i].asString();
-            if (i > 0) lines += "<br/>";
+            if (!query.empty() && lowerCase(member).find(query) == std::string::npos) continue;
+            if (!lines.empty()) lines += "<br/>";
             // A green dot for an online member, grey for one who is not --
             // with U+2022 where the reference writes U+25CF, which is the one
             // character in any of these lines this client's font cannot draw.
@@ -1412,6 +1559,10 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
             } else if (std::find(deputies.begin(), deputies.end(), member) != deputies.end()) {
                 lines += " (Deputy)";
             }
+        }
+        if (!query.empty() && lines.empty()) {
+            out("No matching guild members.");
+            return true;
         }
         const std::string description = guild["description"].asString();
         out("<span style=\"color: #ffb74d;\">Guild \"" + escapedMarkup(guildDisplayName(guild)) +
@@ -1759,7 +1910,7 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
         help += "/guild-mute &lt;username&gt; [1|5|10|30] - Guild-chat mute in minutes (leader, stacks to 60)<br/>/guild-unmute &lt;username&gt; - End guild mute (leader or deputy)<br/>";
         help += "/guild-rename &lt;name&gt; - Rename the guild (leader only)<br/>";
         help += "/guild-description [text] - Set or clear the description (leader only)<br/>";
-        help += "/guild-info - Show guild info<br/>";
+        help += "/guild-info [name] - Filter your guild members by name<br/>";
         help += "/guild-squad - Invite online guildmates into a squad<br/>";
         help += "/guild-list - List all guilds<br/>";
         help += "/guild-menu - Toggle guild menu panel (client, also \"G\" key)<br/>";
@@ -1815,6 +1966,9 @@ bool GameServer::handleChatCommand(Session& session, net::Connection& connection
                     "lower-tier admin; default one tier down), mute "
                     "&lt;username&gt; (bar an account from chat, persists across "
                     "sessions), unmute &lt;username&gt;, unmute_all (lift every mute), "
+                    "warn &lt;account&gt; &lt;reason&gt;, unwarn &lt;account&gt;, "
+                    "ban &lt;account&gt; &lt;minutes|permanent&gt; &lt;reason&gt;, "
+                    "unban &lt;account&gt;, penalties &lt;account&gt; [event], "
                     "notification &lt;type&gt; "
                     "&lt;message&gt;, clear_notifications, delete_guests, list_today_logins, "
                     "guild_list, guild_info &lt;guild name&gt;, guild_force_join &lt;guild "
@@ -3612,6 +3766,11 @@ void GameServer::runAdminCommand(Session& session, net::Connection& connection,
         return;
     }
 
+    if (verb == "warn" || verb == "unwarn" || verb == "ban" ||
+        verb == "unban" || verb == "penalties") {
+        out(moderateAccount(session, verb, rest));
+        return;
+    }
     if (verb == "mute" || verb == "unmute") {
         const bool muting = verb == "mute";
         if (words.size() != 2) {

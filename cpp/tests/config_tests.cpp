@@ -904,14 +904,14 @@ TEST(enums_and_colours_are_parsed_not_stored_as_text) {
     CHECK(r.petalIndex(kCrownLentPetalId) != kInvalidIndex);
 }
 
-TEST(permanent_hyper_apex_crafting_includes_every_petal_except_hammer_forms) {
+TEST(permanent_hyper_apex_crafting_excludes_pure_ward_and_hammer_forms) {
     const ContentRegistry& r = shipped().registry;
     CHECK(r.petalCount() > 0);
     CHECK(r.petalIndex("mjolnir") != kInvalidIndex);
     CHECK(r.petalIndex("timed_mjolnir") != kInvalidIndex);
     for (std::uint16_t i = 0; i < r.petalCount(); ++i) {
         const auto& id = r.petal(i).id;
-        CHECK_EQ(petalCraftsToApex(r, i), id != "mjolnir" && id != "timed_mjolnir");
+        CHECK_EQ(petalCraftsToApex(r, i), id != "pure_ward" && id != "mjolnir" && id != "timed_mjolnir");
     }
     CHECK(!petalCraftsToApex(r, kInvalidIndex));
 }

@@ -44,11 +44,11 @@ TEST(craft_announcements_use_inventory_petal_names) {
 
     ui::setLanguage(ui::Language::Zh);
     const auto translated = ui::localizeChatText(arctic);
-    CHECK(translated.find("极地树枝") != std::string::npos);
+    CHECK(translated.find("枯雪枝") != std::string::npos);
     CHECK(translated.find("神秘木棍") == std::string::npos);
     CHECK(translated.find("<b style=\"color: #00ff00;\">@smith</b>") != std::string::npos);
     CHECK(ui::localizeChatText(desert).find("神秘木棍") != std::string::npos);
-    CHECK(ui::localizeChatText(legacy).find("虚空眼球") != std::string::npos);
+    CHECK(ui::localizeChatText(legacy).find("望远瞳") != std::string::npos);
     CHECK(ui::localizeChatText(ambiguous).find(" Stick ") != std::string::npos);
     ui::setLanguage(ui::Language::En);
     CHECK_EQ(ui::localizeChatText(arctic), arctic);
@@ -76,7 +76,7 @@ TEST(notification_language_uses_petal_id_and_preserves_player_text) {
     const std::string stars = "Star code \"gift\" redeemed by @smith [Smith]! +1,000 ⭐ Stars";
     ui::setLanguage(ui::Language::Zh);
     CHECK_EQ(ui::localizeNotificationText(craft, "arctic_stick"),
-        std::string("@smith [Smith] 合成了 Apex 极地树枝 (合成 ×2, 消耗 ×10)"));
+        std::string("@smith [Smith] 合成了 Apex 枯雪枝 (合成 ×2, 消耗 ×10)"));
     CHECK_EQ(ui::localizeNotificationText(stars, {}),
         std::string("@smith [Smith] 兑换了星币码 \"gift\"，获得 +1,000 ⭐ 星币"));
     CHECK_EQ(ui::localizeNotificationText("Event starting now", {}), std::string("Event starting now"));
@@ -94,10 +94,11 @@ TEST(announced_jurassic_layouts_preserve_prestige_tier) {
         return ui::localizeChatText("<b data-mob='bee'" + tag +
             " style=\"color: #ff0000;\">A Hyper Bee has spawned" + suffix + "!</b>");
     };
-    CHECK(translate("jurassic_pangea"," in Pangea").find("已在侏罗纪生成！")!=std::string::npos);
-    CHECK(translate("prestige_jurassic_pangea"," in Prestige Pangea").find("已在声望 I 侏罗纪生成！")!=std::string::npos);
-    CHECK(translate("prestige_2_jurassic_tectonics"," in Prestige II Tectonics").find("已在声望 II 侏罗纪生成！")!=std::string::npos);
-    CHECK(translate("prestige_2_jurassic"," in Prestige II Jurassic").find("已在声望 II 侏罗纪生成！")!=std::string::npos);
+    CHECK(translate("jurassic_pangea"," in Pangea").find("已在古蕨纪生成！")!=std::string::npos);
+    CHECK(translate("prestige_jurassic_pangea"," in Prestige Pangea").find("已在声望 I 古蕨纪生成！")!=std::string::npos);
+    CHECK(translate("prestige_2_jurassic_tectonics"," in Prestige II Tectonics").find("已在声望 II 古蕨纪生成！")!=std::string::npos);
+    CHECK(translate("prestige_2_jurassic"," in Prestige II Jurassic").find("已在声望 II 古蕨纪生成！")!=std::string::npos);
+    CHECK(translate("prestige_3_jurassic"," in Prestige III Fern Age").find("已在声望 III 古蕨纪生成！")!=std::string::npos);
     CHECK(translate(""," in Prestige II").find("已在声望 II 生成！")!=std::string::npos);
     CHECK(translate(""," somewhere in Prestige I").find("已在声望 I 的某处生成！")!=std::string::npos);
     ui::setLanguage(previous);
@@ -142,5 +143,20 @@ TEST(previous_mob_announcement_names) {
         }
     }
     option = saved;
+    ui::setLanguage(before);
+}
+
+TEST(prestige_three_announcements_retain_the_tier) {
+    const auto before = ui::language();
+    for (const auto* tier : {"I", "II", "III"}) {
+        for (const auto* where : {" in Prestige ", " somewhere in Prestige "}) {
+            const std::string line = std::string("<b data-mob='bee' style=\"color: #ff0000;\">A Hyper Bee has spawned") + where + tier + "!</b>";
+            ui::setLanguage(ui::Language::En);
+            CHECK_EQ(ui::localizeChatText(line), line);
+            ui::setLanguage(ui::Language::Zh);
+            const auto result = ui::localizeChatText(line);
+            CHECK(result.find(std::string("声望 ") + tier + (where[1] == 's' ? " 的某处生成！" : " 生成！")) != std::string::npos);
+        }
+    }
     ui::setLanguage(before);
 }

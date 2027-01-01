@@ -1,4 +1,7 @@
+#include "client/render/player_plate_scale.h"
 #include "test.h"
+#include "client/ui/content_i18n.h"
+#include "client/ui/i18n.h"
 
 #include "client/camera.h"
 #include "client/map_arrival.h"
@@ -341,4 +344,25 @@ TEST(map_arrival_only_eases_between_live_realms) {
     CHECK(fade.opacity(4, 3.0, true) == 0);
     CHECK_NEAR(fade.opacity(1, 4.0, true), 0.36, 1e-8);
     CHECK_NEAR(fade.opacity(2, 4.1, true), 0.36, 1e-8);
+}
+
+TEST(player_plate_text_stays_legible_without_growing_at_normal_zoom) {
+    for (double zoom : {0.1, 0.25, 0.5, 0.75, 1.0, 2.0, 4.0}) {
+        const double scale = playerPlateTextScale(zoom);
+        CHECK(12 * scale >= 9);
+        CHECK(8 * scale >= 6);
+        if (zoom >= 0.75) CHECK_NEAR(scale, zoom, 1e-9);
+    }
+}
+
+TEST(magic_antennae_description_explains_camera_offset) {
+    auto previous = ui::language();
+    for (auto lang : {ui::Language::Zh, ui::Language::En}) {
+        ui::setLanguage(lang);
+        const std::string text = ui::petalDescTr("magic_antennae", "");
+        CHECK(text.find("80") != std::string::npos);
+        CHECK(text.find(lang == ui::Language::Zh ? "镜头" : "camera") != std::string::npos);
+        CHECK(text.find(lang == ui::Language::Zh ? "1 点法力" : "1 mana") != std::string::npos);
+    }
+    ui::setLanguage(previous);
 }

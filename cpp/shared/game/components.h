@@ -873,8 +873,8 @@ struct PlayerModifiers {
     /// A relic is worn: the damage this flower takes is split with the other
     /// wearers in its squad.
     bool sharesDamage = false;
-    /// A cursor is worn, and the best tier among them: this flower's pets
-    /// BELOW that tier walk to its pointer (MobAiSystem::steerPet).
+    /// Cursor or Coordinate is equipped. Cursor stores the strongest command
+    /// rank, inclusive for Apex and Unique, exclusive for the lower ranks.
     bool controlsPets = false;
     Rarity petControlRarity = Rarity::Common;
     int coordinateControlTier = -1; ///< Inclusive Coordinate tier, or -1 without it.

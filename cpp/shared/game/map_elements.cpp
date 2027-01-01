@@ -754,19 +754,24 @@ MapData::TeleportStep MapData::stepTeleporters(Vec2 centre, double deltaSeconds,
     return step;
 }
 
+static double portalOverlapReach(Vec2 point, const MapElement& pad, double radius) {
+    if (pad.kind != MapElementKind::Teleporter || pad.targetMap.empty()) return 0.0;
+    const double reach = std::max(pad.padRadius + radius, kTeleporterSuctionRadius * pad.padScale()) + 8.0;
+    return distanceSq(point, pad.centre()) <= reach * reach ? reach : 0.0;
+}
+
+Vec2 MapData::splitLanding(Vec2 origin, Vec2 offsetPosition, double radius) const {
+    for (const auto& pad : elements_) {
+        if (portalOverlapReach(offsetPosition, pad, radius) > 0.0) return origin;
+    }
+    return offsetPosition;
+}
+
 Vec2 MapData::arrivalOffTeleporters(Vec2 position, double radius, const Terrain& terrain) const {
-    const auto clearance = [radius](const MapElement& pad) {
-        return std::max(pad.padRadius + radius, kTeleporterSuctionRadius * pad.padScale()) + 8.0;
-    };
-    const auto nearPad = [&](Vec2 point, const MapElement& pad) {
-        if (pad.kind != MapElementKind::Teleporter || pad.targetMap.empty()) return false;
-        const double reach = clearance(pad);
-        return distanceSq(point, pad.centre()) <= reach * reach;
-    };
     double searchRadius = 0.0;
     for (const MapElement& pad : elements_) {
-        if (nearPad(position, pad)) {
-            searchRadius = std::max(searchRadius, 2.0 * clearance(pad) + kTileSize);
+        if (const double reach = portalOverlapReach(position, pad, radius); reach > 0.0) {
+            searchRadius = std::max(searchRadius, 2.0 * reach + kTileSize);
         }
     }
     if (searchRadius == 0.0) return position;
@@ -779,7 +784,7 @@ Vec2 MapData::arrivalOffTeleporters(Vec2 position, double radius, const Terrain&
             if (candidate.x < radius || candidate.y < radius ||
                 candidate.x > extent.x - radius || candidate.y > extent.y - radius) continue;
             if (std::any_of(elements_.begin(), elements_.end(),
-                            [&](const MapElement& pad) { return nearPad(candidate, pad); })) continue;
+                            [&](const MapElement& pad) { return portalOverlapReach(candidate, pad, radius) > 0.0; })) continue;
             if (bodyInsideWall(terrain, candidate, radius, realm_)) continue;
             // A sewer rail can divide one tile into two walkable sides.
             if (!insideWall && terrain.segmentTouchesBlockingTile(position, candidate, 0.0, realm_))

@@ -32,7 +32,7 @@ using ConnectionId = std::uint32_t;
 inline constexpr std::uint8_t kLevelLeaderboardRows = 100;
 inline constexpr std::uint8_t kGuildDirectoryPageSize = 8;
 inline constexpr std::uint8_t kClearLoadoutSlot = 255;
-inline constexpr std::uint16_t kProtocolVersion = 177; // Purification catalog and corruption cooldown release.
+inline constexpr std::uint16_t kProtocolVersion = 178; // January client and server release.
 inline constexpr std::size_t kBossDamageRows = 3;
 inline constexpr std::size_t kBossDamageTargets = 6;
 inline constexpr std::uint32_t kBossDamageOwnUnavailable = UINT32_MAX;
@@ -266,6 +266,8 @@ enum class ClientMessage : std::uint8_t {
     TraderAccess,       ///< u32 request, str password (empty closes authorization).
     SetMagicDropConversion, ///< bool enabled.
     GuildDirectory,     ///< u16 page, str application target, empty when browsing only.
+    SetTutorialCompleted, ///< bool completed
+    AcknowledgeWarning, ///< str receipt from the current authenticated login only.
 };
 
 enum class ServerMessage : std::uint8_t {
@@ -429,7 +431,7 @@ enum class ServerMessage : std::uint8_t {
     TitanForgeResult,   ///< u8 ok, u16 itemType, str message, u32 quantity.
                         ///< For all-bag forge, itemType is kNoPetal and quantity counts kinds.
                         ///< On refusal, itemType is the offer and quantity is zero.
-    TitanHolder,        ///< u16 itemType, str username, u32 protection remainingMs (v82).
+    TitanHolder,        ///< u16 itemType, str username, u32 remainingMs, u32 cost, u8 holdings, bool garden, u8 next protection hours.
                         ///< ClientMessage::TitanHolder: the account holding that
                         ///< petal at universal, or empty for nobody. (Version 47.)
     AdminDashboard,     ///< u8 AdminDashboardReply, then that reply's payload --
@@ -579,6 +581,7 @@ enum AccountFlags : std::uint8_t {
     kAccountPresetAutosaveOff = 1u << 2,
     kAccountPetalTypesHidden = 1u << 3,
     kAccountMagicDropConversionOff = 1u << 4,
+    kAccountTutorialCompleted = 1u << 5,
 };
 
 /// Which shop action a ShopResult answers.
@@ -866,6 +869,8 @@ enum SpawnFlags : std::uint8_t {
     /// Sized from the replicated radius, which grows with its tier, and drawn
     /// on the ground under everything that moves.
     SpawnLoosePetal = 1 << 5,
+    /// Only on Projectile records, never a pet or hostile shot.
+    SpawnOwnShot = 1 << 5,
     /// Somebody else's: a flower's petal, a pet, or a shot either one fired,
     /// belonging to a player who is not the viewer. Worked out per VIEWER,
     /// like SpawnIsSelf, and by connection as well as by body -- a splitter's

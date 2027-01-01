@@ -19,6 +19,7 @@
 #include "server/admin_db_key.h"
 #include "server/db.h"
 #include "server/game_server.h"
+#include "server/systems/loot.h"
 #include "shared/core/world.h"
 #include "shared/game/components.h"
 #include "shared/game/config.h"
@@ -785,6 +786,28 @@ inline Entity onlyPlayer(World& world) {
 /// Defined here and nowhere else, so every test file that includes this one
 /// shares the one definition.
 struct GameServerPeer {
+    // A respawn challenge must be deliverable to a listener-owned connection.
+    // Accept a real loopback peer without advancing the test's simulation clock.
+    static net::Connection* acceptLoopback(GameServer& server, net::Dialer& dialer, std::uint16_t port) {
+        std::string error;
+        if (!dialer.connect("127.0.0.1", port, error)) return nullptr;
+        server.listener_.poll(server, 1000);
+        net::Connection* result = nullptr;
+        server.listener_.each([&](net::Connection& c) { result = &c; });
+        return result;
+    }
+
+    static bool bankTest(GameServer& h,Entity body, Rarity r){
+        auto& x=const_cast<std::vector<LootSystem::Pickup>&>(h.loot_->pickups());
+        x.push_back({1,body,content().petalIndex("rock"),r});
+        h.chatHistory_.clear();h.bankPickups(x.size()-1);x.pop_back();
+        return !h.chatHistory_.empty();
+    }
+    static void stepSplitters(GameServer& server, double now) {
+        server.wallClockMillis_ = now;
+        server.serviceSplitters(now);
+    }
+
     static void stageBotsInGarden(GameServer& server) {
         server.botBiomes_ = {{"garden", {Realm::Overworld}}};
         server.botBiomesReady_ = true;
@@ -851,6 +874,14 @@ struct GameServerPeer {
         server.sendDueOnlineRosters();
     }
     static EventQueue& snapshotEvents(GameServer& server) { return server.events_; }
+    static Entity splitMarked(GameServer& server, Entity player) {
+        auto* session = server.sessionForEntity(player);
+        if (!session || !server.splitSession(*session)) return NULL_ENTITY;
+        return session->splitOther;
+    }
+    static void switchMarked(GameServer& server, Entity player) {
+        server.switchSplitHalf(*server.sessionForEntity(player), server.clockMillis_);
+    }
     static void markClock(GameServer& server, double now) { server.clockMillis_ = now; }
     static void markWallClock(GameServer& server, double now) { server.wallClockMillis_ = now; }
     static CombatSystem& practiceCombat(GameServer& server) { return *server.combat_; }
