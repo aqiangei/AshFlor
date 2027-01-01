@@ -82,3 +82,46 @@ TEST(feedback3748_rotation_follows_server_presets_and_autosave_policy) {
     h.step(10, {&secondDevice, &unrelated});
     CHECK_EQ(unrelated.takePresetRotationStep(), 0);
 }
+
+TEST(tutorial16_account_completion_and_replay) {
+    Harness h("tutorial16", {}, dataDir(), 0);
+    CHECK(h.ready);
+    if (!h.ready) return;
+    NetClient first, second, other;
+    CHECK(loginNew(h, first, "learnone", "testonly59"));
+    CHECK(!first.profile().tutorialCompleted);
+    first.setTutorialCompleted(true);
+    CHECK(h.stepUntil({&first}, [&] { return first.profile().tutorialCompleted; }));
+    first.disconnect();
+    CHECK(loginAs(h, second, "learnone", "testonly59"));
+    CHECK(second.profile().tutorialCompleted);
+    CHECK(loginNew(h, other, "learntwo", "testonly59"));
+    CHECK(!other.profile().tutorialCompleted);
+    second.setTutorialCompleted(false);
+    CHECK(h.stepUntil({&second}, [&] { return !second.profile().tutorialCompleted; }));
+    CHECK(second.profile().presetAutosave);
+}
+
+#include "client/ui/menus.h"
+#include "client/ui/desktop_chat_layout.h"
+using namespace flix;
+using namespace flix::ui;
+TEST(chat16_geometry){
+ int cases=0,before=0;
+ for(auto w:{480,640,800,1024,1280,1440,1920})
+ for(auto h:{360,540,720,1080})
+ for(auto n:{5,10,12})
+ for(auto classic:{false,true})
+ for(double scale:{.7,1.,1.4}){
+ double l=inGameLoadoutBarLeft(classic,w,n),b=inGameLoadoutBarHeight(classic,w,n);
+ auto c=desktopChatLayout(w,h,l,b,scale);
+ if(654>l && b>49)before++;
+ for(auto r:{c.panel,c.field}){
+ CHECK(r.x>=0 && r.right()<=w && r.y>=0 && r.bottom()<=h);
+ CHECK(r.right()<=l || r.bottom()<=h-b);
+ }
+ CHECK(c.panel.y>=28);CHECK(c.panel.h>0);CHECK(c.field.w>=120);
+ cases++;
+ }
+ printf("cases %d old intersections %d\n",cases,before);
+}

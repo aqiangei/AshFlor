@@ -1,4 +1,6 @@
+#include "client/render/player_plate_scale.h"
 #include "client/render/world_renderer.h"
+#include "client/render/drop_order.h"
 
 #include "shared/game/achievements.h"
 #include "shared/game/berry_projectile.h"
@@ -849,6 +851,8 @@ private:
 
 bool WorldRenderer::hiddenByOptions(const RemoteEntity& entity) const {
     const bool foreign = (entity.spawnFlags & net::SpawnForeign) != 0;
+    if (options.hideOwnProjectiles && entity.kind == net::EntityKind::Projectile &&
+        (entity.spawnFlags & net::SpawnOwnShot) != 0) return true;
     if (options.hideOtherProjectiles && foreign && entity.kind == net::EntityKind::Projectile) return true;
     // Pet and projectile visibility follows the projectile's owner.
     if ((entity.spawnFlags & net::SpawnIsPet) != 0)
@@ -860,6 +864,8 @@ bool WorldRenderer::hiddenByOptions(const RemoteEntity& entity) const {
 }
 
 void WorldRenderer::ingestEvents(WorldView& view) {
+    const bool hideGlitter = options.disableUltraPetalParticles || options.simplifyCombatEffects;
+    if (hideGlitter) dropSparkles_.clear();
     const auto isPlayer = [&view](std::uint32_t netId) {
         const auto it = view.entities().find(netId);
         return it != view.entities().end() && it->second.kind == net::EntityKind::Player;
@@ -1122,7 +1128,8 @@ void WorldRenderer::ingestEvents(WorldView& view) {
                 // spin, if and when the snapshot really does stop carrying the
                 // drop; nothing is conjured for a drop this client never saw.
                 const auto known = knownDrops_.find(event.netId);
-                if (event.otherNetId != view.self().netId) {
+                const bool otherBody = event.otherNetId != view.self().netId;
+                if (otherBody && !event.pickupByAccount) {
                     if (known != knownDrops_.end()) {
                         known->second.pendingTakerNetId = event.otherNetId;
                     }
@@ -1152,13 +1159,15 @@ void WorldRenderer::ingestEvents(WorldView& view) {
                     drop.position = event.position;
                     drop.typeIndex = static_cast<std::uint16_t>(event.amount);
                     drop.rarity = clampRarity(static_cast<int>(event.flag));
-                    if (sparklingRarity(drop.rarity)) {
+                    if (!hideGlitter && sparklingRarity(drop.rarity)) {
                         for (int i = 0; i < kDropBurstCount; ++i) {
                             pushDropGrain(drop.position, drop.rarity, kMaxDropSparkles);
                         }
                     }
                 }
                 drop.takerNetId = event.otherNetId;
+                drop.splitPickup = otherBody;
+                drop.quantity = event.pickupQuantity;
                 drop.pendingTakerNetId = 0;
                 drop.ageSeconds = 0;
                 drop.seenThisFrame = false;
@@ -1221,7 +1230,7 @@ void WorldRenderer::ingestEvents(WorldView& view) {
         spawn.distance = kDropSpawnNear + randomUnit() * kDropSpawnSpread;
         spawn.rotation = (randomUnit() - 0.5) * kTau;
         dropSpawns_[entity.netId] = spawn;
-        if (sparklingRarity(entity.rarity)) {
+        if (!hideGlitter && sparklingRarity(entity.rarity)) {
             for (int i = 0; i < kDropBurstCount && dropSparkles_.size() < kMaxDropSparkles; ++i) {
                 pushDropGrain(entity.position, entity.rarity, kMaxDropSparkles);
             }
@@ -1266,15 +1275,14 @@ void WorldRenderer::ingestEvents(WorldView& view) {
         const RemoteEntity& entity = *member;
 
         if (entity.kind == net::EntityKind::Drop) {
-            if (dropSparkles_.size() >= kDropShimmerBudget) continue;
+            if (hideGlitter || dropSparkles_.size() >= kDropShimmerBudget) continue;
             for (int i = grainsDue(entity.netId, since, nowSeconds_); i > 0; --i) {
                 pushDropGrain(entity.position, entity.rarity, kDropShimmerBudget);
             }
             continue;
         }
 
-        if (entity.kind != net::EntityKind::Petal || options.disableUltraPetalParticles ||
-            options.simplifyCombatEffects ||
+        if (entity.kind != net::EntityKind::Petal || hideGlitter ||
             hiddenByOptions(entity)) continue;
         if (randomUnit() >= chance) continue;
         pushSparkle(entity.position, entity.rarity, kSparkleCount, 0.5, 0.5, 2000.0, 1000.0, 1.0,
@@ -1731,6 +1739,9 @@ const std::array<WallEdgeArt, 16>& naturalWallEdges() {
 // These tilesets have a continuous floor under opaque, full-cell walls.
 // Treat only the wall silhouette here; the authored collision stays on its grid.
 std::uint32_t naturalWallRim(const MapData& map) {
+    // Canopy has a scenery layer above its collision tiles on five maps.
+    if (map.biome().rfind("canopy_", 0) == 0 && map.layers().size() >= 2 &&
+        map.layers()[1].collides) return 0xFFF1A3u;
     if (map.layers().size() != 2 || !map.layers().back().collides) return 0;
     const auto& biome = map.biome();
     if (biome == "bio") return 0xFFE0A8u;
@@ -1802,9 +1813,11 @@ void paintTerrainCells(Canvas& canvas, const MapData& map,
         into.restore();
     };
     const std::uint32_t wallRim = naturalWallRim(map);
+    const bool canopyRim = wallRim != 0 && map.biome().rfind("canopy_", 0) == 0;
+    const std::size_t rimLayer = canopyRim ? 1 : map.layers().size() - 1;
     const auto edgeMask = [&](int x, int y) {
         if (wallRim == 0) return 0;
-        const auto& walls = map.layers().back().cells;
+        const auto& walls = map.layers()[rimLayer].cells;
         const auto wallAt = [&](int cx, int cy) {
             return cx < 0 || cy < 0 || cx >= cols || cy >= map.height() ||
                    resolve(walls[static_cast<std::size_t>(cy) * cols + cx]) != nullptr;
@@ -1873,7 +1886,7 @@ void paintTerrainCells(Canvas& canvas, const MapData& map,
                 const SvgDocument* document = resolve(cell);
                 if (document == nullptr) continue;
                 const Vec2 at = corner(tx, ty);
-                const int mask = wallRim != 0 && layer + 1 == layerCount
+                const int mask = wallRim != 0 && layer == rimLayer
                     ? wallEdges[bottomRow + static_cast<std::size_t>(tx - span.x0)] : 0;
                 if (mask == 0) {
                     drawTile(canvas, *document, at.x, at.y, side, cell.flags);
@@ -1888,10 +1901,10 @@ void paintTerrainCells(Canvas& canvas, const MapData& map,
                     into.clip(edge.silhouette, "nonzero");
                     drawTile(into, *document, 0.0, 0.0, 1.0, cell.flags);
                     into.setLineWidth(0.094f);
-                    ui::setStroke(into, 0x1B1720u, 0.23);
+                    ui::setStroke(into, 0x1B1720u, canopyRim ? 0.70 : 0.23);
                     into.stroke(edge.rim);
                     into.setLineWidth(0.035f);
-                    ui::setStroke(into, wallRim, 0.62);
+                    ui::setStroke(into, wallRim, canopyRim ? 0.92 : 0.62);
                     into.stroke(edge.rim);
                     into.restore();
                 };
@@ -2787,10 +2800,12 @@ void WorldRenderer::drawSelfManaBar(Canvas& canvas, const RemoteEntity& entity,
 void WorldRenderer::drawPlayerPlate(Canvas& canvas, const RemoteEntity& entity,
                                     const Camera& camera, Vec2 at, double timeSeconds) const {
     const PlateBar bar = plateBar(playerSizeMultiplier(entity), camera, at);
-    const double zoom = bar.zoom;
+    // Limit only the lettering shrinkage. The bar keeps its world dimensions.
+    const double zoom = playerPlateTextScale(bar.zoom);
+    const double textWidth = 60.0 * zoom;
     const double barY = bar.top;
-    const double left = bar.left;
-    const double right = bar.right;
+    const double left = bar.centreX - textWidth * 0.5;
+    const double right = bar.centreX + textWidth * 0.5;
 
     if (options.names) {
         ui::TextStyle style;
@@ -2850,7 +2865,7 @@ void WorldRenderer::drawPlayerPlate(Canvas& canvas, const RemoteEntity& entity,
     }
 
     const double detailY = barY + 20.0 * zoom;
-    double guildRoom = bar.width;
+    double guildRoom = textWidth;
     if (options.names) {
         ui::TextStyle level;
         level.size = 10.0 * zoom;
@@ -2874,7 +2889,7 @@ void WorldRenderer::drawPlayerPlate(Canvas& canvas, const RemoteEntity& entity,
         const std::string label = "[" + entity.guildName + "]";
         const double width = ui::textWidth(canvas, label, tag.size);
         const bool ownRow = options.names && width > guildRoom;
-        if (width > bar.width) tag.size *= bar.width / width;
+        if (width > textWidth) tag.size *= textWidth / width;
         ui::text(canvas, label, left, detailY + (ownRow ? 11.0 * zoom : 0.0), tag);
     }
 }
@@ -3880,12 +3895,11 @@ void WorldRenderer::drawGarbagePile(Canvas& canvas, Vec2 at, double baseSize,
         const auto petalSeed=contents[static_cast<std::size_t>(i)].poseSeed;
         const auto index=contents[static_cast<std::size_t>(i)].index;
 
-        // Every seeded item remains visible, in staggered rows peeking from
-        // the bag. Fixed poses never flicker or turn into a bright spinner.
+        // Leave a gutter even at maximum tilt and keep the bottom halo above the lip.
         const int columns=3, row=i/columns, inRow=std::min(columns,count-row*columns);
         const double x=(i%columns-(inRow-1)*.5)*baseSize*.24;
-        const double y=baseSize*(-.32+row*.205);
-        const double rotation=(static_cast<int>(petalSeed%31)-15)*kPi/180.0;
+        const double y=baseSize*(-.40+row*.235);
+        const double rotation=(static_cast<int>(petalSeed%13)-6)*kPi/180.0;
         const PetalConfig& config = content_->petal(index);
         const double size=baseSize*.205*clamp(config.size*petalArtScale(&config),.8,1.0);
         canvas.save();
@@ -3893,9 +3907,9 @@ void WorldRenderer::drawGarbagePile(Canvas& canvas, Vec2 at, double baseSize,
         ui::setFill(canvas, 0xD0D0D0u);
         canvas.beginPath();
         canvas.arc(static_cast<float>(x), static_cast<float>(y),
-                   static_cast<float>(size*.57), 0.0f, static_cast<float>(kPi*2));
+                   static_cast<float>(size*.545), 0.0f, static_cast<float>(kPi*2));
         canvas.fill();canvas.restore();
-        canvas.save();canvas.setGlobalAlpha(canvas.globalAlpha()*.58f);
+        canvas.save();canvas.setGlobalAlpha(canvas.globalAlpha()*.80f);
         sprites_->drawPetal(canvas, index, content_->petal(index).minRarity, x, y, size, rotation, 0.0);
         canvas.restore();
         if (config.id == "magic_mimic") {
@@ -4022,6 +4036,12 @@ bool WorldRenderer::poseMob(const MobDraw& mob, const MobConfig* config, double 
 
     const double visualScale = (config && config->visualScale > 0) ? config->visualScale : 1.0;
     pose.diameter = mob.radius * 2.0 * visualScale * zoom;
+    // Centre the eight-heading sprite widths on the collision diameter.
+    // Leave explicit art overrides and the server's contact radius alone.
+    if (config && visualScale == 1.0) {
+        if (config->id == "mecha_crab") pose.diameter *= 1.08;
+        else if (config->id == "mecha_spider") pose.diameter *= 1.12;
+    }
     pose.alpha = 1.0;
     if (mob.deathProgress >= 0.0) {
         const double p = clamp(mob.deathProgress, 0.0, 1.0);
@@ -4209,6 +4229,8 @@ void WorldRenderer::drawMobBody(Canvas& canvas, const Camera& camera, const MobD
     }
     if (id == "garbage") {
         const double size = mob.radius * 2.0;
+        // At this scale even the largest preview is under seven screen units.
+        const bool compactBag = options.simplifyCombatEffects && size * zoom < 32.0;
         const auto paintBag = [&](Canvas& target) {
             target.save();
             if (mirrored) target.scale(-1.0f, 1.0f);
@@ -4221,7 +4243,7 @@ void WorldRenderer::drawMobBody(Canvas& canvas, const Camera& camera, const MobD
             target.restore();
 
             // Contents keep their reading direction even when the sack faces left.
-            drawGarbagePile(target, mob.position, size, 0.0, mob.netId, mob.rarity);
+            if (!compactBag) drawGarbagePile(target, mob.position, size, 0.0, mob.netId, mob.rarity);
             target.save();
             if (mirrored) target.scale(-1.0f, 1.0f);
             ui::setFill(target, 0x333333u);
@@ -4245,8 +4267,10 @@ void WorldRenderer::drawMobBody(Canvas& canvas, const Camera& camera, const MobD
         // the shell, layered loot and front lip into one composited image.
         const double side = 2.0 * size;
         const double pixels = side * canvas.currentTransform()[0];
-        const std::uint64_t variant = (static_cast<std::uint64_t>(mirrored) << 40) |
-                                      (static_cast<std::uint64_t>(mob.rarity) << 32) | mob.netId;
+        const std::uint64_t variant = (static_cast<std::uint64_t>(compactBag) << 41) |
+                                      (static_cast<std::uint64_t>(mirrored) << 40) |
+                                      (static_cast<std::uint64_t>(mob.rarity) << 32) |
+                                      (compactBag ? 0u : mob.netId);
         const bool cached = sprites_ && mob.netId && canvas.globalAlpha() == 1.0f &&
             pixels >= 8.0 && pixels <= 128.0 &&
             drawCachedPicture(canvas, config, variant, -size, -size, side, side, [&](Canvas& bitmap) {
@@ -4279,6 +4303,37 @@ void WorldRenderer::drawMobBody(Canvas& canvas, const Camera& camera, const MobD
             paint(canvas);
             canvas.restore();
         }
+    } else if ((id == "void_alien_digger" || id == "void_grave_digger" ||
+                id == "arctic_frost_digger" || id == "arctic_spider_digger") &&
+               sprites_ && sprites_->mobDrawable(mob.typeIndex)) {
+        // Keep the face upright. Only the spider SVG faces right at rest.
+        // The drill still follows the distance-driven walk animation.
+        const bool spider = id == "arctic_spider_digger";
+        sprites_->drawMob(canvas, mob.typeIndex, mob.rarity, art.x, art.y, diameter,
+                          spider ? kPi * 0.5 : 0.0, timeSeconds, false,
+                          mob.radius * visualScale, {1.0, 0.0}, &motion);
+        const Vec2 gaze = Vec2::fromAngle(mob.angle);
+        canvas.save();
+        canvas.translate(static_cast<float>(art.x), static_cast<float>(art.y));
+        const float scale = static_cast<float>(diameter / 100.0);
+        canvas.scale(scale, scale);
+        const auto pupil = [&](float x, float y, float travel, float r, std::uint32_t color) {
+            ui::setFill(canvas, color);
+            canvas.fillCircle(x + static_cast<float>(gaze.x) * travel,
+                              y + static_cast<float>(gaze.y) * travel, r);
+        };
+        if (id == "void_alien_digger") {
+            ui::setFill(canvas, 0xF6DFA9u);
+            canvas.fillCircle(0, -3, 10);
+            pupil(0, -3, 4, 5.5f, 0x252236u);
+        } else if (id == "void_grave_digger") {
+            for (float x : {-11.f, 11.f}) pupil(x, 0, 3, 2.5f, 0xF6DFA9u);
+        } else if (spider) {
+            for (float x : {-5.f, 5.f}) pupil(x, 9, 1.2f, 1.4f, 0xEEE1FFu);
+        } else {
+            pupil(0, 0, 3, 3, 0xDAEFF1u);
+        }
+        canvas.restore();
     } else if (id == "void_angel" && sprites_ && sprites_->mobDrawable(mob.typeIndex)) {
         // The wings and halo stay upright. Only the pupil follows the existing heading.
         sprites_->drawMob(canvas, mob.typeIndex, mob.rarity, art.x, art.y, diameter, 0.0,
@@ -5059,7 +5114,9 @@ void WorldRenderer::drawEntity(Canvas& canvas, const RemoteEntity& entity, const
                 case GroundEffectKind::LatrineSpill:
                 case GroundEffectKind::ElixirSpill: {
                     biome_art::drawSpill(canvas, static_cast<GroundEffectKind>(entity.typeIndex),
-                                         screen, radius, zoom, options.simplifyCombatEffects);
+                                         screen, radius, zoom, options.simplifyCombatEffects,
+                                         timeSeconds, entity.netId,
+                                         drawLayers_[static_cast<std::size_t>(net::EntityKind::Effect)].size() < 48);
                     break;
                 }
                 case GroundEffectKind::Cryo:
@@ -5255,13 +5312,18 @@ void WorldRenderer::drawEffects(Canvas& canvas, const Camera& camera) const {
                 canvas.setLineWidth(static_cast<float>(3.0 * zoom));
                 canvas.strokeCircle(static_cast<float>(screen.x), static_cast<float>(screen.y),
                                     static_cast<float>(e.radius * t * zoom));
+                // Keep the outer cue even for hostile blasts. Recheck the
+                // setting here so toggling it also simplifies existing blasts.
+                if (options.simplifyCombatEffects) {
+                    canvas.setGlobalAlpha(1.0f);
+                    break;
+                }
                 ui::setStroke(canvas, kExplosionInner);
                 canvas.setLineWidth(static_cast<float>(1.0 * zoom));
                 canvas.strokeCircle(static_cast<float>(screen.x), static_cast<float>(screen.y),
                                     static_cast<float>(e.radius * t * 0.5 * zoom));
 
                 for (const EffectParticle& p : e.particles) {
-                    if (options.simplifyCombatEffects) break;
                     const double left = p.lifeSeconds / p.maxLifeSeconds;
                     if (left <= 0) continue;
                     if (!onScreen(p.position, p.size)) continue;
@@ -5824,7 +5886,9 @@ void WorldRenderer::draw(Canvas& canvas, const EntityMap& entities, const Camera
         // covered the tile it came off, and the burst a landing drop throws hid
         // the icon it was announcing.
         if (kind == net::EntityKind::Drop) {
-            for (const EffectParticle& p : dropSparkles_) drawSparkleGrain(canvas, camera, p);
+            if (!options.disableUltraPetalParticles && !options.simplifyCombatEffects) {
+                for (const EffectParticle& p : dropSparkles_) drawSparkleGrain(canvas, camera, p);
+            }
             canvas.setGlobalAlpha(1.0f);
         }
 
@@ -5838,20 +5902,7 @@ void WorldRenderer::draw(Canvas& canvas, const EntityMap& entities, const Camera
             for (const auto* ring : mobRings_) drawLive(*ring);
         }
         if (kind == net::EntityKind::Drop) {
-            auto& visibleDrops = layer;
-            if (visibleDrops.size() > static_cast<std::size_t>(kDetailedDropsPerFrame)) {
-                const auto nearest = [&](const RemoteEntity* a, const RemoteEntity* b) {
-                    return distanceSq(a->position, selfDrawn) < distanceSq(b->position, selfDrawn);
-                };
-                std::nth_element(visibleDrops.begin(), visibleDrops.begin() + kDetailedDropsPerFrame,
-                                 visibleDrops.end(), nearest);
-            }
-            const auto detailCount = std::min(visibleDrops.size(),
-                                             static_cast<std::size_t>(kDetailedDropsPerFrame));
-            for (std::size_t i = detailCount; i < visibleDrops.size(); ++i) {
-                drawLive(*visibleDrops[i], false);
-            }
-            for (std::size_t i = 0; i < detailCount; ++i) drawLive(*visibleDrops[i]);
+            drawVisibleDrops(layer, selfDrawn, kDetailedDropsPerFrame, drawLive);
         } else if (kind == net::EntityKind::Effect) {
             // Keep one actual ghost position per small screen cell. Nearby
             // hints share a marker without inventing a location between mobs.
@@ -5912,7 +5963,14 @@ void WorldRenderer::draw(Canvas& canvas, const EntityMap& entities, const Camera
                     if (taker != entities.end()) {
                         target = taker->second.isSelf() ? selfDrawn : taker->second.position;
                     }
-                    where += (target - drop.position) * eased;
+                    // Remote half outside the camera or in another realm:
+                    // acknowledge its pickup beside the controlled flower.
+                    if (drop.splitPickup && (taker == entities.end() ||
+                            !onScreen(target, 0.0) || !onScreen(drop.position, 0.0))) {
+                        where = selfDrawn + Vec2{0.0, -72.0} * (1.0 - eased);
+                    } else {
+                        where += (target - drop.position) * eased;
+                    }
                     scale = 1.0 - eased * 0.7;
                     alpha = 1.0 - eased * 0.5;
                 } else {

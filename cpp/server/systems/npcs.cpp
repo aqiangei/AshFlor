@@ -8,22 +8,6 @@
 #include "shared/game/assembler.h"
 
 namespace flix {
-namespace {
-std::vector<std::uint8_t> availableRecipes(const MobConfig& config,
-                                          const ContentRegistry& content,Rarity rarity) {
-    std::vector<std::uint8_t> result;
-    for(std::size_t i=0;i<config.npc.recipes.size();++i) {
-        const auto& recipe=config.npc.recipes[i];bool valid=true;
-        for(const auto& input:recipe.inputs)
-            valid=valid&&petalComesAt(content.petal(input.petal),rarity);
-        for(const auto& output:recipe.outputs)
-            valid=valid&&petalComesAt(content.petal(output.petal),recipe.outputRarity.value_or(rarity));
-        if(valid)result.push_back(static_cast<std::uint8_t>(i));
-    }
-    return result;
-}
-}
-
 void NpcSystem::bind(World& world) {
     if (boundWorld_ == &world) return;
     boundWorld_ = &world;
@@ -218,19 +202,13 @@ Entity NpcSystem::spawnNpc(World& world, const Terrain& terrain, const ContentRe
         npc.nextRecipe = assemblyRecipeAtSlot(config.npc, assemblyRotationSlot(config.npc, epoch, 1));
         npc.recipeRefreshAtMillis = (wallMillis >= 0.0 ? wallMillis : nowMillis) +
             kBioAssemblerRotationMillis - std::fmod(epoch, kBioAssemblerRotationMillis);
-    } else if (const auto recipes = availableRecipes(config, content, rarity); !recipes.empty()) {
+    } else if (const auto recipes = availableAssemblyRecipes(config, content, rarity); !recipes.empty()) {
         npc.recipe = recipes[rng_.below(static_cast<std::uint32_t>(recipes.size()))];
         const auto current = std::find(recipes.begin(), recipes.end(), npc.recipe);
         npc.nextRecipe = recipes[(static_cast<std::size_t>(current - recipes.begin()) + 1) % recipes.size()];
         if (npc.service == NpcService::Assembler && recipes.size() > 1) {
-            // Keep the pre-expansion full rotation at 150/170 wall minutes.
-            double interval = kAssemblerRecipeRefreshMillis;
-            if (config.id == "assembler" || config.id == "cyber_assembler") {
-                const std::size_t slots = ladderIndex(rarity) >= ladderIndex(Rarity::Ultra) ? 17 : 15;
-                if (recipes.size() > slots) interval = interval * slots / recipes.size();
-            }
             npc.recipeRefreshAtMillis = (wallMillis >= 0.0 ? wallMillis : nowMillis) +
-                interval;
+                assemblyIntervalMillis(config, rarity, recipes.size());
         }
     }
     npc.cruises = !still && config.beeFlight && stats.speed > 0.0;
@@ -320,7 +298,7 @@ void NpcSystem::run(World& world, const Terrain& terrain, const ContentRegistry&
                 if (site.entity == old) site.entity = replacement;
             continue;
         }
-        const auto recipes = availableRecipes(content.mob(npc.configIndex), content, npc.rarity);
+        const auto recipes = availableAssemblyRecipes(content.mob(npc.configIndex), content, npc.rarity);
         const auto announced = std::find(recipes.begin(), recipes.end(), npc.nextRecipe);
         if (announced == recipes.end() || recipes.size() < 2) {
             world.get<Npc>(old).recipeRefreshAtMillis = 0.0;
@@ -342,7 +320,7 @@ void NpcSystem::run(World& world, const Terrain& terrain, const ContentRegistry&
         // Neither moves nor turns: it stands where it was put down, facing
         // where it was put down facing.
         if (npc.still) return;
-        if (npc.cruises && npc.service == NpcService::Oracle) {
+        if (npc.cruises && (npc.service == NpcService::Oracle || npc.service == NpcService::Titan)) {
             const auto* faction = world.tryGet<Faction>(e);
             if (faction && faction->team == Team::Players) {
                 const double reach = kNpcServiceReach + npc.serviceRadius;

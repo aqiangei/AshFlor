@@ -607,7 +607,12 @@ TEST(zenith_hammer_is_a_single_claim_from_apex_fragments) {
 
 TEST(zenith_failed_save_rolls_back_both_accounts_and_owner) {
     Database db;std::string error;
-    db.load("/proc/florr-zenith-cannot-write.json",error);db.setPasswordCost(4);
+    // A chroot can have a writable /proc. Use a fresh directory as the
+    // destination after load so a file rename must fail even under root.
+    const auto path = testsupport::tempUnique("zenith-rollback", ".json");
+    CHECK(db.load(path, error));
+    db.setPasswordCost(4);
+    CHECK_EQ(::mkdir(path.c_str(), 0700), 0);
     const auto a=db.createUser("former","password8").account->id;
     const auto b=db.createUser("challenger","password8").account->id;
     db.progress(a).addItem(Rarity::Zenith,"petal_rose",1);
@@ -620,4 +625,5 @@ TEST(zenith_failed_save_rolls_back_both_accounts_and_owner) {
     CHECK_EQ(db.progress(b).itemCount(Rarity::Ascendant,"petal_rose"),6);
     CHECK_EQ(db.progress(b).itemCount(Rarity::Zenith,"petal_rose"),0);
     CHECK_EQ(db.storedTable("hyperForges")["zenith-garden:rose"].dump(),row.dump());
+    CHECK_EQ(::rmdir(path.c_str()), 0);
 }

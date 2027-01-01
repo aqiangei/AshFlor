@@ -230,7 +230,21 @@ bool AssemblerPanel::renderSchedule(MenuContext& ctx, const SlotCardLayout& card
                                     double refreshRemainingMillis) {
     Canvas& canvas = ctx.canvas;
     const Vec2 mouse = ctx.mouse();
-    const int slots = spec.hourlyRecipeSlots;
+    const bool hourly = spec.hourlyRecipeSlots > 0;
+    const auto& machine = content().mob(stationMob_);
+    const auto cycle = hourly ? std::vector<std::uint8_t>{}
+                              : availableAssemblyRecipes(machine, content(), stationTier_);
+    const int slots = hourly ? spec.hourlyRecipeSlots : static_cast<int>(cycle.size());
+    if (!hourly) {
+        const auto current = std::find(cycle.begin(), cycle.end(), stationRecipe_);
+        if (current == cycle.end() || slots < 2) {
+            showSchedule_ = false;
+            return true;
+        }
+        currentSlot = static_cast<int>(current - cycle.begin());
+    }
+    const int first = hourly ? -1 : 0;
+    if (scheduleOffset_ < first || scheduleOffset_ >= first + slots) scheduleOffset_ = 0;
     const Rect previous{card.centreX - 245, card.panel.y + 73, 58, 32};
     const Rect current{card.centreX - 46, card.panel.y + 73, 92, 32};
     const Rect next{card.centreX + 187, card.panel.y + 73, 58, 32};
@@ -238,18 +252,18 @@ bool AssemblerPanel::renderSchedule(MenuContext& ctx, const SlotCardLayout& card
         drawSlotButton(canvas, rect, label, kAssemblerSkin.fill, rect.contains(mouse), false);
         return ctx.pressed() && rect.contains(mouse);
     };
-    if (control(previous, "<")) scheduleOffset_ = scheduleOffset_ == -1 ? slots - 2 : scheduleOffset_ - 1;
+    if (control(previous, "<")) scheduleOffset_ = scheduleOffset_ == first ? first + slots - 1 : scheduleOffset_ - 1;
     if (control(current, trEnZh("Current", "当前"))) scheduleOffset_ = 0;
-    if (control(next, ">")) scheduleOffset_ = scheduleOffset_ == slots - 2 ? -1 : scheduleOffset_ + 1;
+    if (control(next, ">")) scheduleOffset_ = scheduleOffset_ == first + slots - 1 ? first : scheduleOffset_ + 1;
     const int slot = (currentSlot + scheduleOffset_ + slots) % slots;
-    const auto index = assemblyRecipeAtSlot(spec, slot);
+    const auto index = hourly ? assemblyRecipeAtSlot(spec, slot) : cycle[slot];
 
     auto line = card;
     line.lineY = card.panel.y + 131;
     const std::string timing = scheduleOffset_ < 0 ? trEnZh("Previous", "上一时段") :
         scheduleOffset_ == 0 ? trEnZh("Changes in ", "距离轮换 ") + rotationWait(refreshRemainingMillis) :
         trEnZh("Starts in ", "距离开始 ") +
-            rotationWait(refreshRemainingMillis + (scheduleOffset_ - 1) * kBioAssemblerRotationMillis);
+            rotationWait(refreshRemainingMillis + (scheduleOffset_ - 1) * assemblyIntervalMillis(machine, stationTier_, slots));
     drawSlotLine(canvas, line, std::to_string(slot + 1) + "/" + std::to_string(slots) + " · " + timing);
 
     const Rect countRect{card.centreX - 45, card.panel.y + 156, 90, 31};
@@ -284,7 +298,7 @@ bool AssemblerPanel::renderSchedule(MenuContext& ctx, const SlotCardLayout& card
     }
 
     const auto& recipe = spec.recipes[index];
-    const auto drawStacks = [&](const std::vector<AssemblyRecipe::Stack>& stacks, double y) {
+    const auto drawStacks = [&](const std::vector<AssemblyRecipe::Stack>& stacks, double y, Rarity rarity) {
         for (std::size_t i = 0; i < stacks.size(); ++i) {
             const auto& stack = stacks[i];
             const double x = card.centreX + (static_cast<double>(i) - (stacks.size() - 1) * 0.5) * 112;
@@ -292,7 +306,7 @@ bool AssemblerPanel::renderSchedule(MenuContext& ctx, const SlotCardLayout& card
             if (knownPetal(stack.petal)) {
                 ItemTile tile;
                 tile.petalIndex = stack.petal;
-                tile.rarity = Rarity::Super;
+                tile.rarity = rarity;
                 tile.timeSeconds = ctx.timeSeconds;
                 tile.badge = quantity;
                 drawSlotTile(canvas, ctx.sprites, {x, y}, 62, 0.0, tile);
@@ -304,14 +318,16 @@ bool AssemblerPanel::renderSchedule(MenuContext& ctx, const SlotCardLayout& card
             }
         }
     };
-    drawStacks(recipe.inputs, card.panel.y + 237);
+    const auto previewTier = hourly ? Rarity::Super : stationTier_;
+    drawStacks(recipe.inputs, card.panel.y + 237, previewTier);
     line.lineY = card.panel.y + 282;
     drawSlotLine(canvas, line, "↓");
-    drawStacks(recipe.outputs, card.panel.y + 328);
+    drawStacks(recipe.outputs, card.panel.y + 328, recipe.outputRarity.value_or(previewTier));
     line.lineY = card.panel.y + 392;
     drawSlotLine(canvas, line, recipe.previewOnly
         ? trEnZh("Preview only · Material mapping pending", "仅预览 · 材料待接入")
-        : trEnZh("Available during its scheduled hour", "在对应整点时段可合成"));
+        : hourly ? trEnZh("Available during its scheduled hour", "在对应整点时段可合成")
+                 : trEnZh("Estimated from current rotation", "按当前轮换顺序估算"));
     return true;
 }
 
@@ -332,6 +348,10 @@ bool AssemblerPanel::render(MenuContext& ctx, std::uint16_t mobIndex, Rarity tie
     // Another assembler -- another mob, tier or recipe -- drops whatever this
     // one was showing: the profile says how an assembly still out came back.
     if (mobIndex != stationMob_ || tier != stationTier_ || recipeIndex != stationRecipe_) {
+        if (stationMob_ != mobIndex || stationTier_ != tier) {
+            showSchedule_ = false;
+            previewCountField_.blur();
+        }
         stationMob_ = mobIndex;
         stationTier_ = tier;
         stationRecipe_ = recipeIndex;
@@ -379,7 +399,7 @@ bool AssemblerPanel::render(MenuContext& ctx, std::uint16_t mobIndex, Rarity tie
     const Rect panel = card.panel;
     const Vec2 body = card.body;
 
-    if (hourly) {
+    if (hourly || (nextRecipe < recipes.size() && nextRecipe != recipeIndex && refreshRemainingMillis > 0)) {
         const Rect schedule{panel.x + 16, panel.y + 12, 138, 30};
         drawSlotButton(canvas, schedule, showSchedule_ ? trEnZh("Assemble", "返回合成")
                                                       : trEnZh("Recipe schedule", "配方轮换"),
@@ -393,10 +413,12 @@ bool AssemblerPanel::render(MenuContext& ctx, std::uint16_t mobIndex, Rarity tie
             return true;
         }
         if (showSchedule_) {
-            const int slot = recipeIndex < recipes.size() ? recipes[recipeIndex].rotationSlot
+            const int slot = !hourly ? 0 : recipeIndex < recipes.size() ? recipes[recipeIndex].rotationSlot
                 : assemblyRotationSlot(spec, assemblerEpochMillis());
             return renderSchedule(ctx, card, spec, slot, refreshRemainingMillis);
         }
+    }
+    if (hourly) {
         const Rect chooseTier{panel.right() - 163, panel.y + 12, 103, 30};
         drawSlotButton(canvas, chooseTier, rarityTr(tier), rarityColor(tier),
                        chooseTier.contains(mouse), false);

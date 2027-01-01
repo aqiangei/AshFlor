@@ -31,6 +31,9 @@
 
 namespace flix::ui {
 
+/// Full inventory tile including the localized label and stack badge.
+std::uint64_t inventoryTileVariant(std::uint16_t index, Rarity rarity, std::uint32_t badge);
+
 /// gardn's design cell. A tile's contents are written in these units.
 inline constexpr double kItemTileDesign = 60.0;
 

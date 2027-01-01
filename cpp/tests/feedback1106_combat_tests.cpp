@@ -298,9 +298,13 @@ TEST(uranium_has_real_enemy_poison_and_bounded_self_poison_at_every_tier) {
         CHECK(cloud!=NULL_ENTITY); if(cloud==NULL_ENTITY)continue;
         const auto f=r.w.get<GroundEffect>(cloud);
         const double base = r.c.petalStats(r.c.petalIndex("uranium"), rarity).damage;
-        CHECK_NEAR(f.damagePerSecond, base * (isHyperPetal(rarity) ? 1.50 : 1.20) * 1.25, 1e-6);
-        if (rarity == Rarity::PermanentHyper) CHECK_NEAR(f.damagePerSecond, 98415.0, 1e-6);
-        if (rarity == Rarity::Ascendant) CHECK_NEAR(f.damagePerSecond, 123018.75, 1e-6);
+        // Match sustained plutonium burn. The owner's poison still uses contact damage.
+        const auto& fire = r.c.petal(r.c.petalIndex("arctic_plutonium"));
+        const double burnDps = fire.radiation.burnDamage * (2000.0 / kFireBombBurnMillis)
+                             * referenceOffenseScale(fire, rarity);
+        CHECK_NEAR(f.damagePerSecond, burnDps * kRadiationDamageScale, 1e-6);
+        if (rarity == Rarity::PermanentHyper) CHECK_NEAR(f.damagePerSecond, 3214890.0, 1e-6);
+        if (rarity == Rarity::Ascendant) CHECK_NEAR(f.damagePerSecond, 6429780.0, 1e-6);
         CHECK_NEAR(f.ownerPoisonPerSecond, std::min(base, r.w.get<Health>(r.player).max * .04), 1e-6);
         auto mob=r.mob(r.w.get<Transform>(cloud).position);
         const double before=r.w.get<Health>(r.player).current; r.hit(10000);r.hit(10050);

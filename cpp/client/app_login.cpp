@@ -510,6 +510,75 @@ void App::drawSessionReplaced(Canvas& canvas, double time) {
            over && window_.mouseDown(MouseButton::Left), play);
 }
 
+void App::drawModeration(Canvas& canvas) {
+    drawTitleBackground(canvas, timeSeconds_);
+    const double w = window_.width(), h = window_.height();
+    setFill(canvas, 0x102620, 0.68);
+    canvas.fillRect(0, 0, w, h);
+    const bool banned = net_.moderationBanned;
+    const bool waiting = !banned && timeSeconds_ - moderationSentAt_ < 3.0;
+    // Keep the whole card, including the confirmation button, on short screens.
+    const double width = std::min(620.0, std::max(320.0, w - 32.0));
+    std::vector<std::string> lines;
+    std::string line;
+    const auto& message = net_.moderationMessage;
+    for (std::size_t i = 0; i < message.size();) {
+        const auto begin = i++;
+        while (i < message.size() && (message[i] & 0xc0) == 0x80) ++i;
+        const auto glyph = message.substr(begin, i - begin);
+        const bool punctuation = glyph == "。" || glyph == "、" || glyph == "，" ||
+                                 glyph == "：" || glyph == "！" || glyph == "？";
+        const bool sentence = line.size() >= 3 && line.compare(line.size() - 3, 3, "。") == 0;
+        if (glyph == "\n" || sentence ||
+            (!line.empty() && !punctuation && textWidth(canvas, line + glyph, 20) > width - 72)) {
+            lines.push_back(line);
+            line.clear();
+        }
+        if (glyph != "\n") line += glyph;
+    }
+    if (!line.empty()) lines.push_back(line);
+    const double height = 168.0 + lines.size() * 31.0;
+    const double scale = std::max(0.01, std::min({1.0, (w - 16) / width, (h - 16) / height}));
+    const double x = (w - width * scale) / 2, y = (h - height * scale) / 2;
+    const Rect action{(width - 242) / 2, height - 70, 242, 46};
+    const Vec2 pointer{(window_.mouseX() - x) / scale, (window_.mouseY() - y) / scale};
+    const bool over = !waiting && pointerInWindow(window_) && hit(action, pointer);
+    if (window_.mousePressed(MouseButton::Left)) moderationPressed_ = over;
+    canvas.save();
+    canvas.translate(x, y);
+    canvas.scale(scale, scale);
+    panelCard(canvas, {0, 0, width, height}, kInventorySkin, kMenuBorder, 14);
+    TextStyle heading;
+    heading.size = 30;
+    heading.align = Align::Centre;
+    heading.fill = banned ? 0xffada3 : 0xffde80;
+    text(canvas, banned ? trEnZh("Account suspended", "账号已被封禁") :
+         trEnZh("Account warning", "账号行为警告"), width / 2, 38, heading);
+    TextStyle body;
+    body.size = 20;
+    for (std::size_t i = 0; i < lines.size(); ++i)
+        text(canvas, lines[i], 30, 88 + i * 31, body);
+    ButtonStyle style;
+    style.fill = waiting ? 0x89938a : kAccent;
+    style.textSize = 19;
+    button(canvas, action, banned ? trEnZh("Close", "我知道了") :
+           waiting ? trEnZh("Confirming...", "正在确认…") :
+           trEnZh("I understand", "我已阅读并知晓"), over,
+           over && moderationPressed_ && window_.mouseDown(MouseButton::Left), style);
+    canvas.restore();
+    if (!window_.mouseReleased(MouseButton::Left)) return;
+    const bool clicked = over && moderationPressed_;
+    moderationPressed_ = false;
+    if (!clicked) return;
+    if (banned) {
+        net_.moderationMessage.clear();
+        net_.moderationBanned = false;
+    } else {
+        net_.acknowledgeWarning();
+        moderationSentAt_ = timeSeconds_;
+    }
+}
+
 void App::drawLogin(Canvas& canvas, double time) {
     // The sign-in this client sent on its own is still out: the connecting
     // screen's line rather than a form that is about to vanish.

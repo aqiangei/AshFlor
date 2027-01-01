@@ -8,7 +8,30 @@
 #include "client/ui/i18n.h"
 #include "client/ui/content_i18n.h"
 #include "shared/game/config.h"
+#include "shared/game/hyper_petal_techniques.h"
 using namespace flix;
+
+TEST(craft_english_order_uses_display_names_after_filtering) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto stick = content().petalIndex("mysterious_stick");
+    const auto rock = content().petalIndex("rock");
+    const auto basic = content().petalIndex("basic");
+    for (auto lang : {ui::Language::En, ui::Language::Zh}) {
+        ui::setLanguage(lang);
+        std::vector<std::uint16_t> types{rock, stick, basic};
+        orderCraftTypes(types, CraftOrder::Default);
+        CHECK(types.front() == rock);
+        orderCraftTypes(types, CraftOrder::Quantity);
+        CHECK(types.front() == rock);
+        orderCraftTypes(types, CraftOrder::EnglishName);
+        CHECK(types[0] == basic && types[1] == stick && types[2] == rock);
+        filterSlotTypes(types, "stick");
+        orderCraftTypes(types, CraftOrder::EnglishName);
+        CHECK(types.size() == 1 && types.front() == stick);
+    }
+    ui::setLanguage(ui::Language::En);
+}
 
 TEST(void_horn_tooltip_tracks_grades_beyond_hyper) {
     std::string error;
@@ -883,6 +906,12 @@ TEST(hb0845_egg_cards) {
                 if(c.id=="mimic")CHECK(t.find(zh?"连续拟态":"Mimics chain")!=std::string::npos);
                 else if(summonUsesDuplicator(c))CHECK(t.find(zh?"每次基础孵化":"Base hatch count")!=std::string::npos);
                 else if(c.id.find("_egg")!=std::string::npos)CHECK(t.find(zh?"重瓣不增加":"Duplicator does not increase")!=std::string::npos);
+                const bool single = t.find(zh ? "单枚蛋" : "Single egg:") != std::string::npos;
+                if (summonUsesDuplicator(c) && c.id != "egg" && c.id != "void_momy_egg") {
+                    CHECK(single);
+                    CHECK(t.find(zh ? (r == Rarity::Super ? "三级起" : "四级") :
+                                      (r == Rarity::Super ? "III+" : "IV,")) != std::string::npos);
+                } else CHECK(!single);
                 if(ui::fixedBroodEgg(c)) {
                     CHECK_EQ(ui::previewPetalCopies(c,1,&skills,0,r),1);
                     CHECK_EQ(configuredSummonCount(c,r,&skills,0),configuredSummonCount(c,r,&skills,1));
@@ -939,8 +968,13 @@ TEST(hb0447_numbers) {
                 ++rows;
                 CHECK(l.altText.find(label)==0);
                 const double exact = std::stod(l.altText.substr(std::string(label).size()));
-                if(exact >= 1000) CHECK(l.text.find_first_of("KMBT",std::string(label).size())!=std::string::npos);
-                if(exact >= 0.01 && exact < 999.99) {
+                const bool chinese = lang == ui::Language::Zh;
+                const double threshold = chinese ? 9999.5 : 1000.0;
+                if (exact >= threshold) {
+                    if (chinese) CHECK(l.text == std::string(label) + ui::abbreviate(exact));
+                    else CHECK(l.text.find_first_of("KMBT",std::string(label).size())!=std::string::npos);
+                }
+                if(exact >= 0.01 && exact < threshold - 0.01) {
                     const auto numeric = l.text.substr(std::string(label).size());
                     CHECK_NEAR(std::stod(numeric),exact,0.005001);
                     CHECK(numeric.find('.')==std::string::npos || numeric.size()-numeric.find('.')<=3);
@@ -1082,6 +1116,262 @@ TEST(hb1557_corruption_tip) {
             CHECK_EQ(t.find(lang==ui::Language::Zh?"光环来源":"Bystanders")!=std::string::npos,aura);
             CHECK_EQ(t.find(lang==ui::Language::Zh?"腐化对战暂停":"Corruption PvP pauses")!=std::string::npos,aura);
         }
+    }
+    ui::setLanguage(old);
+}
+
+TEST(board270100_tooltip) {
+    using namespace flix;
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(),error));
+    const auto saved = ui::language();
+    for (auto lang : {ui::Language::En,ui::Language::Zh}) {
+        ui::setLanguage(lang);
+        bool zh = lang == ui::Language::Zh;
+        CHECK(ui::abbreviate(12300)==(zh?"1.2万":"12.3K"));
+        CHECK(ui::abbreviate(99999999)==(zh?"1亿":"100M"));
+        CHECK(ui::abbreviate(-1e12)==(zh?"-1万亿":"-1T"));
+        SkillSet skills;
+        skills.set(SkillId::Loadout,4);
+        skills.set(SkillId::Duplicator,3);
+        for(auto r:{Rarity::Super,Rarity::Unique,Rarity::PermanentHyper}) {
+            for(auto id:{"jurassic_tyrannosaurus_egg","jurassic_raptor_egg","egg"}) {
+                auto index=content().petalIndex(id);
+                auto& cfg=content().petal(index);
+                int base=configuredSummonCount(cfg,r,nullptr,0), count=configuredSummonCount(cfg,r,&skills,0);
+                if (zh) printf("brood %d %s %d %d\n",int(r),id,base,count);
+                if (std::string(id)!="jurassic_tyrannosaurus_egg") continue;
+                CHECK(base==count);
+                bool fixed=false; int rows=0;
+                for(auto& line:ui::petalTooltipLines(index,r,skills,1.)) {
+                    if(line.text.find(zh?"重瓣不增加":"Duplicator does not")!=std::string::npos)fixed=true;
+                    if(line.text.find(zh?"召唤物生命":"Summon health")!=std::string::npos || line.text.find(zh?"召唤物接触伤害":"Summon contact damage")!=std::string::npos) {
+                        printf("card %s\n",line.text.c_str()); ++rows;
+                    }
+                }
+                CHECK(fixed); CHECK_EQ(rows,2);
+            }
+        }
+    }
+    ui::setLanguage(saved);
+}
+
+TEST(disc_resistance_is_an_absolute_percentage_in_both_languages) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto index = content().petalIndex("disc");
+    const auto previous = ui::language();
+    for (auto language : {ui::Language::En, ui::Language::Zh}) {
+        ui::setLanguage(language);
+        const std::string prefix = language == ui::Language::Zh ? "碰撞伤害减免：" : "Collision Damage Resistance: ";
+        for (auto tier : {Rarity::Common, Rarity::Super, Rarity::PermanentHyper, Rarity::Ascendant}) {
+            auto lines = ui::petalTooltipLines(index, tier, {}, 1.0);
+            CHECK(std::count_if(lines.begin(), lines.end(), [&](const auto& line) {
+                return line.text.find(prefix) == 0 && line.text.size() > prefix.size() &&
+                       line.text[prefix.size()] >= '0' && line.text[prefix.size()] <= '9' && line.text.back() == '%';
+            }) == 1);
+        }
+    }
+    ui::setLanguage(previous);
+}
+
+TEST(cutter_tooltip_distinguishes_separate_magic_bonus) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto previous = ui::language();
+    for (auto language : {ui::Language::En, ui::Language::Zh}) {
+        ui::setLanguage(language);
+        for (auto id : {"cutter", "magic_cutter"}) {
+            for (auto tier : {Rarity::Super, Rarity::Unique, Rarity::PermanentHyper, Rarity::Ascendant}) {
+                auto lines = ui::petalTooltipLines(content().petalIndex(id), tier, {}, 1.0);
+                CHECK(std::count_if(lines.begin(), lines.end(), [&](const auto& line) {
+                    return line.text.find(language == ui::Language::Zh ? "另取最高值" : "highest bonus separately") != std::string::npos;
+                }) == 1);
+            }
+        }
+    }
+    ui::setLanguage(previous);
+}
+
+TEST(ruby_and_blueberry_repeat_tooltips_follow_lightning_damage) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto previous = ui::language();
+    for (auto language : {ui::Language::En, ui::Language::Zh}) {
+        ui::setLanguage(language);
+        const bool zh = language == ui::Language::Zh;
+        for (auto tier : {Rarity::Common, Rarity::Mythic, Rarity::PermanentHyper, Rarity::Ascendant}) {
+            const auto has = [&](const char* id, const char* term) {
+                const auto lines = ui::petalTooltipLines(content().petalIndex(id), tier, {}, 1.0);
+                return std::any_of(lines.begin(), lines.end(), [&](const auto& line) {
+                    return line.maxWidth > 0 && line.text.find(term) != std::string::npos;
+                });
+            };
+            CHECK(content().petal(content().petalIndex("magic_peas")).lightningDamage);
+            CHECK(has("magic_peas", zh ? "单发伤害" : "shown per hit"));
+            CHECK(has("ruby", zh ? "训练木桩" : "training dummies"));
+            CHECK(!has("magic_ruby", zh ? "训练木桩" : "training dummies"));
+            CHECK(!has("arctic_blueberries", zh ? "单发伤害" : "shown per hit"));
+        }
+    }
+    ui::setLanguage(previous);
+}
+
+TEST(passive_mana_tooltips_explain_when_recovery_stops) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto previous = ui::language();
+    for (auto language : {ui::Language::En, ui::Language::Zh}) {
+        ui::setLanguage(language);
+        const auto term = language == ui::Language::Zh ? "主栏被动回魔" : "Passive mana recovery";
+        for (int i = 0; i < content().petalCount(); ++i) {
+            if (!content().petal(i).passiveMana && content().petal(i).id != "basic") continue;
+            for (auto tier : {Rarity::Common, Rarity::Mythic, Rarity::Super, Rarity::Unique,
+                              Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant, Rarity::Zenith}) {
+                const auto lines = ui::petalTooltipLines(i, tier, {}, 1.0);
+                const auto matches = std::count_if(lines.begin(), lines.end(), [&](const auto& line) {
+                    return line.maxWidth > 0 && line.text.find(term) != std::string::npos;
+                });
+                CHECK_EQ(matches, content().petalStats(i, tier).passiveManaPerSecond > 0 ? 1 : 0);
+            }
+        }
+    }
+    ui::setLanguage(previous);
+}
+
+TEST(elemental_recovery_and_damage_match_equipped_tier) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto index = content().petalIndex("void_elemental");
+    const auto previous = ui::language();
+    for (auto language : {ui::Language::En, ui::Language::Zh}) {
+        ui::setLanguage(language);
+        const bool zh = language == ui::Language::Zh;
+        for (auto tier : {Rarity::Common, Rarity::Uncommon, Rarity::Super, Rarity::Unique,
+                          Rarity::PermanentHyper, Rarity::Ascendant, Rarity::Zenith}) {
+            const auto lines = ui::petalTooltipLines(index, tier, {}, 1.0);
+            const auto has = [&](const std::string& text) {
+                return std::any_of(lines.begin(), lines.end(), [&](const auto& line) {
+                    return line.text.find(text) != std::string::npos;
+                });
+            };
+            CHECK(has(zh ? "单片护盾回复" : "Shield recovery per source"));
+            CHECK_EQ(has(zh ? "单片花瓣伤害加成" : "Petal damage bonus per source"), tier != Rarity::Common);
+            if (tier == Rarity::Super) CHECK(has(zh ? "单片花瓣伤害加成：7%" : "Petal damage bonus per source: 7%"));
+            if (tier == Rarity::Unique) CHECK(has(zh ? "单片花瓣伤害加成：14%" : "Petal damage bonus per source: 14%"));
+        }
+    }
+    ui::setLanguage(previous);
+}
+
+#include "client/ui/mimic_art.h"
+TEST(board08_magic_fission_preview_requires_break) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto& r = content();
+    EquippedPetal mod{r.petalIndex("magic_arctic_fission")};
+    CHECK(!showMagicFissionTarget(r, mod, {}));
+    CHECK(!showMagicFissionTarget(r, mod, {r.petalIndex("basic"), Rarity::Rare}));
+    for (auto id : {"mana_orb", "magic_cotton", "magic_arctic_fission"})
+        CHECK(!showMagicFissionTarget(r, mod, {r.petalIndex(id)}));
+    for (auto id : {"basic", "magic_leaf", "rose"})
+        CHECK(showMagicFissionTarget(r, mod, {r.petalIndex(id)}));
+    auto old = ui::language();
+    for (auto lang : {ui::Language::Zh, ui::Language::En}) {
+        ui::setLanguage(lang);
+        const auto lines = ui::petalTooltipLines(mod.configIndex, Rarity::Common, {}, 1.0);
+        CHECK(std::any_of(lines.begin(), lines.end(), [&](const auto& line) {
+            return line.text.find(lang == ui::Language::Zh ? "宝珠回蓝" : "Mana Orb delivery") != std::string::npos;
+        }));
+    }
+    ui::setLanguage(old);
+}
+
+TEST(blood_sacrifice_explains_priority_prestige_and_summoned_tier) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto old = ui::language();
+    for (auto lang : {ui::Language::Zh, ui::Language::En}) {
+        ui::setLanguage(lang);
+        const bool zh = lang == ui::Language::Zh;
+        const std::string description = ui::petalDescTr("blood_sacrifice", "");
+        for (auto word : {zh ? "最左" : "leftmost", zh ? "史诗" : "Epic",
+                          zh ? "仅允许超级" : "only Super", zh ? "永久超凡召唤超凡" : "Permanent Hyper summons Hyper",
+                          zh ? "召唤当地合格唯一怪" : "Unique summons a local Unique",
+                          zh ? "不退材料" : "without refund"})
+            CHECK(description.find(word) != std::string::npos);
+        const std::string magic = ui::petalDescTr("magic_blood_sacrifice", "");
+        CHECK(magic.find(zh ? "稀有" : "Rare") != std::string::npos);
+        CHECK(magic.find(zh ? "仅允许超级" : "only Super") == std::string::npos);
+    }
+    ui::setLanguage(old);
+}
+
+TEST(feedback_rift_auto_absorption_and_burrow_limits) {
+    const auto previous = ui::language();
+    for (auto lang : {ui::Language::Zh, ui::Language::En}) {
+        ui::setLanguage(lang);
+        const bool zh = lang == ui::Language::Zh;
+        const std::string emerald = ui::petalDescTr("magic_arctic_emerald", "");
+        CHECK(emerald.find(zh ? "装填" : "reload") != std::string::npos);
+        CHECK(emerald.find(zh ? "裂隙" : "Rift") != std::string::npos);
+        for (const auto* id : {"shovel", "magic_shovel"}) {
+            const std::string desc = ui::petalDescTr(id, "");
+            CHECK(desc.find(std::string_view(id) == "shovel" ? "2" : "0.45") != std::string::npos);
+            CHECK(desc.find(zh ? "双方同时潜地" : "two burrowed players") != std::string::npos);
+            CHECK(desc.find(zh ? "闪电" : "lightning") != std::string::npos);
+        }
+    }
+    ui::setLanguage(previous);
+}
+
+TEST(feedback9297_jelly_wake_names_the_petal_and_preserves_the_tier) {
+    for (auto tier : {Rarity::Apex, Rarity::PermanentHyper, Rarity::Ascendant, Rarity::Zenith}) {
+        const auto* info = hyperTechniqueInfo("jelly", tier);
+        CHECK(info != nullptr);
+        if (!info) continue;
+        const std::string_view zh = info->chinese;
+        CHECK(zh.find("果冻") != std::string_view::npos);
+        CHECK(zh.find("水母") == std::string_view::npos);
+        CHECK(zh.find(info->amount == 0.85 ? "15%" : "17%") != std::string_view::npos);
+        CHECK(zh.find("0.4") != std::string_view::npos);
+    }
+    CHECK_EQ(std::string(ui::petalNameZh("jelly")), std::string("果冻"));
+    CHECK_EQ(std::string(ui::mobNameZh("jellyfish")), std::string("水母"));
+    CHECK_EQ(std::string(ui::petalNameZh("jellyfish_egg")), std::string("水母蛋"));
+}
+
+TEST(mana20_badge_tracks_spawn_cost) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto old = ui::language();
+    for (auto lang : {ui::Language::En, ui::Language::Zh}) {
+        ui::setLanguage(lang);
+        int checked = 0, wrong = 0;
+        for (int i = 0; i < content().petalCount(); ++i) {
+            if (content().petal(i).noPhysics) continue;
+            for (int tier = 0; tier < kRarityCount; ++tier) {
+                const auto rarity = static_cast<Rarity>(tier);
+                const auto mana = content().petalStats(i, rarity).requiredMana;
+                if (mana <= 0) continue;
+                const auto lines = ui::petalTooltipLines(i, rarity, {}, 1.0);
+                if (lines.empty()) { CHECK(false); continue; }
+                bool found = false;
+                for (const auto& b : lines.front().badges) {
+                    if (b.icon != ui::TooltipIcon::Mana) continue;
+                    found = true;
+                    if (std::abs(std::stod(b.text) - mana) > 0.000001) {
+                        ++wrong;
+                        std::printf("cost %s %d actual %.7f shown %s\n", content().petal(i).id.c_str(), tier, mana, b.text.c_str());
+                    }
+                }
+                CHECK(found);
+                ++checked;
+            }
+        }
+        std::printf("badges %d wrong %d\n", checked, wrong);
+        CHECK(checked > 0);
+        CHECK_EQ(wrong, 0);
     }
     ui::setLanguage(old);
 }

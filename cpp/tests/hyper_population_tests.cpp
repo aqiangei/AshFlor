@@ -164,7 +164,8 @@ TEST(hyper_top_contributor_gets_thirty_nine_trials_of_materials_below_hyper){
         loot.run(w,grid,data(),rng,n,0,commands,events);commands.flush();w.destroy(corpse);}
     int total=0,eternal=0;Query<DropTag,DropItem> q{w};q.each([&](Entity,DropTag&,DropItem& item){
         CHECK(rarityIndex(item.rarity)<rarityIndex(Rarity::Apex));total+=item.quantity;if(item.rarity==Rarity::Unique)eternal+=item.quantity;});
-    CHECK_EQ(total-eternal,100*39*3);CHECK(eternal>20&&eternal<100);
+    // Sand, mysterious stick, glass and marble each have a guaranteed roll.
+    CHECK_EQ(total-eternal,100*39*4);CHECK(eternal>20&&eternal<100);
 }
 
 TEST(digger_uses_the_reduced_health_and_damage_across_rarities) {
@@ -602,4 +603,56 @@ TEST(jungle_scheduled_hypers_include_lurkers_without_extra_slots) {
     }
     CHECK(lurkers > 0);
     CHECK(bushes > 0);
+}
+
+TEST(natural_hyper_refills_can_change_species_without_shortening_the_clock) {
+    WorldMaps maps;
+    Terrain terrain;
+    std::string error;
+    CHECK(maps.load(testsupport::dataDir(), &terrain, error));
+    bool found = false;
+    const auto realm = maps.realmOfId("ant_hell", found);
+    CHECK(found);
+    if (!found) return;
+    const MapData map = *maps.forRealm(realm);
+    std::vector<MapData> slots(worldMapSlot(realm) + 1);
+    slots[worldMapSlot(realm)] = map;
+    maps.adoptMaps(std::move(slots));
+    World world;
+    CommandBuffer commands{world};
+    SpawnSystem spawn;
+    spawn.worldMaps = &maps;
+    spawn.mobCap = 9500;
+    spawn.sizePlacementGrids(terrain);
+    spawn.restoreBossClock(map.biome(), 300000, 1000);
+    Rng rng{4262};
+    const auto step = [&](double now) {
+        spawn.run(world, terrain, data(), {}, rng, now, .05, commands);
+        commands.flush();
+    };
+    std::map<std::string, int> species;
+    for (int i = 0; i < 4; ++i) {
+        const double now = 1000 + i * 3601000.0;
+        step(now);
+        Entity boss = NULL_ENTITY;
+        Query<MobTag, MobType, AmbientMob>{world}.without<Dead>().each(
+            [&](Entity e, MobTag&, MobType& type, AmbientMob& mob) {
+                if (!mob.managedPopulation || (type.rarity != Rarity::Apex && type.rarity != Rarity::Ascendant)) return;
+                if (const auto* segment = world.tryGet<BodySegment>(e); segment && !segment->head) return;
+                CHECK(boss == NULL_ENTITY);
+                boss = e;
+                ++species[data().mob(type.configIndex).id];
+            });
+        CHECK(boss != NULL_ENTITY);
+        if (boss == NULL_ENTITY) return;
+        CHECK_NEAR(spawn.bossCooldownLeft(Rarity::Apex, realm, now), kApexSpawnCooldownMillis, 1e-6);
+        world.add<Dead>(boss);
+        spawn.answerDeaths(world, terrain, data(), {boss}, rng, now + 50, .05, commands);
+        commands.flush();
+        step(now + 50);
+        if (world.isAlive(boss)) world.destroy(boss);
+        step(now + 1000);
+        CHECK_EQ(hyperSlot(world, realm), 0);
+    }
+    CHECK(species.size() > 1);
 }

@@ -74,6 +74,11 @@ TEST(wave_real_rooms_use_the_host_map_and_average_without_a_timeout) {
     CHECK(pos != std::string::npos);
     if (pos == std::string::npos) return;
     const std::string join = "join " + opened.substr(pos, 6);
+    world.add<Dead>(guest);
+    const auto denied = dungeon.waveCommand(world, terrain, guest, join, rng, 1500.0);
+    CHECK(denied.find("复活") != std::string::npos);
+    CHECK(!dungeon.inWave(world, guest));
+    world.remove<Dead>(guest);
     dungeon.waveCommand(world, terrain, guest, join, rng, 2000.0);
     CHECK(dungeon.inWave(world, guest));
     tick(31000);

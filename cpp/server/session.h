@@ -106,6 +106,8 @@ struct Session {
     std::set<Realm> revealedPyramidMaps;
     std::string userId;
     std::string username;
+    // Set only by a successful login, never by a player-selected name.
+    std::string warningReceipt;
     std::string token;
     /// The account's admin flag, less a ban (Account::adminActive), copied at
     /// sign-in and moved by ban_admin / unban_admin while signed in.

@@ -3129,6 +3129,53 @@ TEST(passive_mana_petals_refill_the_innate_pool_without_capacity_except_soil) {
     }
 }
 
+TEST(elemental_tooltip_reports_damage_by_tier_in_both_languages) {
+    std::string error;
+    CHECK(loadContent(testsupport::dataDir(), error));
+    const auto index = content().petalIndex("void_elemental");
+    const auto saved = ui::language();
+    for (auto language : {ui::Language::Zh, ui::Language::En}) {
+        ui::setLanguage(language);
+        const std::string label = language == ui::Language::Zh
+            ? "单片花瓣伤害加成：" : "Petal damage bonus per source: ";
+        const auto check = [&](Rarity rarity, int percent) {
+            const auto lines = ui::petalTooltipLines(index, rarity, {}, 1.0);
+            const auto expected = label + std::to_string(percent) + "%";
+            CHECK_EQ(std::count_if(lines.begin(), lines.end(), [&](const auto& row) {
+                return row.text.find(expected) != std::string::npos;
+            }), percent > 0 ? 1 : 0); // Zero bonuses are hidden.
+        };
+        check(Rarity::Common, 0);
+        check(Rarity::Super, 7);
+        check(Rarity::Unique, 14);
+        check(Rarity::PermanentHyper, 21);
+        check(Rarity::Ascendant, 21);
+    }
+    ui::setLanguage(saved);
+}
+
+TEST(reference_elemental_shield_uses_modified_flower_health) {
+    for (auto tier : {Rarity::Common, Rarity::Super, Rarity::Unique, Rarity::PermanentHyper, Rarity::Ascendant}) {
+        for (bool flowerHealth : {false, true}) {
+            ArcticBlast rig("void_elemental", tier, "mana_orb");
+            auto& world = rig.world;
+            const auto cap = [&] { return world.get<Health>(rig.player).max; };
+            const auto shield = [&]() -> double& { return world.ensure<ShieldState>(rig.player).amount; };
+            const double base = cap();
+            rig.equip(2, flowerHealth ? "cactus" : "golden_cactus", tier);
+            rig.tickPetals(4100);
+            rig.tickPetals(8500);
+            CHECK_EQ(cap() > base, flowerHealth);
+            shield() = base;
+            rig.tickPetals(8550);
+            CHECK_NEAR(shield(), std::min(cap(), base + 2.5 * petalHealScale(tier) * net::kTickSeconds), 1e-6);
+            shield() = cap() - 0.001;
+            rig.tickPetals(8600);
+            CHECK_NEAR(shield(), cap(), 1e-6);
+        }
+    }
+}
+
 TEST(reference_elemental_equipment_restores_resources_and_removes_bonuses_on_unequip) {
     ArcticBlast rig("void_elemental",Rarity::Super,"mana_orb");
     const double initialHealth=rig.world.get<Health>(rig.player).max*0.5;
@@ -4035,6 +4082,45 @@ TEST(arctic_emerald_rewards_only_the_player_whose_emerald_landed_a_hit) {
     }
 }
 
+TEST(two_emeralds_do_not_multiply_the_same_reward) {
+    std::string error;
+    if (!loadContent(testsupport::dataDir(), error)) { CHECK(false); return; }
+    for (const bool blocked : {false, true}) {
+        ArcticBlast rig("arctic_emerald");
+        rig.equip(1, "arctic_emerald", Rarity::Super);
+        rig.tickPetals(4050);
+        rig.tickPetals(14000);
+        const auto second = rig.liveIn(1);
+        CHECK_EQ(second.size(), 1u);
+        if (second.empty()) return;
+        const auto active = rig.liveIn(0);
+        CHECK_EQ(active.size(), 1u);
+        if (active.empty()) return;
+        const auto emerald = active.front();
+        rig.world.add<PlayerProgress>(rig.player);
+        const auto teammate = rig.world.create();
+        rig.world.add<PlayerTag>(teammate);
+        rig.world.add<Transform>(teammate, Transform{{5200, 5000}, 0});
+        rig.world.add<PlayerProgress>(teammate);
+        rig.world.add<Faction>(teammate, Faction{Team::Players, false});
+        const auto mob = rig.mob({5300,5000});
+        rig.world.get<Health>(mob) = {100,100,0,blocked ? 15100.0 : 0.0};
+        rig.world.get<Bounty>(mob).xp = 100;
+        const auto first = rig.combat.applyDamage(rig.world, mob, emerald, 10.0, 15000.0);
+        CHECK_NEAR(first.applied, blocked ? 0.0 : 10.0, 1e-8);
+        CHECK_NEAR(rig.combat.applyDamage(rig.world, mob, blocked ? rig.player : second.front(), 10.0, 15200.0).applied, 10.0, 1e-8);
+        rig.world.get<Loadout>(rig.player).slots[0] = {};
+        rig.tickPetals(15250);
+        CHECK(rig.combat.applyDamage(rig.world, mob, teammate, 100.0, 15300.0).killed);
+        CHECK_NEAR(rig.world.get<PlayerProgress>(rig.player).totalXp, blocked ? 100.0 : 250.0, 1e-8);
+        CHECK_NEAR(rig.world.get<PlayerProgress>(teammate).totalXp, 100.0, 1e-8);
+        const auto& shares = rig.world.get<Bounty>(mob).contributors;
+        CHECK_EQ(shares.size(), 2u);
+        if (shares.size() == 2u)
+            CHECK_NEAR(shares.front().damage, blocked ? 10.0 : 20.0, 1e-8);
+    }
+}
+
 TEST(veil_catalog_magic_emerald_requires_a_paid_intact_copy) {
     ArcticBlast rig("basic");
     rig.equip(0, "magic_arctic_emerald", Rarity::Rare);
@@ -4723,6 +4809,8 @@ TEST(reference_scythe_shares_real_damage_and_durability_across_equipped_slots) {
  alone.combatTick(4500);shared.combatTick(4500);
  CHECK_NEAR(1000-shared.world.get<Health>(two).current,(1000-alone.world.get<Health>(one).current)*.5,1e-6);
 }
+namespace { constexpr int kExpectedImportedPetals = 231; }
+
 TEST(reference_all_imported_petal_descriptions_reach_the_actual_bilingual_lookup) {
  const auto& c=testsupport::shippedContent();auto previous=ui::language();int checked=0;
  for(std::uint16_t i=0;i<c.petalCount();++i) {
@@ -4738,7 +4826,7 @@ TEST(reference_all_imported_petal_descriptions_reach_the_actual_bilingual_lookup
       std::fprintf(stderr, "Missing bilingual description for %s\n", v.id.c_str());
   CHECK(!english.empty());CHECK(!chinese.empty());CHECK(chinese!=english);
  }
- CHECK_EQ(checked,230);ui::setLanguage(previous);
+ CHECK_EQ(checked, kExpectedImportedPetals);ui::setLanguage(previous);
 }
 
 TEST(reference_original_headwear_produces_visible_pixels_on_default_and_builtin_skins) {
@@ -4823,7 +4911,7 @@ TEST(reference_all_imported_petals_survive_equip_action_combat_and_realm_lifecyc
    r.world.get<Loadout>(r.player).slots[0]={};r.tickPetals(1001200);
   }
  }
- CHECK_EQ(configurations,230);CHECK(runs>=800);std::printf("  %d imported items exercised in %d tiered lifecycle runs\n",configurations,runs);
+ CHECK_EQ(configurations, kExpectedImportedPetals);CHECK(runs>=800);std::printf("  %d imported items exercised in %d tiered lifecycle runs\n",configurations,runs);
 }
 TEST(reference_quantum_equipment_changes_actual_sibling_orbit) {
  ArcticBlast circle("basic"),shape("basic");circle.equip(1,"basic");shape.equip(1,"void_quantum");
@@ -5306,7 +5394,7 @@ TEST(reference_long_all_imported_petals_run_with_combat_and_repeated_input) {
         std::printf("ENDURANCE %s complete_s=%d live_slot_samples=%d target_damage_samples=%d\n",
                     config.id.c_str(), completed, liveSeconds, attackSeconds);
     }
-    CHECK_EQ(checked, 230);
+    CHECK_EQ(checked, kExpectedImportedPetals);
 }
 
 

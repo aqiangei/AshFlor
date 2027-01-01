@@ -99,7 +99,11 @@ bool petPointer(World& world, Entity owner, Rarity petRarity, Vec2 ownerPosition
     const auto& frame = input->current;
     const bool directional = coordinate && (frame.flags & net::InputPetMoveDirection) &&
                              frame.moveStrength > 0.0;
-    if (!directional && ((!coordinate && petalTier(petRarity) >= petalTier(mods->petControlRarity)) ||
+    const auto cursor = mods->petControlRarity;
+    const bool commanded = petalGameplayRarity(cursor) == Rarity::Ascendant
+        ? petalRank(petRarity) <= petalRank(cursor)
+        : petalTier(petRarity) < petalTier(cursor);
+    if (!directional && ((!coordinate && !commanded) ||
                          (frame.flags & net::InputNoPetPointer))) return false;
 
     const auto* location = world.tryGet<PlayerLocation>(source);
@@ -271,6 +275,11 @@ void spawnShot(World& world, const VolleyShot& shot) {
     projectile.owner = shot.owner;
     projectile.creditTo = shot.creditTo;
     projectile.damage = shot.damage;
+    if (shot.rarity == Rarity::Ascendant) {
+        const auto* mob = world.tryGet<Replicated>(shot.owner);
+        if (mob && mob->rarity == Rarity::Zenith && !world.has<Pet>(shot.owner))
+            projectile.damage *= kUniqueMobDamageScale;
+    }
     projectile.remainingDistance = shot.distance;
     projectile.petalConfigIndex = shot.petalIndex;
     projectile.rarity = shot.rarity;
@@ -1459,7 +1468,10 @@ Vec2 MobAiSystem::steerIdle(World& world, const Terrain& terrain, Entity self,
     // A jumper holds still and keeps its heading: no hop, no turn. A jump
     // already in the air when the target was lost lands first.
     if (drive.jumps) {
-        motion.velocity = jumpFlight(ai, drive.jumpDistance, slow, nowMillis, dt);
+        // Losing the target mid-flight must not apply the idle walking bonus
+        // to the remaining jump. Match the targeted jump's slow factor.
+        motion.velocity = jumpFlight(ai, drive.jumpDistance, slowFactorOf(world, self, nowMillis),
+                                     nowMillis, dt);
         return motion.velocity;
     }
     // A wild digger roams the map. A pet one hops where its owner stands, as
@@ -2321,11 +2333,21 @@ bool MobAiSystem::teleportPetToOwner(const Terrain& terrain, Transform& transfor
     return false;
 }
 
+// Keep normal sprint catch-up and earned speed bonuses. Do not turn a
+// transient launch (stacked bubbles, knockback) into a pet attack dash.
+static Vec2 petOwnerVelocity(const World& world, Entity owner, const Motion* motion) {
+    if (!motion) return {};
+    const auto* mods = world.tryGet<PlayerModifiers>(owner);
+    const double cap = kPlayerMaxSpeed * std::max(2.0, mods ? mods->speedScale : 1.0);
+    const Vec2 velocity = motion->velocity;
+    return velocity.lengthSq() > cap * cap ? velocity.normalized() * cap : velocity;
+}
+
 Vec2 MobAiSystem::steerSandstormPet(World& world, const Terrain& terrain, Transform& transform,
                                     MobAi& ai, Entity owner, Vec2 ownerPosition, double speed,
                                     double slow) {
     const Motion* ownerMotion = world.tryGet<Motion>(owner);
-    const double ownerSpeed = ownerMotion != nullptr ? ownerMotion->velocity.length() : 0.0;
+    const double ownerSpeed = petOwnerVelocity(world, owner, ownerMotion).length();
     const Vec2 toOwner = ownerPosition - transform.position;
     const double gap = toOwner.length();
     if (gap > kSandstormPetLeash) {
@@ -2354,7 +2376,7 @@ Vec2 MobAiSystem::steerSandstormPet(World& world, const Terrain& terrain, Transf
         if (gap > kSandstormPetHomeDistance)
             return toOwner * (std::max(ownerSpeed, kPlayerMaxSpeed) *
                 kSandstormPetReturnSpeedFactor * slow / gap);
-        return ownerMotion->velocity * kSandstormPetSpeedFactor;
+        return petOwnerVelocity(world, owner, ownerMotion) * kSandstormPetSpeedFactor;
     }
     Vec2 desired{};
     if (gap > kSandstormPetHomeDistance) {
@@ -2496,7 +2518,7 @@ void MobAiSystem::steerPet(World& world, const Terrain& terrain, const SpatialGr
     }
     const Vec2 ownerPosition = ownerTransform->position;
 
-    // A worn cursor above the pet's tier takes it out of its own hands: it
+    // A cursor that can command this pet takes it out of its own hands: it
     // walks to the owner's pointer and stays there, ahead of the leash, the
     // walk home and its own choice of fight -- all of which are about where
     // the pet should be, and the pointer has answered that. A melee pet hurts
@@ -2515,7 +2537,7 @@ void MobAiSystem::steerPet(World& world, const Terrain& terrain, const SpatialGr
         double pace = std::max(chaseSpeed, speed);
         if (drive.ai == AiKind::Sandstorm && speed > 0.0) {
             const auto* ownerMotion = world.tryGet<Motion>(owner);
-            const double ownerSpeed = ownerMotion ? ownerMotion->velocity.length() : 0.0;
+            const double ownerSpeed = petOwnerVelocity(world, owner, ownerMotion).length();
             pace = std::max(pace, std::max(ownerSpeed, kPlayerMaxSpeed) * kSandstormPetSpeedFactor * slow);
         }
         // Full pace until it is close, then in proportion, so it settles on
@@ -2563,7 +2585,7 @@ void MobAiSystem::steerPet(World& world, const Terrain& terrain, const SpatialGr
                 if (!terrain.segmentBlocked(transform.position, target->position, transform.realm)) {
                     ai.target = prey.target;
                     const double stormChaseSpeed = std::max(chaseSpeed,
-                        std::max(ownerMotion ? ownerMotion->velocity.length() : 0.0, kPlayerMaxSpeed) *
+                        std::max(petOwnerVelocity(world, owner, ownerMotion).length(), kPlayerMaxSpeed) *
                         kSandstormPetSpeedFactor * slow);
                     desired = toTarget.normalized() * stormChaseSpeed;
                 }
@@ -2580,9 +2602,9 @@ void MobAiSystem::steerPet(World& world, const Terrain& terrain, const SpatialGr
             }
             if (!blocked && !terrain.segmentBlocked(transform.position, goal, transform.realm)) {
                 const Vec2 delta = goal - transform.position;
-                desired = ownerStill ? Vec2{} : ownerMotion->velocity;
+                desired = ownerStill ? Vec2{} : petOwnerVelocity(world, owner, ownerMotion);
                 if (delta.lengthSq() > 0.01) desired += delta * (5.0 * slow);
-                const double cap = std::max(ownerMotion ? ownerMotion->velocity.length() : 0.0,
+                const double cap = std::max(petOwnerVelocity(world, owner, ownerMotion).length(),
                                             kPlayerMaxSpeed) * kSandstormPetSpeedFactor * slow;
                 if (desired.lengthSq() > cap * cap) desired = desired.normalized() * cap;
             }
@@ -2629,7 +2651,7 @@ void MobAiSystem::steerPet(World& world, const Terrain& terrain, const SpatialGr
     // it would chase at, as a nest's escort marches home.
     const auto* ownerMotion = world.tryGet<Motion>(owner);
     const double followSpeed = std::max(kPlayerMaxSpeed,
-        ownerMotion ? ownerMotion->velocity.length() : 0.0) * kPetFollowSpeedFactor * slow;
+        petOwnerVelocity(world, owner, ownerMotion).length()) * kPetFollowSpeedFactor * slow;
     // A pet that cannot move -- a black or a white hole -- holds its ground
     // as the wild one does. Left behind, it makes no progress home, so the
     // trapped clock hands it to the petal pass to set down by its owner.

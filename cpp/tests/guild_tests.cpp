@@ -180,6 +180,27 @@ TEST(friend_requests_are_mutual_and_blocking_stops_whispers_and_squad_invites) {
     CHECK(h.stepUntil({&sender, &receiver}, [&] { return saw(sender, "无法接收组队邀请"); }, 200));
 }
 
+TEST(orb19_source_filter_commands_are_private_and_reversible) {
+    Harness h("orb-filter", [](const std::string& path) {
+        seedUser(path, "reader", "password7");
+    });
+    CHECK(h.ready);
+    if (!h.ready) return;
+    NetClient client;
+    CHECK(loginAs(h, client, "reader", "password7"));
+    const auto command = [&](const char* text, const char* reply) {
+        client.sendChat(text);
+        return h.stepUntil({&client}, [&] {
+            return std::any_of(client.chat().begin(), client.chat().end(),
+                [&](const ChatLine& line) { return line.text.find(reply) != std::string::npos; });
+        }, 200);
+    };
+    CHECK(command("/orb keep 触角", "保留普通掉落 antennae"));
+    CHECK(command("/orb list", "保留普通掉落 antennae。"));
+    CHECK(command("/orb auto antennae", "跟随宝珠总开关 antennae"));
+    CHECK(command("/orb clear", "已清空宝珠保留名单"));
+}
+
 TEST(the_magic_drop_setting_round_trips_through_the_player_profile) {
     Harness h("magic-drop-settings", [](const std::string& path) {
         seedUser(path, "reader", "password7");

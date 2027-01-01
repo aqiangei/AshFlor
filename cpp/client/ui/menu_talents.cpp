@@ -499,10 +499,11 @@ std::vector<TipRow> description(SkillId skill, int tier) {
             break;
         case SkillId::Damage:
             row({{cn ? "身体伤害：" : "Body damage: "},
-                 {fromTo(kDamageTalentBodyScale, tier), kStatDamage}});
+                 {tier == 0 ? percent(scaleAt(kDamageTalentBodyScale, tier))
+                            : fromTo(kDamageTalentBodyScale, tier), kStatDamage}});
             if (tier == 0) {
-                row({{cn ? "花瓣伤害保持 100%。解锁下一级可升至 "
-                         : "Petal damage stays at 100%. The next tier raises it to "},
+                row({{cn ? "花瓣伤害保持 100%，下一级两项升至 "
+                         : "Petal damage: 100%. Next tier raises both to "},
                      {percent(scaleAt(kDamageTalentPetalScale, tier + 1)), kStatDamage}});
             } else {
                 row({{cn ? "花瓣伤害：" : "Petal damage: "},
@@ -514,7 +515,7 @@ std::vector<TipRow> description(SkillId skill, int tier) {
                  {tier == 0 ? percent(scaleAt(kAbsorbTalentScale, tier))
                             : fromTo(kAbsorbTalentScale, tier), kStatHealth}});
             if (tier == 0) {
-                row({{cn ? "解锁下一级，经验倍率可升至 " : "Unlocks the next tier, which raises XP to "},
+                row({{cn ? "本级不加经验，下一级升至 " : "No XP bonus yet. Next tier: "},
                      {percent(scaleAt(kAbsorbTalentScale, tier + 1)), kStatHealth}});
             }
             {
@@ -559,7 +560,14 @@ std::vector<TipRow> description(SkillId skill, int tier) {
             row({{buffer}});
             row({{cn ? "提高附近部分自然刷怪刷出较高品质的机会。"
                      : "Can improve the rarity of nearby naturally spawned mobs."}});
-            row({{cn ? "骰子暴击概率随幸运提升：基础 5%，满级 7%。" : "Dice critical chance grows with Luck: 5% base, 7% at maximum."}});
+            for (bool magic : {false, true}) {
+                const char* name = magic ? trEnZh("Fate Die", "命数骰") : trEnZh("Dice", "骰子");
+                std::snprintf(buffer, sizeof buffer, cn ? "%s基础暴击率 %.2f%% → %.2f%%"
+                                                        : "%s base crit %.2f%% → %.2f%%",
+                    name, 100.0 * diceBaseCriticalChance(magic, tier > 0 ? kLuckTalent[tier - 1] : 0.0),
+                    100.0 * diceBaseCriticalChance(magic, kLuckTalent[tier]));
+                row({{buffer}});
+            }
             row({{cn ? "幸运不提高普通蛋白石和虹星欧泊赋予的暴击率。"
                      : "Luck does not raise the critical chance granted by Opal or Prismatic Opal."}});
             break;

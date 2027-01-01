@@ -440,6 +440,8 @@ public:
 
     // Keep a map arrival near its entrance and clear of nearby portal art and suction.
     Vec2 arrivalOffTeleporters(Vec2 position, double radius, const Terrain&) const;
+    /// Keep a newly split half at its safe origin if its offset would trigger a door.
+    Vec2 splitLanding(Vec2 origin, Vec2 offsetPosition, double radius) const;
 
     /// Where a player who asked for `spawnId` should appear, or false when this
     /// map has no such spawn point with room to drop someone into.

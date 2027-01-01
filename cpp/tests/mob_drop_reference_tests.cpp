@@ -288,9 +288,27 @@ TEST(all_imported_mob_tables_link_without_obsolete_generated_eggs){
     Json json;CHECK(Json::parseFile(testsupport::dataFile("mob_drops.json"),json,error));int imported=0;
     for(const auto& id:json.keys())if(json[id].contains("referenceMob")){
         ++imported;const auto& entries=tables.guaranteedForMob(c.mobIndex(id));CHECK_EQ(entries.size(),json[id]["drops"].size());
-        for(const auto& e:entries){CHECK(e.petalIndex!=kNoPetal);CHECK(!c.petal(e.petalIndex).isAdminPetal);CHECK(!e.rates.empty());for(int tier=0;tier<kLadderRarityCount;++tier){double sum=0;for(const auto&r:ratesFor(e.rates,static_cast<Rarity>(tier)))sum+=r.probability;CHECK(sum<=1.0000000001);}}
+        for (const auto& e : entries) {
+            CHECK(e.petalIndex != kNoPetal);
+            if (e.petalIndex == kNoPetal) continue;
+            const auto& petal = c.petal(e.petalIndex);
+            CHECK(!petal.isAdminPetal);
+            if (id == "cactus" && petal.id == "golden_cactus") {
+                // This row uses the legacy weighted draw, not a tier CDF.
+                CHECK(e.rates.empty());
+                CHECK_NEAR(e.probability, 0.0125, 1e-10);
+                continue;
+            }
+            CHECK(!e.rates.empty());
+            for (int tier = 0; tier < kLadderRarityCount; ++tier) {
+                double sum = 0;
+                for (const auto& r : ratesFor(e.rates, static_cast<Rarity>(tier)))
+                    sum += r.probability;
+                CHECK(sum <= 1.0000000001);
+            }
+        }
     }
-    CHECK_EQ(imported,77); // Current imported definitions and corrected body aliases
+    CHECK_EQ(imported,249); // Current imported definitions and corrected body aliases
 }
 
 TEST(waterspout_drops_all_five_ocean_petals_without_dropping_its_ammo) {
@@ -319,9 +337,10 @@ TEST(arctic_stick_drops_from_snowman_and_snow_stick_drops_from_snowstorm) {
     CHECK_EQ(total(magicSnowstorm, "magic_stick"), total(snowstorm, "arctic_snow_stick"));
 }
 
-TEST(super_sandstorm_drops_only_sand_glass_and_stick_at_reference_tiers){
+TEST(super_sandstorm_drops_sand_glass_stick_and_marble_at_reference_tiers){
     const auto counts=kills("sandstorm",Rarity::Super,100);const int rolls=100*baseLootTrialsForRarity(Rarity::Super);
     CHECK_EQ(total(counts,"sand"),rolls);CHECK_EQ(total(counts,"glass"),rolls);CHECK_EQ(total(counts,"mysterious_stick"),rolls);
+    CHECK_EQ(total(counts,"marble"),rolls);
     CHECK_EQ(total(counts,"rock"),0);CHECK(counts.size()>=std::size_t(6));
     for(const auto&[key,n]:counts){CHECK(key.second==5||key.second==6||key.second==7);if(key.first=="sand"&&key.second==6)CHECK_NEAR(static_cast<double>(n)/rolls,.461*.995,.03);}
 }
@@ -384,7 +403,7 @@ TEST(daily_bonus_mixed_claimants_keep_only_their_own_super_eternal_and_hyper_tri
 
 TEST(hyper_rewards_follow_personal_damage_and_km_wins_ties_before_the_finisher) {
     const auto& content = registry();
-    for (const double maxHealth : {100000.0, 1000000.0}) {
+    for (const double maxHealth : {100000.0, 200000.0, 1000000.0}) {
         World world;
         CommandBuffer commands{world};
         EventQueue events;
@@ -427,15 +446,17 @@ TEST(hyper_rewards_follow_personal_damage_and_km_wins_ties_before_the_finisher) 
             for (std::size_t i = 0; i < players.size(); ++i)
                 if (LootSystem::mayPickUp(item, players[i], 0)) sand[i] += item.quantity;
         });
-        const bool secondMeetsFloor = maxHealth == 100000.0;
+        // At 200k HP the 0.5% threshold lies between the tied leaders and the finisher.
+        const bool secondMeetsFloor = maxHealth <= 200000.0;
+        const bool thirdMeetsFloor = maxHealth == 100000.0;
         CHECK_EQ(sand[0], kills * 39);
         CHECK_NEAR(sand[1], kills * (secondMeetsFloor ? 30 : 15), secondMeetsFloor ? 0 : 100);
-        CHECK_NEAR(sand[2], kills * 15, 100);
+        CHECK_NEAR(sand[2], kills * (thirdMeetsFloor ? 30 : 15), thirdMeetsFloor ? 0 : 100);
         CHECK_EQ(sand[3], 0);
-        CHECK_EQ(world.get<PlayerProgress>(players[0]).totalXp, kills * 1300.0);
+        CHECK_EQ(world.get<PlayerProgress>(players[0]).totalXp, kills * 2600.0);
         CHECK_EQ(world.get<PlayerProgress>(players[1]).totalXp,
-                 kills * (secondMeetsFloor ? 1000.0 : 500.0));
-        CHECK_EQ(world.get<PlayerProgress>(players[2]).totalXp, kills * 500.0);
+                 kills * (secondMeetsFloor ? 2000.0 : 1000.0));
+        CHECK_EQ(world.get<PlayerProgress>(players[2]).totalXp, kills * (thirdMeetsFloor ? 2000.0 : 1000.0));
         CHECK_EQ(world.get<PlayerProgress>(players[3]).totalXp, 0.0);
     }
 }

@@ -6,6 +6,7 @@
 // end there.
 
 #include "test.h"
+#include "client/net_client.h"
 
 #include <string>
 #include <vector>
@@ -428,4 +429,19 @@ TEST(a_squad_clears_the_floor_on_its_average_over_the_whole_membership) {
     selectLootRecipients(diluted, lootSlotsForRarity(Rarity::Common), nullptr, paidOut, floor);
     CHECK(paid(paidOut, body(1)));
     CHECK(!paid(paidOut, body(2)));
+}
+
+TEST(squad_invite_countdown_matches_client_expiry) {
+    SquadInvite invite;
+    CHECK_EQ(invite.remainingSeconds(0), 0);
+    invite.waiting = true;
+    invite.expiresAtMillis = 2000 + net::kSquadInviteTtlMillis;
+    for (int elapsed = 0; elapsed <= 30000; ++elapsed) {
+        CHECK_EQ(invite.remainingSeconds(2000 + elapsed), (30000 - elapsed + 999) / 1000);
+        CHECK_EQ(invite.expired(2000 + elapsed), elapsed == 30000);
+    }
+    CHECK_EQ(invite.remainingSeconds(31999.99), 1);
+    CHECK_EQ(invite.remainingSeconds(33000), 0);
+    invite.waiting = false;
+    CHECK_EQ(invite.remainingSeconds(2000), 0);
 }

@@ -1,6 +1,7 @@
 #include "test.h"
 
 #include "client/camera.h"
+#include "client/render/drop_order.h"
 #include "client/render/world_renderer.h"
 #include "client/world_view.h"
 #include "render_rig.h"
@@ -81,6 +82,37 @@ RemoteEntity itemOnTheGround(std::uint16_t petalIndex, Rarity rarity) {
     item.targetPosition = kDropAt;
     item.needsSnap = false;
     return item;
+}
+
+TEST(overlapping_ground_drops_keep_high_rarity_on_top_and_bound_detail) {
+    std::vector<RemoteEntity> items(64, itemOnTheGround(0, Rarity::Ultra));
+    for (unsigned i = 0; i < items.size(); ++i) items[i].netId = i + 1;
+    items[0].rarity = Rarity::Super;
+    items[1].rarity = Rarity::Ascendant;
+    for (int count : {2, 48, 49, 64}) {
+        for (bool reverse : {false, true}) {
+            std::vector<const RemoteEntity*> layer;
+            for (int i = 0; i < count; ++i) layer.push_back(&items[reverse ? count-1-i : i]);
+            int detail = 0, seen = 0;
+            Rarity last = Rarity::Common;
+            drawVisibleDrops(layer, kDropAt, 48, [&](const RemoteEntity& item, bool full) {
+                CHECK(item.rarity >= last);
+                if (item.rarity >= Rarity::Super) CHECK(full);
+                detail += full;
+                ++seen;
+                last = item.rarity;
+            });
+            CHECK_EQ(detail, std::min(48, count));
+            CHECK_EQ(seen, count);
+            CHECK(last == Rarity::Ascendant);
+        }
+    }
+    items[1].position.x += 3;
+    std::vector<const RemoteEntity*> pair{&items[1], &items[2]};
+    drawVisibleDrops(pair, kDropAt, 1, [&](const RemoteEntity& item, bool full) {
+        CHECK(full == (item.rarity == Rarity::Ultra));
+    });
+    CHECK(pair.back() == &items[1]);
 }
 
 /// A view holding the viewer's flower and one stranger's, both beside the
@@ -229,10 +261,12 @@ TEST(a_drop_that_simply_times_out_still_spins_out_where_it_lay) {
 
 #if !defined(__EMSCRIPTEN__)
 TEST(feedback_3684_instant_pickup_glitters_only_at_ultra_or_above) {
-    const auto frame = [](bool cue, Rarity rarity) {
+    const auto frame = [](bool cue, Rarity rarity, bool disable = false, bool simplify = false) {
         WorldView view;
         seedFlowers(view);
         WorldRenderer renderer;
+        renderer.options.disableUltraPetalParticles = disable;
+        renderer.options.simplifyCombatEffects = simplify;
         if (cue) view.events().push_back(pickupCue(3, rarity));
         renderer.ingestEvents(view);
         // The item's flight is over, but landing grains are still alive.
@@ -251,5 +285,23 @@ TEST(feedback_3684_instant_pickup_glitters_only_at_ultra_or_above) {
     CHECK_EQ(common, 0);
     CHECK_EQ(mythic, 0);
     CHECK(ultra > 0);
+    for (const auto tier : {Rarity::Ultra, Rarity::Super, Rarity::Ascendant}) {
+        CHECK_EQ(testsupport::differingPixels(background, frame(true, tier, true, false)), 0);
+        CHECK_EQ(testsupport::differingPixels(background, frame(true, tier, false, true)), 0);
+    }
 }
 #endif
+
+TEST(split_pickup_near_far_and_unrelated) {
+    auto cue = pickupCue(3, Rarity::Legendary, kStrangerNetId);
+    CHECK_EQ(itemsDrawnAfterCue(cue, 0), 0);
+    cue.pickupByAccount = true;
+    cue.pickupQuantity = 7;
+    CHECK_EQ(itemsDrawnAfterCue(cue, 0), 1);
+    cue.otherNetId = 999;
+    cue.position = {30000, 40000};
+    CHECK_EQ(itemsDrawnAfterCue(cue, 0.05), 1);
+    CHECK_EQ(itemsDrawnAfterCue(cue, 1), 0);
+    cue.pickupByAccount = false;
+    CHECK_EQ(itemsDrawnAfterCue(cue, 0.05), 0);
+}

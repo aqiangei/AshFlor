@@ -1,3 +1,4 @@
+#include "server/orb_filter.h"
 #include "shared/game/prestige.h"
 #include "shared/game/difficulty.h"
 #include "test.h"
@@ -854,6 +855,70 @@ TEST(a_broken_tomb_lies_open_a_while_and_lets_a_mummy_out_a_third_of_the_time) {
                              sim.commands);
     sim.commands.flush();
     for (const Entity e : shells) CHECK(!sim.world.isAlive(e));
+}
+
+TEST(unique_mob_scales_once_and_releases_world_cap_on_death) {
+    Sim sim;
+    auto& w = sim.world;
+    const auto bee = shipped().mobIndex("bee");
+    auto spawn = [&](double offset) {
+        return sim.spawner.spawnMob(w, sim.terrain, shipped(), bee, Rarity::Ascendant,
+            kCentre + Vec2{offset, 0}, Realm::Overworld, 1000, sim.rng);
+    };
+    auto promote = [&](Entity e, double roll) {
+        return sim.spawner.promoteNaturalUnique(w, shipped().mob(bee), e, roll);
+    };
+    const auto a = spawn(0);
+    CHECK(a != NULL_ENTITY);
+    if (a == NULL_ENTITY) return;
+    const auto hp = w.get<Health>(a).max;
+    const auto xp = w.get<Bounty>(a).xp;
+    const auto hit = w.get<ContactDamage>(a).amount;
+    CHECK(!promote(a, 0.03));
+    CHECK(promote(a, 0.029));
+    CHECK(!promote(a, 0));
+    CHECK_EQ(w.get<MobType>(a).rarity, Rarity::Ascendant);
+    CHECK_EQ(w.get<Replicated>(a).rarity, Rarity::Zenith);
+    if (!sim.spawner.bossSpawns.empty()) CHECK_EQ(sim.spawner.bossSpawns.back().rarity, Rarity::Zenith);
+    CHECK_EQ(w.get<Health>(a).max, hp * 8);
+    CHECK_EQ(w.get<Health>(a).current, hp * 8);
+    CHECK_EQ(w.get<Bounty>(a).xp, xp * 10);
+    CHECK_EQ(w.get<ContactDamage>(a).amount, hit * 3);
+    const auto player = makePlayer(w, kCentre);
+    CHECK(!CombatSystem::canHit(w, a, player, 10999));
+    CHECK(CombatSystem::canHit(w, a, player, 11000));
+    const auto b = spawn(8000);
+    CHECK(b != NULL_ENTITY);
+    if (b == NULL_ENTITY) return;
+    CHECK(!promote(b, 0));
+    w.add<Dead>(a);
+    CHECK(promote(b, 0));
+}
+
+TEST(unique_mob_scales_drop_stacks_without_extra_entities) {
+    auto drops = [](bool unique) {
+        Sim sim;
+        auto& w = sim.world;
+        SpatialGrid grid;
+        ShippedLoot loot;
+        EventQueue events;
+        const auto player = makePlayer(w, kCentre + Vec2{2000,0});
+        const auto bee = shipped().mobIndex("bee");
+        const auto e = makeCorpse(w, bee, Rarity::Ascendant, kCentre, player, {player});
+        w.add<Health>(e, Health{0, 1000});
+        w.add<Replicated>(e, Replicated{net::EntityKind::Mob,0,bee,
+            unique ? Rarity::Zenith : Rarity::Ascendant});
+        loot.run(w, grid, shipped(), sim.rng, 0, net::kTickSeconds, sim.commands, events);
+        sim.commands.flush();
+        std::vector<unsigned> result;
+        for (auto d : liveDrops(w)) result.push_back(w.get<DropItem>(d).quantity);
+        return result;
+    };
+    const auto base = drops(false), elite = drops(true);
+    CHECK(!base.empty());
+    CHECK_EQ(base.size(), elite.size());
+    for (size_t i = 0; i < std::min(base.size(), elite.size()); ++i)
+        CHECK_EQ(elite[i], base[i] * 6);
 }
 
 TEST(apex_spawn_protection_blocks_both_directions_until_ten_seconds) {
@@ -1996,10 +2061,7 @@ std::vector<Entity> animalsOfRarity(World& world, Rarity rarity) {
 
 } // namespace
 
-TEST(an_ant_hole_above_ultra_sends_out_nothing_above_ultra) {
-    // The hole is the boss; what comes out of it is not. Its opening guard
-    // and every wave the damage releases are held to ultra, however high the
-    // hole itself stands.
+TEST(ant_family_guards_drop_one_tier_and_one_queen_keeps_the_hole_tier) {
     for (const Rarity tier : {Rarity::Super, Rarity::Unique, Rarity::Apex}) {
         Sim sim;
         const std::uint16_t hole = shipped().mobIndex("ant_hole");
@@ -2009,20 +2071,25 @@ TEST(an_ant_hole_above_ultra_sends_out_nothing_above_ultra) {
         CHECK(nest != NULL_ENTITY);
         const std::vector<Rarity> guard = minionTiers(sim.world, nest);
         CHECK(!guard.empty());
-        for (const Rarity r : guard) CHECK(r == Rarity::Ultra);
+        for (const Rarity r : guard) CHECK(r == downgradeRarity(tier));
 
         // Nine tenths of it gone in one blow: every band it crossed fires.
         sim.world.get<Health>(nest).current = sim.world.get<Health>(nest).max * 0.1;
         sim.tick({});
         const std::vector<Rarity> all = minionTiers(sim.world, nest);
         CHECK(all.size() > guard.size());
-        for (const Rarity r : all) CHECK(r == Rarity::Ultra);
+        int queens = 0;
+        for (const auto child : sim.world.get<NestWaves>(nest).children) {
+            const auto& type = sim.world.get<MobType>(child);
+            const bool queen = shipped().mob(type.configIndex).id == "queen_ant";
+            if (queen) ++queens;
+            CHECK(type.rarity == (queen ? tier : downgradeRarity(tier)));
+        }
+        CHECK_EQ(queens, 1);
     }
 }
 
-TEST(a_queen_ant_above_ultra_fields_ultra_soldiers) {
-    // Her soldiers come out one tier under her -- and never above ultra, so a
-    // unique or apex queen fields ultras rather than supers or uniques.
+TEST(ant_family_queen_fields_soldiers_one_tier_lower) {
     for (const Rarity tier : {Rarity::Unique, Rarity::Apex}) {
         Sim sim;
         const std::uint16_t queen = shipped().mobIndex("queen_ant");
@@ -2033,13 +2100,11 @@ TEST(a_queen_ant_above_ultra_fields_ultra_soldiers) {
         for (int i = 0; i < 200; ++i) sim.tick({});
         const std::vector<Rarity> soldiers = minionTiers(sim.world, nest);
         CHECK(!soldiers.empty());
-        for (const Rarity r : soldiers) CHECK(r == Rarity::Ultra);
+        for (const Rarity r : soldiers) CHECK(r == downgradeRarity(tier));
     }
 }
 
-TEST(the_minion_cap_never_raises_a_minion) {
-    // Below the cap the old rule stands untouched: a mythic queen's soldiers
-    // are legendary, one under her, and a mythic hole's guard is mythic.
+TEST(ant_family_mythic_guards_and_soldiers_are_legendary) {
     Sim sim;
     const Entity queen = sim.spawner.spawnMob(sim.world, sim.terrain, shipped(),
                                               shipped().mobIndex("queen_ant"), Rarity::Mythic,
@@ -2054,7 +2119,7 @@ TEST(the_minion_cap_never_raises_a_minion) {
     for (const Rarity r : soldiers) CHECK(r == Rarity::Legendary);
     const std::vector<Rarity> guard = minionTiers(sim.world, hole);
     CHECK(!guard.empty());
-    for (const Rarity r : guard) CHECK(r == Rarity::Mythic);
+    for (const Rarity r : guard) CHECK(r == Rarity::Legendary);
 }
 
 TEST(a_biome_keeps_only_its_first_unique_and_its_first_apex) {
@@ -3013,7 +3078,8 @@ TEST(a_nest_sends_its_waves_as_it_is_worn_down_and_holds_at_the_last) {
     sim.world.get<Health>(nest).current = -1e6;
     sim.now += net::kTickMillis;
     sim.tick(players);
-    CHECK_EQ(static_cast<int>(sim.world.get<NestWaves>(nest).nextWave), lastWave);
+    // nextWave indexes the next unconsumed band, one past the last after overkill.
+    CHECK_EQ(static_cast<int>(sim.world.get<NestWaves>(nest).nextWave), lastWave + 1);
     CHECK(escortCount() > 0);
 }
 
@@ -3021,7 +3087,7 @@ TEST(an_igloo_and_a_spider_cave_answer_hurt_and_death_by_their_tier) {
     // veil's tables, one column per mob rarity from Common, the last column
     // holding for every tier above it:
     //   Igloo              hurt: ice cube | snowman     death: 2 snowmen | 2 ice cubes | ice dragon
-    //   Arctic Spider Cave hurt: arctic spider          death: 2 arctic spiders | spider yoba
+    //   Arctic Spider Cave hurt: arctic spider          death: 5 arctic spiders | spider yoba
     // with a digger as each one's ally.
     struct Case {
         const char* nest;
@@ -3035,7 +3101,7 @@ TEST(an_igloo_and_a_spider_cave_answer_hurt_and_death_by_their_tier) {
         {"arctic_igloo", Rarity::Common, "arctic_ice_cube", "arctic_snowman", 2, "arctic_frost_digger"},
         {"arctic_igloo", Rarity::Uncommon, "arctic_snowman", "arctic_ice_cube", 2, "arctic_frost_digger"},
         {"arctic_igloo", Rarity::Super, "arctic_snowman", "arctic_ice_dragon", 1, "arctic_frost_digger"},
-        {"arctic_spider_cave", Rarity::Common, "arctic_spider", "arctic_spider", 2, "arctic_spider_digger"},
+        {"arctic_spider_cave", Rarity::Common, "arctic_spider", "arctic_spider", 5, "arctic_spider_digger"},
         {"arctic_spider_cave", Rarity::Rare, "arctic_spider", "arctic_spider_yoba", 1, "arctic_spider_digger"},
     };
     const std::vector<Vec2> players{kCentre};
@@ -4417,6 +4483,14 @@ TEST(no_random_drop_row_turns_into_a_sacrifice) {
     CHECK(sacrifice != kInvalidIndex);
     const DropTables tables = shippedTables();
     for (const std::uint16_t index : tables.droppablePetals()) CHECK(index != sacrifice);
+    for (std::uint16_t i = 0; i < shipped().mobCount(); ++i) {
+        for (const auto* table : {&tables.forMob(i), &tables.guaranteedForMob(i)}) {
+            for (const auto& row : *table) {
+                CHECK(row.petalIndex != sacrifice);
+                CHECK(row.magicPetal != sacrifice);
+            }
+        }
+    }
 }
 
 TEST(without_an_orb_a_mob_drops_exactly_what_its_table_says) {
@@ -4434,6 +4508,63 @@ TEST(without_an_orb_a_mob_drops_exactly_what_its_table_says) {
         if (world.get<DropItem>(drop).configIndex == leaf) leaves += world.get<DropItem>(drop).quantity;
     }
     CHECK_EQ(leaves, 40 * baseLootTrialsForRarity(Rarity::Uncommon));
+}
+
+TEST(orb19_keeps_the_original_leaf_for_only_one_of_two_orb_wearers) {
+    World world;
+    CommandBuffer commands{world};
+    SpatialGrid grid;
+    ShippedLoot loot;
+    EventQueue events;
+    Rng rng(45);
+
+    // The orb wearer lands the kill and the most damage; the other contributor
+    // keeps leaves. Each must still get their OWN copy of every drop.
+    const Entity wearer = makePlayer(world, kCentre + Vec2{5000, 0});
+    const Entity plain = makePlayer(world, kCentre + Vec2{-5000, 0});
+    wear(world, wearer, "mana_orb", Rarity::Common);
+    wear(world, plain, "mana_orb", Rarity::Common);
+    Json extra;
+    extra["orbKeep"]["leaf"] = true;
+    world.ensure<OrbFilter>(plain).load(extra, shipped());
+    for (int i = 0; i < 40; ++i) {
+        const Entity corpse = makeCorpse(world, shipped().mobIndex("leafbug"), Rarity::Uncommon,
+                                         kCentre, wearer, {wearer, plain});
+        world.get<Bounty>(corpse).credit(wearer, 10.0);
+    }
+    loot.run(world, grid, shipped(), rng, 1000.0, net::kTickSeconds, commands, events);
+    commands.flush();
+
+    const std::uint16_t leaf = shipped().petalIndex("leaf");
+    const std::uint16_t magicLeaf = shipped().petalIndex("magic_leaf");
+    const std::uint16_t root = shipped().petalIndex("root");
+    int wearerMagic = 0;
+    int plainLeaves = 0;
+    int wearerRoots = 0, plainRoots = 0;
+    for (const Entity drop : liveDrops(world)) {
+        const DropItem& item = world.get<DropItem>(drop);
+        const bool forWearer = claimed(item.eligible, wearer, 0);
+        const bool forPlain = claimed(item.eligible, plain, 0);
+        if (item.configIndex == magicLeaf) {
+            CHECK(forWearer && !forPlain);
+            CHECK_EQ(rarityIndex(item.rarity), rarityIndex(Rarity::Common));
+            wearerMagic+=static_cast<int>(item.quantity);
+        }
+        if (item.configIndex == leaf) {
+            CHECK(forPlain && !forWearer);
+            plainLeaves+=static_cast<int>(item.quantity);
+        }
+        // No magic form: both retain the same quantity, even when orb groups
+        // are represented by separate physical stacks.
+        if (item.configIndex == root) {
+            CHECK(forWearer || forPlain);
+            if(forWearer)wearerRoots+=static_cast<int>(item.quantity);
+            if(forPlain)plainRoots+=static_cast<int>(item.quantity);
+        }
+    }
+    CHECK(wearerMagic>0);
+    CHECK_EQ(wearerMagic, plainLeaves);
+    CHECK(wearerRoots > 0);CHECK_EQ(wearerRoots,plainRoots);
 }
 
 TEST(a_worn_orb_converts_every_drop_that_has_a_magic_form) {
@@ -7232,7 +7363,8 @@ TEST(natural_rooms_share_existing_ambient_reserve_at_capacity) {
         }
 
         int visible = 0;
-        const Vec2 centre = boundedViewportCentre(room, {1920, 1080}, terrain.cameraExtent(realm));
+        const Vec2 roomCopy = room;
+        const Vec2 centre = boundedViewportCentre(roomCopy, {1920, 1080}, terrain.cameraExtent(realm));
         Query<AmbientMob, Transform, Body> mobs{world};
         mobs.without<Dead>();
         mobs.each([&](Entity, AmbientMob& ambient, Transform& at, Body& body) {
@@ -7240,7 +7372,7 @@ TEST(natural_rooms_share_existing_ambient_reserve_at_capacity) {
             const double dx = std::max(0.0, std::abs(at.position.x - centre.x) - 960.0);
             const double dy = std::max(0.0, std::abs(at.position.y - centre.y) - 540.0);
             if (dx * dx + dy * dy <= body.radius * body.radius &&
-                !terrain.segmentBlocked(room, at.position, realm)) ++visible;
+                !terrain.segmentBlocked(roomCopy, at.position, realm)) ++visible;
         });
         if (visible == 0) std::printf("Empty reserve room on %s\n", id);
         CHECK(visible > 0);
@@ -7627,5 +7759,185 @@ TEST(wave_pharaoh_bounds_escorts_without_extra_wave_credit) {
         const double clearance = sim.world.get<Body>(parent).radius + sim.world.get<Body>(escort).radius;
         CHECK(distanceSq(sim.world.get<Transform>(parent).position,
                          sim.world.get<Transform>(escort).position) >= clearance * clearance);
+    }
+}
+
+TEST(unique_mob_sacrifice_reserves_one_world_slot_and_never_downgrades) {
+    SuperBand band;
+    band.deal();
+    auto& sim = band.sim;
+    auto& w = sim.world;
+    auto& spawn = sim.spawner;
+    using Result = SpawnSystem::SacrificeOutcome;
+    auto plan = [&] {
+        return spawn.planSacrifice(w, shipped(), Rarity::Zenith, kCentre, Realm::Overworld, sim.rng);
+    };
+    auto offer = plan();
+    CHECK(offer.outcome == Result::Summoned);
+    CHECK(offer.rarity == Rarity::Zenith);
+    CHECK_EQ(offer.mobIndex, shipped().mobIndex("bee"));
+    if (offer.outcome != Result::Summoned) return;
+    auto pending = w.create();
+    w.add<Transform>(pending, Transform{kCentre, 0, static_cast<Realm>(3)});
+    w.add<SacrificeRitual>(pending).rarity = Rarity::Zenith;
+    CHECK(plan().outcome == Result::Taken);
+    auto base = offer;
+    base.rarity = Rarity::Ascendant;
+    auto natural = spawn.spawnSacrifice(w, sim.terrain, shipped(), base, kCentre,
+                                         Realm::Overworld, sim.now, sim.rng);
+    CHECK(natural != NULL_ENTITY);
+    if (natural == NULL_ENTITY) return;
+    const auto& bee = shipped().mob(offer.mobIndex);
+    CHECK(!spawn.promoteNaturalUnique(w, bee, natural, 0));
+    const double hp = w.get<Health>(natural).max;
+    const double damage = w.get<ContactDamage>(natural).amount;
+    const double xp = w.get<Bounty>(natural).xp;
+    auto complete = [&] {
+        return spawn.spawnSacrifice(w, sim.terrain, shipped(), offer, kCentre,
+                                    Realm::Overworld, sim.now, sim.rng);
+    };
+    auto boss = complete();
+    CHECK(boss != NULL_ENTITY);
+    if (boss == NULL_ENTITY) return;
+    w.get<SacrificeRitual>(pending).mob = boss;
+    CHECK(w.get<Replicated>(boss).rarity == Rarity::Zenith);
+    CHECK(w.get<MobType>(boss).rarity == Rarity::Ascendant);
+    CHECK_EQ(w.get<Health>(boss).max, hp * kUniqueMobHealthScale);
+    CHECK_EQ(w.get<ContactDamage>(boss).amount, damage * kUniqueMobDamageScale);
+    CHECK_EQ(w.get<Bounty>(boss).xp, xp * kUniqueMobXpScale);
+    CHECK(plan().outcome == Result::Taken);
+    CHECK(complete() == NULL_ENTITY);
+    CHECK(!spawn.promoteNaturalUnique(w, bee, natural, 0));
+    w.add<Dead>(boss);
+    CHECK(plan().outcome == Result::Summoned);
+    CHECK(spawn.promoteNaturalUnique(w, bee, natural, 0));
+    CHECK(plan().outcome == Result::Taken);
+    CHECK(complete() == NULL_ENTITY);
+}
+
+TEST(unique_mob_natural_rotation) {
+    Sim sim;
+    WorldMaps maps;
+    std::string error;
+    if (!maps.load(testsupport::dataDir(), &sim.terrain, error)) { CHECK(false); return; }
+    sim.spawner.worldMaps = &maps;
+    int promoted = 0;
+    for (int round = 0; round < 180 && !promoted; ++round) {
+        sim.spawner.bossSpawns.clear();
+        for (auto& clock : sim.spawner.bossClocks()) clock.apexReadyMillis = 0;
+        sim.spawner.run(sim.world, sim.terrain, shipped(), std::vector<RealmPoint>{},
+            sim.rng, 1000.0 + round * (kApexSpawnCooldownMillis + 1), net::kTickSeconds, sim.commands);
+        sim.commands.flush();
+        std::vector<Entity> retired;
+        Query<MobTag, MobType, AmbientMob, Replicated>{sim.world}.without<Dead>().each(
+            [&](Entity e, MobTag&, MobType& m, AmbientMob& a, Replicated& r) {
+                if (a.zone == kInvalidIndex || (m.rarity != Rarity::Apex && m.rarity != Rarity::Ascendant)) return;
+                if (r.rarity == Rarity::Zenith) {
+                    ++promoted;
+                    CHECK_EQ(m.rarity, Rarity::Ascendant);
+                    CHECK_EQ(sim.world.get<Health>(e).max, shipped().mobStats(m.configIndex, m.rarity).health * 8);
+                    CHECK(sim.world.get<ContactDamage>(e).amount > 0);
+                }
+                retired.push_back(e);
+            });
+        if (!promoted) for (auto e : retired) sim.world.destroy(e);
+    }
+    CHECK_EQ(promoted, 1);
+}
+
+TEST(unique_mob_kill_collects_once_and_preserves_personal_prize) {
+    Sim sim;
+    auto& w = sim.world;
+    const auto bee = shipped().mobIndex("bee");
+    auto boss = sim.spawner.spawnMob(w, sim.terrain, shipped(), bee, Rarity::Ascendant,
+        kCentre, Realm::Overworld, 1000, sim.rng);
+    CHECK(boss != NULL_ENTITY);
+    if (boss == NULL_ENTITY) return;
+    CHECK(sim.spawner.promoteNaturalUnique(w, shipped().mob(bee), boss, 0));
+    const auto player = makePlayer(w, w.get<Transform>(boss).position);
+    w.add<PlayerAccount>(player, PlayerAccount{"hunter", "hunter", 42, false});
+    w.get<Bounty>(boss).credit(player, w.get<Health>(boss).max, 42, "hunter");
+    w.get<Health>(boss).current = 0;
+    w.add<Dead>(boss, Dead{player});
+    ShippedLoot loot;
+    SpatialGrid grid;
+    EventQueue events;
+    auto collect = [&]() {
+        rebuildGrid(w, grid);
+        loot.run(w, grid, shipped(), sim.rng, 12000, net::kTickSeconds, sim.commands, events);
+        sim.commands.flush();
+    };
+    collect();
+    unsigned stacks = 0;
+    for (auto& item : loot.pickups()) {
+        CHECK_EQ(item.player, player);
+        CHECK(item.rarity != Rarity::Zenith);
+        if (item.rarity == Rarity::Ascendant) CHECK_EQ(item.quantity, 1u);
+        else {
+            CHECK_EQ(item.quantity % 6, 0u);
+            ++stacks;
+        }
+    }
+    CHECK(stacks > 0);
+    collect();
+    CHECK(loot.pickups().empty());
+}
+
+TEST(unique_mob_only_personal_damage_earns_extras_and_bonus_xp_is_capped) {
+    struct Pay { double xp[2]{}; unsigned ordinary[2]{}; };
+    auto fight = [](bool elite, double fraction, int level) {
+        Sim sim;
+        auto& w = sim.world;
+        auto idx = shipped().mobIndex("bee");
+        auto e = sim.spawner.spawnMob(w, sim.terrain, shipped(), idx, Rarity::Ascendant,
+            kCentre, Realm::Overworld, 1000, sim.rng);
+        if (elite) CHECK(sim.spawner.promoteNaturalUnique(w, shipped().mob(idx), e, 0));
+        const auto at = w.get<Transform>(e).position;
+        const Entity players[] = {makePlayer(w, at, 5000), makePlayer(w, at, 5000)};
+        SquadEntityIndex squads;
+        for (int i = 0; i < 2; ++i) {
+            w.add<PlayerAccount>(players[i], PlayerAccount{std::to_string(i+1), "p",
+                net::ConnectionId(i+1), false});
+            auto& progress = w.ensure<PlayerProgress>(players[i]);
+            progress.level = level;
+            for (int j = 1; j < level; ++j) progress.totalXp += xpForNextLevel(j);
+            squads.group[players[i]] = 0;
+        }
+        squads.groups.push_back({SquadBody{players[0],1}, SquadBody{players[1],2}});
+        ShippedLoot loot;
+        CombatSystem combat;
+        loot.squads = combat.squads = &squads;
+        loot.allowsBossParticipationFloor = [](Realm) { return true; };
+        EventQueue events;
+        SpatialGrid grid;
+        rebuildGrid(w, grid);
+        const auto hp = w.get<Health>(e).max;
+        const auto start = w.get<PlayerProgress>(players[0]).totalXp;
+        combat.beginTick(w, shipped(), 12000, net::kTickSeconds, events);
+        if (fraction > 0) combat.applyDamage(w,e,players[1],hp*fraction,12000);
+        combat.applyDamage(w,e,players[0],hp*1.1,12000);
+        CHECK(w.has<Dead>(e));
+        loot.run(w,grid,shipped(),sim.rng,12001,net::kTickSeconds,sim.commands,events);
+        sim.commands.flush();
+        Pay pay;
+        for (int i = 0; i < 2; ++i) {
+            pay.xp[i] = w.get<PlayerProgress>(players[i]).totalXp - start;
+            for (auto& drop : loot.pickups()) {
+                if (drop.player == players[i] && drop.rarity != Rarity::Ascendant)
+                    pay.ordinary[i] += drop.quantity;
+            }
+        }
+        return pay;
+    };
+    for (int level : {200, 300}) for (double damage : {0., .0049, .0051}) {
+        auto base = fight(false, damage, level);
+        auto q = fight(true, damage, level);
+        for (int i = 0; i < 2; ++i) {
+            const bool earned = i == 0 || damage > .005;
+            CHECK(base.xp[i] > 0);
+            CHECK(base.ordinary[i] > 0);
+            CHECK_EQ(q.xp[i], base.xp[i] + (earned ? std::min(9 * base.xp[i], xpForNextLevel(level)) : 0));
+            CHECK_EQ(q.ordinary[i], base.ordinary[i] * (earned ? 6u : 1u));
+        }
     }
 }

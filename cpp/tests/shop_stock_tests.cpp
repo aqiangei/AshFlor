@@ -149,7 +149,7 @@ TEST(shop_stock_unlimited_locked_offers_ignore_old_sold_out_records_and_keep_pri
     CHECK_EQ(buyer.lockedShopOffers.front().remaining, -1);
     buy(Rarity::Super, net::kNoShopOffer, 1, false);
     buy(Rarity::Super, kShopOfferCount, 1, false);
-    buy(Rarity::Super, 0, 10001, false);
+    buy(Rarity::Super, 0, 100001, false);
     buy(Rarity::Ultra, 1, 1, false); // Previously present at this slot.
     buy(Rarity::Ultra, net::kNoShopOffer, 1, false);
     CHECK_EQ(buyer.profile().stackCount(basic, Rarity::Ultra), 0);
@@ -233,6 +233,52 @@ TEST(shop_stock_regular_rotation_has_five_distinct_offers_of_each_tier) {
     }
     CHECK(sawFission);
     CHECK(sawFusion);
+}
+
+TEST(shop_bulk_super_purchase_limit_and_exact_price) {
+    Harness h("super-shop-limit", [](const std::string& path) {
+        seedUser(path, "buyer", "password");
+        seedUser(path, "poor", "password");
+        Database db;
+        std::string error;
+        CHECK(db.load(path, error));
+        db.progress(db.findUser("buyer")->id).stars = 1'000'000'000'000.0;
+        // Isolate the insufficient-funds case from the new daily grant.
+        const auto poorId = db.findUser("poor")->id;
+        db.processDailyStreak(poorId);
+        db.progress(poorId).stars = 0;
+        db.markDirty();
+        CHECK(db.save());
+    }, dataDir(), 0);
+    if (!h.ready) { CHECK(false); return; }
+    NetClient buyer;
+    CHECK(loginAs(h, buyer, "buyer", "password"));
+    if (!h.stepUntil({&buyer}, [&] { return buyer.currentShopOffers.size() == kShopOfferCount; })) {
+        CHECK(false);
+        return;
+    }
+
+    auto buy = [&](NetClient& client, int slot, int count, bool ok) {
+        const auto offer = buyer.currentShopOffers.at(slot);
+        const auto stars = client.profile().stars;
+        const auto before = client.profile().stackCount(offer.petalIndex, offer.rarity);
+        client.shopOutcome().pending = false;
+        client.requestBuyPetal(offer.petalIndex, offer.rarity, slot, count);
+        CHECK(h.stepUntil({&client}, [&] { return client.shopOutcome().pending; }));
+        CHECK_EQ(client.shopOutcome().ok, ok);
+        CHECK_EQ(client.profile().stars, stars - (ok ? count * offer.price : 0));
+        CHECK_EQ(client.profile().stackCount(offer.petalIndex, offer.rarity), before + (ok ? count : 0));
+    };
+    CHECK_EQ(buyer.currentShopOffers[0].rarity, Rarity::Super);
+    buy(buyer, 0, 0, false);
+    buy(buyer, 0, 100001, false);
+    buy(buyer, 0, 100000, true);
+    buy(buyer, 0, 10001, true);
+    buy(buyer, kShopTierOfferCount, 10001, false);
+    buy(buyer, kShopTierOfferCount, 10000, true);
+    NetClient poor;
+    CHECK(loginAs(h, poor, "poor", "password"));
+    buy(poor, 0, 100000, false);
 }
 
 TEST(eternal_shop_charges_exact_quote_for_multiple_copies_across_cards_and_relogin) {

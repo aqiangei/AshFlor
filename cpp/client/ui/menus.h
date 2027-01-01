@@ -279,6 +279,7 @@ struct ClientSettings {
     /// Window::setDesynchronized the way renderScale reaches setRenderScale.
     bool desynchronizedCanvas = false;
     bool showChat = true;
+    double desktopChatScale = 1.0;
     bool hudPanelsCollapsed = false;
     bool transparentMinimap = false;
     /// Which of the chat box's channel tabs its transcript shows, one bit per
@@ -370,6 +371,7 @@ struct ClientSettings {
     int tutorialStep = 0;
     /// UI language. Default Chinese; English is opt-in via Settings.
     ui::Language language = ui::Language::Zh;
+    std::vector<std::string> absorbBlacklist; // Stable type IDs across rarities.
     bool absorbWhitelistEnabled = false;
     std::vector<std::string> absorbWhitelist;  ///< Stable petal IDs shared by their rarities.
     bool showLinkedLoadoutArt = true;  ///< Show the linked petal on Mimic and Fission tiles.
@@ -707,14 +709,16 @@ void drawSlotRefusal(Canvas&, const SlotCardLayout&, const std::string& text);
 /// What one cell of the grid says, as its panel decides it.
 bool editSlotSearch(MenuContext&, Rect, std::string&, ui::TextFieldState&,
                     const char* placeholder = nullptr);
+enum class CraftOrder : std::uint8_t { Default, Quantity, EnglishName };
 struct CraftSearchQuery {
     std::string name;
     std::optional<Rarity> rarity;
     std::uint32_t minimumCraftMaterials = 0;
-    bool quantityOrder = false;
+    CraftOrder order = CraftOrder::Default;
 };
 CraftSearchQuery parseCraftSearch(const std::string&);
 void filterSlotTypes(std::vector<std::uint16_t>&, const std::string&);
+void orderCraftTypes(std::vector<std::uint16_t>&, CraftOrder);
 std::vector<std::uint16_t> bulkCraftExclusions(const CraftSearchQuery& query,
                                                 const std::vector<std::string>& blacklist);
 
@@ -777,12 +781,14 @@ public:
     void reset() { scroll_ = {}; }
     /// How many rows the account's petals at `tier` make, `columns` to a row.
     static std::size_t rows(const Profile&, Rarity tier, std::size_t columns);
+    static std::vector<std::uint16_t> materials(const Profile&, Rarity, const std::string& search,
+                                                std::optional<std::uint16_t> only);
     /// Scrolls, draws, and returns the held cell under the cursor, if any.
     std::optional<Pick> render(
         MenuContext&, const SlotCardLayout&, const ui::PanelSkin&, Rarity tier,
         std::size_t columns, double top,
         const std::function<SlotCell(std::uint16_t petalIndex, std::uint32_t owned)>& look,
-        const std::string& search = {});
+        const std::string& search = {}, bool searchZenithRecipes = false, std::optional<std::uint16_t> only = std::nullopt);
 
 private:
     ui::Scroller scroll_;
@@ -997,7 +1003,7 @@ private:
     /// entire stack (Shift-click's behaviour). Survives close/reopen.
     bool fillAllMode_ = false;
     bool onlyCraftable_ = false;
-    bool quantityOrder_ = false;
+    CraftOrder craftOrder_ = CraftOrder::Default;
     int bulkTarget_ = 2;
     bool bulkArmed_ = false;
     bool editingBlacklist_ = false;
@@ -1108,7 +1114,6 @@ private:
         double side = 0;
     };
 
-    std::uint32_t staged(std::uint16_t petalIndex, Rarity) const;
     /// Puts `count` more of this stack in the slot, as many as are left of it.
     void stage(const Profile&, std::uint16_t petalIndex, Rarity, std::uint32_t count);
     /// Steps the XP bar toward the account's level and XP; a level filled
@@ -1123,7 +1128,7 @@ private:
     bool bulkSelected_ = false;
     Rarity bulkTier_ = Rarity::Common;
     bool editingExclusions_ = false;
-    std::unordered_set<std::uint16_t> absorbExclusions_;
+    unsigned previewPage_ = 0;
     std::vector<RingTile> ring_;
     /// The grains a stack bursts into when it is absorbed, and the tiles on
     /// their way out when one is taken back.

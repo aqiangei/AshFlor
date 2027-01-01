@@ -242,7 +242,7 @@ struct RemoteEntity {
     /// A Petal record that is a loose body on the ground (wax): smoothed in
     /// the world rather than in its owner's frame, sized from `radius`, and
     /// drawn on the ground layer.
-    bool isLoosePetal() const { return (spawnFlags & net::SpawnLoosePetal) != 0; }
+    bool isLoosePetal() const { return kind == net::EntityKind::Petal && (spawnFlags & net::SpawnLoosePetal) != 0; }
     bool dead() const { return (state & net::StateDead) != 0; }
 };
 
@@ -294,6 +294,8 @@ struct SelfState {
     double maxMana = 0;
     float pickupReach = 0;
     double luck = 1.0; // Authoritative current total, including active equipment.
+    float splitHealthRatio = 0;
+    std::uint8_t splitRealm = 0;
     std::uint32_t splitNetId = 0;
     double splitMana = 0;
     double splitMaxMana = 0;

@@ -12,6 +12,8 @@
 #include <string>
 
 #include "client/gameplay_input.h"
+#include "client/ui/chat_i18n.h"
+#include "client/ui/i18n.h"
 #include "client/net_client.h"
 #include "server/db.h"
 #include "server/game_server.h"
@@ -700,6 +702,21 @@ TEST(clear_loadout_is_atomic_if_any_returned_stack_is_full) {
 }
 
 #include "client/dead_menu_input.h"
+TEST(feedback2658_run_loot_inspects_visible_rows_and_rejects_drag) {
+    const std::vector<Rect> cells{{10, 10, 50, 50}, {70, 10, 50, 50}, {40, 70, 50, 50}};
+    CHECK_EQ(deathLootHit(cells, {15, 15}, 0), 0);
+    CHECK_EQ(deathLootHit(cells, {65, 15}, 0), -1);
+    CHECK_EQ(deathLootHit(cells, {15, 80}, 8), -1);
+    CHECK_EQ(deathLootHit(cells, {55, 80}, 8), 10);
+    ui::TouchInspectDelay hold;
+    CHECK(!hold.update(10, {55, 80}, 0, true));
+    CHECK(hold.update(10, {55, 80}, .45, true));
+    CHECK(!hold.update(10, {55, 80}, .5, true, true));
+    hold.reset();
+    CHECK(!hold.update(10, {55, 80}, 1, true));
+    CHECK(!hold.update(10, {55, 96}, 1.5, true));
+}
+
 TEST(dead_menu_hb0343) {
     ClientSettings settings;
     auto panel = [&](Key key, bool blocked = false) {
@@ -724,4 +741,18 @@ TEST(dead_menu_hb0343) {
     CHECK(menus.open() == MenuId::Inventory);
     menus.toggle(panel(Key::Z));
     CHECK(!menus.anyOpen());
+}
+
+TEST(preset_budget_notice_explains_manual_save_only_on_failure) {
+    const auto language = ui::language();
+    for (auto lang : {ui::Language::Zh, ui::Language::En}) {
+        ui::setLanguage(lang);
+        const char* hint = lang == ui::Language::Zh ? "长按原配装格保存" : "hold the same preset tile";
+        for (const auto* prefix : {"Loaded loadout K1", "Loaded loadout L2 (2 petals not found)"}) {
+            auto result = ui::localizeChatText(std::string(prefix) + ". Current talents kept: the saved talents cost too many points.");
+            CHECK(result.find(hint) != std::string::npos);
+            CHECK(ui::localizeChatText(std::string(prefix) + ".").find(hint) == std::string::npos);
+        }
+    }
+    ui::setLanguage(language);
 }

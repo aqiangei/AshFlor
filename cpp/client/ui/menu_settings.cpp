@@ -201,6 +201,7 @@ enum Toggle : int {
     kInvertDefend,
     kHideOtherPetals,
     kHideOtherProjectiles,
+    kHideOwnProjectiles,
     kHideOwnPetals,
     kShowLinkedLoadoutArt,
     kShowNotificationBadge,
@@ -219,7 +220,7 @@ enum Toggle : int {
     kToggleCount,
 };
 
-enum Slider : int { kRenderScale, kMobFramerate, kInterpolation, kUiScale, kCameraZoom, kRotationSpeed, kMovementPercent };
+enum Slider : int { kRenderScale, kMobFramerate, kInterpolation, kUiScale, kCameraZoom, kRotationSpeed, kMovementPercent, kDesktopChatScale };
 
 enum Button : int {
     kSaveControls,
@@ -286,6 +287,8 @@ struct PanelState {
     Tab tab = Tab::Controls;
     WidgetId pressed{};
     int dragging = -1;              ///< index into Slider, or -1
+    ui::TextFieldState rotationField;
+    std::string rotationText;
     ui::TextFieldState ipField;
     std::string serverIp = kDefaultServerAddress;
     std::array<bool, kToggleCount> toggles{};
@@ -336,6 +339,7 @@ bool* toggleValue(PanelState& st, ClientSettings& settings, int id) {
         case kInvertDefend: return &settings.invertDefend;
         case kHideOtherPetals: return &settings.render.hideOtherPetals;
         case kHideOtherProjectiles: return &settings.render.hideOtherProjectiles;
+        case kHideOwnProjectiles: return &settings.render.hideOwnProjectiles;
         case kHideOwnPetals: return &settings.render.hideOwnPetals;
         case kShowLinkedLoadoutArt: return &settings.showLinkedLoadoutArt;
         case kShowNotificationBadge: return &settings.showNotificationBadge;
@@ -620,6 +624,25 @@ void SettingsPanel::reset() {
     st.pressed = WidgetId{};
     st.dragging = -1;
     st.ipField.blur();
+    st.rotationField.blur();
+}
+
+static int parseRotationPercent(const std::string& text) {
+    if (text.empty() || text.size() > 3) return 0;
+    int value = 0;
+    for (char c : text) {
+        if (c < '0' || c > '9') return 0;
+        value = value * 10 + (c - '0');
+    }
+    return value >= 25 && value <= 100 ? value : 0;
+}
+
+static void commitRotationPercent(ClientSettings& settings, const std::string& text) {
+    const auto percent = parseRotationPercent(text);
+    if (percent && net::rotationPercent(settings.rotationStep) != percent) {
+        settings.rotationStep = net::rotationCode(percent);
+        settings.settingsDirty = true;
+    }
 }
 
 bool SettingsPanel::render(MenuContext& ctx) {
@@ -654,6 +677,19 @@ bool SettingsPanel::render(MenuContext& ctx) {
             rebinding_ = -1;
             break;
         }
+    } else if (st.rotationField.focused) {
+        if (ctx.window.keyPressed(Key::Escape)) {
+            st.rotationField.blur();
+        } else {
+            TextEditOptions typing;
+            typing.asciiOnly = true;
+            typing.maxBytes = 16;
+            editText(ctx.window, st.rotationText, st.rotationField, ctx.timeSeconds, typing);
+            if (ctx.window.keyPressed(Key::Enter)) {
+                commitRotationPercent(settings, st.rotationText);
+                st.rotationField.blur();
+            }
+        }
     } else if (st.ipField.focused) {
         if (ctx.window.keyPressed(Key::Escape) || ctx.window.keyPressed(Key::Enter)) {
             st.ipField.blur();
@@ -665,7 +701,7 @@ bool SettingsPanel::render(MenuContext& ctx) {
             editText(ctx.window, st.serverIp, st.ipField, ctx.timeSeconds, typing);
         }
     }
-    if (st.ipField.focused) ctx.wantsText = true;
+    if (st.ipField.focused || st.rotationField.focused) ctx.wantsText = true;
 
     const Rect view{panel.x, contentTop, panel.w, viewHeight};
     scroll_.viewHeight = view.h;
@@ -734,6 +770,7 @@ bool SettingsPanel::render(MenuContext& ctx) {
             scroll_.thumbGrab.reset();
             rebinding_ = -1;
             st.ipField.blur();
+            st.rotationField.blur();
         }
     }
 
@@ -835,6 +872,27 @@ bool SettingsPanel::render(MenuContext& ctx) {
                 settings.rotationStep = code;
                 settings.settingsDirty = true;
             }
+            const Rect percentField{contentX + contentW - 76.0, p.cy, 76.0, kFieldHeight};
+            auto& edit = st.rotationField;
+            if (!edit.focused) st.rotationText = std::to_string(net::rotationPercent(settings.rotationStep));
+            const bool wasEditing = edit.focused;
+            if (p.inView || edit.dragging) {
+                const auto run = inputFieldRun(percentField, st.rotationText, edit);
+                trackTextMouse(ctx.window, edit, percentField, run, st.rotationText, ctx.timeSeconds);
+            } else if (ctx.pressed()) edit.blur();
+            if (!wasEditing && edit.focused) edit.selection.selectAll(st.rotationText);
+            if (wasEditing && !edit.focused && st.dragging != kRotationSpeed)
+                commitRotationPercent(settings, st.rotationText);
+            if (edit.focused) ctx.wantsText = true;
+            if (p.over(percentField)) {
+                ctx.window.setCursorShape(CursorShape::Text);
+                if (ctx.released()) p.consumed = true;
+            }
+            const bool valid = parseRotationPercent(st.rotationText) != 0;
+            p.label(trEnZh("Enter 25–100 (%)", "输入转速 25–100 (%)"), p.cy + kFieldHeight * .5,
+                    13.0, valid ? kPaper : 0xFF9866u, kInk);
+            inputField(canvas, percentField, st.rotationText, "", edit.focused, ctx.timeSeconds, &edit);
+            p.cy += kFieldHeight + 10;
             p.checkbox(kMovementHelper, tr(Msg::MovementHelper));
             p.checkbox(kInvertAttack, tr(Msg::InvertAttack));
             p.checkbox(kInvertDefend, tr(Msg::InvertDefend));
@@ -863,6 +921,9 @@ bool SettingsPanel::render(MenuContext& ctx) {
             p.sliderRow(kUiScale, tr(Msg::UiScale), "%", settings.uiScale,
                         ClientSettings::kMinUiScale, ClientSettings::kMaxUiScale, 0.05,
                         100.0, 0, kInk, 28.0);
+            p.sliderRow(kDesktopChatScale, trEnZh("Desktop chat box ", "桌面聊天框 "), "%", settings.desktopChatScale,
+                        0.70, 1.40, 0.05, 100.0, 0, kInk, 28.0);
+            if (st.dragging == kDesktopChatScale && ctx.released()) settings.settingsDirty = true;
             p.fullscreenRow();
 #ifdef __EMSCRIPTEN__
             const bool lowQuality = flix_settings_low_quality();
@@ -901,10 +962,14 @@ bool SettingsPanel::render(MenuContext& ctx) {
                 if (p.button(Rect{p.x, p.cy, p.w, 26.0}, magicDropLabel, kNeutralFill, 12.0, kMagicDropConversion))
                     ctx.net.setMagicDropConversion(!magicDrops);
                 p.cy += kRowStride;
+                p.label(trEnZh("/orb in chat to keep normal drops", "聊天输入 /orb 设置保留普通掉落"),
+                        p.cy + 8.0, 12.0, kPaper, kInk);
+                p.cy += 20.0;
             }
             p.checkbox(kHideOtherPets, tr(Msg::HideOtherPets));
             p.checkbox(kHideOutsideSquad, trEnZh("Hide Petals and Summons Outside Your Squad",
                                                  "隐藏队外玩家的花瓣和召唤物"));
+            p.checkbox(kHideOwnProjectiles, trEnZh("Hide My Projectiles", "隐藏自己的弹射物"));
             p.checkbox(kHideOwnPetals, trEnZh("Hide Own Petals", "隐藏自己的花瓣"));
             p.checkbox(kHideOwnPets, trEnZh("Hide Own Summons", "隐藏自己的召唤物"));
             p.checkbox(kScreenShake, tr(Msg::ScreenShake));
@@ -1001,6 +1066,7 @@ bool SettingsPanel::render(MenuContext& ctx) {
                     // Nothing happens to the game in progress: the reference
                     // only ever starts a tutorial on a join, which is why its
                     // own alert says "on your next game".
+                    ctx.net.setTutorialCompleted(false);
                     settings.tutorialCompleted = false;
                     settings.tutorialStep = 0;
                     settings.settingsDirty = true;

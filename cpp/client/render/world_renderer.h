@@ -143,6 +143,7 @@ struct DyingDrop {
     /// Only meaningful in the live table: cleared every frame so a drop that
     /// stopped being sent can be told apart from one that is still there.
     bool seenThisFrame = false;
+    bool splitPickup = false;
 };
 
 /// A mob the server has already destroyed, kept alive locally for the 200 ms
@@ -312,6 +313,7 @@ public:
         bool mobDeathAnimation = true;
         bool smoothImages = true;
         bool hideOtherProjectiles = false;
+        bool hideOwnProjectiles = false;
         bool hideMobHealthBars = false;
     };
     Options options;

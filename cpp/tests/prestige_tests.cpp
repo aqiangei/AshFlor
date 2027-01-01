@@ -1715,7 +1715,13 @@ TEST(jurassic_magic_petals_pay_for_live_pve_effects) {
     const Entity summon = body({910.0, 900.0}, Realm::Overworld, Team::Players);
     world.add<Pet>(summon).owner = player;
     const Entity away = body({910.0, 900.0}, Realm::Arena, Team::Players);
-    world.add<Pet>(away).owner = player;
+    // The lifecycle pass retires orphaned cross-realm summons. Give the
+    // control pet a living owner in its own realm so it survives every step.
+    const Entity awayOwner = world.create();
+    world.add<PlayerTag>(awayOwner);
+    world.add<Transform>(awayOwner, Transform{{900.0, 900.0}, 0.0, Realm::Arena});
+    world.add<Health>(awayOwner, Health{100.0, 100.0});
+    world.add<Pet>(away).owner = awayOwner;
     const Entity enemy = body({920.0, 900.0}, Realm::Overworld, Team::Hostiles);
     world.get<Body>(enemy).radius = 180.0;
     const auto step = [&](double now) {
@@ -1778,10 +1784,10 @@ TEST(jurassic_feedback_bone_stats_and_moon_rock_price) {
     CHECK(!registry.petalStats(orb, Rarity::Apex).breakable);
     std::string error;
     CHECK(loadContent(dataDir(), error));
-    CHECK_NEAR(shopPrice("basic", Rarity::Super), 30000.0, 1e-9);
+    CHECK_NEAR(shopPrice("basic", Rarity::Super), 4188.0, 1e-9);
     const auto moon = registry.petalIndex("moon_rock");
     CHECK_NEAR(shopPrice(moon, Rarity::Ultra), 9000.0, 1e-9);
-    CHECK_NEAR(shopPrice(moon, Rarity::Super), 772000.0, 1e-9);
+    CHECK_NEAR(shopPrice(moon, Rarity::Super), 45000.0, 1e-9);
     CHECK_NEAR(shopOfferPrice(moon, Rarity::Super, 30), 31500.0, 1e-9);
     CHECK(shopSellsRarity(Rarity::Unique));
 }
@@ -3941,6 +3947,72 @@ TEST(pyramid_rotation_returns_ordinary_and_prestige_players_to_the_new_entrance)
     CHECK(realmOf(world, climber) == oldPrestige);
 }
 
+TEST(wave_public_lobby_opt_in_respects_private_rooms) {
+    Harness h("wave-public",
+              [](const std::string& path) {
+                  seedUser(path, "wavehost", "password7");
+                  seedUser(path, "waveguest", "password7");
+              },
+              dataDir(), 0);
+    CHECK(h.ready);
+    if (!h.ready) return;
+    NetClient host, guest;
+    CHECK(logIn(h, host, "wavehost"));
+    CHECK(join(h, host, "wavehost", false));
+    CHECK(logIn(h, guest, "waveguest"));
+    CHECK(join(h, guest, "waveguest", false));
+
+    World& world = h.server.world();
+    const auto hostBody = bodyNamed(world, "wavehost");
+    const auto guestBody = bodyNamed(world, "waveguest");
+    if (hostBody == NULL_ENTITY || guestBody == NULL_ENTITY) {
+        CHECK(false);
+        return;
+    }
+    const auto origin = world.get<Transform>(guestBody).realm;
+    guest.requestWaveRoomStatus();
+    CHECK(h.stepUntil({&host, &guest}, [&] { return guest.waveRoomStatus.known; }));
+    CHECK_EQ(guest.waveRoomStatus.occupied, 0);
+    CHECK(!guest.waveRoomStatus.dailyCapReached);
+    std::string code;
+    host.sendChat("/wave start");
+    CHECK(h.stepUntil({&host, &guest}, [&] {
+        for (const auto& line : host.chat()) {
+            const auto marker = line.text.find("已进入 试炼房 ");
+            if (marker == std::string::npos) continue;
+            const auto firstDigit = line.text.find_first_of("0123456789", marker);
+            if (firstDigit != std::string::npos) code = line.text.substr(firstDigit, 6);
+        }
+        return code.size() == 6 && world.has<WavePlayer>(hostBody);
+    }));
+    if (code.size() != 6) return;
+    CHECK(!sawText(guest, code));
+    const auto arena = world.get<Transform>(hostBody).realm;
+    CHECK(arena != origin);
+
+
+    const auto ask = [&](NetClient& client, const char* action, const char* reply) {
+        client.sendChat(std::string("/wave ") + action);
+        return h.stepUntil({&host, &guest}, [&] { return sawText(client, reply); });
+    };
+    CHECK(ask(guest, "list", "暂无可加入"));
+    CHECK(ask(guest, "join open1", "房号无效"));
+    CHECK(ask(host, "public", "已公开试炼房"));
+    CHECK(ask(guest, "list", "/wave join open1"));
+    CHECK(!sawText(guest, code));
+    CHECK(ask(host, "private", "已取消公开"));
+    guest.sendChat("/wave join open1");
+    h.step(10, {&host, &guest});
+    CHECK(!world.has<WavePlayer>(guestBody));
+    host.sendChat("/wave public");
+    h.step(10, {&host, &guest});
+    guest.sendChat("/wave join open1");
+    CHECK(h.stepUntil({&host, &guest}, [&] {
+        return world.has<WavePlayer>(guestBody) && guest.view().realm() == arena;
+    }));
+    CHECK(ask(guest, "private", "只有房主"));
+}
+
 TEST(wave_chat_creates_a_private_code_and_round_trips_to_the_origin) {
     Harness h("wave-chat",
               [](const std::string& path) {
@@ -4249,6 +4321,12 @@ TEST(wave_four_rooms_isolate_full_parties_rewards_and_cleanup) {
                   .find("已满") != std::string::npos);
     }
     CHECK_EQ(dungeon.waveOccupancy(), 4u);
+    world.add<ManaPool>(players.back(), ManaPool{73.0, 100.0});
+    for (int retry = 0; retry < 3; ++retry) {
+        CHECK(dungeon.waveCommand(world, terrain, players.back(), "start", rng, 2000.0)
+                  .find("均已占用") != std::string::npos);
+        CHECK_EQ(world.get<ManaPool>(players.back()).current, 73.0);
+    }
     CHECK(dungeon.waveCommand(world, terrain, players.back(), "start", rng, 2000.0)
               .find("均已占用") != std::string::npos);
     CHECK(!dungeon.inWave(world, players.back()));

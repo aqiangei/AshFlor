@@ -632,14 +632,25 @@ bool SpriteCache::build(const ContentRegistry& content, const std::string& dataD
     petalRepaints_.assign(petals_.size(), {});
     for (std::size_t i = 0; i < petals_.size(); ++i) {
         const PetalConfig& config = content.petal(static_cast<std::uint16_t>(i));
-        compile(config.image, config.colorRgba, "petal " + config.id, petals_[i]);
+        // The gamma triangle spans y=3..32 in a 40-unit viewBox.
+        // Centre the painted bounds before rotating or tinting the petal.
+        std::string adjusted;
+        if (config.id == "void_gamma_ray" && config.image.find("M20 3L37 32H3Z") != std::string::npos) {
+            const auto group = config.image.find("<g ");
+            if (group != std::string::npos) {
+                adjusted = config.image;
+                adjusted.insert(group + 3, "transform='translate(0 2.5)' ");
+            }
+        }
+        const auto& petalArt = adjusted.empty() ? config.image : adjusted;
+        compile(petalArt, config.colorRgba, "petal " + config.id, petals_[i]);
         // One more document per tier that repaints the art. Only a document
         // can be repainted: a painter or a failed compile keeps its base.
         if (!petals_[i].document) continue;
         for (const PetalConfig::RarityFill& fill : config.rarityFills) {
             const std::uint32_t rgb = rgbOf(fill.fillRgba);
             Sprite repainted;
-            compile(repaintArtwork(resolveArtwork(config.image), rgb, outlineOf(rgb)),
+            compile(repaintArtwork(resolveArtwork(petalArt), rgb, outlineOf(rgb)),
                     config.colorRgba,
                     "petal " + config.id + " (" + rarityName(fill.from) + ")", repainted);
             if (repainted.document) petalRepaints_[i].push_back({fill.from, std::move(repainted)});

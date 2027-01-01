@@ -216,3 +216,105 @@ TEST(attached_mark_art_pulses_over_fallen_flower) {
         CHECK_EQ(testsupport::differingPixels(frame(nullptr, 0, false), frame(mark, 0, false)), 0);
     }
 }
+
+TEST(wide_view_settled_drops_follow_the_camera_independently_of_id_order) {
+    const auto& registry = testsupport::shippedContent();
+    SpriteCache sprites;
+    CHECK(sprites.build(registry));
+    Camera camera = testsupport::frameCamera(512, {2000, 2000});
+    WorldRenderer renderer;
+    renderer.setContent(&registry);
+    renderer.setSprites(&sprites);
+    const auto render = [&](double centreX, int count, bool reverseIds) {
+        WorldView view;
+        RemoteEntity drop;
+        drop.kind = net::EntityKind::Drop;
+        drop.radius = 20;
+        drop.rarity = Rarity::Epic;
+        drop.typeIndex = registry.petalIndex("leaf");
+        for (int i = 0; i < count; ++i) {
+            drop.netId = reverseIds ? count - i : i + 1;
+            drop.position = {2050.0 + 25 * (i % 8), 2200.0 + 25 * (i / 8)};
+            if (i == 0) drop.position = {2000, 2000};
+            if (i == 1) drop.position = {2700, 2000};
+            view.seedForTest(drop);
+        }
+        camera.snapTo({centreX, 2000});
+        auto canvas = Canvas::createVirtual(512, 512);
+        renderer.draw(canvas, view, camera, {centreX, 2000}, 0.0);
+        CHECK_EQ(renderer.sectionTiming().itemCount, count);
+        return canvas.getImageData(0, 0, 512, 512);
+    };
+    camera.loadoutZoom = 0.15;
+    // Exercise both sides of the 48-icon budget.
+    for (int count : {2, 48, 50}) {
+        const auto initial = render(2000, count, false);
+        const auto reversed = render(2000, count, true);
+        CHECK_EQ(testsupport::differingPixels(initial, reversed), 0);
+        CHECK(testsupport::differingPixels(reversed, render(2150, count, true)) > 4);
+    }
+}
+
+#include "client/render/biome_shots.h"
+
+TEST(spill_ripples_keep_the_rim_fixed_and_skip_reduced_and_busy_views) {
+    using K = GroundEffectKind;
+    for (auto kind : {K::AcidSpill, K::LavaSpill, K::OilSpill, K::BloodSpill,
+                      K::NitrogenSpill, K::LatrineSpill, K::ElixirSpill}) {
+        auto frame = [&](double t, bool reduced, bool busy, double radius = 50.0) {
+            auto canvas = Canvas::createVirtual(120, 120);
+            biome_art::drawSpill(canvas, kind, {60, 60}, radius, 1.0, reduced, t, 13, !busy);
+            return canvas.getImageData(0, 0, 120, 120);
+        };
+        const auto a = frame(0, false, false);
+        const auto b = frame(.4, false, false);
+        CHECK(testsupport::differingPixels(a, b) > 10);
+        CHECK(frame(0, true, false) == frame(.4, true, false));
+        CHECK(frame(0, false, true) == frame(.4, false, true));
+        CHECK(frame(0, false, false, 14) == frame(.4, false, false, 14));
+        for (int y = 0; y < 120; ++y) for (int x = 0; x < 120; ++x) {
+            if ((x-60)*(x-60) + (y-60)*(y-60) < 48*48) continue;
+            const auto at = 4 * (y * 120 + x);
+            CHECK(std::equal(a.begin() + at, a.begin() + at + 4, b.begin() + at));
+        }
+    }
+}
+
+TEST(mecha_wasp_body_fills_its_collision_circle_at_three_sizes) {
+    const auto& registry = testsupport::shippedContent();
+    SpriteCache sprites;
+    CHECK(sprites.build(registry));
+    WorldRenderer renderer;
+    renderer.setContent(&registry);
+    renderer.setSprites(&sprites);
+    for (int radius : {15, 30, 50}) {
+        RemoteEntity mob;
+        mob.netId = 1;
+        mob.kind = net::EntityKind::Mob;
+        mob.typeIndex = registry.mobIndex("mecha_wasp");
+        mob.radius = radius;
+        mob.state = net::StateUnloaded;
+        const auto frame = [&](bool visible) {
+            WorldView view;
+            if (visible) view.seedForTest(mob);
+            Canvas canvas = Canvas::createVirtual(240, 240);
+            renderer.draw(canvas, view, testsupport::frameCamera(240, {}), {}, 1.0);
+            return canvas.getImageData(0, 0, 240, 240);
+        };
+        const auto background = frame(false);
+        const auto body = frame(true);
+        int filled = 0;
+        for (int y = -radius; y <= radius; ++y) {
+            for (int x = -radius; x <= radius; ++x) {
+                if (x * x + y * y >= radius * radius) continue;
+                const int base = 4 * ((120 + y) * 240 + 120 + x);
+                int change = 0;
+                for (int c = 0; c < 4; ++c)
+                    change += std::abs(int(body[base+c]) - int(background[base+c]));
+                if (change > 30) ++filled;
+            }
+        }
+        // Require coverage of at least 54% of the disk, even without ammunition.
+        CHECK(filled > 1.70 * radius * radius);
+    }
+}

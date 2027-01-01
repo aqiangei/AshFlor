@@ -104,6 +104,8 @@ static void verifyRiftEliminationAndPrizes(bool duringAdmission, bool solo = fal
         h.clock += 3.0 * 60 * 1000;
         CHECK(h.stepUntil(clients, [&] { return !winner.riftOpen() && !winner.inRiftMap(); }));
         CHECK_EQ(winner.riftStanding(), 0);
+        CHECK(sawText(winner, "参赛不足两人"));
+        CHECK(!sawText(second, "参赛不足两人"));
         CHECK(!sawText(winner, "已进入奖励房"));
         return;
     }

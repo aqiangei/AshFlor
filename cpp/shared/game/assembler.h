@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <vector>
 
 #include "shared/game/config.h"
 
@@ -14,6 +15,33 @@ inline constexpr bool assemblerAcceptsTier(Rarity tier, bool hourly) {
 inline constexpr double kBioAssemblerRotationMillis = 3600000.0;
 inline constexpr double kBioAssemblerCooldownMillis = 600000.0;
 inline constexpr std::uint8_t kAssemblerUnavailableRecipe = 255;
+
+inline constexpr double kAssemblerRecipeRefreshMillis = 10.0 * 60.0 * 1000.0;
+
+inline std::vector<std::uint8_t> availableAssemblyRecipes(
+        const MobConfig& config, const ContentRegistry& content, Rarity rarity) {
+    std::vector<std::uint8_t> result;
+    for (std::size_t i = 0; i < config.npc.recipes.size(); ++i) {
+        const auto& recipe = config.npc.recipes[i];
+        bool valid = true;
+        for (const auto& input : recipe.inputs)
+            valid = valid && petalComesAt(content.petal(input.petal), rarity);
+        for (const auto& output : recipe.outputs)
+            valid = valid && petalComesAt(content.petal(output.petal), recipe.outputRarity.value_or(rarity));
+        if (valid) result.push_back(static_cast<std::uint8_t>(i));
+    }
+    return result;
+}
+
+// The client preview and the live machine share the same tier filter and clock.
+inline double assemblyIntervalMillis(const MobConfig& config, Rarity rarity, std::size_t count) {
+    if (config.npc.hourlyRecipeSlots > 0) return kBioAssemblerRotationMillis;
+    if (config.id == "assembler" || config.id == "cyber_assembler") {
+        const std::size_t slots = ladderIndex(rarity) >= ladderIndex(Rarity::Ultra) ? 17 : 15;
+        if (count > slots) return kAssemblerRecipeRefreshMillis * slots / count;
+    }
+    return kAssemblerRecipeRefreshMillis;
+}
 
 inline double assemblerEpochMillis() {
     return std::chrono::duration<double, std::milli>(

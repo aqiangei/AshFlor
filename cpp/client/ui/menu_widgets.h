@@ -117,6 +117,8 @@ struct TooltipLine {
 Vec2 measureTooltip(const std::vector<TooltipLine>&, double minWidth = 0, double extraHeight = 0,
                     bool alt = false);
 
+Vec2 fitTooltipRows(std::vector<TooltipLine>& lines, double width, double height, bool alt);
+
 void showTimedHammerExpiry(std::vector<TooltipLine>& lines, const Profile& profile, int slot);
 
 /// Paints the box with its top-left at (x, y) and returns the content rect, so
@@ -130,6 +132,10 @@ Rect paintTooltip(Canvas&, double x, double y, const std::vector<TooltipLine>&,
 /// cursor: a box that follows the pointer slides around under it and covers
 /// the thing being read.
 Vec2 tooltipAnchor(Rect anchor, Vec2 size, double viewWidth, double viewHeight);
+
+/// Prefer the upper right, keeping the pressed cell clear when possible.
+Vec2 touchCardAnchor(Rect cell, Vec2 size, double width, double height);
+void paintTouchCard(Canvas&, Rect cell, const std::vector<TooltipLine>& lines, bool alt = false);
 
 /// The ordinary server reload after use or breakage. Equip delays and
 /// separate charge timers are measured independently.

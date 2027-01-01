@@ -298,6 +298,7 @@ Json accountDocument(const Account& account, const PlayerRecord* record) {
 /// Why the account row's `field` cannot be changed from the editor, or empty
 /// when it can. See the top of this file for each.
 std::string lockedFieldReason(const std::string& field) {
+    if (field == "loginModeration") return "Use the moderation commands to change account restrictions.";
     if (field == "password") {
         return "Use Set password: a password is stored hashed, never as typed.";
     }

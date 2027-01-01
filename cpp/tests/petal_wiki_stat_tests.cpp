@@ -1,3 +1,4 @@
+#include "client/ui/text.h"
 #include "test.h"
 #include "test_data.h"
 #include "client/ui/menu_widgets.h"
@@ -110,7 +111,7 @@ TEST(wiki_stat_rarity_exceptions_are_applied_to_real_runtime_stats) {
     CHECK(loadWikiStats());
     CHECK_EQ(content().petalStats(content().petalIndex("stinger"),Rarity::Super).count,5);
     CHECK_NEAR(content().petalStats(content().petalIndex("stinger"),Rarity::Super).health,1,1e-8);
-    CHECK_NEAR(content().petalStats(content().petalIndex("bone"),Rarity::Super).petalArmor,21870,1e-8);
+    CHECK_NEAR(content().petalStats(content().petalIndex("bone"),Rarity::Super).petalArmor,12.0 * 2187.0,1e-8);
     CHECK_NEAR(content().petalStats(content().petalIndex("cotton"),Rarity::Super).health,1458,1e-8);
     CHECK_NEAR(content().petalStats(content().petalIndex("shell"),Rarity::Super).shield,5103,1e-8);
     CHECK_NEAR(content().petalStats(content().petalIndex("iris"),Rarity::Super).poisonPerSecond,51030,1e-8);
@@ -161,5 +162,51 @@ TEST(hyper_mana_orb_tooltip_displays_the_actual_charge_time) {
         CHECK(std::any_of(badges.begin(), badges.end(), [&](const ui::TooltipBadge& badge) {
             return badge.icon == ui::TooltipIcon::Reload && badge.text.find(duration) != std::string::npos && badge.text.find(" + ") == std::string::npos;
         }));
+    }
+}
+
+TEST(board944_tooltip_wrap_never_reduces_readable_scale) {
+    CHECK(loadWikiStats());
+    std::string error;
+    CHECK(ui::Fonts::init(dataDir(), error));
+    const auto lang = ui::language();
+    int improved = 0, checked = 0;
+    for (auto language : {ui::Language::Zh, ui::Language::En}) {
+        ui::setLanguage(language);
+        for (auto size : {Vec2{344,624}, Vec2{624,344}}) {
+            auto scale = [&](Vec2 s) { return std::min({1.,size.x/s.x,size.y/s.y}); };
+            for (std::uint16_t i=0;i<content().petalCount();++i) {
+                auto original = ui::petalTooltipLines(i, Rarity::Unique, {}, 1.0);
+                for (bool alt : {false,true}) {
+                    auto lines = original;
+                    const double before = scale(ui::measureTooltip(lines,0,0,alt));
+                    const auto result = ui::fitTooltipRows(lines,size.x,size.y,alt);
+                    const double after = scale(ui::measureTooltip(lines,0,0,alt));
+                    CHECK(after >= before);
+                    CHECK(after * result.x <= size.x + 1e-6);
+                    CHECK(after * result.y <= size.y + 1e-6);
+                    improved += after > before;
+                    ++checked;
+                }
+            }
+        }
+    }
+    ui::setLanguage(lang);
+    std::fprintf(stderr,"improved %d / %d\n",improved,checked);
+    CHECK(improved > 0);
+}
+
+TEST(wiki_stat_touch_card_prefers_top_right_and_avoids_the_finger) {
+    for (Vec2 view : {Vec2{360, 640}, Vec2{640, 360}, Vec2{1024, 768}}) {
+        Vec2 size{220, 260};
+        auto card = ui::touchCardAnchor({10, 20, 44, 44}, size, view.x, view.y);
+        CHECK_EQ(card.x, view.x - 228);
+        CHECK_EQ(card.y, 8.0);
+        card = ui::touchCardAnchor({view.x - 54, 20, 44, 44}, size, view.x, view.y);
+        CHECK_EQ(card.x, 8.0);
+        CHECK_EQ(card.y, 8.0);
+        card = ui::touchCardAnchor({100, 100, 50, 50}, view - Vec2{16, 16}, view.x, view.y);
+        CHECK_EQ(card.x, 8.0);
+        CHECK_EQ(card.y, 8.0);
     }
 }

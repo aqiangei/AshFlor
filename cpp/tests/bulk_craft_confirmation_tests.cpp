@@ -1,3 +1,4 @@
+#include "client/ui/menus.h"
 #include <cmath>
 #include <SDL.h>
 
@@ -526,6 +527,36 @@ TEST(plinko_pipelines_drops_and_reveals_each_payout_at_its_own_landing) {
     CHECK_EQ(dropBytes(), 0u);
 }
 
+TEST(board_919_invites_preserve_open_panels) {
+    std::string loadError;
+    CHECK(loadContent(testsupport::dataDir(), loadError));
+    CHECK(ui::Fonts::init(testsupport::dataDir(), loadError));
+    NetClient client;
+    Window window;
+    std::string error;
+    CHECK(window.open(1000, 760, "Invite test", error, false));
+    MenuSystem menus;
+    SpriteCache sprites;
+    WorldRenderer renderer;
+    Canvas& canvas = window.canvas();
+    double now = 1;
+    for (auto panel : {MenuId::Crafting, MenuId::Settings, MenuId::Inventory}) {
+        menus.toggle(panel);
+        for (bool guild : {false, true}) {
+            auto& invite = client.squadInvite();
+            invite = {true, "inviter", guild, true, false, 1e12};
+            menus.render(canvas, window, client, sprites, renderer, now, 0.02);
+            now += 0.02;
+            CHECK(menus.open() == panel);
+            CHECK(!invite.justArrived);
+            CHECK(invite.waiting && !invite.dismissed);
+        }
+        menus.close();
+        CHECK(client.squadInvite().waiting);
+        client.clearSquadInvite();
+    }
+}
+
 TEST(board_4630_lobby_number_key_swaps_only_the_selected_loadout_slot) {
     Harness h("lobby-number", [](const std::string& path) {
         seedUser(path, "lobbyplayer", "Fixture42!");
@@ -698,6 +729,69 @@ TEST(unique_forge_catalog_checks_every_petal_in_batches) {
     }
 }
 
+TEST(unique_forge_titan_catalogue_quotes_missing_material_without_forging) {
+    const double cell = kTileSize;
+    const auto map = fixtureMap(24,24,fixtureDoor("spawn","Spawn",cell*12,cell*12,cell,cell,true,0.0),
+        std::string(),std::string(),{},{},{},fixtureNpc(cell*12,cell*12,"titan","unique"));
+    const auto dir = stageDataDir("empty-catalogue",{{"garden",map}});
+    Harness h("empty-catalogue", [](const std::string& path) {
+        seedUser(path, "cataloguesmith", "Fixture42!");
+
+    }, dir, 0);
+    NetClient client;
+    CHECK(h.ready && loginAs(h, client, "cataloguesmith", "Fixture42!"));
+
+    h.step(5,{&client});
+    client.joinGame(1280,720,"garden:spawn","cataloguesmith");
+    CHECK(h.stepUntil({&client},[&]{return client.status()==NetClient::Status::Playing;},200));
+    if (!h.ready) return;
+    Window window;
+    std::string error;
+    CHECK(window.open(800, 640, "Titan catalogue", error));
+    window.setDesignSize(800, 640);
+    SpriteCache sprites;
+    WorldRenderer renderer;
+    ClientSettings settings;
+    DragState drag;
+    TitanPanel panel;
+    MenuContext ctx{window.canvas(), window, client, sprites, renderer, settings, drag};
+    ctx.bounds = {95, 50, 610, 510};
+    const auto click = [&](int x, int y) {
+        SDL_Event move{};
+        move.type = SDL_MOUSEMOTION; move.motion.x = x; move.motion.y = y;
+        SDL_PushEvent(&move);
+        for (auto type : {SDL_MOUSEBUTTONDOWN, SDL_MOUSEBUTTONUP}) {
+            SDL_Event button{};
+            button.type = type; button.button.button = SDL_BUTTON_LEFT;
+            button.button.x = x; button.button.y = y;
+            SDL_PushEvent(&button);
+            window.pump();
+            ctx.timeSeconds += .016;
+            CHECK(panel.render(ctx));
+        }
+    };
+    const auto ward = content().petalIndex("pure_ward");
+    CHECK(panel.render(ctx));
+    click(220, 501); // Unique petals in the fourth group
+    click(400, 444);
+    SDL_Event input{};
+    input.type = SDL_TEXTINPUT;
+    SDL_strlcpy(input.text.text, "pure_ward", sizeof(input.text.text));
+    SDL_PushEvent(&input);
+    window.pump();
+    ctx.timeSeconds += .016;
+    CHECK(panel.render(ctx));
+    click(400, 505);
+    const auto key = ward | kZenithQuery;
+    CHECK(h.stepUntil({&client},[&]{return client.titanHolder(key)!=nullptr;},120));
+    CHECK_EQ(client.hyperInputCost(key), 5u);
+    click(400, 374);
+    click(400, 374);
+    h.step(15, {&client});
+    CHECK_EQ(client.profile().stackCount(ward, Rarity::Ascendant), 0u);
+    CHECK_EQ(client.profile().stackCount(ward, Rarity::Zenith), 0u);
+}
+
 TEST(unique_forge_titan_catalogue_selects_recipe_and_confirms_the_displayed_price) {
     const double cell = kTileSize;
     const auto map = fixtureMap(24,24,fixtureDoor("spawn","Spawn",cell*12,cell*12,cell,cell,true,0.0),
@@ -765,4 +859,21 @@ TEST(unique_forge_titan_catalogue_selects_recipe_and_confirms_the_displayed_pric
     h.step(15,{&client});
     CHECK_EQ(client.profile().stackCount(rose,Rarity::Zenith),1u);
     CHECK_EQ(client.profile().stackCount(rose,Rarity::Ascendant),6u);
+}
+
+TEST(board270200_absorb_settings) {
+    ClientSettings a,b;
+    const std::string path="board270200.settings";
+    a.craftBlacklist={"egg"};
+    a.absorbWhitelist={"leaf"};
+    a.absorbWhitelistEnabled=true;
+    a.absorbBlacklist={"root","magic_stick"};
+    CHECK(a.save(path)); CHECK(b.load(path)); CHECK(b.load(path));
+    CHECK(a.absorbBlacklist==b.absorbBlacklist);
+    CHECK(a.craftBlacklist==b.craftBlacklist);
+    CHECK(a.absorbWhitelist==b.absorbWhitelist);
+    a.absorbBlacklist.clear();
+    CHECK(a.save(path)); CHECK(b.load(path));
+    CHECK(b.absorbBlacklist.empty());
+    std::remove(path.c_str());
 }

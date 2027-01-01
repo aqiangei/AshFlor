@@ -698,6 +698,7 @@ private:
         bool wild = false;
         bool movesOnImpact = false;
         bool hostile = false;
+        bool peacefulBody = false;
         double capsuleHalfWidth = 0.0;
     };
     struct ShotPlan {

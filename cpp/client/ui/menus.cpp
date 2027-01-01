@@ -34,7 +34,12 @@ using namespace flix::ui;
 
 #ifdef __EMSCRIPTEN__
 EM_JS(int, flix_open_external_link, (const char* url), {
-    const opened = window.open(UTF8ToString(url), '_blank');
+    const link = UTF8ToString(url);
+    // Discord already occupies the first slot on narrow screens. Let touch
+    // users cancel an accidental tap without leaving the game.
+    if (link.startsWith('https://discord.gg/') && navigator.maxTouchPoints > 0 &&
+        !window.confirm('打开 Discord？ / Open Discord?')) return 0;
+    const opened = window.open(link, '_blank');
     if (!opened) return -1;
     opened.opener = null;
     return 0;
@@ -805,11 +810,13 @@ bool ClientSettings::load(const std::string& path) {
     // five-tab line wherever in the file the two are.
     bool sawChatTabs = false;
     craftBlacklist.clear();
+    absorbBlacklist.clear();
     absorbWhitelist.clear();
     absorbWhitelistEnabled = false;
     while (file >> key >> value) {
         const int number = std::atoi(value.c_str());
         if (key == "craftExclude") craftBlacklist.push_back(value);
+        else if (key == "absorbExclude") absorbBlacklist.push_back(value);
         else if (key == "absorbAllow") absorbWhitelist.push_back(value);
         else if (key == "absorbWhitelist") absorbWhitelistEnabled = number != 0;
         else if (key == "names") render.names = number != 0;
@@ -822,6 +829,7 @@ bool ClientSettings::load(const std::string& path) {
         else if (key == "hitboxes") render.hitboxes = number != 0;
         else if (key == "hideOtherPetals") render.hideOtherPetals = number != 0;
         else if (key == "hideOtherProjectiles") render.hideOtherProjectiles = number != 0;
+        else if (key == "hideOwnProjectiles") render.hideOwnProjectiles = number != 0;
         else if (key == "hideOwnPetals") render.hideOwnPetals = number != 0;
         else if (key == "mobDeathAnimation") render.mobDeathAnimation = number != 0;
         else if (key == "smoothImages") render.smoothImages = number != 0;
@@ -834,6 +842,8 @@ bool ClientSettings::load(const std::string& path) {
         else if (key == "simplifyCombatEffects") render.simplifyCombatEffects = number != 0;
         else if (key == "screenShake") render.screenShake = number != 0;
         else if (key == "chat") showChat = number != 0;
+        else if (key == "desktopChatPercent" && number >= 70 && number <= 140)
+            desktopChatScale = number / 100.0;
         else if (key == "hudPanelsCollapsed") hudPanelsCollapsed = number != 0;
         else if (key == "transparentMinimap") transparentMinimap = number != 0;
         else if (key == "chatTabs") {
@@ -946,6 +956,7 @@ bool ClientSettings::save(const std::string& path) const {
          << "hitboxes " << (render.hitboxes ? 1 : 0) << '\n'
          << "hideOtherPetals " << (render.hideOtherPetals ? 1 : 0) << '\n'
          << "hideOtherProjectiles " << (render.hideOtherProjectiles ? 1 : 0) << '\n'
+         << "hideOwnProjectiles " << (render.hideOwnProjectiles ? 1 : 0) << '\n'
          << "hideOwnPetals " << (render.hideOwnPetals ? 1 : 0) << '\n'
          << "mobDeathAnimation " << (render.mobDeathAnimation ? 1 : 0) << '\n'
          << "smoothImages " << (render.smoothImages ? 1 : 0) << '\n'
@@ -960,6 +971,7 @@ bool ClientSettings::save(const std::string& path) const {
          << "chat " << (showChat ? 1 : 0) << '\n'
          << "hudPanelsCollapsed " << (hudPanelsCollapsed ? 1 : 0) << '\n'
          << "transparentMinimap " << (transparentMinimap ? 1 : 0) << '\n'
+         << "desktopChatPercent " << static_cast<int>(desktopChatScale * 100 + 0.5) << '\n'
          << "chatTabs " << static_cast<int>(chatChannels) << '\n'
          << "stats " << (showStats ? 1 : 0) << '\n'
          << "detailedStats " << (showDetailedStats ? 1 : 0) << '\n'
@@ -1001,6 +1013,7 @@ bool ClientSettings::save(const std::string& path) const {
     // notifications, so a read mark older than that can never be asked about
     // again and would only grow this file forever. The tail is the newest.
     for (const auto& id : craftBlacklist) file << "craftExclude " << id << '\n';
+    for (const auto& id : absorbBlacklist) file << "absorbExclude " << id << '\n';
     if (absorbWhitelistEnabled) file << "absorbWhitelist 1\n";
     for (const auto& id : absorbWhitelist) file << "absorbAllow " << id << '\n';
     constexpr std::size_t kReadMarkCap = 1000;
@@ -1541,8 +1554,14 @@ void MenuSystem::drawIconStrip(Canvas& canvas, Window& window, double timeSecond
     // from the left edge, so it needs the final x before anything is drawn.
     double x = kTopIcon.inset;
     int columnCount = 0;
+    double topY = kTopIcon.inset;
+    const bool wrapStrip = canvas.height() >= 540 && canvas.height() > canvas.width();
     const auto placeTopIcon = [&](std::size_t at) {
-        stripRects_[at] = {x, kTopIcon.inset, kTopIcon.side, kTopIcon.side};
+        if (wrapStrip && x > kTopIcon.inset && x + kTopIcon.side + kTopIcon.inset > canvas.width()) {
+            x = kTopIcon.inset;
+            topY += kTopIcon.side + kTopIcon.gap;
+        }
+        stripRects_[at] = {x, topY, kTopIcon.side, kTopIcon.side};
         x += kTopIcon.side + kTopIcon.gap;
     };
     // Reserve space at the start of an overflowing row for leaving a run.
@@ -1559,7 +1578,9 @@ void MenuSystem::drawIconStrip(Canvas& canvas, Window& window, double timeSecond
         for (std::size_t at = 0; at < strip().size(); ++at) {
             const auto action = strip()[at].action;
             const bool quickLink = compact && (action == StripAction::Discord || action == StripAction::Feedback);
-            if (visible[at] && (quickLink || (pinExit && action == StripAction::Exit))) {
+            const bool pinAccount = compact && topRight + kTopIcon.inset > canvas.width() &&
+                                    strip()[at].menu == MenuId::Account;
+            if (visible[at] && (pinAccount || quickLink || (pinExit && action == StripAction::Exit))) {
                 placeTopIcon(at);
             }
         }
@@ -1568,8 +1589,7 @@ void MenuSystem::drawIconStrip(Canvas& canvas, Window& window, double timeSecond
         const auto at = static_cast<std::size_t>(i);
         if (!visible[at] || stripRects_[at].w > 0.0) continue;
         if (!strip()[at].topRow) { ++columnCount; continue; }
-        stripRects_[at] = {x, kTopIcon.inset, kTopIcon.side, kTopIcon.side};
-        x += kTopIcon.side + kTopIcon.gap;
+        placeTopIcon(at);
     }
     double y = canvas.height() - kColumnIcon.inset - columnCount * kColumnIcon.side -
                std::max(0, columnCount - 1) * kColumnIcon.gap;
@@ -1926,6 +1946,14 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
     const Profile& profile = net.profile();
     // Whether K or L (or mobile R long-press) is down this frame; see
     // presetBankShown_. Kept on loadoutPresetBank_ for the input pass.
+    // Temporary arena and Rift inventories cannot use account presets.
+    // Drop taps queued before crossing the portal and keep the reserve visible.
+    if (net.status() == NetClient::Status::Playing &&
+        (net.inRiftMap() || net.view().realm() == Realm::Arena)) {
+        presetBankShown_ = mobilePresetBank_ = mobilePresetConfirm_ = pendingPreset_ = -1;
+        pendingPresetSave_ = pendingPresetConfirm_ = false;
+        presetTapArmed_.fill(false);
+    }
     const int presetBank = inGame_ ? presetBankShown_ : mobilePresetBank_;
     const bool secondaryHidden = presetBank >= 0;
     const int visibleSlots = profile.loadoutSlotCount();
@@ -2447,7 +2475,7 @@ void MenuSystem::drawLoadoutBar(Canvas& canvas, Window& window, NetClient& net,
                                                   equippedPetalStats(registry, linked));
                 } else if (id == "magic_arctic_fission") {
                     showTarget = (!inGame_ || tile.health > 0.0) &&
-                                 magicFissionCanAffect(registry, modifier, linked);
+                                 showMagicFissionTarget(registry, modifier, linked);
                 } else if (arcticCombinationCanAffect(registry, modifier, linked)) {
                     showTarget = id == "arctic_fission" ||
                         (id == "arctic_fusion" && entry.slot + 2 < visibleSlots &&
@@ -3563,7 +3591,12 @@ void MenuSystem::renderOpenPanel(Canvas& canvas, Window& window, NetClient& net,
         case MenuId::Shop:        keepOpen = shop_.render(ctx); break;
         case MenuId::Skins:       keepOpen = skins_.render(ctx); break;
         case MenuId::Leaderboard: keepOpen = leaderboard_.render(ctx); break;
-        case MenuId::Settings:    keepOpen = settings_panel_.render(ctx); break;
+        case MenuId::Settings:
+            // The settings panel sees releases before the bar. Closing here
+            // would clear the active drag before the destination sees it.
+            keepOpen = settings_panel_.render(ctx) ||
+                       (drag_.source == DragState::Source::LoadoutSlot && !panelRect_.contains(ctx.mouse()));
+            break;
         case MenuId::Changelog:   keepOpen = changelog_.render(ctx); break;
         case MenuId::Notifications: keepOpen = notifications_.render(ctx); break;
         case MenuId::Guild:       keepOpen = guild_.render(ctx); break;
@@ -3648,10 +3681,8 @@ void MenuSystem::render(Canvas& canvas, Window& window, NetClient& net, const Sp
 
     guildInvitePending_ = net.guildInvite().waiting;
     shopBonusClaimable_ = net.dropBonusUpdatedAt > 0 && net.dropBonusNextClaim <= net.dropBonusUpdatedAt;
-    if (net.squadInvite().justArrived) {
-        net.squadInvite().justArrived = false;
-        if (open_ != MenuId::Crafting) close();
-    }
+    // Arrival is passive. Keep the active editor and any unfinished input.
+    net.squadInvite().justArrived = false;
     // `/admin db` is answered with an Open, which raises the editor the same
     // way: once per answer, over whatever was open.
     if (net.adminDb().openRequested) {
@@ -3736,6 +3767,15 @@ void MenuSystem::render(Canvas& canvas, Window& window, NetClient& net, const Sp
     } else if (slidesFromLeft(drawn_)) {
         // x = lerp(-50 - w, seat, open): florr's slide, in from the left.
         panelRect_ = panelBounds(drawn_, canvas.width(), canvas.height());
+        if (drawn_ == MenuId::Settings && !net.profile().loadout.empty() && !net.controllingFlower()) {
+            const bool classic = settings_.classicLoadoutBar;
+            const double barTop = inGame_
+                ? canvas.height() - inGameLoadoutBarHeight(classic, canvas.width(), net.profile().loadoutSlotCount())
+                : canvas.height() * 0.5 + titleLoadoutTopY(classic);
+            // Leave enough room for the scale slider on very short screens.
+            const double available = barTop - panelRect_.y - 10.0;
+            if (available >= 220.0) panelRect_.h = std::min(panelRect_.h, available);
+        }
         const double away = -kSlotCardClosedDrop - panelRect_.w;
         panelRect_.x = away + (panelRect_.x - away) * clamp(sideOpen_, 0.0, 1.0);
         if (drawn_ == MenuId::Shop) shop_.setSlide(sideOpen_, open_ != MenuId::Shop);
@@ -3769,6 +3809,7 @@ void MenuSystem::render(Canvas& canvas, Window& window, NetClient& net, const Sp
     const PanelLayer layer = panelLayer(drawn_, inGame_);
 
     if (layer == PanelLayer::Under) {
+        drawInviteToasts(canvas, window, net);
         const int beforePanel = canvasOpsMark();
         renderOpenPanel(canvas, window, net, sprites, renderer, timeSeconds, dt);
         opsPanel_ += canvasOpsMark() - beforePanel;
@@ -3808,7 +3849,9 @@ void MenuSystem::render(Canvas& canvas, Window& window, NetClient& net, const Sp
         const double flowerRadius = mine == net.view().entities().end() ? kPlayerBaseRadius : mine->second.radius;
         for(const auto& pair:net.view().entities()) {const auto& entity=pair.second;
             if(entity.kind!=net::EntityKind::Mob || entity.typeIndex>=content().mobCount())continue;
-            if(!content().mob(entity.typeIndex).dungeon.present)continue;
+            // A summoned mound shares its wild model but has no DungeonEntrance.
+            if ((entity.spawnFlags & net::SpawnIsPet) != 0 || entity.dead()) continue;
+            if (!content().mob(entity.typeIndex).dungeon.present) continue;
             if(distance(entity.targetPosition,net.view().self().position)<=dungeonEntryReach(content().mob(entity.typeIndex), entity.radius, flowerRadius))near=true;
         }
         if(near){const Rect entry{canvas.width()*.5-120.0,canvas.height()*.65,240,44};
@@ -3818,7 +3861,7 @@ void MenuSystem::render(Canvas& canvas, Window& window, NetClient& net, const Sp
         }
     }
     drawReleaseChip(canvas, window, net);
-    drawInviteToasts(canvas, window, net);
+    if (layer == PanelLayer::Over) drawInviteToasts(canvas, window, net);
     if (layer == PanelLayer::Over) {
         renderOpenPanel(canvas, window, net, sprites, renderer, timeSeconds, dt);
     }
@@ -3834,7 +3877,9 @@ void MenuSystem::render(Canvas& canvas, Window& window, NetClient& net, const Sp
 void MenuSystem::drawInviteToasts(Canvas& canvas, Window& window, NetClient& net) {
     squadInviteToastRect_ = {};
     const auto& invite = net.squadInvite();
-    if (!invite.waiting || invite.dismissed) return;
+    const double nowMillis = renderClockMillis();
+    if (!invite.waiting || invite.dismissed || invite.expired(nowMillis)) return;
+    const int seconds = invite.remainingSeconds(nowMillis);
 
     char detail[128];
     std::snprintf(detail, sizeof detail, tr(Msg::SquadInviteDetail), invite.fromUsername.c_str());
@@ -3856,7 +3901,14 @@ void MenuSystem::drawInviteToasts(Canvas& canvas, Window& window, NetClient& net
     const double y = stripBottom() + (releaseRect_.h > 0 ? releaseRect_.h + 8.0 : 0.0);
     const double x = std::max(kTopIcon.inset, reservedLeft());
 
-    const Rect box{x, y, kW, kH};
+    Rect box{x, y, kW, kH};
+    if (drawn_ == MenuId::Inventory && box.bottom() > panelRect_.y &&
+        box.y < panelRect_.bottom() && box.right() > panelRect_.x && box.x < panelRect_.right()) {
+        // Keep the bag in control on small screens. The pending invite
+        // becomes visible again when the bag is collapsed or closed.
+        box.x = panelRect_.right() + 8.0;
+        if (box.right() > canvas.width()) return;
+    }
     squadInviteToastRect_ = box;
     const bool underPanel = panelRect_.w > 0 && panelRect_.contains(mouse);
     const bool over = box.contains(mouse) && !underPanel;
@@ -3900,7 +3952,15 @@ void MenuSystem::drawInviteToasts(Canvas& canvas, Window& window, NetClient& net
     head.fill = kPaper;
     head.align = Align::Left;
     head.baseline = Baseline::Alphabetic;
-    text(canvas, title, textLeft, box.y + kPadY + 18.0, head);
+    const double titleY = box.y + kPadY + 18.0;
+    const double titleWidth = textRight - textLeft - (seconds > 0 ? 58.0 : 0.0);
+    text(canvas, ellipsize(title, head.size, titleWidth), textLeft, titleY, head);
+    if (seconds > 0) {
+        TextStyle timer = head;
+        timer.align = Align::Right;
+        timer.fill = seconds <= 5 ? 0xFFCA70u : 0x95DDFFu;
+        text(canvas, std::to_string(seconds) + trEnZh("s", "秒"), textRight, titleY, timer);
+    }
     TextStyle body = head;
     body.size = 13.0;
     body.fill = 0xCFC3B0u;
@@ -3994,7 +4054,11 @@ double MenuSystem::reservedLeft() const {
 }
 
 double MenuSystem::stripBottom() const {
-    return kTopIcon.inset + kTopIcon.side + kTopIcon.gap;
+    double bottom = kTopIcon.inset + kTopIcon.side;
+    for (std::size_t i = 0; i < stripRects_.size(); ++i)
+        if (strip()[i].topRow && stripRects_[i].w > 0)
+            bottom = std::max(bottom, stripRects_[i].y + stripRects_[i].h);
+    return bottom + kTopIcon.gap;
 }
 
 double MenuSystem::stripRight() const {

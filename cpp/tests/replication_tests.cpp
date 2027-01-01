@@ -206,16 +206,18 @@ TEST(split_mana_updates_privately_and_clears_on_merge) {
     const Entity main = fixture.viewer;
     const Entity parked = fixture.addPlayer("bob", {1100, 1000});
     fixture.world.add<ManaPool>(main, ManaPool{75, 100});
-    fixture.world.add<ManaPool>(parked, ManaPool{20, 100});
+    fixture.world.get<Transform>(parked).realm = Realm::Maze;
+    fixture.world.get<Health>(parked).current = 23;
     fixture.splitOther = parked;
     WorldView owner;
     fixture.tick(owner, 1, 1000);
     CHECK_EQ(owner.self().splitNetId, netIdOf(fixture.world, parked));
-    CHECK_NEAR(owner.self().splitMana, 20, 1e-6);
-    CHECK_NEAR(owner.self().splitMaxMana, 100, 1e-6);
+    CHECK_NEAR(owner.self().splitHealthRatio, .23, 1e-6);
+    CHECK_EQ(owner.self().splitRealm, 2);
+    CHECK_NEAR(owner.self().splitMaxMana, 0, 1e-6);
     CHECK_NEAR(owner.self().mana, 75, 1e-6);
 
-    fixture.world.get<ManaPool>(parked).current = 49;
+    fixture.world.add<ManaPool>(parked, ManaPool{49, 100});
     fixture.tick(owner, 2, 1050);
     CHECK_NEAR(owner.self().splitMana, 49, 1e-6);
 
@@ -227,10 +229,13 @@ TEST(split_mana_updates_privately_and_clears_on_merge) {
     CHECK_EQ(owner.self().splitNetId, netIdOf(fixture.world, main));
     CHECK_NEAR(owner.self().mana, 49, 1e-6);
     CHECK_NEAR(owner.self().splitMana, 75, 1e-6);
+    CHECK_NEAR(owner.self().splitHealthRatio, 1, 1e-6);
+    CHECK_EQ(owner.self().splitRealm, 0);
 
     fixture.splitOther = NULL_ENTITY;
     fixture.tick(owner, 4, 1150);
     CHECK_EQ(owner.self().splitNetId, 0u);
+    CHECK_NEAR(owner.self().splitHealthRatio, 0, 1e-6);
     CHECK_NEAR(owner.self().splitMaxMana, 0, 1e-6);
 
     fixture.viewer = fixture.addPlayer("carol", {1200, 1000});
@@ -2666,6 +2671,7 @@ TEST(another_players_petals_pets_and_shots_are_marked_as_theirs) {
     const Entity myPetal = addOwnedPetal(f, f.viewer, {1020, 1000});
     const Entity herPet = addPet(f, alice, {1100, 1060});
     const Entity myPet = addPet(f, f.viewer, {1000, 1060});
+    const Entity myDirect = addShot(f, f.viewer, f.viewer, Team::Players, {1100, 1080});
     const Entity herShot = addShot(f, alice, alice, Team::Players, {1150, 1000});
     const Entity herPetsShot = addShot(f, herPet, alice, Team::Players, {1150, 1040});
     const Entity myPetsShot = addShot(f, myPet, f.viewer, Team::Players, {1050, 1040});
@@ -2699,6 +2705,17 @@ TEST(another_players_petals_pets_and_shots_are_marked_as_theirs) {
         return renderer.hiddenByOptions(client.entities().at(netIdOf(f.world, e)));
     };
     CHECK(!hidden(herShot) && !hidden(herPetsShot));
+    CHECK(!hidden(myDirect));
+    renderer.options.hideOwnProjectiles = true;
+    CHECK(hidden(myDirect));
+    CHECK(!hidden(myPetsShot) && !hidden(myPetal) && !hidden(wildShot));
+    CHECK(!hidden(herShot) && !hidden(herPetsShot));
+    renderer.options.hideOtherProjectiles = true;
+    CHECK(hidden(myDirect) && hidden(herShot) && hidden(herPetsShot));
+    CHECK(!hidden(myPetsShot) && !hidden(wildShot) && !hidden(myPetal));
+    CHECK(!client.entities().at(netIdOf(f.world, myDirect)).isLoosePetal());
+    renderer.options.hideOwnProjectiles = false;
+    CHECK(!hidden(myDirect));
     renderer.options.hideOtherProjectiles = true;
     CHECK(hidden(herShot) && hidden(herPetsShot));
     CHECK(!hidden(herPetal) && !hidden(herPet));
@@ -2983,18 +3000,23 @@ TEST(petal_catalog_chinese_names_and_pterodactyl_copy_agree) {
         CHECK_EQ(ui::petalNameTr(petal.id, petal.name.c_str()), name);
     }
     const std::string id = "jurassic_pteranodon_egg";
-    CHECK_EQ(std::string(ui::petalNameZh(id)), "翼龙蛋");
-    CHECK_EQ(std::string(ui::petalDescTr(id, "")), "孵化出翼龙协助战斗。");
-    CHECK_EQ(std::string(ui::mobNameTr("jurassic_pteranodon", "")), "翼龙");
+    CHECK_EQ(std::string(ui::petalNameZh(id)), "赤帆翼龙蛋");
+    CHECK_EQ(std::string(ui::petalDescTr(id, "")), "孵化出赤帆翼龙协助战斗。");
+    CHECK_EQ(std::string(ui::mobNameTr("jurassic_pteranodon", "")), "赤帆翼龙");
     CHECK(std::string(ui::petalSearchAliases(id)).find("翼手龙蛋") != std::string::npos);
     CHECK_EQ(std::string(ui::petalNameZh("waterspout_spray")), "水雾弹");
     CHECK(ui::localizeChatText(
-        "<b data-pickup='jurassic_pteranodon_egg' style=\"color: #ff00ff;\">An Apex Pterodactyl Egg has been collected by @tester!</b>")
-        .find("Apex 翼龙蛋") != std::string::npos);
+        "<b data-pickup='jurassic_pteranodon_egg' style=\"color: #ff00ff;\">An Apex Cindersail Pteranodon Egg has been collected by <span style=\"color: #00ff00;\">@tester</span>!</b>")
+        .find("Apex 赤帆翼龙蛋") != std::string::npos);
+    CHECK_EQ(std::string(ui::petalNameZh("amethyst")), "熔洞紫晶");
+    CHECK_EQ(std::string(ui::petalNameZh("arctic_amethyst")), "霜脉紫晶");
     ui::setLanguage(ui::Language::En);
-    CHECK_EQ(std::string(ui::petalNameTr(id, "Pterodactyl Egg")), "Pterodactyl Egg");
-    CHECK_EQ(std::string(ui::petalNameTr("amethyst", "Amethyst")), "Amethyst");
-    CHECK_EQ(std::string(ui::petalNameTr("arctic_amethyst", "Amethyst")), "Arctic Amethyst");
+    CHECK_EQ(std::string(ui::petalNameTr(id, "Cindersail Pteranodon Egg")), "Cindersail Pteranodon Egg");
+    for (const auto* key : {"amethyst", "arctic_amethyst"}) {
+        const auto& cfg = content().petal(content().petalIndex(key));
+        const std::string expected = cfg.id == "amethyst" ? "Cavern Amethyst" : "Frost Amethyst";
+        CHECK_EQ(std::string(ui::petalNameTr(cfg.id, cfg.name.c_str())), expected);
+    }
     ui::setLanguage(old);
 }
 

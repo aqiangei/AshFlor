@@ -104,3 +104,33 @@ TEST(assembler_rotation_does_not_offer_petals_missing_at_the_machine_rarity){
         }
     }
 }
+
+TEST(factory_preview_matches_live_permanent_hyper_and_apex_rotations) {
+    for (auto tier : {Rarity::PermanentHyper, Rarity::Ascendant}) {
+        World w;
+        Terrain terrain;
+        NpcSystem npcs;
+        NetIdAllocator ids;
+        npcs.netIds = &ids;
+        const auto id = data().mobIndex("assembler");
+        const auto& config = data().mob(id);
+        const auto cycle = availableAssemblyRecipes(config, data(), tier);
+        CHECK(cycle.size() > 1);
+        auto e = npcs.spawnNpc(w, terrain, data(), id, tier, {1000,1000}, Realm::Overworld, 0);
+        const auto start = std::find(cycle.begin(), cycle.end(), w.get<Npc>(e).recipe);
+        CHECK(start != cycle.end());
+        if (start == cycle.end()) return;
+        const double step = assemblyIntervalMillis(config, tier, cycle.size());
+        for (std::size_t i = 1; i <= cycle.size(); ++i) {
+            const auto expected = cycle[(start - cycle.begin() + i) % cycle.size()];
+            const auto state = w.get<Npc>(e);
+            CHECK_EQ(state.nextRecipe, expected);
+            CHECK_NEAR(state.recipeRefreshAtMillis, i * step, 1e-5);
+            npcs.run(w, terrain, data(), {}, state.recipeRefreshAtMillis);
+            e = machine(w);
+            CHECK(e != NULL_ENTITY);
+            if (e == NULL_ENTITY) return;
+            CHECK_EQ(w.get<Npc>(e).recipe, expected);
+        }
+    }
+}

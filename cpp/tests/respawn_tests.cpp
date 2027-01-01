@@ -16,8 +16,11 @@ TEST(ant_hell_respawn_keeps_death_realm_and_position_even_if_corpse_is_removed) 
     std::string error;
     CHECK(server.start(config, error));
     if (!error.empty()) return;
-    net::Connection connection(-1, 81, "127.0.0.1");
-    server.onConnect(connection);
+    net::Dialer dialer;
+    auto* accepted = testsupport::GameServerPeer::acceptLoopback(server, dialer, config.port);
+    CHECK(accepted != nullptr);
+    if (!accepted) return;
+    auto& connection = *accepted;
     const auto deliver = [&](ByteWriter& w) {
         ByteReader reader(w.data(), w.size());
         server.onMessage(connection, reader);
@@ -40,7 +43,7 @@ TEST(ant_hell_respawn_keeps_death_realm_and_position_even_if_corpse_is_removed) 
         Entity found = NULL_ENTITY;
         Query<PlayerTag, PlayerAccount> players{server.world()};
         players.each([&](Entity e, PlayerTag&, PlayerAccount& a) {
-            if (a.connection == 81) found = e;
+            if (a.connection == connection.id()) found = e;
         });
         return found;
     };

@@ -196,6 +196,8 @@ constexpr GardnIcon kGardnIcon[] = {
     {"stick",              27,   15,  0,       0,     1},
     {"mysterious_stick",   27,   15,  0,       0,     1},
     {"stinger",          15.5,    7,  0,       0,     1},
+    {"blood_stinger",    15.5,    7,  0,       0,     1},
+    {"magic_blood_stinger", 15.5, 7,  0,       0,     1},
     // gardn's drawing of this one hard-codes `ctx.scale(0.5)` and ignores the
     // radius, so its picture is a 10.75-unit speck -- the one place the
     // measurement does not transfer. Sized from the radius like every other
@@ -290,7 +292,7 @@ double fallbackIconTilt(std::string_view id) {
 /// art is taken to fill its box.
 ClusterShape clusterShape(const SpriteCache* sprites, std::uint16_t petalIndex, double sizeStat,
                           int count) {
-    if (veilCard(petalIndex)) {
+    if (veilCard(petalIndex) && content().petal(petalIndex).id != "magic_blood_stinger") {
         // World-only magic enlargement and legacy sprite angles must not
         // push the new silhouettes onto the rim or the name below them.
         ClusterShape card;
@@ -392,6 +394,85 @@ ClusterShape clusterShape(const SpriteCache* sprites, std::uint16_t petalIndex, 
 /// instead of ticking round at a constant rate.
 double smootherStep(double t) {
     return t * t * t * (t * (6.0 * t - 15.0) + 10.0);
+}
+
+// A translucent bevel keeps the rarity colour visible through the magic rim.
+// The light comes from above the tile, just like the highlight on its face.
+constexpr double kMagicPlateRadius = 6.3;
+
+void paintMagicRim(Canvas& canvas) {
+    canvas.beginPath();
+    canvas.roundRect(-27.5f, -27.5f, 55, 55, 3.8f);
+    canvas.setLineWidth(5.0f);
+    setStroke(canvas, 0x33507Au, 0.49);
+    canvas.stroke();
+
+    canvas.beginPath();
+    canvas.roundRect(-25.3f, -25.3f, 50.6f, 50.6f, 1.6f);
+    canvas.setLineWidth(1.2f);
+    setStroke(canvas, 0x101B43u, 0.26);
+    canvas.stroke();
+
+    // Reflected light on the lip fades into the sides as the curve turns.
+    canvas.beginPath();
+    canvas.moveTo(-28.5f, 10);
+    canvas.lineTo(-28.5f, -23);
+    canvas.quadraticCurveTo(-28.5f, -28.5f, -23, -28.5f);
+    canvas.lineTo(23, -28.5f);
+    canvas.quadraticCurveTo(28.5f, -28.5f, 28.5f, -23);
+    canvas.lineTo(28.5f, -7);
+    canvas.lineTo(27.5f, -23);
+    canvas.quadraticCurveTo(27.5f, -27, 23, -27);
+    canvas.quadraticCurveTo(6, -27.9f, -23, -26.6f);
+    canvas.quadraticCurveTo(-27, -27, -27, -23);
+    canvas.closePath();
+    setFill(canvas, 0xC4F9FFu, 0.52);
+    canvas.fill();
+
+    canvas.beginPath();
+    canvas.moveTo(-28, -18);
+    canvas.quadraticCurveTo(-28.6f, -28.6f, -22, -28);
+    canvas.lineTo(-10, -28);
+    canvas.lineTo(-22, -26.6f);
+    canvas.quadraticCurveTo(-27, -26.8f, -28, -18);
+    setFill(canvas, 0xE4FCFFu, 0.69);
+    canvas.fill();
+
+    canvas.beginPath();
+    canvas.moveTo(-28.5f, 14);
+    canvas.lineTo(-28.5f, 23);
+    canvas.quadraticCurveTo(-28.5f, 28.5f, -23, 28.5f);
+    canvas.lineTo(23, 28.5f);
+    canvas.quadraticCurveTo(28.5f, 28.5f, 28.5f, 23);
+    canvas.lineTo(28.5f, 0);
+    canvas.lineTo(27, 23);
+    canvas.quadraticCurveTo(27, 27, 23, 27);
+    canvas.lineTo(-23, 27);
+    canvas.quadraticCurveTo(-27.5f, 27, -27.5f, 23);
+    canvas.closePath();
+    setFill(canvas, 0x151836u, 0.24);
+    canvas.fill();
+}
+
+void drawMagicRim(Canvas& canvas, bool greyed) {
+    // One transparent overlay for every rarity and slot size. Preserve the
+    // caller's alpha during drags and fades.
+    static const Canvas rim = [] {
+        Canvas layer = Canvas::createVirtual(180, 180);
+        if (layer.canDraw()) {
+            layer.translate(90, 90);
+            layer.scale(3, 3);
+            paintMagicRim(layer);
+        }
+        return layer;
+    }();
+    if (greyed) {
+        canvas.save();
+        canvas.setGlobalAlpha(canvas.globalAlpha() * 0.45f);
+    }
+    if (rim.canDraw()) canvas.drawCanvas(rim, -30, -30, 60, 60);
+    else paintMagicRim(canvas);
+    if (greyed) canvas.restore();
 }
 
 } // namespace
@@ -525,7 +606,7 @@ void drawPetalCluster(Canvas& canvas, const SpriteCache& sprites, std::uint16_t 
     const bool canFan = drawCount == 2 || (equipmentFan && drawCount > 1);
     const bool polygon = drawCount >= 3 &&
         (iconId == "stinger" || iconId == "magic_stinger" ||
-         iconId == "blood_stinger" || iconId == "triangle");
+         iconId == "blood_stinger" || iconId == "magic_blood_stinger" || iconId == "triangle");
     const Vec2 extent = canFan || polygon ? sprites.petalExtent(petalIndex) : Vec2{1.0, 1.0};
     const bool slender = std::max(extent.x, extent.y) >= 1.4 * std::min(extent.x, extent.y);
     const bool fan = drawCount == 2 || (canFan && !polygon && (egg || beetleEgg || battery || slender));
@@ -549,7 +630,7 @@ void drawPetalCluster(Canvas& canvas, const SpriteCache& sprites, std::uint16_t 
     double fit = shape.shrink;
     const double clusterDiameter = (shape.ring * 2.0 + shape.diameter) * fit;
     if (maxDiameter > 0 && clusterDiameter > maxDiameter) fit *= maxDiameter / clusterDiameter;
-    if (iconId == "blood_stinger") fit *= 0.85;
+
 
     const double diameter = shape.diameter * fit;
     const double ring = shape.ring * fit;
@@ -724,28 +805,12 @@ void drawItemTile(Canvas& canvas, const SpriteCache& sprites, Rect rect, const I
     }
 
     setFill(canvas, border);
-    // Apex's outer curve shares the magic rim's corner centre: the rim is
-    // inset by 2.5 design units, with a radius of 3 at its centreline.
-    const double plateRadius = tile.rarity == Rarity::Ascendant ? kPlateRadius + 2.5 : kPlateRadius;
+    const double plateRadius = magic ? kMagicPlateRadius : tile.rarity == Rarity::Ascendant ? kPlateRadius + 2.5 : kPlateRadius;
     canvas.beginPath();
     canvas.roundRect(static_cast<float>(-kPlateSide * 0.5), static_cast<float>(-kPlateSide * 0.5),
                      static_cast<float>(kPlateSide), static_cast<float>(kPlateSide),
                      static_cast<float>(plateRadius));
     canvas.fill();
-    if (magic) {
-        // Keep the outer edge and the face in the rarity colour. The blue
-        // band lives in the rim where the reload sweep cannot cover it.
-        constexpr float inset = 2.5f;
-        constexpr float rimSide = kPlateSide - 2.0f * inset;
-        canvas.beginPath();
-        canvas.roundRect(-rimSide * 0.5f, -rimSide * 0.5f, rimSide, rimSide, kPlateRadius);
-        canvas.setLineWidth(3.25f);
-        setStroke(canvas, greyed ? 0x284D73u : 0x123F86u);
-        canvas.stroke();
-        canvas.setLineWidth(1.6f);
-        setStroke(canvas, greyed ? 0x85B6D5u : 0x74DDFFu);
-        canvas.stroke();
-    }
     // The face drains downward as the petal loses health, uncovering the plate
     // that is already under it -- so a full tile is the flat rarity square it
     // has always been, and a dead one is the plate's darker shade all through.
@@ -854,8 +919,17 @@ void drawItemTile(Canvas& canvas, const SpriteCache& sprites, Rect rect, const I
                 drawRollingDice(canvas,tile.diceFace,tile.timeSeconds,iconCap*(diceCount>1?.42:.72));
                 canvas.restore();
             }
-        } else drawPetalCluster(canvas, sprites, tile.petalIndex, tile.rarity, stats.size, copies,
-                         0.0, 0.0, iconCap, tile.timeSeconds, facesInward, tile.loadoutSlot >= 0);
+        } else {
+            // Card-only adjustment. Preserve multi-petal layouts and the face clip.
+            double zoom = 1.0;
+            if (copies == 1) {
+                if (config.id == "magic_stinger") zoom = 1.55;
+                if (config.id == "square" || config.id == "dark_mark") zoom = 1.20;
+            }
+            canvas.scale(float(zoom), float(zoom));
+            drawPetalCluster(canvas, sprites, tile.petalIndex, tile.rarity, stats.size, copies,
+                             0.0, 0.0, iconCap / zoom, tile.timeSeconds, facesInward, tile.loadoutSlot >= 0);
+        }
         canvas.setColorTint(outerTint);
         canvas.restore();
     }
@@ -885,6 +959,8 @@ void drawItemTile(Canvas& canvas, const SpriteCache& sprites, Rect rect, const I
     }
 
     canvas.restore();  // unclip
+
+    if (magic) drawMagicRim(canvas, greyed);
 
     if (arcticFission) {
         // A snowflake distinguishes the Arctic branch even on blue rarities

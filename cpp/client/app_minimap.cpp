@@ -174,6 +174,7 @@ constexpr std::uint32_t playerMapDotColor(MapLabelPriority priority) {
     switch (priority) {
     case MapLabelPriority::Squad: return 0xFF69B4u;
     case MapLabelPriority::Guild: return 0x419BFFu;
+    case MapLabelPriority::Player: return 0xFFF5CEu;
     default: return kInk;
     }
 }
@@ -522,6 +523,10 @@ bool App::canShowMinimap() const {
     return !map || map->showsMinimap() || (map->biome() == "pyramid" && net_.pyramidMapRevealed);
 }
 
+static double mapOffsetAfterZoom(double offset, double pointer, double ratio, double extra) {
+    return std::clamp(pointer + (offset - pointer) * ratio, -extra, 0.0);
+}
+
 Rect App::minimapBounds(bool expanded) const {
     const double w = window_.width();
     const double h = window_.height();
@@ -589,6 +594,27 @@ void App::updateMinimapControls() {
     const bool close = minimapExpanded_ && window_.mousePressed(MouseButton::Left) &&
         minimapCloseBounds().contains(mouse) && !tutorial_.capturesMouse(mouse);
     const Rect map = minimapBounds(minimapExpanded_);
+    if (minimapExpanded_ && !chatOpen_ && !close && !key) {
+        const bool inside = map.contains(mouse) && !tutorial_.capturesMouse(mouse);
+        if (inside && window_.wheelDelta() != 0) {
+            const double old = mapMagnification_;
+            mapMagnification_ = std::clamp(old * std::pow(1.25, window_.wheelDelta()), 1.0, 4.0);
+            const double extra = map.w * (mapMagnification_ - 1.0);
+            mapOffset_.x = mapOffsetAfterZoom(mapOffset_.x, mouse.x-map.x, mapMagnification_/old, extra);
+            mapOffset_.y = mapOffsetAfterZoom(mapOffset_.y, mouse.y-map.y, mapMagnification_/old, extra);
+            mapDragging_ = false;
+        }
+        if (inside && window_.mousePressed(MouseButton::Left) && mapMagnification_ > 1.0) {
+            mapDragging_ = true;
+            mapDragAnchor_ = mouse - mapOffset_;
+        }
+        if (!window_.mouseDown(MouseButton::Left)) mapDragging_ = false;
+        if (mapDragging_) {
+            const double extra = map.w * (mapMagnification_ - 1.0);
+            mapOffset_.x = std::clamp(mouse.x - mapDragAnchor_.x, -extra, 0.0);
+            mapOffset_.y = std::clamp(mouse.y - mapDragAnchor_.y, -extra, 0.0);
+        }
+    }
     const auto& touches = window_.touchEvents();
     const bool tap = !chatOpen_ && std::any_of(touches.begin(), touches.end(), [&](const TouchEvent& event) {
         if (event.phase != TouchPhase::Began) return false;
@@ -598,6 +624,9 @@ void App::updateMinimapControls() {
     });
     if (key || tap || close) {
         minimapExpanded_ = !minimapExpanded_;
+        mapMagnification_ = 1.0;
+        mapOffset_ = {};
+        mapDragging_ = false;
         minimapControlUsed_ = true;
     }
 }
@@ -631,7 +660,14 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
         return;
     }
     if (!canShowMinimap()) return;
-    const Rect box = minimapBounds(expanded);
+    const Rect viewport = minimapBounds(expanded);
+    Rect box = viewport;
+    if (expanded) {
+        box.x += mapOffset_.x;
+        box.y += mapOffset_.y;
+        box.w *= mapMagnification_;
+        box.h *= mapMagnification_;
+    }
     const bool transparent = !expanded && menus_.settings().transparentMinimap;
     if (expanded) {
         setFill(canvas, 0x10151Bu, 0.72);
@@ -645,6 +681,10 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
         drawMazeMinimap(canvas, box, transparent);
         return;
     }
+    canvas.save();
+    canvas.beginPath();
+    canvas.rect(viewport.x, viewport.y, viewport.w, viewport.h);
+    canvas.clip();
     const double x = box.x;
     const double y = box.y;
     const double side = box.w;
@@ -704,6 +744,13 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
         minimapPortalLanguage_ = ui::language();
         if (map) {
             for (const auto& element : map->elements()) {
+                // The damage trial starts only at the fixed Apex dummy.
+                if (element.kind == MapElementKind::Npc && element.npcId == "target_dummy" &&
+                    element.npcRarity == Rarity::Ascendant && !element.npcRoams() && !element.npcEveryRarity) {
+                    minimapPortals_.push_back({element.centre(), trEnZh("Apex dummy", "Apex 木桩"),
+                                               false, false, true});
+                    continue;
+                }
                 if (element.kind != MapElementKind::Teleporter || element.targetMap.empty()) continue;
                 if (element.padId == "rift") {
                     minimapPortals_.push_back({element.centre(), "", true, false});
@@ -731,7 +778,10 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
         }
     }
     for (const auto& portal : minimapPortals_) {
-        if (portal.rift) {
+        if (portal.practice) {
+            dot(portal.centre, expanded ? 5.0 : 3.5, 0xFF914Au, true,
+                expanded ? portal.name : "", MapLabelPriority::Zone);
+        } else if (portal.rift) {
             const bool open = net_.riftOpen();
             dot(portal.centre, open ? 5.0 : 4.0, open ? 0xDAA7FFu : 0xA6A8B0u, true,
                 riftEntranceMinimapLabel(open), MapLabelPriority::RiftEntrance);
@@ -757,7 +807,7 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
         const bool squadmate = squad.contains(entity.netId);
         const std::string label = playerPolicy.label(entity.name, squadmate);
         const auto priority = playerLabelPriority(net_.guild(), entity.guildName, squadmate, !playerPolicy.inRift);
-        dot(entity.position, 4.0, playerMapDotColor(priority), squadmate, label, priority);
+        dot(entity.position, 4.0, playerMapDotColor(priority), true, label, priority);
     }
     const std::string selfName =
         net_.profile().username.empty() ? std::string(tr(Msg::You)) : net_.profile().username;
@@ -770,7 +820,7 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
         const std::string markerLabel=row.name+(projected?(ui::language()==ui::Language::Zh?"（白蚁丘内）":" (inside mound)"):"");
         const bool squadmate = squad.contains(row.bodyNetId);
         const auto priority = playerLabelPriority(net_.guild(), row.guild, squadmate);
-        dot(at, 4.0, playerMapDotColor(priority), squadmate, markerLabel, priority);
+        dot(at, 4.0, playerMapDotColor(priority), true, markerLabel, priority);
     }
     // Keep squadmates above unrelated dots from either position stream.
     for (const auto& marker : squadDots) paintMapDot(canvas, marker);
@@ -819,6 +869,7 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
     canvas.stroke();
     canvas.restore();
 
+    canvas.restore();
     // The caption names the MAP, because the map is what the corner shows.
     // It used to name the biome of the section under the flower, which is what
     // the reference captioned a one-ninth-of-the-world minimap with; there are
@@ -852,11 +903,11 @@ void App::drawMinimap(Canvas& canvas, bool expanded) {
                 const int surface = net_.terrain().groveSurface(me, realm);
                 const char* name = trEnZh(zone->en, zone->zh);
                 text(canvas, surface ? trEnZh(name, canopy::label(surface)) : name,
-                     x + side * 0.5, y + side + 18.0, caption);
+                     viewport.x + viewport.w * 0.5, viewport.bottom() + 18.0, caption);
                 return;
             }
         }
-        text(canvas, localized, x + side * 0.5, y + side + 18.0, caption);
+        text(canvas, localized, viewport.x + viewport.w * 0.5, viewport.bottom() + 18.0, caption);
     }
 }
 
@@ -876,6 +927,12 @@ double rosterLocationWidth(Canvas& canvas, const std::string& location,
     return std::min(textWidth(canvas, location, textSize) + 2.0, rowWidth - identityMinimum);
 }
 } // namespace
+
+static int playersOnCurrentMap(const std::vector<NetClient::OnlineRosterEntry>& roster, Realm realm) {
+    return static_cast<int>(std::count_if(roster.begin(), roster.end(), [realm](const auto& row) {
+        return row.sameShard && row.placed && row.realm == static_cast<std::uint8_t>(realm);
+    }));
+}
 
 void App::drawOnlineRoster(Canvas& canvas) {
     onlineRosterBox_ = {};
@@ -943,8 +1000,13 @@ void App::drawOnlineRoster(Canvas& canvas) {
     header.fill = kPaper;
     header.align = Align::Left;
     header.baseline = Baseline::Middle;
-    const std::string title =
-        std::string(tr(Msg::Online)) + " " + std::to_string(roster.size());
+    std::string title = std::string(tr(Msg::Online)) + " " + std::to_string(roster.size());
+    const auto realm = net_.view().realm();
+    const auto* maps = renderer_.worldMaps();
+    if (maps && net_.riftStanding() == 0 && realm != Realm::Arena &&
+        minimapPlayerPolicy(maps->forRealm(realm)).allowsRosterMarkers()) {
+        title += (zh ? "  ·  本图 " : "  ·  On map ") + std::to_string(playersOnCurrentMap(roster, realm));
+    }
     text(canvas, title, x + 8.0, y + kRosterHeader * 0.5, header);
 
     const double listTop = y + kRosterHeader;
@@ -1013,6 +1075,7 @@ void App::drawOnlineRoster(Canvas& canvas) {
         const double badgeWidth = entry.shard ? 42.0 : 0.0;
         const double rowWidth = rows.w - 14.0 - badgeWidth;
         constexpr double columnGap = 8.0;
+        locationLabel = std::to_string(entry.locationCount) + " · " + locationLabel;
         const double locationWidth = rosterLocationWidth(canvas, locationLabel, rowStyle.size, rowWidth);
         const double identityWidth = std::max(0.0, rowWidth - locationWidth - columnGap);
         text(canvas, ellipsize(line, rowStyle.size, identityWidth), rows.x + 7.0, cy, rowStyle);
@@ -1117,6 +1180,11 @@ void App::drawMazeMinimap(Canvas& canvas, const Rect& box, bool transparent) {
     if (!(size > 0.0)) return;
     const double scale = side / size;
 
+    const Rect viewport = minimapBounds(minimapExpanded_);
+    canvas.save();
+    canvas.beginPath();
+    canvas.rect(viewport.x, viewport.y, viewport.w, viewport.h);
+    canvas.clip();
     if (const Canvas* baked = mazeMinimapStatic())
         paintMinimapTerrain(canvas, *baked, box, transparent);
 
@@ -1145,7 +1213,7 @@ void App::drawMazeMinimap(Canvas& canvas, const Rect& box, bool transparent) {
         const std::string label =
             entity.name.empty() ? std::string(tr(Msg::Flower)) : entity.name;
         const auto priority = playerLabelPriority(net_.guild(), entity.guildName, squadmate);
-        dot(entity.position, 4.0, playerMapDotColor(priority), squadmate, label, priority);
+        dot(entity.position, 4.0, playerMapDotColor(priority), true, label, priority);
     }
     const std::string selfName =
         net_.profile().username.empty() ? std::string(tr(Msg::You)) : net_.profile().username;
@@ -1156,7 +1224,7 @@ void App::drawMazeMinimap(Canvas& canvas, const Rect& box, bool transparent) {
         const Vec2 at{row.x, row.y};
         const bool squadmate = squad.contains(row.bodyNetId);
         const auto priority = playerLabelPriority(net_.guild(), row.guild, squadmate);
-        dot(at, 4.0, playerMapDotColor(priority), squadmate, row.name, priority);
+        dot(at, 4.0, playerMapDotColor(priority), true, row.name, priority);
     }
     for (const auto& marker : squadDots) paintMapDot(canvas, marker);
     dot(net_.view().selfDrawnPosition(), 3.0, 0x0000FFu, true, selfName, MapLabelPriority::Self);
@@ -1173,12 +1241,13 @@ void App::drawMazeMinimap(Canvas& canvas, const Rect& box, bool transparent) {
     canvas.stroke();
     canvas.restore();
 
+    canvas.restore();
     TextStyle caption;
     caption.size = 14.0;
     caption.align = Align::Centre;
     caption.baseline = Baseline::Alphabetic;
     text(canvas, std::string("Maze \xE2\x80\x94 ") + mazeBiomeLabel(maze.biome()),
-         x + side * 0.5, y + side + 18.0, caption);
+         viewport.x + viewport.w * 0.5, viewport.bottom() + 18.0, caption);
 }
 
 void App::drawArenaLeaderboard(Canvas& canvas) {

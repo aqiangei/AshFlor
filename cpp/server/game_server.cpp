@@ -10,6 +10,7 @@
 #include "server/practice_board.h"
 #include "server/daily_drop_bonus.h"
 #include "server/game_server.h"
+#include "server/moderation.h"
 #include "server/achievements.h"
 #include "shared/game/shop.h"
 #include "shared/game/assembler.h"
@@ -68,6 +69,8 @@
 #include "shared/game/skin_format.h"
 #include "shared/game/skin_likeness.h"
 #include "shared/game/skills.h"
+
+#include "server/orb_filter.h"
 
 namespace flix {
 
@@ -692,12 +695,12 @@ Json transferableProgress(const PlayerRecord& record) {
     for (const char* field : {"totalXP", "stars", "inventory", "mobKills", "loadout",
             "loadoutInInventory", "loadoutRowWidth", "loadoutPresets", "skills", "tp", "talentPointBonus",
             "mazeTotalXP", "mazeSkills", "mazeTp", "dailyStreak", "lastStreakDate",
-            "lastStreakReward", "loadoutPresetSkills", "presetAutosaveOff",
+            "lastStreakReward", "loadoutPresetSkills", "presetAutosaveOff", "tutorialCompleted",
             "titanForgeCounts", "lockedShopRotation", "lockedShopOffers",
             "lockedShopOffersRotation", "shopTierLocks", "dailyDropBonus",
             "titanHammerLeases", "titanHammerExpiresAt", "temporaryHyperHammer",
             "waveBonusHammerDay", "waveStars", "waveBestCleared", "medals", "medalStyle", "craftedUltra", "huntingCoins", "huntingDay", "huntMisses", "rankHonors", "riftPrizes", "practiceRecords",
-            "bioAssemblerReadyAt", "traderReadyAt", "hidePetalTypes", "magicDropConversionOff", "social", "activeLoadoutPreset",
+            "bioAssemblerReadyAt", "traderReadyAt", "hidePetalTypes", "magicDropConversionOff", "orbKeep", "social", "activeLoadoutPreset",
             "activeLoadoutPresetSkillsLocked", "loadoutPresetRotation", "hyperHistory", "corruptionDeathUntil"}) {
         if (source.contains(field)) result[field] = source[field];
     }
@@ -776,7 +779,9 @@ Json GameServer::accountTransfer(const std::string& token, const Json& request) 
                 lowerCase(sourceUsername) != lowerCase(account->username) ||
                 !database_.passwordMatches(sourceUsername, sourcePassword))
                 return transferError("source_credentials_required");
-            if (transferBlocksLogin(id)) return transferError("transfer_unavailable");
+            if (transferBlocksLogin(id) || moderation::banned(*account, now) ||
+                !moderation::state(*account)["warningId"].asString().empty())
+                return transferError("transfer_unavailable");
             const auto forgeClaims = transferForgeClaims(database_, id);
             if (forgeClaims.size() != 0 && !request["releaseForgeClaims"].asBool()) {
                 const auto* source = database_.findProgress(id);
@@ -1146,6 +1151,7 @@ bool GameServer::start(const ServerConfig& config, std::string& errorOut) {
     }
 
     rng_.reseed(config.worldSeed);
+    respawnGuard_ = RespawnGuard(static_cast<std::uint64_t>(monotonicMillis() * 1000));
     // Derived from the same seed, so a world is still reproducible end to end,
     // but a stream of its own -- see botRng_.
     botRng_.reseed(config.worldSeed ^ 0x80757331B07B07ull);
@@ -1692,6 +1698,7 @@ void GameServer::serviceSharedViews() {
                 w.str(view["name"].asString());w.u32(static_cast<std::uint32_t>(view["remaining"].asDouble()));
                 w.u32(view["cost"].asInt());w.u8(std::min(255,view["held"].asInt()));
                 w.boolean(work.query["titan"].asString()=="zenith-garden");
+                w.u8(view["nextHours"].asInt());
             } else {
                 w.u8(static_cast<std::uint8_t>(net::ServerMessage::Leaderboard));w.u8(view["rows"].size());
                 w.u32(view["users"].asInt());w.u32(view["active"].asInt());
@@ -2227,6 +2234,17 @@ void GameServer::recordTickProbe(double tickNow, double timerLag, double network
             movement["separationJoinMs"] = timing.separationJoinMs;
             frame["mobMovementMs"] = std::move(movement);
         }
+        if (stages.contains("banking")) {
+            // These are subdivisions of the existing phase, not extra frame time.
+            Json banking = Json::object();
+            banking["pickupsMs"] = bankingProbe_.pickups;
+            banking["killsMs"] = bankingProbe_.kills;
+            banking["announcementsMs"] = bankingProbe_.announcements;
+            banking["snapshotEditAttempts"] = static_cast<double>(bankingProbe_.edits.attempts);
+            banking["snapshotCopies"] = static_cast<double>(bankingProbe_.edits.copies);
+            banking["snapshotEditMs"] = bankingProbe_.edits.wallMs;
+            frame["bankingDetail"] = std::move(banking);
+        }
         frame["stagesMs"] = std::move(stages);
         frame["stageOtherMs"] = std::max(0.0, work - (previous - tickStartedMillis_));
         Json sessionStages = Json::object();
@@ -2381,6 +2399,19 @@ void GameServer::tick(double wallMillis, double nowMillis) {
 
     for (auto& entry : sessions_) refillAllowances(entry.second, wallMillis);
     markSessionPhase("allowances");
+    for (auto& entry : sessions_) {
+        auto& s = entry.second;
+        if (!s.playing() || !respawnGuard_.pause(s.userId, wallMillis)) continue;
+        if (auto* c = listener_.find(s.connection)) {
+            // A server-initiated return also needs the existing same-account
+            // session acknowledgement. Profile alone leaves the client in combat.
+            s.revealedPyramidMaps.clear();
+            leaveWorld(s);
+            sendAuthResult(*c, net::AuthStatus::Ok, s.token, s.username, "");
+            sendProfile(s, *c);
+            checkRespawnGuard(s, *c, true);
+        }
+    }
     // At most one credited second per account and server second; idle input heartbeats do not count.
     if (wallMillis >= nextCouncilSampleMillis_) {
         nextCouncilSampleMillis_ = wallMillis + 1000.0;
@@ -2915,14 +2946,31 @@ void GameServer::runSystems(double nowMillis, double dt, double excessVolleyMill
 
     // A pickup is a world event; owning it is an account fact. The loot system
     // deliberately knows nothing about the database, so the hand-off is here.
-    bankPickups();
+    const bool traceBank = config_.tickProbe;
+    const auto beforeBank = traceBank ? database_.snapshotEdits() : Database::SnapshotEditTiming{};
+    const double bankStart = traceBank ? monotonicMillis() : 0.0;
+    std::vector<PickupNotice> notices;
+    bankPickups(0, &notices);
+    const double pickupsEnd = traceBank ? monotonicMillis() : 0.0;
     // Same reasoning for kills: combat marks the corpse, the account keeps the
     // tally. Runs before the reaper, while MobType is still readable.
     bankKills();
+    // Keep item credit in place, but publish same-tick defeats before pickups.
+    for (const auto& notice : notices)
+        if (auto* session = sessionForEntity(notice.player))
+            announceRarePickup(*session, notice.player, notice.petal, notice.rarity);
+    const double killsEnd = traceBank ? monotonicMillis() : 0.0;
 
     // The spawner has no view of the socket list, so it queues the bosses it
     // admitted rather than announcing them.
     announceBossSpawns();
+    if (traceBank) {
+        const double end = monotonicMillis();
+        const auto after = database_.snapshotEdits();
+        bankingProbe_ = {pickupsEnd - bankStart, killsEnd - pickupsEnd, end - killsEnd,
+                         {after.attempts - beforeBank.attempts, after.copies - beforeBank.copies,
+                          after.wallMs - beforeBank.wallMs}};
+    }
     markTickPhase("banking");
 }
 
@@ -2999,7 +3047,7 @@ void GameServer::announceMob(std::uint16_t mobIndex, Rarity rarity,
     }
     chatHistory_.push_back({net::ChatChannel::System, "", remoteText, database_.nowMillis()});
     while (chatHistory_.size() > kChatHistoryLines) chatHistory_.pop_front();
-    if (localRealm && !summoned && rarity == Rarity::Ascendant)
+    if (localRealm && !summoned && (rarity == Rarity::Ascendant || rarity == Rarity::Zenith))
         addNotification("apex_spawn", remoteText, "mob:"+mob.id);
     // Only the originating world publishes. Receiving worlds never learn the realm.
     if (localRealm && config_.authorityAuth) {
@@ -3013,11 +3061,20 @@ void GameServer::announceMob(std::uint16_t mobIndex, Rarity rarity,
     }
 }
 
-void GameServer::bankPickups(std::size_t first) {
+void GameServer::bankPickups(std::size_t first, std::vector<PickupNotice>* notices) {
     const auto& pickups = loot_->pickups();
+    Entity lastPlayer = NULL_ENTITY;
+    Session* session = nullptr;
+    std::optional<int> emeraldTier;
     for (std::size_t i = first; i < pickups.size(); ++i) {
         const auto& pickup = pickups[i];
-        Session* session = sessionForEntity(pickup.player);
+        // Consecutive pickups from one collector share the same equipment.
+        // No cache crosses the banking pass or a change of body.
+        if (pickup.player != lastPlayer || !session) {
+            session = sessionForEntity(pickup.player);
+            lastPlayer = pickup.player;
+            emeraldTier.reset();
+        }
         if (!session || session->userId.empty()) continue;
         if (pickup.petalIndex >= content().petalCount()) continue;
         if (session->inRift && (session->riftEliminated || petalTier(pickup.rarity) > rarityIndex(Rarity::Mythic))) continue;
@@ -3026,9 +3083,13 @@ void GameServer::bankPickups(std::size_t first) {
         // not the account's, until the run ends.
         auto& record = liveRecord(*session);
         const auto* mods = world_.tryGet<PlayerModifiers>(pickup.player);
+        const auto activeTier = [&]() {
+            if (!emeraldTier) emeraldTier = activeMagicEmeraldTier(world_, content(), pickup.player);
+            return *emeraldTier;
+        };
         if (mods && petalTier(pickup.rarity) <= mods->autoAbsorbTier && !session->inRift &&
             !absorbRequiresPassword(pickup.rarity) && absorbable(content().petal(pickup.petalIndex), pickup.rarity) &&
-            petalTier(pickup.rarity) <= activeMagicEmeraldTier(world_, content(), pickup.player)) {
+            petalTier(pickup.rarity) <= activeTier()) {
             const auto& tree = session->realm == Realm::Maze ? record.mazeSkills : record.skills;
             const double xp = absorbXpTotal(pickup.quantity * absorbUnits(pickup.rarity), tree);
             CombatSystem::grantXp(world_, pickup.player, xp);
@@ -3051,7 +3112,9 @@ void GameServer::bankPickups(std::size_t first) {
         // Owed, not sent: see sendDueProfiles.
         noteDue(session->stacksDue, pickup.petalIndex, pickup.rarity);
         session->profileDue = true;
-        if (!session->inRift) announceRarePickup(*session, pickup.petalIndex, pickup.rarity);
+        if (session->inRift || rarityIndex(pickup.rarity) < rarityIndex(Rarity::Apex)) continue;
+        if (notices) notices->push_back({pickup.player, pickup.petalIndex, pickup.rarity});
+        else announceRarePickup(*session, pickup.player, pickup.petalIndex, pickup.rarity);
     }
 }
 
@@ -3141,6 +3204,14 @@ void GameServer::reapDead() {
                     session->hasDeathSite = true;
                     session->deathRealm = at->realm;
                     session->deathPosition = at->position;
+                    if (isWorldRealm(at->realm) && !session->arena && !session->inRift &&
+                        !config_.workshopPreview && !session->controlledBy && !session->controlling &&
+                        !(dungeons_ && dungeons_->inWave(world_, e))) {
+                        respawnGuard_.death(session->userId, at->realm, at->position, wallClockMillis_,
+                            wallClockMillis_ + std::max(0.0, corruptionWait(*session)));
+                    } else {
+                        respawnGuard_.clear(session->userId);
+                    }
                 }
                 // In the ring a death hands the run over to the killer before
                 // anything is written down.
@@ -3579,6 +3650,11 @@ bool GameServer::prepareAuthorityAuth(Session& session,net::Connection& connecti
         if(resume?!proof.resolveSession(nameOrToken,false):!proof.passwordMatches(nameOrToken,password))
             return refuse(resume?net::AuthStatus::SessionExpired:net::AuthStatus::BadCredentials,
                           resume?"Please log in again.":"Invalid username or password");
+        // Refuse only after credential proof, before reserving a shard lease.
+        if (const auto* owner = proof.findUserById(account)) {
+            const auto why = moderation::refusal(*owner, database_.nowMillis());
+            if (!why.empty()) return refuse(net::AuthStatus::ServerError, why);
+        }
         work.proven=true;
     }
     if(!registration&&!work.acquired) {
@@ -3677,6 +3753,18 @@ void GameServer::onMessage(net::Connection& connection, ByteReader& reader) {
     if (session->stage == SessionStage::Greeting && id != net::ClientMessage::Hello) {
         connection.closeGracefully();return;
     }
+    // A login warning belongs to this authenticated socket. Do not even
+    // dispatch inventory, join or chat actions until its exact receipt returns.
+    if (!session->warningReceipt.empty() && id != net::ClientMessage::Ping &&
+        id != net::ClientMessage::Logout) {
+        if (id == net::ClientMessage::AcknowledgeWarning && reader.remaining() <= 96) {
+            const auto text = reader.str();
+            if (reader.ok() && !reader.remaining() && text == session->warningReceipt)
+                acknowledgeWarning(*session, connection, text);
+        }
+        return;
+    }
+
     const bool authentication=id==net::ClientMessage::Login||id==net::ClientMessage::ResumeSession||
         id==net::ClientMessage::Register||id==net::ClientMessage::RegisterGuest;
     if(config_.authorityAuth&&authentication) {
@@ -3719,6 +3807,7 @@ void GameServer::onMessage(net::Connection& connection, ByteReader& reader) {
         case net::ClientMessage::SwapLoadoutRows:
         case net::ClientMessage::SaveLoadoutPreset:
         case net::ClientMessage::LoadLoadoutPreset:
+        case net::ClientMessage::SetTutorialCompleted:
         case net::ClientMessage::SetPresetAutosave:
         case net::ClientMessage::SetPetalPrivacy:
         case net::ClientMessage::BulkCraft:
@@ -3829,6 +3918,17 @@ void GameServer::onMessage(net::Connection& connection, ByteReader& reader) {
             for (Entity entity : bodiesOf(*session)) {
                 if (auto* account = world_.tryGet<PlayerAccount>(entity))
                     account->magicDropConversionOff = !enabled;
+            }
+            sendProfile(*session, connection);
+            break;
+        }
+        case net::ClientMessage::SetTutorialCompleted: {
+            const bool completed = reader.boolean();
+            if (!session->authenticated() || !reader.ok() || reader.remaining() != 0) break;
+            auto& record = database_.progress(session->userId);
+            if (record.extra["tutorialCompleted"].asBool() != completed) {
+                record.extra["tutorialCompleted"] = completed;
+                database_.markDirty();
             }
             sendProfile(*session, connection);
             break;
@@ -3978,6 +4078,27 @@ void GameServer::handleHello(Session& session, net::Connection& connection, Byte
     w.str("");
     connection.send(w);
     session.stage = SessionStage::Anonymous;
+}
+
+std::string GameServer::loginWarning(Session& session, const Account& account) {
+    const auto& m = moderation::state(account);
+    session.warningReceipt = m["warningId"].asString();
+    if (session.warningReceipt.empty()) return {};
+    return net::kWarningPrefix + session.warningReceipt + "\n" + m["warning"].asString();
+}
+
+void GameServer::acknowledgeWarning(Session& session, net::Connection& connection,
+                                    const std::string& receipt) {
+    auto* account = database_.findUserById(session.userId);
+    if (!account || !session.authenticated()) return;
+    auto& m = account->extra["loginModeration"];
+    if (m["warningId"].asString() != receipt) return;
+    moderation::record(m, "ack", account->username, database_.nowMillis());
+    moderation::clearWarning(m);
+    database_.markDirty();
+    database_.maybeSave(monotonicMillis());
+    sendNotice(connection, net::NoticeSeverity::Good, net::kWarningConfirmed + receipt);
+    session.warningReceipt.clear();
 }
 
 void GameServer::sendAuthResult(net::Connection& connection, net::AuthStatus status,
@@ -4171,6 +4292,10 @@ void GameServer::handleLogin(Session& session, net::Connection& connection, Byte
         sendAuthResult(connection, net::AuthStatus::ServerError, "", "", "此角色正在转服或已转服。请打开服务器指引查看。");
         return;
     }
+    if (const auto why = moderation::refusal(*account, database_.nowMillis()); !why.empty()) {
+        sendAuthResult(connection, net::AuthStatus::ServerError, "", "", why);
+        return;
+    }
     // A player who signed in is not what the limit is for.
     if(!acquireAuthority(account->id)) {
         sendAuthResult(connection,net::AuthStatus::ServerError,"","","Account is active on another server or temporarily unavailable.");
@@ -4192,7 +4317,7 @@ void GameServer::handleLogin(Session& session, net::Connection& connection, Byte
     session.traderAuthorized = false;
     session.stage = SessionStage::Authenticated;
     session.homeBonusPauseAt = monotonicMillis() + kHomeBonusGraceMillis;
-    sendAuthResult(connection, net::AuthStatus::Ok, session.token, account->username, "");
+    sendAuthResult(connection, net::AuthStatus::Ok, session.token, account->username, loginWarning(session, *account));
     sendDailyStreak(session, connection);
     sendProfile(session, connection);
     sendSkinCatalog(session, connection);
@@ -4218,6 +4343,12 @@ void GameServer::handleResume(Session& session, net::Connection& connection, Byt
         sendAuthResult(connection, net::AuthStatus::ServerError, "", "", "此角色正在转服或已转服。请打开服务器指引查看。");
         return;
     }
+    if (const auto* owner = std::as_const(database_).findUserById(userId)) {
+        if (const auto why = moderation::refusal(*owner, database_.nowMillis()); !why.empty()) {
+            sendAuthResult(connection, net::AuthStatus::ServerError, "", "", why);
+            return;
+        }
+    }
     if(!acquireAuthority(userId,crypto::sha256Hex(token))) {
         sendAuthResult(connection,net::AuthStatus::ServerError,"","","Account is active on another server or temporarily unavailable.");
         return;
@@ -4239,7 +4370,7 @@ void GameServer::handleResume(Session& session, net::Connection& connection, Byt
     Account* account = database_.findUser(username);
     session.admin = account != nullptr && account->adminActive();
     session.adminTier = account != nullptr ? account->adminTier : kTopAdminTier;
-    sendAuthResult(connection, net::AuthStatus::Ok, token, username, "");
+    sendAuthResult(connection, net::AuthStatus::Ok, token, username, account ? loginWarning(session, *account) : "");
     sendDailyStreak(session, connection);
     sendProfile(session, connection);
     sendSkinCatalog(session, connection);
@@ -4600,6 +4731,7 @@ void GameServer::recordSessionDeparture(const Session& session) {
 }
 
 void GameServer::signOut(Session& session) {
+    session.warningReceipt.clear();
     recordSessionDeparture(session);
     session.autoSquad = false;
     // The squad first, while the session still has the name the squad knows
@@ -4660,6 +4792,7 @@ void GameServer::sendProfile(Session& session, net::Connection& connection) {
         if (!account->passwordChosen) accountFlags |= net::kAccountNoPassword;
     }
     if (const auto* settings = std::as_const(database_).findProgress(session.userId)) {
+        if (settings->extra["tutorialCompleted"].asBool()) accountFlags |= net::kAccountTutorialCompleted;
         if (settings->extra["presetAutosaveOff"].asBool()) accountFlags |= net::kAccountPresetAutosaveOff;
         if (settings->extra["hidePetalTypes"].asBool()) accountFlags |= net::kAccountPetalTypesHidden;
         if (settings->extra["magicDropConversionOff"].asBool()) accountFlags |= net::kAccountMagicDropConversionOff;
@@ -5034,6 +5167,15 @@ bool GameServer::blocksCorruptionRescue(const Session& s) {
     return corruptionWait(s) > 0;
 }
 
+bool GameServer::checkRespawnGuard(const Session& session, net::Connection& connection, bool joining) {
+    std::string message;
+    if (!respawnGuard_.blocked(session.userId, wallClockMillis_, message)) return false;
+    // Bad clears the lobby client's pending join, even on a quick retry.
+    if (joining && message.empty()) message = "复活确认尚未完成，请稍候再进入。";
+    if (!message.empty()) sendNotice(connection, net::NoticeSeverity::Bad, message);
+    return true;
+}
+
 void GameServer::handleJoin(Session& session, net::Connection& connection, ByteReader& reader) {
     const double width = reader.u16();
     const double height = reader.u16();
@@ -5049,6 +5191,8 @@ void GameServer::handleJoin(Session& session, net::Connection& connection, ByteR
                    std::to_string(static_cast<int>(std::ceil(wait / 1000.0))) + " 秒才能进入游戏。");
         return;
     }
+
+    if (checkRespawnGuard(session, connection, true)) return;
 
     // The nameplate, not the account. Kept on the session so a respawn keeps
     // the name the player typed rather than reverting to their login. An empty
@@ -5164,6 +5308,7 @@ void GameServer::handleLeave(Session& session, net::Connection& connection) {
 }
 
 void GameServer::leaveWorld(Session& session) {
+    respawnGuard_.cancel(session.userId);
     // On the body, not the stage: a re-auth is about to change whose session
     // this is, and a body left on it past that point would be credited with
     // whatever it picks up by the account that comes next. persistPlayer
@@ -5306,6 +5451,12 @@ void GameServer::handleChat(Session& session, net::Connection& connection, ByteR
         if (!spend(session.commandAllowance)) {
             sendNotice(connection, net::NoticeSeverity::Warning,
                        "You are sending commands too quickly.");
+            return;
+        }
+        if (text == "/rv" || text.rfind("/rv ", 0) == 0) {
+            const bool accepted = respawnGuard_.confirm(session.userId, wallClockMillis_, text);
+            sendNotice(connection, net::NoticeSeverity::Info, accepted
+                ? "已确认，可以继续游戏。" : "确认码无效或已过期，请稍后重试。");
             return;
         }
         if (handleChatCommand(session, connection, text)) return;
@@ -6822,6 +6973,7 @@ void GameServer::handleTitanForge(Session& session, net::Connection& connection,
         auto& record = liveRecord(session);
         const auto inputTier = permanentHyper ? Rarity::Unique : kTitanInputRarity;
         const auto outputTier = permanentHyper ? Rarity::PermanentHyper : kTitanOutputRarity;
+        std::vector<std::pair<std::uint16_t, int>> receipt;
         int kinds = 0;
         std::uint64_t made = 0;
         std::uint64_t consumed = 0;
@@ -6850,6 +7002,7 @@ void GameServer::handleTitanForge(Session& session, net::Connection& connection,
             if (exchange.quantity <= 0 ||
                 !takeFromInventory(record, index, inputTier, exchange.cost)) continue;
             giveToInventory(record, index, outputTier, exchange.quantity);
+            receipt.emplace_back(index, exchange.quantity);
             if (!permanentHyper)
                 record.extra["titanForgeCounts"][id] = std::min(2, completed + exchange.quantity);
             announceRareCraft(session, index, outputTier, exchange.quantity, exchange.cost, true, false);
@@ -6868,6 +7021,27 @@ void GameServer::handleTitanForge(Session& session, net::Connection& connection,
             std::to_string(consumed) + (permanentHyper ? " 个永恒。" : " 个超级。");
         reply(true, result, kinds);
         sendProfile(session, connection);
+        // As with rift rewards, send the actual output only to its recipient.
+        static constexpr std::pair<std::string_view, std::string_view> labels[] = {
+#include "shared/game/petal_names_zh.inc"
+        };
+        std::string line;
+        int listed = 0;
+        for (const auto& [index, count] : receipt) {
+            const auto& petal = content().petal(index);
+            std::string_view name = petal.name;
+            for (const auto& [key, label] : labels) {
+                if (key == petal.id) { name = label; break; }
+            }
+            if (listed == 0) line = permanentHyper ? "永久超凡锻造明细　" : "永恒锻造明细　";
+            else line += "、";
+            line += escapedMarkup(std::string(name)) + "×" + std::to_string(count);
+            if (++listed == 12) {
+                sendSystem(connection, line);
+                listed = 0;
+            }
+        }
+        if (listed) sendSystem(connection, line);
         return;
     }
     if (petalIndex >= content().petalCount()) {
@@ -7198,6 +7372,7 @@ void GameServer::handleTitanHolder(Session& session, net::Connection& connection
     w.u32(zenith ? zenithPrice(state.claims) : apexHammer ? kApexHammerForgeCost : hyperForgeCost(state.claims,material));
     w.u8(static_cast<std::uint8_t>(std::min(255,hyperHoldingCount(database_,session.userId))));
     w.boolean(scope=="zenith-garden");
+    w.u8(nextHyperProtectionHours(state.claims));
     connection.send(w);
 }
 
@@ -7506,10 +7681,12 @@ void GameServer::announceBossDefeat(Entity mob, const MobType& type,
     // not a boss falling -- it simply hatches again.
     if (world_.has<Pet>(mob)) return;
     const std::string& name = config.name;
+    const auto* wire = world_.tryGet<Replicated>(mob);
+    const Rarity label = wire && wire->rarity == Rarity::Zenith ? Rarity::Zenith : type.rarity;
     char colorAttribute[32];
-    std::snprintf(colorAttribute, sizeof colorAttribute, "#%06x", rarityColor(type.rarity));
+    std::snprintf(colorAttribute, sizeof colorAttribute, "#%06x", rarityColor(label));
     const std::string opening = "<b data-mob='" + escapedMarkup(config.id) +
-        "' style=\"color: " + colorAttribute + ";\">A " + rarityLabel(type.rarity) +
+        "' style=\"color: " + colorAttribute + ";\">A " + rarityLabel(label) +
         " " + name + " has been defeated";
 
     // Credited to the top damage dealer alone, whatever the kill was shared
@@ -7527,11 +7704,13 @@ void GameServer::announceBossDefeat(Entity mob, const MobType& type,
                   opening + " by " + creditedPlayerMarkup(*session) + "</b>");
 }
 
-void GameServer::announceRarePickup(const Session& session, std::uint16_t petalIndex,
+void GameServer::announceRarePickup(const Session& session, Entity collector, std::uint16_t petalIndex,
                                     Rarity rarity) {
     if (petalIndex >= content().petalCount()) return;
     if (rarity == Rarity::PermanentHyper) {
-        const MapData* map = worldMaps_.forRealm(session.realm);
+        // A parked split body may be outside while its owner controls a dungeon body.
+        const auto* at = world_.tryGet<Transform>(collector);
+        const MapData* map = worldMaps_.forRealm(at ? at->realm : session.realm);
         if (map && map->prestigeLevel() == 3) return;
     }
     char colorAttribute[32];
@@ -7708,7 +7887,7 @@ void GameServer::handleBuyPetal(Session& session, net::Connection& connection, B
     const std::uint8_t offerSlot = reader.u8();
     const std::uint32_t quantity = reader.u32();
     if (!reader.ok() || !session.authenticated()) return;
-    if (quantity == 0 || quantity > 10000) {
+    if (quantity == 0 || quantity > static_cast<std::uint32_t>(shopPurchaseLimit(rarity))) {
         sendShopResult(connection, net::ShopResultKind::Purchase, false, 0, "Invalid quantity.");
         return;
     }
@@ -10276,12 +10455,14 @@ std::string GameServer::squadBiomeRefusal(const Squad& squad, SquadMemberId who,
 
 std::string GameServer::squadInviteeRefusal(const Squad& destination, SquadMemberId who,
                                           const std::string& whoLabel) {
+    // Diagnose the selected player first, regardless of roster insertion order.
+    const auto direct = squadBiomeRefusal(destination, who, whoLabel);
+    if (!direct.empty()) return direct;
     const Squad* previous = squads_.forMember(who);
-    if (previous == nullptr || previous == &destination)
-        return squadBiomeRefusal(destination, who, whoLabel);
+    if (previous == nullptr || previous == &destination) return {};
     for (const SquadMemberId member : previous->members) {
-        const std::string label = member == who ? whoLabel : squadDisplayName(member) + " is";
-        const auto error = squadBiomeRefusal(destination, member, label);
+        if (member == who) continue;
+        const auto error = squadBiomeRefusal(destination, member, squadDisplayName(member) + " is");
         if (!error.empty()) return error;
     }
     return {};
@@ -10597,6 +10778,9 @@ void GameServer::handleRespawn(Session& session) {
             sendNotice(*connection, net::NoticeSeverity::Info, "队友靠近你 3 秒可救援，清完当前波也可复活。");
         return;
     }
+    if (auto* connection = listener_.find(session.connection)) {
+        if (checkRespawnGuard(session, *connection, false)) return;
+    } else return;
     // A lent console is lent for one life. Dropping it here rather than on
     // death means the grantee keeps it while they are looking at the death
     // card, which is where the reference leaves it too.
@@ -10814,6 +10998,8 @@ void GameServer::onPlayerRevived(Entity revived, Entity reviver) {
     // looking at it. Clearing the flag is what lets this body die a second
     // time: without it the next death is silent and the player is left standing
     // as a corpse nobody told them about.
+    // Rescue by another player or a petal does not count as pressing Continue.
+    if (session->deathReported) respawnGuard_.clear(session->userId);
     session->deathReported = false;
     session->corruptionRespawnReadyMillis = 0.0;
     session->rescueHelper = NULL_ENTITY;
@@ -11017,6 +11203,8 @@ Entity GameServer::createPlayerBody(Session& session, Realm realm, Vec2 spawn) {
                                             session.connection, session.admin,
                                             settings && settings->extra["hidePetalTypes"].asBool(),
                                             settings && settings->extra["magicDropConversionOff"].asBool()});
+    if (settings && settings->extra.contains("orbKeep"))
+        world_.ensure<OrbFilter>(entity).load(settings->extra, content());
 
     const PlayerRecord& record = liveRecord(session);
     applyAccountToEntity(record, entity);

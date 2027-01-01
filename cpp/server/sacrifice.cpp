@@ -206,13 +206,14 @@ void GameServer::offerSacrifice(Session& session, Entity corpse) {
         return;
     }
 
-    // Spent now, at the death: the ritual is already under way.
-    record.loadout[index].reset();
-    database_.markDirty();
-    applyAccountToSession(session);
-    // The biome's clock is spent from the moment the ritual begins, so a wild
-    // boss of the same tier cannot step in while the pentagram is drawn.
-    spawning_->chargeBossClock(plan.rarity, realm, clockMillis_);
+    // Q rituals reserve the global spawn slot only. A restart during the
+    // animation leaves the offering intact, with no pending refund to replay.
+    if (tier != Rarity::Zenith) {
+        record.loadout[index].reset();
+        database_.markDirty();
+        applyAccountToSession(session);
+        spawning_->chargeBossClock(plan.rarity, realm, clockMillis_);
+    }
 
     // The ritual: drawn by every client in view, answered by the server once
     // the pentagram is complete (serviceSacrificeRituals).
@@ -220,7 +221,8 @@ void GameServer::offerSacrifice(Session& session, Entity corpse) {
     ritual.mobIndex = plan.mobIndex;
     ritual.rarity = plan.rarity;
     ritual.summonAtMillis = clockMillis_ + kSacrificeRitualMillis;
-    ritual.radius = content().mobStats(plan.mobIndex, plan.rarity).radius *
+    const Rarity bodyTier = plan.rarity == Rarity::Zenith ? Rarity::Ascendant : plan.rarity;
+    ritual.radius = content().mobStats(plan.mobIndex, bodyTier).radius *
                     kSacrificeRitualRadiusScale;
     ritual.ownerConnection = session.connection;
     ritual.ownerUserId = session.userId;
@@ -237,7 +239,7 @@ void GameServer::offerSacrifice(Session& session, Entity corpse) {
     world_.add<Replicated>(e, replicated);
     world_.add<NetId>(e, NetId{netIds_.next()});
 
-    std::printf("[SACRIFICE] %s spent a %s\n", session.username.c_str(), petalName.c_str());
+    std::printf("[SACRIFICE] %s began ritual with %s\n", session.username.c_str(), petalName.c_str());
     if (connection != nullptr) {
         sendNotice(*connection, net::NoticeSeverity::Info, "血祭已开始，仪式完成后召唤怪物。");
         sendProfile(session, *connection);
@@ -247,7 +249,7 @@ void GameServer::offerSacrifice(Session& session, Entity corpse) {
 void GameServer::announceSacrificeSummon(Entity mob, Realm realm) {
     const MobType& type = world_.get<MobType>(mob);
     if (rarityIndex(type.rarity) <= rarityIndex(Rarity::Unique)) return;
-    announceMob(type.configIndex, type.rarity, realm, true);
+    announceMob(type.configIndex, world_.get<Replicated>(mob).rarity, realm, true);
 }
 
 void GameServer::markSacrificed(Entity mob) {
@@ -280,10 +282,30 @@ void GameServer::serviceSacrificeRituals(double nowMillis) {
             plan.mobIndex = ritual.mobIndex;
             plan.rarity = ritual.rarity;
             const std::uint32_t owner = ritual.ownerConnection;
+            const bool deferred = ritual.rarity == Rarity::Zenith;
+            const auto offering = ritual.offeredSlot;
+            PlayerRecord* payer = nullptr;
+            if (deferred) {
+                if (!ritual.ownerUserId.empty()) payer = &database_.progress(ritual.ownerUserId);
+                if (!payer || offering >= payer->loadout.size() || !payer->loadout[offering] ||
+                    payer->loadout[offering]->rarity != Rarity::Zenith ||
+                    payer->loadout[offering]->petalType != kSacrificePetalId) {
+                    if (auto* connection = listener_.find(owner))
+                        sendNotice(*connection, net::NoticeSeverity::Warning, "唯一血祭已移出原槽位，仪式取消。");
+                    commands_.destroy(e);
+                    continue;
+                }
+            }
             const Entity mob = spawning_->spawnSacrifice(world_, *terrain_, content(), plan,
                                                          at.position, at.realm, nowMillis, rng_);
             // Re-fetched: the spawn created entities, which can move this row.
             if (mob == NULL_ENTITY) {
+                if (deferred) {
+                    if (auto* connection = listener_.find(owner))
+                        sendNotice(*connection, net::NoticeSeverity::Warning, "召唤失败，唯一血祭未消耗。");
+                    commands_.destroy(e);
+                    continue;
+                }
                 const auto failed = world_.get<SacrificeRitual>(e);
                 if (!failed.ownerUserId.empty()) {
                     PlayerRecord& record = database_.progress(failed.ownerUserId);
@@ -307,6 +329,28 @@ void GameServer::serviceSacrificeRituals(double nowMillis) {
                 commands_.destroy(e);
                 continue;
             }
+            if (payer) {
+                const auto userId = world_.get<SacrificeRitual>(e).ownerUserId;
+                payer->loadout[offering].reset();
+                // A claimed Unique is normally returned on takeover. Here it
+                // has been spent, so release just its slot without a refund.
+                // Preserve claims (the next price) and unrelated titan rows.
+                for (const char* titan : {"zenith-garden", "zenith-jungle"}) {
+                    const auto key = std::string(titan) + ":" + kSacrificePetalId;
+                    if (database_.storedTable("hyperForges")[key]["owner"].asString() != userId) continue;
+                    auto& claim = database_.rawTable("hyperForges")[key];
+                    claim["owner"] = "";
+                    claim["protectedUntil"] = 0;
+                    claim["abandonedBy"] = userId;
+                    break;
+                }
+                database_.markDirty();
+                for (auto& [id, session] : sessions_) {
+                    if (session.userId != userId) continue;
+                    if (session.playing()) applyAccountToSession(session);
+                    if (auto* connection = listener_.find(id)) sendProfile(session, *connection);
+                }
+            }
             // The summoned animal keeps its colour under its own star: the
             // mob, every segment of its body and every seed on its ring.
             markSacrificed(mob);
@@ -319,7 +363,7 @@ void GameServer::serviceSacrificeRituals(double nowMillis) {
             if (Session* session = sessionFor(owner)) {
                 if (net::Connection* connection = listener_.find(session->connection)) {
                     const MobType& type = world_.get<MobType>(mob);
-                    const char* label = rarityLabel(type.rarity);
+                    const char* label = rarityLabel(placed.rarity);
                     sendNotice(*connection, net::NoticeSeverity::Info,
                                std::string("Your sacrifice summoned ") +
                                    (std::string("AEIOU").find(label[0]) != std::string::npos

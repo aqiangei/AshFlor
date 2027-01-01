@@ -4,6 +4,7 @@
 #include "server/daily_drop_bonus.h"
 #include "server/timed_hammers.h"
 #include "server/hyper_forge.h"
+#include "server/shard_public_view.h"
 // NPCs, and the first two with a service: the oracle and the trader.
 //
 // An NPC is a mob's config standing in the world without being a mob
@@ -432,6 +433,27 @@ TEST(a_target_dummy_npc_shrinks_with_its_tier_like_a_band_fixture) {
     // Only the fixture shrinks: an oracle stands at its mob's full size.
     CHECK_NEAR(radiusOf(oracle, Rarity::Unique, 6000.0),
                content().mobStats(oracle, Rarity::Unique).radius, 1e-9);
+}
+
+TEST(feedback_2657_friendly_forges_wait_inside_service_range_then_resume) {
+    CHECK(ensureShippedContent());
+    Terrain terrain;
+    for (const char* id : {"titan", "oracle"}) {
+        World world;
+        NpcSystem npcs;
+        const Vec2 start{5000, 5000};
+        const Entity npc = npcs.spawnNpc(world, terrain, content(), content().mobIndex(id),
+                                         Rarity::Unique, start, Realm::Overworld, 0.0);
+        CHECK(npc != NULL_ENTITY);
+        if (npc == NULL_ENTITY) return;
+        const double edge = start.x + kNpcServiceReach + world.get<Npc>(npc).serviceRadius;
+        for (int tick = 0; tick < 300; ++tick) {
+            npcs.run(world, terrain, content(), {{{edge - 1, start.y}, Realm::Overworld}}, 20.0 * tick);
+        }
+        CHECK(distanceSq(world.get<Transform>(npc).position, start) == 0.0);
+        npcs.run(world, terrain, content(), {{{edge + 1, start.y}, Realm::Overworld}}, 6000.0);
+        CHECK(distanceSq(world.get<Transform>(npc).position, start) > 0.0);
+    }
 }
 
 TEST(a_cruising_npc_flies_up_to_a_wall_with_its_centre) {
@@ -2530,6 +2552,17 @@ TEST(titan_forge_all_exchanges_bagged_supers_in_one_request) {
     CHECK_EQ(profile.stackCount(hammer, Rarity::Unique), 0u);
     CHECK_EQ(profile.titanForgeCount(rose), 2u);
     CHECK_EQ(profile.titanForgeCount(wing), 1u);
+    const auto hasReceipt = [](const NetClient& recipient) {
+        for (const auto& line : recipient.chat()) {
+            if (line.text.find("永恒锻造明细") == std::string::npos) continue;
+            return line.text.find("玫瑰×3") != std::string::npos &&
+                   line.text.find("碎片×2") != std::string::npos &&
+                   line.text.find("翅膀×1") != std::string::npos;
+        }
+        return false;
+    };
+    CHECK(h.stepUntil(clients, [&] { return hasReceipt(client); }, 10));
+    CHECK(!hasReceipt(watcher));
     CHECK_EQ(profile.loadout[0].petalIndex, rose);
     CHECK_EQ(profile.loadout[0].rarity, Rarity::Super);
     client.requestTitanForgeAll();
@@ -2688,6 +2721,15 @@ TEST(permanent_hyper_forge_all_respects_recipe_and_stack_space) {
     CHECK_EQ(profile.stackCount(wing, Rarity::Unique), 30u);
     CHECK_EQ(profile.stackCount(fragment, Rarity::Unique), 90u);
     CHECK_EQ(profile.stackCount(fragment, Rarity::PermanentHyper), 0u);
+    CHECK(h.stepUntil({&client}, [&] {
+        for (const auto& line : client.chat()) {
+            if (line.text.find("永久超凡锻造明细") != std::string::npos)
+                return line.text.find("玫瑰×2") != std::string::npos &&
+                       line.text.find("翅膀×1") != std::string::npos &&
+                       line.text.find("碎片") == std::string::npos;
+        }
+        return false;
+    }, 10));
     CHECK_EQ(profile.loadout[0].petalIndex, rose);
     CHECK_EQ(profile.loadout[0].rarity, Rarity::Unique);
     client.requestPermanentHyperForge(kNoPetal);
@@ -4577,6 +4619,7 @@ TEST(hyper_abandon_network_recovers_legacy_coin_only_claims) {
 }
 
 TEST(hyper_garden_and_jungle_network_quotes_and_holdings_are_independent){
+    for (int n=0;n<22;++n) CHECK_EQ(nextHyperProtectionHours(n),std::max(1,15-n));
     const double cell=kTileSize;
     const auto map=fixtureMap(24,24,fixtureDoor("spawn","Spawn",cell*2,cell*2,cell,cell,true,0.0),
         std::string(),std::string(),{},{},{},fixtureNpc(kTitanX,kTitanY,"titan","unique"));
@@ -4587,9 +4630,20 @@ TEST(hyper_garden_and_jungle_network_quotes_and_holdings_are_independent){
     client.requestTitanForge(rose,true);CHECK(awaitForge(h,clients,client,out));CHECK(out.success);
     CHECK(awaitProfile(h,client,[&](const Profile&p){return p.stackCount(rose,Rarity::Apex)==1;}));
     client.requestTitanHolder(rose);CHECK(h.stepUntil(clients,[&]{const auto* holder=client.titanHolder(rose);return holder&&!holder->empty()&&client.hyperHoldings()==1;},120));
+    CHECK_EQ(client.nextProtectionHours(rose),14);
+    Json quote=Json::object();
+    quote["kind"]="titan"; quote["input"]="rose"; quote["titan"]="garden";
+    quote["account"]=h.server.database().findUser("smith")->id;
+    quote["apexHammer"]=false;
+    CHECK_EQ(shards::publicShardView(h.server.database(),quote)["nextHours"].asInt(),14);
+    quote["titan"]="";
+    CHECK_EQ(shards::publicShardView(h.server.database(),quote)["nextHours"].asInt(),15);
+    client.clearTitanQuotes();
+    CHECK_EQ(client.nextProtectionHours(rose),0);
     client.leaveGame();h.step(4,clients);client.joinGame(1280,720,"jungle:spawn","smith");
     CHECK(h.stepUntil(clients,[&]{return client.status()==NetClient::Status::Playing;},200));standAtTitan(h,clients,"smith");
     client.requestTitanHolder(rose);CHECK(h.stepUntil(clients,[&]{const auto* holder=client.titanHolder(rose);return holder&&holder->empty()&&client.hyperInputCost(rose)==5;},120));
+    CHECK_EQ(client.nextProtectionHours(rose),15);
     client.requestTitanForge(rose,true);CHECK(awaitForge(h,clients,client,out));CHECK(out.success);
     CHECK(awaitProfile(h,client,[&](const Profile&p){return p.stackCount(rose,Rarity::Apex)==2&&p.stackCount(rose,Rarity::Unique)==0;}));
     const auto& db=h.server.database();CHECK_EQ(hyperForgeState(db,"rose").claims,1);CHECK_EQ(hyperForgeState(db,"rose","garden").claims,1);

@@ -621,11 +621,25 @@ TEST(a_balance_past_32_bits_reaches_the_client_and_is_debited_exactly) {
 }
 
 TEST(a_purchase_without_the_stars_is_refused) {
-    Harness h("shop-broke");
+    Harness h("shop-broke", [&](const std::string& path) {
+        Database db;
+        std::string error;
+        db.load(path,error);
+        db.setPasswordCost(4);
+        const auto created=db.createUser("pauline","password7");
+        if (!created.ok()) {CHECK(false);return;}
+        const auto id=created.account->id;
+        db.processDailyStreak(id);
+        db.progress(id).stars=0;
+        db.markDirty();
+        db.save();
+    });
     if (!h.ready) { CHECK(false); return; }
-
     NetClient client;
-    CHECK(loginNew(h, client, "pauline", "password7"));
+    CHECK(connectClient(h,client));
+    client.requestLogin("pauline","password7");
+    CHECK(h.stepUntil({&client}, [&] { return client.status()==NetClient::Status::LoggedIn; }));
+    CHECK(awaitProfile(h,client,[](const Profile& p){return p.stars==0;}));
     const std::uint16_t rose = content().petalIndex("rose");
     if (rose == kInvalidIndex) { CHECK(false); return; }
     const std::uint32_t before = client.profile().stackCount(rose, Rarity::Common);
@@ -633,7 +647,7 @@ TEST(a_purchase_without_the_stars_is_refused) {
     client.requestBuyPetal(rose, Rarity::Common);
     h.step(20, {&client});
     CHECK_EQ(client.profile().stackCount(rose, Rarity::Common), before);
-    CHECK_EQ(client.profile().stars, kFirstLoginStars);
+    CHECK_EQ(client.profile().stars, 0);
 }
 
 TEST(a_purchase_spends_the_servers_price_not_the_clients) {

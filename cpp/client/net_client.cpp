@@ -1,5 +1,6 @@
 #include "shared/game/wave.h"
 #include "client/net_client.h"
+#include "shared/net/moderation.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -77,6 +78,7 @@ const char* clientMessageName(std::uint8_t id) {
         case net::ClientMessage::OracleShopForecast:  return "oracleShopForecast";
         case net::ClientMessage::SwapLoadoutRows:     return "swapLoadoutRows";
         case net::ClientMessage::SaveLoadoutPreset:   return "saveLoadoutPreset";
+        case net::ClientMessage::SetTutorialCompleted: return "setTutorialCompleted";
         case net::ClientMessage::SetPresetAutosave:   return "setPresetAutosave";
         case net::ClientMessage::SetPetalPrivacy:     return "setPetalPrivacy";
         case net::ClientMessage::SetMagicDropConversion: return "setMagicDropConversion";
@@ -358,6 +360,9 @@ void NetClient::logout() {
 }
 
 void NetClient::forgetAccount() {
+    moderationMessage.clear();
+    warningReceipt.clear();
+    moderationBanned = false;
     returnFence_ = 0;
     // Everything the account owned goes with the account. Whatever logs in
     // next must not inherit the last one's inventory, chat, guild or skins --
@@ -417,6 +422,7 @@ void NetClient::forgetAccount() {
     absorbOutcome_ = AbsorbOutcome{};
     titanHolders_.clear();
     hyperInputCosts_.clear();
+    nextProtectionHours_.clear();
     zenithGardens_.clear();
     hyperHoldings_=0;
     hyperProtectedUntil_.clear();
@@ -504,6 +510,14 @@ bool NetClient::sendInput(const net::InputFrame& input) {
     return true;
 }
 
+void NetClient::acknowledgeWarning() {
+    if (warningReceipt.empty() || !haveSession()) return;
+    ByteWriter w;
+    beginMessage(w, net::ClientMessage::AcknowledgeWarning);
+    w.str(warningReceipt);
+    send(w);
+}
+
 void NetClient::sendChat(const std::string& text) {
     if (text.empty()) return;
     ByteWriter w;
@@ -539,6 +553,14 @@ void NetClient::swapLoadoutRows() {
     send(w);
 }
 
+void NetClient::setTutorialCompleted(bool completed) {
+    if (!haveSession()) return;
+    ByteWriter w;
+    beginMessage(w, net::ClientMessage::SetTutorialCompleted);
+    w.boolean(completed);
+    send(w);
+}
+
 void NetClient::setPresetAutosave(bool enabled) {
     ByteWriter w;
     beginMessage(w, net::ClientMessage::SetPresetAutosave);
@@ -561,6 +583,7 @@ void NetClient::setMagicDropConversion(bool enabled) {
 }
 
 void NetClient::saveLoadoutPreset(int preset, int rotationStep) {
+    if (status_ == Status::Playing && (inRiftMap() || view_.realm() == Realm::Arena)) return;
     if (preset < 0 || preset >= kLoadoutPresetCount) return;
     ByteWriter w;
     beginMessage(w, net::ClientMessage::SaveLoadoutPreset);
@@ -570,6 +593,7 @@ void NetClient::saveLoadoutPreset(int preset, int rotationStep) {
 }
 
 void NetClient::loadLoadoutPreset(int preset, int rotationStep) {
+    if (status_ == Status::Playing && (inRiftMap() || view_.realm() == Realm::Arena)) return;
     if (preset < 0 || preset >= kLoadoutPresetCount) return;
     ByteWriter w;
     beginMessage(w, net::ClientMessage::LoadLoadoutPreset);
@@ -1790,6 +1814,13 @@ void NetClient::handleAuthResult(ByteReader& reader) {
         signedOutElsewhere = true;
     }
 
+    const bool denied = result != net::AuthStatus::Ok && reason.rfind(net::kBanPrefix, 0) == 0;
+    if (denied) {
+        moderationMessage = reason.substr(sizeof(net::kBanPrefix) - 1);
+        moderationBanned = true;
+        warningReceipt.clear();
+    }
+
     // Any other refusal while signed in answers a sign-in the Account panel
     // sent from inside this session -- a mistyped password, a rate limit. The
     // server touched nothing (handleLogin refuses before it changes the
@@ -1798,7 +1829,7 @@ void NetClient::handleAuthResult(ByteReader& reader) {
     if (result != net::AuthStatus::Ok && haveSession()) {
         switchOutcome_.pending = true;
         switchOutcome_.ok = false;
-        switchOutcome_.message = reason.empty() ? "Could not log in." : reason;
+        switchOutcome_.message = denied ? "账号已被封禁" : reason.empty() ? "Could not log in." : reason;
         return;
     }
 
@@ -1819,7 +1850,19 @@ void NetClient::handleAuthResult(ByteReader& reader) {
 
     authAnswered = true;
     authStatus = result;
-    authMessage = reason;
+    authMessage = denied ? "账号已被封禁" : reason;
+    if (result == net::AuthStatus::Ok) {
+        moderationBanned = false;
+        moderationMessage.clear();
+        warningReceipt.clear();
+        const auto split = reason.find('\n');
+        if (reason.rfind(net::kWarningPrefix, 0) == 0 && split != std::string::npos) {
+            constexpr auto start = sizeof(net::kWarningPrefix) - 1;
+            warningReceipt = reason.substr(start, split - start);
+            moderationMessage = reason.substr(split + 1);
+            authMessage.clear();
+        }
+    }
 
     if (result == net::AuthStatus::Ok) {
         // A pick the dashboard still held from before a sign-in on a socket
@@ -1848,6 +1891,7 @@ void NetClient::handleProfile(ByteReader& reader) {
     const std::uint8_t accountFlags = reader.u8();
     next.guest = (accountFlags & net::kAccountGuest) != 0;
     next.hasPassword = (accountFlags & net::kAccountNoPassword) == 0;
+    next.tutorialCompleted = (accountFlags & net::kAccountTutorialCompleted) != 0;
     next.presetAutosave = (accountFlags & net::kAccountPresetAutosaveOff) == 0;
     next.hidePetalTypes = (accountFlags & net::kAccountPetalTypesHidden) != 0;
     next.magicDropConversionOff = (accountFlags & net::kAccountMagicDropConversionOff) != 0;
@@ -2133,7 +2177,9 @@ void NetClient::handleTitanHolder(ByteReader& reader) {
     const auto cost=reader.u32();
     const int holdings=reader.u8();
     const bool garden=reader.boolean();
-    if (!reader.ok() || cost > 1000005) return;
+    const auto hours = reader.u8();
+    if (!reader.ok() || cost > 1000005 || hours < 1 || hours > 15) return;
+    nextProtectionHours_[petalIndex] = hours;
     zenithGardens_[petalIndex]=garden;
     titanHolders_[petalIndex] = std::move(holder);
     hyperProtectedUntil_[petalIndex]=renderClockMillis()+remaining;
@@ -2340,6 +2386,19 @@ void NetClient::handleOnlineRoster(ByteReader& reader) {
         row.healthRatio=reader.f32();row.shard=reader.u8();row.sameShard=reader.boolean();if(!reader.ok())return;
         if (row.level < 1) row.level = 1;
         next.push_back(std::move(row));
+    }
+    // Keep server order within each map. Only use locations exposed in the roster.
+    std::stable_sort(next.begin(), next.end(), [](const auto& a, const auto& b) {
+        if (a.shard != b.shard) return a.shard < b.shard;
+        if (a.location.empty() != b.location.empty()) return !a.location.empty();
+        return a.location < b.location;
+    });
+    for (std::size_t first = 0; first < next.size();) {
+        auto end = first + 1;
+        while (end < next.size() && next[end].shard == next[first].shard &&
+               next[end].location == next[first].location) ++end;
+        for (auto i = first; i < end; ++i) next[i].locationCount = end - first;
+        first = end;
     }
     onlineRoster_ = std::move(next);
     std::unordered_map<std::string,std::string> guildNames;
@@ -2756,6 +2815,12 @@ void NetClient::handleNotice(ByteReader& reader) {
     const auto severity = static_cast<net::NoticeSeverity>(reader.u8());
     std::string text = reader.str();
     if (!reader.ok()) return;
+    if (severity == net::NoticeSeverity::Good && !warningReceipt.empty() &&
+        text == net::kWarningConfirmed + warningReceipt) {
+        moderationMessage.clear();
+        warningReceipt.clear();
+        return;
+    }
     // The one thing the severity does decide: a Bad notice while a join is
     // waiting is that join refused -- it is the only answer other than
     // JoinAccepted the server gives one (GameServer::handleJoin) -- and the

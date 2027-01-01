@@ -29,6 +29,32 @@
 
 namespace flix {
 
+// Keep at most one bucket per simulation tick, independent of poison stacks.
+// A berry's contact damage never enters this history.
+struct RecentPoisonDamage {
+    struct Tick { double time = -1, amount = 0; };
+    std::array<Tick, (net::kTicksPerSecond + 4) / 5> ticks{};
+    std::size_t cursor = 0;
+
+    void add(double now, double amount) {
+        if (ticks[cursor].time != now) {
+            cursor = (cursor + 1) % ticks.size();
+            ticks[cursor] = {now, 0};
+        }
+        ticks[cursor].amount += amount;
+    }
+    double total(double now) const {
+        double amount = 0;
+        for (const auto& tick : ticks)
+            if (tick.time <= now && tick.time > now - 200.0) amount += tick.amount;
+        return amount;
+    }
+};
+
+} // namespace flix
+FLIX_COMPONENT(flix::RecentPoisonDamage);
+
+namespace flix {
 namespace {
 
 // Visit samples are shorter than most tick phases. Read the WASM monotonic
@@ -554,6 +580,16 @@ void stealLife(World& world, Entity player, double amount, double nowMillis) {
 struct CombatSystem::Queries {
     // Copy eligible targets in filing order so peaceful queries scan adjacent records.
     std::vector<FiledShot> nonPeacefulByCell;
+    // Only entity IDs are shared between sweeps on the same lane. The grid
+    // is immutable for one phase. Health, faction and geometry stay live.
+    struct BodyBucket {
+        std::array<int, 5> cells{};
+        std::vector<Entity> bodies;
+        bool valid = false;
+    };
+    using BodyCache = std::array<BodyBucket, 256>;
+    std::vector<BodyCache> bodyBuckets;
+    bool reuseBodyBuckets = false;
     std::vector<std::size_t> nonPeacefulEnds;
     // Target slots for hostile projectiles, in the original order within each cell.
     std::vector<std::uint32_t> nonHostileSlots;
@@ -2236,6 +2272,8 @@ void CombatSystem::awardBounty(World& world, Entity victim) {
     const double baseXp = bounty->xp * (world.has<WaveEnemy>(victim)
         ? 1.0 : mobKillXpMultiplier(rarity));
     const double maxHealth = health ? health->max : 0.0;
+    const auto* label = rarity == Rarity::Ascendant ? world.tryGet<Replicated>(victim) : nullptr;
+    const bool wildUnique = label && label->rarity == Rarity::Zenith && !world.has<Pet>(victim);
     for (const Entity recipient : recipients) {
         if (world.has<WavePlayer>(recipient)) continue;
         double xp = baseXp;
@@ -2253,6 +2291,18 @@ void CombatSystem::awardBounty(World& world, Entity victim) {
         }
         if (const auto* tree = world.tryGet<PlayerSkillTree>(recipient)) {
             xp *= tree->skills.effectScale(SkillId::Absorbing);
+        }
+        // Keep the squad's Apex payout, including existing talents. Only
+        // the extra Unique XP requires personal damage and has a level cap.
+        if (wildUnique) {
+            const auto* progress = world.tryGet<PlayerProgress>(recipient);
+            const double ordinary = xp / kUniqueMobXpScale;
+            const bool earned = maxHealth > 0 && std::any_of(shares.begin(), shares.end(),
+                [&](const Bounty::Share& share) {
+                    return share.player == recipient && share.damage >= lootDamageFloor(maxHealth);
+                });
+            xp = ordinary + (earned && progress
+                ? std::min(xp - ordinary, xpForNextLevel(progress->level)) : 0.0);
         }
         xp = std::round(xp);
         if (!world.has<RiftPlayer>(recipient) && !grantXp(world, recipient, xp)) continue;
@@ -3354,7 +3404,9 @@ void CombatSystem::tickAfflictions(World& world, const ContentRegistry& content,
         // for every cause, and the reference has never tinted one of them.
         const DamageKind kind = world.has<PlayerTag>(tick.victim) ? DamageKind::Periodic
                                                                   : DamageKind::Poison;
-        applyDamage(world, tick.victim, source, tick.amount, nowMillis, kind, tick.critical);
+        const auto hit = applyDamage(world, tick.victim, source, tick.amount, nowMillis, kind, tick.critical);
+        if (kind == DamageKind::Poison && hit.applied > 0 && !hit.killed && world.has<MobTag>(tick.victim))
+            world.ensure<RecentPoisonDamage>(tick.victim).add(nowMillis, hit.applied);
     }
 
 }
@@ -4103,6 +4155,14 @@ void CombatSystem::gatherContact(World& world, const ContentRegistry& content, d
                 const auto& profile = queries_->contactProfile(content, configIndex, rarity, fallback);
                 if (source.isMobBody && type) source.radius *= profile.radiusScale;
                 source.poisonPerSecond = profile.poisonPerSecond;
+                double effectScale = 1.0;
+                if ((source.poisonPerSecond > 0 || profile.lightning) &&
+                    rarity == Rarity::Ascendant && type && !source.isPet) {
+                    const auto* mob = world.tryGet<Replicated>(e);
+                    if (mob && mob->rarity == Rarity::Zenith)
+                        effectScale = kUniqueMobDamageScale;
+                    source.poisonPerSecond *= effectScale;
+                }
                 source.poisonDurationMillis = profile.poisonDurationMillis;
                 source.rarity = rarity;
                 source.glitchInfecting = profile.glitchInfecting;
@@ -4113,7 +4173,7 @@ void CombatSystem::gatherContact(World& world, const ContentRegistry& content, d
                 if (profile.lightning) {
                     // Lightning reaches past this individual body's hull.
                     source.lightningRadius = body.radius + profile.lightningReach;
-                    source.lightningDamage = profile.lightningDamage;
+                    source.lightningDamage = profile.lightningDamage * effectScale;
                     source.lightningCooldownMillis = profile.lightningCooldownMillis;
                 }
             } else if (source.isMobBody && type) {
@@ -4749,6 +4809,10 @@ void CombatSystem::resolveMelee(World& world, const SpatialGrid& grid, const Con
             double swing = swingDamage(world, baseDamage * beanDamageScale, source.critDamage, victim);
             if (source.isPetal) {
                 const auto& id = registry.petal(world.get<PetalInstance>(source.attacker).configIndex).id;
+                if (id == "privet_berry") {
+                    const auto* recent = world.tryGet<RecentPoisonDamage>(victim);
+                    swing = recent ? recent->total(nowMillis) : 0.0;
+                }
                 if (wild && id=="prism_mirror")
                     swing+=std::clamp(bodyDamageOf(world,registry,victim),0.0,std::max(0.0,swing));
                 if (id == "magic_iris") {
@@ -5426,6 +5490,10 @@ void CombatSystem::gatherMobLightning(World& world, const ContentRegistry& conte
         // standing on top of it, let alone one nearby.
         striker.radius = body.radius + config.lightning.radius;
         striker.damage = lightningDamageOf(config, content.mobStats(type.configIndex, type.rarity));
+        if (type.rarity == Rarity::Ascendant && !world.has<Pet>(e)) {
+            const auto* mob = world.tryGet<Replicated>(e);
+            if (mob && mob->rarity == Rarity::Zenith) striker.damage *= kUniqueMobDamageScale;
+        }
         striker.strikeRange = body.radius + config.lightning.strikeRange;
         striker.cooldownMillis = lightningCooldownOf(config);
         striker.realm = transform.realm;
@@ -5669,6 +5737,14 @@ void CombatSystem::collectShotCandidates(const World& world, const SpatialGrid& 
     const double radius = shot.radius + shot.flownLength * 0.5 + shot.travelled + kBroadphasePad;
     const Entity excludePlayer = filed ? filed->player : NULL_ENTITY;
     const bool excludePeaceful = filed && filed->peaceful;
+    // Only prune explicit same-side contacts in the immutable worker pass.
+    // Mirrors can change ownership since filing. Recheck the current faction
+    // and credit before using the peaceful bit for body collisions.
+    const auto* ownerVisual = scratch && excludePeaceful ? world.tryGet<PlayerVisuals>(filed->player) : nullptr;
+    const bool peacefulSource = scratch && excludePeaceful && (!ownerVisual || !ownerVisual->apexCorruption) && faction &&
+        faction->team == Team::Players && !faction->friendlyFireEnabled &&
+        filed->player != NULL_ENTITY && !world.has<Dead>(filed->player) &&
+        creditedPlayer(world, shot.entity) == filed->player;
     const auto collect = [&](Entity victim) {
         if (victim == shot.entity) return;
         // An explicit hostile faction takes precedence over ownership and
@@ -5688,11 +5764,17 @@ void CombatSystem::collectShotCandidates(const World& world, const SpatialGrid& 
         const auto& target = shotTargets_[slot];
         if (target.entity != victim || (wildOnly && !target.wild)) return;
         if (scratch && hostile && target.hostile) return;
+        if (peacefulSource && target.peacefulBody) return;
         // Spawned mobs carry Knockback. A mob without it can instead be
         // moved immediately by an earlier projectile. Keep it in order even
         // if its frozen position would miss, and sweep it live when reached.
         if (target.movesOnImpact) {
             hits.push_back({ShotImpact{victim, {}, 0, {}}, true});
+        } else if (target.squareHalf <= 0 && target.capsuleHalfWidth <= 0 &&
+                   target.radius >= 0 && shot.radius >= 0 &&
+                   (std::abs(target.position.x - midpoint.x) > target.radius + shot.radius + std::abs(shot.flown.x) * .5 + 1e-6 ||
+                    std::abs(target.position.y - midpoint.y) > target.radius + shot.radius + std::abs(shot.flown.y) * .5 + 1e-6)) {
+            return; // Outside the swept circle's box, even at an endpoint.
         } else if (auto impact = sweepShotTarget(shot, target)) {
             hits.push_back({*impact, false});
         }
@@ -5700,7 +5782,7 @@ void CombatSystem::collectShotCandidates(const World& world, const SpatialGrid& 
 
     const Vec2 min{midpoint.x - radius, midpoint.y - radius};
     const Vec2 max{midpoint.x + radius, midpoint.y + radius};
-    if (scratch && bodyGridOnly && radius >= 0.0 &&
+    if ((scratch || queries_->reuseBodyBuckets) && bodyGridOnly && radius >= 0.0 &&
         std::isfinite(min.x) && std::isfinite(min.y) && std::isfinite(max.x) && std::isfinite(max.y)) {
         // Adjacent shots often query exactly the same body buckets. The grid
         // is frozen for this batch, and its deduplicated order depends only
@@ -5708,14 +5790,37 @@ void CombatSystem::collectShotCandidates(const World& world, const SpatialGrid& 
         const std::array<int, 5> cells{static_cast<int>(shot.realm),
             grid.cellX(shot.realm, min.x), grid.cellX(shot.realm, max.x),
             grid.cellY(shot.realm, min.y), grid.cellY(shot.realm, max.y)};
-        if (scratch->bodyCells != cells) {
-            grid.query(shot.realm, midpoint, radius, scratch->bodies, scratch->grid);
-            scratch->bodyCells = cells;
+        if (queries_->reuseBodyBuckets) {
+            // Workers have disjoint slots. The main-thread fallback runs
+            // after join, using the same immutable grid and lane zero.
+            const auto lane = scratch ? static_cast<std::size_t>(scratch - shotScratch_.data()) : 0;
+            auto& cache = queries_->bodyBuckets[lane];
+            const unsigned key = cells[0]*571u + cells[1]*71u + cells[2]*17u +
+                                 cells[3]*127u + cells[4]*5u;
+            auto& bucket = cache[key % cache.size()];
+            const auto* bodies = &bucket.bodies;
+            if (!bucket.valid || bucket.cells != cells) {
+                if (scratch) grid.query(shot.realm, midpoint, radius, entities, scratch->grid);
+                else grid.query(shot.realm, midpoint, radius, entities);
+                // Never retain an entire map in each slot on a giant query.
+                if (entities.size() > 512) bodies = &entities;
+                else {
+                    bucket.bodies.assign(entities.begin(), entities.end());
+                    bucket.cells = cells;
+                    bucket.valid = true;
+                }
+            }
+            for (Entity victim : *bodies) collect(victim);
+        } else {
+            if (scratch->bodyCells != cells) {
+                grid.query(shot.realm, midpoint, radius, scratch->bodies, scratch->grid);
+                scratch->bodyCells = cells;
+            }
+            for (Entity victim : scratch->bodies) collect(victim);
         }
-        for (Entity victim : scratch->bodies) collect(victim);
         entities.clear();
         queryShots(shot.realm, midpoint, radius, entities, excludePlayer, excludePeaceful,
-                   shotReach, hostile);
+                   shotReach, hostile && scratch);
     } else {
         queryBodies(grid, shot.realm, midpoint, radius, entities, excludePlayer, excludePeaceful,
                     shotReach, scratch ? &scratch->grid : nullptr, bodyGridOnly, hostile && scratch);
@@ -5752,6 +5857,13 @@ void CombatSystem::prepareShotImpacts(World& world, const SpatialGrid& grid,
             shotTargets_[slot] = {entity, at.position, bodies[i].radius, at.angle, half, wild, movesOnImpact};
             auto& target = shotTargets_[slot];
             target.hostile = factions && factions[i].team == Team::Hostiles;
+            if (!projectiles && factions && factions[i].team == Team::Players &&
+                !factions[i].friendlyFireEnabled) {
+                const auto owner = creditedPlayer(world, entity);
+                const auto* visual = world.tryGet<PlayerVisuals>(owner);
+                target.peacefulBody = owner != NULL_ENTITY && permitsPeacefulShots(world, owner) &&
+                                      (!visual || !visual->apexCorruption);
+            }
             if (projectiles) {
                 target.capsuleHalfWidth = projectiles[i].collisionHalfWidth;
                 hasHostileSource |= target.hostile;
@@ -5896,6 +6008,13 @@ void CombatSystem::tickProjectiles(World& world, const SpatialGrid& grid,
                           flown, axis, length, projectile.wildOnly, projectile.remainingDistance <= 0.0});
     });
 
+    queries_->reuseBodyBuckets = bodyGridOnly && shots_.size() >= 2048;
+    if (queries_->reuseBodyBuckets) {
+        const unsigned lanes = 1 + (workers ? std::min(workerLimit, workers->count()) : 0);
+        queries_->bodyBuckets.resize(lanes);
+        for (auto& cache : queries_->bodyBuckets)
+            for (auto& bucket : cache) bucket.valid = false;
+    }
     prepareShotImpacts(world, grid, bodyGridOnly);
     std::vector<Entity> terminalShots;
     for (std::size_t index = 0; index < shots_.size(); ++index) {
@@ -6405,6 +6524,11 @@ void CombatSystem::queryShots(Realm realm, Vec2 center, double radius,
             begin += starts[index];
             end = shotRuns_.begin() + starts[index + 1];
             if (begin == end) continue;
+            // The offsets delimit non-peaceful shots in each cell run.
+            // Equal endpoints mean this entire row can be skipped in PvE.
+            if (excludePeacefulShots && !queries_->nonPeacefulEnds.empty() &&
+                queries_->nonPeacefulEnds[starts[index]] == queries_->nonPeacefulEnds[starts[index + 1]])
+                continue;
         }
         auto it = std::lower_bound(begin, end, first,
                                    [](const ShotCellRun& cell, std::uint64_t key) {

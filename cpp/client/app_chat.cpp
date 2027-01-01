@@ -35,6 +35,7 @@
 #include <utility>
 
 #include "client/ui/draw.h"
+#include "client/ui/desktop_chat_layout.h"
 #include "client/ui/i18n.h"
 #include "client/ui/remote_image.h"
 #include "client/ui/text.h"
@@ -216,6 +217,19 @@ constexpr std::size_t kChatDraftBytes = 180;
 /// The suggestion list replaces the message column; these are its own metrics.
 constexpr double kChatSuggestionRowHeight = 23.0;   // 4px padding, a 15px line, 4px
 constexpr double kChatSuggestionSize = 13.0;
+
+int firstSuggestionRow(double height, int selected) {
+    const int visible = std::max(1, static_cast<int>(height / kChatSuggestionRowHeight));
+    return std::max(0, selected - visible + 1);
+}
+
+int suggestionAt(Rect panel, Vec2 pointer, int selected, int count) {
+    if (panel.w <= 0 || panel.h <= 0 || selected < 0 || selected >= count ||
+        !panel.contains(pointer) || pointer.y >= panel.bottom()) return -1;
+    const int row = firstSuggestionRow(panel.h, selected) +
+        static_cast<int>((pointer.y - panel.y) / kChatSuggestionRowHeight);
+    return row < count ? row : -1;
+}
 /// One notch of the wheel, in pixels of transcript.
 constexpr double kChatWheelStep = 42.0;
 
@@ -249,6 +263,11 @@ constexpr ChatCommand kChatCommands[] = {
     {"/calamity", "世界讨伐状态与冷却剩余时间", false},
     {"/hyper-abandon", "List or relinquish a contested Hyper claim", false},
     {"/admin save", "Save player progress", true},
+    {"/admin warn", "Queue a login warning: account reason", true},
+    {"/admin unwarn", "Cancel a pending warning: account", true},
+    {"/admin ban", "Suspend login: account minutes|permanent reason", true},
+    {"/admin unban", "Restore login: account", true},
+    {"/admin penalties", "Check warning and ban history: account [event]", true},
     {"/admin list-players", "List online players", true},
     {"/admin list-sockets", "List connected sockets", true},
     {"/admin set_max_enemies", "Set max enemy count", true},
@@ -335,7 +354,7 @@ constexpr ChatCommand kChatCommands[] = {
     {"/guild-kick", "Kick a member from the guild (leader only)", false},
     {"/guild-rename", "Rename your guild (leader only)", false},
     {"/guild-description", "Set or clear your guild's description (leader only)", false},
-    {"/guild-info", "Show guild members and status", false},
+    {"/guild-info", "Show guild members and status, optionally filtered by name", false},
     {"/guild-squad", "Invite online guildmates into a squad", false},
     {"/guild-list", "List all guilds (id, name, members)", false},
     {"/guild-menu", "Toggle the guild menu panel", false},
@@ -357,13 +376,13 @@ constexpr ChatCommand kChatCommands[] = {
     {"/loadout-from-string", "Show the loadout a player named <name> would roll", false},
 };
 
-/// The commands whose names start with what has been typed, case-blind.
+/// The commands matching the typed letters in order, with prefixes first.
 /// Shared by the key handler and the draw pass so the highlighted row and the
 /// completed text can never come from two different lists.
 std::vector<const ChatCommand*> matchChatCommands(const std::string& typed, bool includeAdmin) {
     const std::string needle = lowerCase(typed);
 
-    std::vector<const ChatCommand*> matches;
+    std::vector<const ChatCommand*> matches, partial;
     for (const ChatCommand& command : kChatCommands) {
         // The browser gates the admin rows on a `showAdminCommands`
         // localStorage flag; this client has no such store, so it gates them
@@ -374,8 +393,17 @@ std::vector<const ChatCommand*> matchChatCommands(const std::string& typed, bool
         const std::string name = lowerCase(command.command);
         if (name.size() >= needle.size() && name.compare(0, needle.size(), needle) == 0) {
             matches.push_back(&command);
+        } else if (!needle.empty() && needle.front() == '/' && needle.find(' ') == std::string::npos) {
+            std::size_t next = 0;
+            for (char c : name) {
+                if (c == needle[next] && ++next == needle.size()) {
+                    partial.push_back(&command);
+                    break;
+                }
+            }
         }
     }
+    matches.insert(matches.end(), partial.begin(), partial.end());
     return matches;
 }
 
@@ -1025,7 +1053,11 @@ void App::editChatLine() {
             if (window_.keyPressed(Key::Up)) chatSuggestion_ = std::max(chatSuggestion_ - 1, 0);
             // Completing wins over sending: with a row highlighted, Enter fills
             // the command in rather than posting a half-typed one.
-            if (window_.keyPressed(Key::Tab) || window_.keyPressed(Key::Enter)) {
+            const int clicked = before == chatDraft_ && window_.mousePressed(MouseButton::Left)
+                ? suggestionAt(chatColumn_, {window_.mouseX(), window_.mouseY()}, chatSuggestion_, last + 1)
+                : -1;
+            if (clicked >= 0 || window_.keyPressed(Key::Tab) || window_.keyPressed(Key::Enter)) {
+                if (clicked >= 0) chatSuggestion_ = clicked;
                 const ChatCommand* chosen = matches[static_cast<std::size_t>(chatSuggestion_)];
                 chatDraft_ = std::string(chosen->command) + " ";
                 // Setting an <input>'s value puts its caret at the end; left
@@ -1096,6 +1128,8 @@ Rect App::titleChatBox(int viewWidth, int viewHeight, double visibleBottom) {
     // transcript is laid out above this same field, below the joystick.
     Rect field{kChatFieldX, viewHeight - kChatFieldUp, kChatFieldWidth, kChatFieldHeight};
     if (touchControlsVisible() && mobile_.stickHitRadius() > 0.0) {
+        field.h = 40.0;
+        field.y = viewHeight - field.h - 8.0;
         constexpr double kGap = 12.0;
         const bool classic = menus_.settings().classicLoadoutBar;
         const int slots = net_.profile().loadoutSlotCount();
@@ -1111,8 +1145,38 @@ Rect App::titleChatBox(int viewWidth, int viewHeight, double visibleBottom) {
             field.w = std::clamp(viewWidth - field.x - kGap, 0.0, field.w);
         }
     }
+    if (!(touchControlsVisible() && mobile_.stickHitRadius() > 0.0) &&
+        (screen_ == Screen::Playing || screen_ == Screen::Dead)) {
+        const bool classic = menus_.settings().classicLoadoutBar;
+        const int slots = net_.profile().loadoutSlotCount();
+        field = desktopChatLayout(viewWidth, viewHeight, inGameLoadoutBarLeft(classic, viewWidth, slots),
+                                  inGameLoadoutBarHeight(classic, viewWidth, slots),
+                                  menus_.settings().desktopChatScale).field;
+    }
     if (visibleBottom < viewHeight) {
         field.y = std::min(field.y, std::max(0.0, visibleBottom - field.h - 8.0));
+    }
+    if (touchControlsVisible() && mobile_.stickHitRadius() > 0.0) {
+        const auto controls = mobile_.hitBounds();
+        const double left = std::max(field.x, controls[0].right() + 6.0);
+        double right = viewWidth - 12.0;
+        bool blocked = false;
+        double top = field.y;
+        for (const auto& r : controls) {
+            if (r.x < field.right() && r.right() > field.x) {
+                top = std::min(top, r.y - field.h - 6.0);
+                if (r.y < field.bottom() && r.bottom() > field.y) blocked = true;
+            }
+            if (r.x >= left && r.y < field.bottom() && r.bottom() > field.y)
+                right = std::min(right, r.x - 6.0);
+        }
+        if (blocked && right - left >= 120 && field.bottom() < viewHeight - inGameLoadoutBarHeight(
+                menus_.settings().classicLoadoutBar, viewWidth, net_.profile().loadoutSlotCount())) {
+            field.x = left;
+            field.w = std::min(field.w, right - left);
+        } else if (blocked) {
+            field.y = std::max(0.0, top);
+        }
     }
     return field;
 }
@@ -1282,12 +1346,24 @@ void App::drawChat(Canvas& canvas, double time, bool compact) {
     const Rect field = titleChatBox(canvas.width(), canvas.height(), visibleBottom);
     const bool keyboardChat = visibleBottom < bottom;
     const bool mobileChat = touchControlsVisible() && mobile_.stickHitRadius() > 0.0;
+    const bool desktop = !compact && !mobileChat && !keyboardChat &&
+                         (screen_ == Screen::Playing || screen_ == Screen::Dead);
+    if (desktop) {
+        const bool classic = menus_.settings().classicLoadoutBar;
+        const int slots = net_.profile().loadoutSlotCount();
+        panel = desktopChatLayout(canvas.width(), canvas.height(), inGameLoadoutBarLeft(classic, canvas.width(), slots),
+                                  inGameLoadoutBarHeight(classic, canvas.width(), slots),
+                                  menus_.settings().desktopChatScale).panel;
+    }
     if (compact || mobileChat || keyboardChat) {
         constexpr double kMobilePanelHeight = 142.0;
         const double panelHeight = compact ? kCraftChatHeight + (chatOpen_ ? kChatTabHeight + 4.0 : 0.0)
                                            : kMobilePanelHeight;
         const double panelBottom = field.y - 8.0;
-        const double topLimit = keyboardChat || compact ? 8.0 : mobile_.stickApproachBottom() + 6.0;
+        const bool clearOfStick = field.x > mobile_.hitBounds()[0].right() ||
+                                  field.bottom() < mobile_.hitBounds()[0].y;
+        const double topLimit = keyboardChat || compact || clearOfStick
+            ? 8.0 : mobile_.stickApproachBottom() + 6.0;
         const double panelTop = std::max(topLimit, panelBottom - panelHeight);
         const double tabsSpace = chatOpen_ ? kChatTabHeight + 4.0 : 0.0;
         panel = {field.x, panelTop + tabsSpace, field.w,
@@ -1298,7 +1374,7 @@ void App::drawChat(Canvas& canvas, double time, bool compact) {
     // it, as one box. A press outside it closes the chat, and a press inside
     // must not -- selecting a message and picking a channel are both done
     // with the box open.
-    const double tabsTop = compact || mobileChat || keyboardChat ? panel.y - kChatTabHeight - 4.0
+    const double tabsTop = desktop || compact || mobileChat || keyboardChat ? panel.y - kChatTabHeight - 4.0
                                                        : bottom - kChatTabsUp;
     const double regionTop = chatOpen_ ? std::min(tabsTop, panel.y) : panel.y;
     chatRegion_ = {panel.x, regionTop, panel.w, field.bottom() - regionTop};
@@ -1334,8 +1410,7 @@ void App::drawChat(Canvas& canvas, double time, bool compact) {
 
             // Enough scroll to keep the highlighted row in view, which is what
             // the reference's scrollIntoView({block:'nearest'}) amounts to.
-            const int visible = std::max(1, static_cast<int>(column.h / kChatSuggestionRowHeight));
-            const int first = selected >= visible ? selected - visible + 1 : 0;
+            const int first = firstSuggestionRow(column.h, selected);
 
             canvas.save();
             canvas.beginPath();

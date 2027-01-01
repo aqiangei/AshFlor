@@ -520,6 +520,16 @@ CraftSearchQuery parseCraftSearch(const std::string& search) {
     return result;
 }
 
+void orderCraftTypes(std::vector<std::uint16_t>& types, CraftOrder order) {
+    if (order != CraftOrder::EnglishName || types.size() < 2) return;
+    std::vector<std::string> names(content().petalCount());
+    for (const auto index : types) {
+        const auto& petal = content().petal(index);
+        names[index] = lowerCase(titleCase(petalNameEn(petal.id, petal.name.c_str())));
+    }
+    std::stable_sort(types.begin(), types.end(), [&](auto a, auto b) { return names[a] < names[b]; });
+}
+
 void filterSlotTypes(std::vector<std::uint16_t>& types, const std::string& search) {
     const auto needle = trimmed(lowerCase(search));
     if (needle.empty()) return;
@@ -571,6 +581,7 @@ std::optional<SlotGrid::Pick> SlotGrid::render(
         return searchRarity ? rarity == *searchRarity : slotGridShows(tiers, rarity);
     });
     filterSlotTypes(types, craftSearch ? craftSearch->name : search);
+    if (craftSearch) orderCraftTypes(types, craftSearch->order);
     if (tiers == SlotGridTiers::Trader || tiers == SlotGridTiers::ApexOnly) {
         const auto coin = std::find(types.begin(), types.end(), content().petalIndex(kTraderCoinPetal));
         if (coin != types.end()) std::rotate(types.begin(), coin, coin + 1);
@@ -589,7 +600,7 @@ std::optional<SlotGrid::Pick> SlotGrid::render(
         return !cell.greyed && cell.count >= minimumCraftMaterials;
     };
     std::vector<GridStack> compact;
-    const bool quantityOrder = craftSearch && craftSearch->quantityOrder;
+    const bool quantityOrder = craftSearch && craftSearch->order == CraftOrder::Quantity;
     const bool compactRows = fitWidth || minimumCraftMaterials > 0 || quantityOrder;
     if (compactRows) {
         for (const auto petal : types) {
@@ -723,18 +734,36 @@ std::size_t SlotTierGrid::rows(const Profile& profile, Rarity tier, std::size_t 
     return (types + columns - 1) / columns;
 }
 
+std::vector<std::uint16_t> SlotTierGrid::materials(const Profile& profile, Rarity tier,
+                                                   const std::string& search,
+                                                   std::optional<std::uint16_t> only) {
+    auto types = heldTypes(profile, [&](Rarity r) { return r == tier; });
+    if (only) {
+        types.erase(std::remove_if(types.begin(), types.end(),
+                                   [&](auto id) { return id != *only; }), types.end());
+    }
+    filterSlotTypes(types, search);
+    return types;
+}
+
 std::optional<SlotTierGrid::Pick> SlotTierGrid::render(
     MenuContext& ctx, const SlotCardLayout& layout, const PanelSkin& skin, Rarity tier,
     std::size_t columns, double top,
     const std::function<SlotCell(std::uint16_t petalIndex, std::uint32_t owned)>& look,
-    const std::string& search) {
+    const std::string& search, bool searchZenithRecipes, std::optional<std::uint16_t> only) {
     Canvas& canvas = ctx.canvas;
     const Profile& profile = ctx.net.profile();
     const Vec2 mouse = ctx.mouse();
     columns = std::max<std::size_t>(1, columns);
 
-    auto types = heldTypes(profile, [&](Rarity r) { return r == tier; });
-    filterSlotTypes(types, search);
+    auto types = materials(profile, tier, search, only);
+    const bool catalogue = searchZenithRecipes && !trimmed(search).empty();
+    if (catalogue) {
+        types.clear();
+        for (std::size_t i = 0; i < content().petalCount(); ++i)
+            if (petalForgesToZenith(content(), i)) types.push_back(i);
+    }
+    if (catalogue) filterSlotTypes(types, search);
     const std::size_t rows = (types.size() + columns - 1) / columns;
 
     SlotCardLayout from = layout;
@@ -766,7 +795,7 @@ std::optional<SlotTierGrid::Pick> SlotTierGrid::render(
             const std::uint16_t petalIndex = types[first + k];
             const Rect rect{startX + static_cast<double>(k) * kGridPitch, y, kGridCell, kGridCell};
             const SlotCell cell = look(petalIndex, profile.stackCount(petalIndex, tier));
-            if (cell.count == 0) {
+            if (!catalogue && cell.count == 0) {
                 drawSlotPlate(canvas, ctx.sprites, rect, skin);
                 continue;
             }

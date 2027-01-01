@@ -418,6 +418,17 @@ struct DropRow {
     std::array<DropCell, kDropColumns> cells{};
 };
 
+// The personal floor is conditional on the whole kill, never a per-row bonus.
+std::string wildBossFloorNote(Rarity rarity) {
+    if (rarity == Rarity::Ascendant)
+        return trEnZh("Eligible wild kills with no Eternal or better drop grant one Eternal if the pool allows.",
+                      "常规野外达标且未掉永恒或以上时，若奖池支持，补 1 件永恒。");
+    if (rarity == Rarity::Apex)
+        return trEnZh("Eligible wild kills with no Super or better drop grant one Super if the pool allows.",
+                      "常规野外达标且未掉超级或以上时，若奖池支持，补 1 件超级。");
+    return {};
+}
+
 /// Mirrors the server drop pipeline so the tooltip shows real rates.
 ///
 /// A common mob rolls each authored row on its own at the listed probability;
@@ -525,7 +536,7 @@ std::vector<DropRow> computeMobDrops(std::uint16_t mobIndex, Rarity mobRarity,
             weights.push_back(hyperEternalDropWeight(drop->sourceRates, content().petal(original(*drop)).minRarity));
         }
         const auto budget = rewardRarity == Rarity::Ascendant ? kAscendantEternalDropBudget : kHyperEternalDropBudget;
-        const auto chances = hyperEternalChances(weights, budget / kLootFeelCopies);
+        const auto chances = hyperEternalChances(weights, budget / baseLootTrialsForRarity(mobRarity));
         for(std::size_t i=0;i<pool.size();++i)push(*pool[i],Rarity::Unique,100.0*chances[i]);
         hyperEternalCell=false;
     }
@@ -1508,7 +1519,7 @@ bool GalleryPanel::render(MenuContext& ctx) {
         const auto showBossDamageFloor = [&] {
             const std::string damage = fixedDecimals(std::ceil(lootDamageFloor(stats.health)), 0);
             stat(trEnZh("One personal roll per eligible kill. Daily bonuses do not multiply it.",
-                        "每次达标击杀仅抽一次，个人额外抽取不受每日掉落加成影响。"), 0.0);
+                        "每次达标击杀仅抽一次个人奖励，不受每日掉落加成影响。"), 0.0);
             stat(std::string(trEnZh("Personal roll: 0.5% of max HP, about ",
                                      "个人额外抽取：最大生命的 0.5%，约 ")) + damage +
                      trEnZh(" damage at the bestiary's HP.", " 点伤害（按图鉴生命值）。"), 0.0);
@@ -1563,6 +1574,11 @@ bool GalleryPanel::render(MenuContext& ctx) {
             if (usedTiers[static_cast<std::size_t>(i)]) columns.push_back(i);
         }
         const bool hasDrops = !rows.empty() && !columns.empty();
+        if (hasDrops) {
+            const auto ordinary = cell.rarity == Rarity::Ascendant ? Rarity::Apex : cell.rarity;
+            stat(std::string(trEnZh("Base rolls for ordinary drops: ", "普通掉落基础判定次数：")) +
+                 std::to_string(baseLootTrialsForRarity(ordinary)), 0.0);
+        }
         if (hasDrops && cell.rarity == Rarity::Unique) {
             const std::string odds = fixedDecimals(100.0 * kWildEternalSharedPetalDropChance, 2) + "%";
             stat(std::string(trEnZh("Eligible wild kill: ", "符合条件的野生击杀有 ")) + odds +
@@ -1573,7 +1589,16 @@ bool GalleryPanel::render(MenuContext& ctx) {
         if (hasDrops && rewardRarity != Rarity::Common) {
             stat(std::string(rarityTr(rewardRarity)) +
                      trEnZh(" column: chance per eligible kill", "列为每次达标击杀的概率"), 0.0);
+            stat(std::string(trEnZh("Other columns show odds per roll. Base rolls per kill: ",
+                                      "其余列按单次抽取显示。每次击杀基础抽取次数：")) +
+                 std::to_string(baseLootTrialsForRarity(cell.rarity)), 0.0);
+            lines.back().maxWidth = 280.0;
+            stat(trEnZh("Daily bonuses and top damage increase ordinary rolls only.",
+                        "每日加成和伤害第一只增加普通掉落的抽取次数。"), 0.0);
+            lines.back().maxWidth = 280.0;
             showBossDamageFloor();
+            stat(wildBossFloorNote(cell.rarity), 0.0);
+            lines.back().maxWidth = 280.0;
             if (cell.rarity == Rarity::Ascendant) {
                 stat(trEnZh("Finishing blow: deal the final damage that kills the boss.",
                             "补刀指造成击杀首领的最后一击。"), 0.0);
@@ -1598,7 +1623,10 @@ bool GalleryPanel::render(MenuContext& ctx) {
             double cy = box.y + kDropsGapY;
             TextStyle heading = galleryStyle(12.0, 0xFFD700u);
             heading.baseline = Baseline::Top;
-            text(canvas, trEnZh("Drops (per trial):", "掉落（单次基础概率）："), box.x, cy, heading);
+            text(canvas, rewardRarity == Rarity::Common
+                ? trEnZh("Drops (per trial):", "掉落（单次基础概率）：")
+                : trEnZh("Drops: per roll / personal per kill", "普通掉落按每抽，个人奖励按每次达标击杀"),
+                box.x, cy, heading);
             cy += kDropsHeaderH;
 
             const double tableX = box.x + (box.w - tableWidth) * 0.5;

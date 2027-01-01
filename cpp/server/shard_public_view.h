@@ -13,6 +13,7 @@ inline Json publicShardView(const Database& db,const Json& input) {
         const auto state=hyperForgeState(db,hyperForgeOutput(material),input["titan"].asString(),apexHammer);
         const auto* owner=db.findUserById(state.owner);
         result["name"]=owner?owner->username:"";
+        result["nextHours"]=nextHyperProtectionHours(state.claims);
         result["remaining"]=double(std::max<std::int64_t>(0,state.protectedUntil-db.nowMillis()));
         result["cost"]=zenithScope(input["titan"].asString()) ? zenithPrice(state.claims) : apexHammer ? kApexHammerForgeCost : hyperForgeCost(state.claims,material);
         result["held"]=hyperHoldingCount(db,input["account"].asString());

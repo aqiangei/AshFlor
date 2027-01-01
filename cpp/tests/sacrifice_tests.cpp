@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "server/game_server.h"
+#include "server/hyper_forge.h"
 #include "server/systems/spawning.h"
 #include "server/text.h"
 #include "server_harness.h"
@@ -112,7 +113,8 @@ int apexMobsNear(World& world, Vec2 at, double reach, Rarity tier = Rarity::Apex
 } // namespace
 
 static void checkApexSacrificeSummon(Rarity rarity) {
-    const Rarity summoned = rarity == Rarity::Ascendant ? rarity : Rarity::Apex;
+    const bool unique = rarity == Rarity::Zenith;
+    const Rarity summoned = unique || rarity == Rarity::Ascendant ? Rarity::Ascendant : Rarity::Apex;
     Harness h("sacrifice-summon", {}, flix::testsupport::dataDir(), 0);
     if (!h.ready) { CHECK(false); return; }
     const std::uint16_t sacrifice = content().petalIndex(kSacrificePetalId);
@@ -133,14 +135,33 @@ static void checkApexSacrificeSummon(Rarity rarity) {
     world.get<Transform>(body).position = at;
     CHECK_EQ(apexMobsNear(world, at, 400.0, summoned), 0);
 
+    const std::string claim = "zenith-garden:blood_sacrifice";
+    auto& db = GameServerPeer::authorityDb(h.server);
+    const auto uid = db.findUser("alice")->id;
+    if (unique) {
+        auto& row = db.rawTable("hyperForges")[claim];
+        row["owner"] = uid;
+        row["claims"] = 1;
+        row["paid"] = 5;
+        row["protectedUntil"] = 999999;
+        db.markDirty();
+    }
     const double killedAt = h.clock;
     kill(world, body);
-    // Spent at once, and the ritual laid where the flower fell -- with no mob
-    // yet: the pentagram is still being drawn.
-    CHECK(h.stepUntil({&alice}, [&] {
-        return !alice.profile().loadout.empty() && alice.profile().loadout[0].empty();
-    }));
-    CHECK_EQ(alice.profile().stackCount(sacrifice, rarity), 0u);
+    if (unique) {
+        CHECK(h.stepUntil({&alice}, [&] { return !ritualsIn(world).empty(); }));
+        CHECK(!alice.profile().loadout[0].empty());
+        h.server.persistAll();
+        if (ritualsIn(world).empty()) return;
+        const auto* record = h.server.database().findProgress(
+            world.get<SacrificeRitual>(ritualsIn(world).front()).ownerUserId);
+        CHECK(record && record->loadout[0] && record->loadout[0]->rarity == rarity);
+    } else {
+        CHECK(h.stepUntil({&alice}, [&] {
+            return !alice.profile().loadout.empty() && alice.profile().loadout[0].empty();
+        }));
+        CHECK_EQ(alice.profile().stackCount(sacrifice, rarity), 0u);
+    }
     const std::vector<Entity> rituals = ritualsIn(world);
     CHECK_EQ(rituals.size(), std::size_t(1));
     if (rituals.size() != 1) return;
@@ -163,6 +184,7 @@ static void checkApexSacrificeSummon(Rarity rarity) {
     CHECK(answered.mob != NULL_ENTITY);
     if (answered.mob == NULL_ENTITY) return;
     CHECK_EQ(world.get<MobType>(answered.mob).rarity, summoned);
+    CHECK(world.get<Replicated>(answered.mob).rarity == (unique ? rarity : summoned));
     CHECK(distance(world.get<Transform>(answered.mob).position, at) <= 400.0);
     CHECK_NEAR(answered.radius,
                world.get<Body>(answered.mob).radius * kSacrificeRitualRadiusScale, 1e-6);
@@ -170,6 +192,26 @@ static void checkApexSacrificeSummon(Rarity rarity) {
     CHECK((world.get<Replicated>(answered.mob).spawnFlags & net::SpawnSacrificed) != 0);
     CHECK(h.stepUntil({&alice}, [&] { return sawText(alice, "summoned"); }));
 
+    if (unique) {
+        h.server.persistAll();
+        Database restored;
+        std::string error;
+        if (!restored.load(h.files.dbPath, error)) { CHECK(false); return; }
+        CHECK(restored.storedTable("hyperForges")[claim]["owner"].asString().empty());
+        CHECK_EQ(restored.storedTable("hyperForges")[claim]["claims"].asInt(), 1);
+        const auto* account = restored.findProgress(uid);
+        if (!account) { CHECK(false); return; }
+        CHECK(!account->loadout[0]);
+        CHECK_EQ(account->itemCount(Rarity::Ascendant, "petal_blood_sacrifice"), 0);
+        restored.progress("next").addItem(Rarity::Ascendant, "petal_blood_sacrifice", 6);
+        const auto next = forgeHyper(restored, "next", kSacrificePetalId, restored.nowMillis(),
+                                     {}, "zenith-garden", false, 6);
+        CHECK(next.ok);
+        CHECK_EQ(next.consumed, 6);
+        CHECK_EQ(restored.progress(uid).itemCount(Rarity::Ascendant, "petal_blood_sacrifice"), 0);
+        CHECK(alice.profile().loadout[0].empty());
+        CHECK_EQ(alice.profile().stackCount(sacrifice, rarity), 0u);
+    }
     // The star and the pentagram stand until the mob is dead.
     h.step(30, {&alice});
     CHECK(world.isAlive(ritual));
@@ -189,12 +231,12 @@ TEST(apex_rarity_blood_sacrifice_summons_its_own_tier) {
     checkApexSacrificeSummon(Rarity::Ascendant);
 }
 
-TEST(unique_blood_sacrifice_resolves_to_one_hyper) {
+TEST(unique_blood_sacrifice_spends_once_on_success) {
     checkApexSacrificeSummon(Rarity::Zenith);
 }
 
-TEST(contended_apex_sacrifices_reserve_one_slot_and_refund_if_the_summon_fails) {
-    Harness h("sacrifice-contended", {}, flix::testsupport::dataDir(), 0);
+static void checkUniqueCancellation(bool move) {
+    Harness h("q-cancel", {}, flix::testsupport::dataDir(), 0);
     if (!h.ready) { CHECK(false); return; }
     const auto petal = content().petalIndex(kSacrificePetalId);
     NetClient alice, bob;
@@ -205,8 +247,8 @@ TEST(contended_apex_sacrifices_reserve_one_slot_and_refund_if_the_summon_fails) 
     CHECK(h.stepUntil({&alice, &bob}, [&] {
         return alice.status() == NetClient::Status::Playing && bob.status() == NetClient::Status::Playing;
     }));
-    CHECK(wearSacrifice(h, alice, "alice", petal, &bob, Rarity::PermanentHyper));
-    CHECK(wearSacrifice(h, bob, "bob", petal, &alice));
+    CHECK(wearSacrifice(h, alice, "alice", petal, &bob, Rarity::Zenith));
+    CHECK(wearSacrifice(h, bob, "bob", petal, &alice, Rarity::Zenith));
 
     World& world = h.server.world();
     const Entity a = soleBody(world, "alice");
@@ -218,7 +260,6 @@ TEST(contended_apex_sacrifices_reserve_one_slot_and_refund_if_the_summon_fails) 
     }
     world.get<Transform>(a).position = at;
     world.get<Transform>(b).position = at;
-    // Exercise contention for the last available Hyper slot at the current cap.
     auto addBlocker = [&] {
         const Entity blocker = world.create();
         world.add<MobTag>(blocker);
@@ -226,9 +267,73 @@ TEST(contended_apex_sacrifices_reserve_one_slot_and_refund_if_the_summon_fails) 
         world.add<Body>(blocker, Body{30.0, 1.0});
         world.add<Health>(blocker, Health{100.0, 100.0});
         world.add<AmbientMob>(blocker);
-        world.add<MobType>(blocker, MobType{content().mobIndex("bee"), Rarity::Apex, 1.0});
+        world.add<MobType>(blocker, MobType{content().mobIndex("bee"), Rarity::Ascendant, 1.0});
+        world.add<Replicated>(blocker).rarity = Rarity::Zenith;
     };
-    for (int n = 1; n < kHyperPopulationTarget; ++n) addBlocker();
+    kill(world, a);
+    CHECK(h.stepUntil({&alice, &bob}, [&] { return ritualsIn(world).size() == 1; }, 10));
+    const auto rituals = ritualsIn(world);
+    if (rituals.size() != 1) return;
+    const Entity ritual = rituals.front();
+    const auto uid = world.get<SacrificeRitual>(ritual).ownerUserId;
+    kill(world, b);
+    h.step(4, {&alice, &bob});
+    CHECK_EQ(ritualsIn(world).size(), std::size_t(1));
+    CHECK(bob.profile().loadout[0].rarity == Rarity::Zenith);
+    if (move) alice.setLoadoutSlot(0, kNoPetal, Rarity::Common);
+    else addBlocker();
+    CHECK(h.stepUntil({&alice, &bob}, [&] { return !world.isAlive(ritual); }, 120));
+    h.server.persistAll();
+    const auto* saved = h.server.database().findProgress(uid);
+    if (!saved) { CHECK(false); return; }
+    CHECK_EQ(saved->itemCount(Rarity::Zenith, "petal_blood_sacrifice"), move ? 1u : 0u);
+    CHECK(move ? !saved->loadout[0] : saved->loadout[0] && saved->loadout[0]->rarity == Rarity::Zenith);
+    CHECK(ritualsIn(world).empty());
+}
+
+TEST(unique_blood_sacrifice_contended_slot_keeps_offering) {
+    checkUniqueCancellation(false);
+}
+TEST(unique_blood_sacrifice_unequip_cancels_without_duplication) {
+    checkUniqueCancellation(true);
+}
+
+static void checkContendedRitual(Rarity offering, Rarity competing, int cap) {
+    Harness h("sacrifice-contended", {}, flix::testsupport::dataDir(), 0);
+    if (!h.ready) { CHECK(false); return; }
+    const auto petal = content().petalIndex(kSacrificePetalId);
+    NetClient alice, bob;
+    CHECK(loginNew(h, alice, "alice", "hunter2!"));
+    CHECK(loginNew(h, bob, "bob", "hunter2!"));
+    alice.joinGame(1280, 720, {}, "alice");
+    bob.joinGame(1280, 720, {}, "bob");
+    CHECK(h.stepUntil({&alice, &bob}, [&] {
+        return alice.status() == NetClient::Status::Playing && bob.status() == NetClient::Status::Playing;
+    }));
+    CHECK(wearSacrifice(h, alice, "alice", petal, &bob, offering));
+    CHECK(wearSacrifice(h, bob, "bob", petal, &alice, competing));
+
+    World& world = h.server.world();
+    const Entity a = soleBody(world, "alice");
+    const Entity b = soleBody(world, "bob");
+    Vec2 at;
+    if (a == NULL_ENTITY || b == NULL_ENTITY || !overworldBandPoint(h.server, true, at)) {
+        CHECK(false);
+        return;
+    }
+    world.get<Transform>(a).position = at;
+    world.get<Transform>(b).position = at;
+    // Exercise contention for the last available boss slot at the current cap.
+    auto addBlocker = [&] {
+        const Entity blocker = world.create();
+        world.add<MobTag>(blocker);
+        world.add<Transform>(blocker, Transform{at, 0.0, Realm::Overworld});
+        world.add<Body>(blocker, Body{30.0, 1.0});
+        world.add<Health>(blocker, Health{100.0, 100.0});
+        world.add<AmbientMob>(blocker);
+        world.add<MobType>(blocker, MobType{content().mobIndex("bee"), competing, 1.0});
+    };
+    for (int n = 1; n < cap; ++n) addBlocker();
     kill(world, a);
     CHECK(h.stepUntil({&alice, &bob}, [&] {
         return ritualsIn(world).size() == 1 && alice.profile().loadout[0].empty();
@@ -236,11 +341,12 @@ TEST(contended_apex_sacrifices_reserve_one_slot_and_refund_if_the_summon_fails) 
     const auto rituals = ritualsIn(world);
     if (rituals.size() != 1) return;
     const Entity ritual = rituals.front();
-    CHECK(world.get<SacrificeRitual>(ritual).offeredRarity == Rarity::PermanentHyper);
+    CHECK(world.get<SacrificeRitual>(ritual).offeredRarity == offering);
+    CHECK(world.get<SacrificeRitual>(ritual).rarity == competing);
     kill(world, b);
     h.step(4, {&alice, &bob});
     CHECK_EQ(ritualsIn(world).size(), std::size_t{1});
-    CHECK(bob.profile().loadout[0].rarity == Rarity::Apex);
+    CHECK(bob.profile().loadout[0].rarity == competing);
 
     // Another live Apex appears during the pentagram (for example from an
     // operator). Completing the accepted ritual must not lose the offering.
@@ -248,9 +354,13 @@ TEST(contended_apex_sacrifices_reserve_one_slot_and_refund_if_the_summon_fails) 
     CHECK(h.stepUntil({&alice, &bob}, [&] { return !world.isAlive(ritual); }, 120));
     CHECK(h.stepUntil({&alice, &bob}, [&] {
         return !alice.profile().loadout[0].empty() &&
-               alice.profile().loadout[0].rarity == Rarity::PermanentHyper &&
-               !bob.profile().loadout[0].empty() && bob.profile().loadout[0].rarity == Rarity::Apex;
+               alice.profile().loadout[0].rarity == offering &&
+               !bob.profile().loadout[0].empty() && bob.profile().loadout[0].rarity == competing;
     }, 10));
+}
+
+TEST(contended_apex_sacrifices_reserve_one_slot_and_refund_if_the_summon_fails) {
+    checkContendedRitual(Rarity::PermanentHyper, Rarity::Apex, kHyperPopulationTarget);
 }
 
 TEST(a_restart_during_a_sacrifice_hands_the_apex_clock_back) {

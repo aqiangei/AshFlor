@@ -85,6 +85,13 @@ inline HyperEternalDropWeight hyperEternalDropWeight(const DropRates& rates, Rar
             if (rate.rarity == Rarity::Unique) weight.eternalOnlyChance += rate.probability;
         }
     }
+    // An authored Eternal-only row can belong to a low-minimum item.
+    // The ordinary Hyper payout suppresses it, so keep it in the shared budget.
+    if (minimum != Rarity::Unique && weight.superChance == 0.0) {
+        const auto& row = ratesFor(rates, Rarity::Apex);
+        if (row.size() == 1 && row.front().rarity == Rarity::Unique)
+            weight.eternalOnlyChance = row.front().probability;
+    }
     return weight;
 }
 

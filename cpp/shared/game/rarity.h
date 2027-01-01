@@ -181,6 +181,12 @@ inline constexpr std::array<double, kLadderRarityCount> kMobHealthScale = [] {
 inline constexpr std::array<double, kLadderRarityCount> kMobDamageScale = {
     1.0, 3.0, 9.0, 27.0, 81.0, 243.0, 729.0, 2187.0, 6561.0, 78732.0,
 };
+// Wild Unique is an elite Apex encounter, separate from Unique petal stats.
+inline constexpr double kUniqueMobHealthScale = 8.0;
+inline constexpr double kUniqueMobXpScale = 10.0;
+inline constexpr double kUniqueMobDamageScale = 3.0;
+inline constexpr int kUniqueMobDropCopies = 6;
+
 // Only body contact is softened at Eternal and Hyper. Apex remains a larger
 // step in contact danger without raising its hit damage or health.
 inline constexpr double mobContactScale(Rarity rarity) {

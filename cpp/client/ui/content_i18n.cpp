@@ -331,7 +331,6 @@ constexpr Pair kPetalDescs[] = {
     {"arctic_spider_yoba_egg", "孵化出极光蛛后协助战斗。"},
     {"arctic_stalagmite_egg", "孵化出冰棘石笋协助战斗。"},
     {"arctic_tick_egg", "孵化出雪脊蜱协助战斗。"},
-    {"fire", "充能后释放火焰。接触命中的野怪燃烧 2.6 秒：普通品质每秒 9 点燃烧伤害，品质每高一档乘 3，超凡为永恒的 1.5 倍。"},
     {"fire_bomb", "触敌或破裂时爆炸，使附近的野怪燃烧。"},
     {"magic_electron_missile", "消耗法力发射导弹。连锁闪电会点燃野怪。"},
     {"acid", "伸出或收拢花瓣时，滴下能使敌人中毒的酸液。"},
@@ -501,7 +500,6 @@ constexpr Pair kPetalDescs[] = {
     {"roach_egg", "孵化一个蟑螂宠物"},
     {"rock", "极为耐用，但冷却时间稍长。"},
     {"rock_egg", "孵化一个石头宠物"},
-    {"root", "每隔一段时间提供一层额外的护甲，每次受伤时会失去一层护甲。"},
     {"rose", "治疗属性非常惊人，不过在战斗时就没那么好用了。"},
     {"rubber", "增加受到的击退效果，也能吸收对花朵造成的闪电伤害。"},
     {"sacrifice", "死亡时，召唤一个生物，让其再次战斗。\n生物种类取决于进行血祭的地点。\n无法在低生物稀有度区域使用。"},
@@ -592,7 +590,7 @@ constexpr Pair kPetalDescs[] = {
     {"torch", "点燃野怪，并持续清除自身花朵的寒霜。"},
     {"wind", "接触时推开敌人。"},
     {"wound", "牺牲自身生命，提高花瓣直接伤害。与镜渊眩晕的直接伤害加成取较高值。"},
-    {"magic_bone", "生成时消耗法力。每多装备一个魔法骨头，所有已装备的魔法骨头对野怪伤害加算 +50%。"},
+    {"magic_bone", "生成时消耗法力。只计算主栏中就绪的龙骨符槽，不同品质可叠加。2 根时每根对野怪和训练木桩的接触伤害为 1.5 倍，3 根为 2 倍。"},
     {"magic_crystal_leaf", "治疗自己的召唤物。最强的魔法水晶叶会消耗法力，为召唤物抵挡野怪伤害。"},
     {"magic_fang", "按此花瓣造成的伤害回复生命，每次咬中怪物还会回复法力。"},
     {"magic_fire", "攻击时消耗法力，点燃最近的敌人 3 秒。每次施放独立叠火。"},
@@ -612,7 +610,6 @@ constexpr Pair kPetalDescs[] = {
     {"void_cyanide", "命中同级或更低稀有度的野怪时，延长已有中毒。自身不施加毒伤。"},
     {"void_dark_matter", "产自镜渊的花瓣。"},
     {"void_dizzy", "提高其他花瓣的直接接触伤害。与创伤的直接伤害加成取较高值。"},
-    {"void_dvd", "带护甲，接触敌人时使其燃烧 3 秒。普通每秒 3 点，品质每高一档乘 3，超凡为永恒的 1.5 倍。多个花瓣可叠火。"},
     {"void_elemental", "命中施加中毒、燃烧和冰霜。装备时恢复生命、护盾与魔力，提升移速和花瓣伤害。"},
     {"void_fan", "降低受到的持续燃烧伤害，多件风扇只取最高减伤。"},
     {"void_gunpowder", "装备时提高导弹飞行速度，取最高加成。火药命中燃烧的野怪时造成五倍接触伤害。"},
@@ -714,7 +711,7 @@ const char* petalSearchAliases(const std::string& id) {
     static constexpr Pair aliases[] = {
         {"antler", "鹿角 角骨"},
         {"void_horn", "镜渊号角"},
-        {"void_zatan_egg", "扎坦蛋 zhatandan 撒旦蛋"},
+        {"void_zatan_egg", "扎坦蛋 zhatandan 撒旦蛋 撒担蛋"},
         {"jurassic_pteranodon_egg", "翼手龙蛋 无齿赤帆翼龙蛋"},
         {"egg", "Ant Egg"},
         {"azalea", "杜鹃 杜鹃花"},
@@ -731,9 +728,9 @@ const char* petalSearchAliases(const std::string& id) {
         {"magic_arctic_fission", "魔法北极裂变"},
         {"magic_void_zodiac", "魔法星座"},
         {"magic_mysterious_relic", "魔法遗物 魔法神秘遗物"},
-        {"magic_stick", "法棍 魔法棍"},
-        {"arctic_fusion", "融合"},
-        {"arctic_stick", "霜脊木棍 arctic stick arctic branch 极地树枝"},
+        {"magic_stick", "法棍 魔法棍 魔法树枝"},
+        {"arctic_fusion", "融合 聚合"},
+        {"arctic_stick", "霜脊木棍 极地木棍 arctic stick arctic branch 极地树枝"},
         {"mysterious_stick", "神秘树枝 mysterious stick"},
         {"arctic_snow_stick", "雪树枝 snow branch"},
         {"magic_bomb", "魔法炸弹"},
@@ -972,7 +969,7 @@ const char* petalSearchAliases(const std::string& id) {
         {"void_troll_egg", "巨魔蛋"},
         {"void_unabomber_egg", "炸弹客蛋"},
         {"magic_blood_stinger", "魔法血刺"},
-        {"magic_bone", "魔法骨头"},
+        {"magic_bone", "龙骨符"},
         {"magic_crystal_leaf", "魔法水晶叶"},
         {"magic_fang", "魔法尖牙"},
         {"magic_fire", "魔法火焰"},
@@ -1005,7 +1002,7 @@ const char* petalNameTr(const std::string& id, const char* fallback) {
         const auto* old = previousPetalName(id);
         if (*old) return old;
     }
-    if (!zh() && id == "mysterious_stick") return "Mysterious Stick";
+    if (!zh()) return petalNameEn(id, fallback);
     return lookup(kPetals, sizeof(kPetals) / sizeof(kPetals[0]), id, fallback);
 }
 const char* mobNameZh(const std::string& id) {
@@ -1096,7 +1093,7 @@ constexpr Pair kMobDescs[] = {
     {"bio_white_blood_cell", "孢心区的白细胞。"},
     {"ant_egg", "还不是一只蚂蚁，但是可能快了。"},
     {"ant_hole", "蚂蚁进进又出出，这根本无法解释。"},
-    {"assembler", "Combine specific petals to assemble a new petal."},
+    {"assembler", "在装配工这里，可以用指定花瓣组装新花瓣。"},
     {"bio_assembler", "按当前整点配方合成花瓣。"},
     {"baby_ant", "虽软弱无力，却有远大的梦想。"},
     {"baby_fire_ant", "个头小，碰到它也会受伤。"},
@@ -1118,10 +1115,10 @@ constexpr Pair kMobDescs[] = {
     {"desert_centipede_body", "沙漠蜈蚣的一节身体。"},
     {"digger", "兄弟，走错游戏了。"},
     {"dust", "尘埃粒子"},
-    {"evil_centipede", "This one loves flowers"},
-    {"evil_centipede_body", "A segment of an evil centipede"},
+    {"evil_centipede", "在丛林中追逐花朵的蜈蚣，接触时会使花朵中毒。"},
+    {"evil_centipede_body", "邪恶蜈蚣的一节身体，接触时也会使花朵中毒。"},
     {"fire_ant_egg", "这只蚂蚁暂时还没火。"},
-    {"fire_ant_hole", "里面有火蚁"},
+    {"fire_ant_hole", "靠近火蚁穴会引出火蚁。消灭守卫后，蚁穴就会坍塌。"},
     {"firefly", "呜呜呜哦好闪亮。"},
     {"fly", "嗡嗡嗡嗡嗡嗡嗡嗡嗡嗡嗡嗡嗡"},
     {"garbage", "有些家伙倒是将其视如珍宝……"},
@@ -1145,7 +1142,7 @@ constexpr Pair kMobDescs[] = {
     {"moth", "容易受惊，请对它们好点。"},
     {"mummy_beetle", "它看起来早就不该活着了……"},
     {"nazar_beetle", "这只甲虫背上的邪眼仿佛一直盯着你。"},
-    {"oracle", "It has already seen what you will craft"},
+    {"oracle", "你还没动手，神谕就已经看见了合成结果。"},
     {"pharaoh_beetle", "它头上的东西看起来很值钱……要不我们把它偷走吧。"},
     {"queen_ant", "如果她在追你，你肯定是做了什么天大的坏事。"},
     {"roach", "要 加 速 了……直到它累了。"},
@@ -1163,21 +1160,36 @@ constexpr Pair kMobDescs[] = {
     {"square", "这个形状……看起来很熟悉……"},
     {"starfish", "它的名字叫派大星。"},
     {"sun", "又亮又热。"},
-    {"sun_pet", "How did you kill this???"},
+    {"sun_pet", "这颗小太阳也能被击败？"},
     {"target_dummy", "你是怎么杀掉这个的？？？"},
     {"termite_egg", "还不是一只白蚁，但是可能快了。"},
     {"termite_mound", "白蚁进进又出出，这根本无法解释。"},
     {"termite_overmind", "运筹帷幄之中。"},
-    {"titan", "Five Apex petals go in. One Universal comes out"},
+    {"titan", "带上同种花瓣来找泰坦，可以查看锻造配方和所需数量。"},
     {"tomb", "这具棺材里放着什么呢？"},
-    {"trader", "One petal, one coin. Come back tomorrow"},
+    {"trader", "在商人这里可以查看当天的交易和所需物品。"},
     {"wasp", "它们 生 气 了。"},
     {"worker_ant", "脾气有点暴躁，可能是一直在工作的缘故。"},
     {"worker_fire_ant", "受到攻击时会反击。"},
     {"worker_termite", "脾气有些急躁，可能是因为一直在干活。这些白蚁似乎彼此相连。"},
+    {"barrel", "电脑世界里的木桶，不会主动追击花朵。"},
+    {"desert_ladybug", "在沙漠中游荡的瓢虫，不会主动追击花朵。"},
+    {"fire_ant_burrow", "靠近巢穴会引出火蚁。消灭守卫后，巢穴就会坍塌。"},
+    {"gambler", "游荡在地狱的赌徒，会追赶附近的花朵。"},
+    {"ghost", "在花园中游荡的幽灵，不会主动追击花朵。"},
+    {"hel_wasp", "在地狱中追击花朵，用尾刺发射弹体。"},
+    {"queen_fire_ant", "栖息在蚁狱的火蚁后，会追击闯入的花朵。"},
+    {"soldier_diver_ant", "在海洋中活动的兵蚁，会追击附近的花朵。"},
+    {"test_dummy", "用来测试伤害的假人，不会主动攻击。"},
+    {"worm", "出没于蚁狱，会追击靠近的花朵。"},
 };
 
 const char* petalDescTr(const std::string& id, const char* fallback) {
+    if (id == "root") return trEnZh(
+        "Gain one armor layer every 2s, up to 10. Direct hits spend one layer. Lightning, poison and periodic damage bypass these layers.",
+        "每2秒积攒1层护甲，最多10层。每次直接受击消耗1层减伤。雷击、中毒和持续伤害不消耗护甲层，也不受其减免。");
+    if (id == "magic_bone" && !zh())
+        return "Costs mana to form. Counts ready Dragonbone Rune slots on the main bar across rarities. Each deals 1.5x contact damage with two or 2x with three against wild mobs and training dummies.";
     if (id == "disguise") return trEnZh("Disguise yourself as a local creature every 20 seconds. Weaker creatures of that species up to Ultra ignore you until provoked.", "每20秒伪装成当地生物。低于花瓣品质且不超过究极的同类不会主动索敌，受击仍会反击。");
     if (id == "prism_mirror") return trEnZh("Reflects hostile shots. The target's attack can add up to 100% contact damage.", "反射敌方弹幕。目标攻击力可使碰撞伤害最多提高100%。");
     if (id == "guided_missile") return trEnZh("Tracks enemies in a forward cone after launch.", "发射后在前方锥形范围内追踪敌人。");
@@ -1186,12 +1198,12 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
         id == "poison_stick" || id == "glitch_stick")
         return trEnZh("Marks wild enemies for 2 seconds. A different element consumes the mark for 1.5x damage, or 2x if either hit uses Glitch.", "标记野怪2秒。不同元素命中消耗标记并造成1.5倍伤害，故障参与时为2倍。");
     if (id == "avocado" && zh())
-        return "主栏完整时，同档或更低品质的蛋新孵化出的宠物半径增加 8%。效果不叠加。试炼第 101 波起有小概率掉落。";
+        return "牛油果装备在主栏且未破损时，同档或更低品质的蛋新孵化出的宠物半径增加 8%。效果不叠加。试炼第 101 波起有小概率掉落。";
     if (id == "shovel")
-        return trEnZh("Defend once ready to burrow for four seconds. One Super or higher shovel can keep "
-                      "burrowing while you defend. Ordinary body hits from worms and Desert Centipedes "
+        return trEnZh("Base charge takes 2s. Defend once ready to burrow for four seconds. Outside Rifts, one Super or higher shovel can keep "
+                      "burrowing while you defend. In Rifts, all shovels share a 1s surface interval. In the same Rift, two burrowed players can still hit each other with direct damage and lightning. Ordinary body hits from worms and Desert Centipedes "
                       "cannot reach you underground.",
-                      "准备后防御可下潜 4 秒。超级及以上单铲可持续防御接潜。下潜时，蠕虫和沙漠蜈蚣的普通体伤无法命中。");
+                      "基础蓄力 2 秒，准备后防御可下潜 4 秒。裂隙外超级及以上单铲可持续防御接潜。裂隙中出土后所有铲子共用 1 秒间隔，同一裂隙内，双方同时潜地时仍可互相造成直伤和闪电伤害。下潜时，蠕虫和沙漠蜈蚣的普通体伤无法命中。");
     if (id == "starfish")
         return trEnZh("Boosts flower health regeneration below the health threshold shown in the details.",
                       "花朵生命值低于详情所示阈值时，额外提高生命恢复速度。");
@@ -1290,6 +1302,10 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
     static constexpr struct { const char* id; const char* chinese; const char* english; } bilingualDescs[] = {
         {"bur", "接触时削弱目标护甲。重复命中可以延长效果，削甲量只取最强一次。",
          "Contact reduces the target's armor. Follow-up hits can extend the effect. Only the strongest reduction applies."},
+        {"fire", "充能后释放火焰，点燃接触的野怪。每秒伤害见下方当前品质数值。",
+         "Releases flames after charging and ignites wild mobs on contact. See the burn rate below for this rarity."},
+        {"void_dvd", "带护甲，接触时点燃敌人。不同花瓣的灼烧可以叠加。每秒伤害见下方当前品质数值。",
+         "Armored. Ignites enemies on contact. Burns from separate petals can stack. See the burn rate below for this rarity."},
         {"void_fire", "接触野怪时点燃目标，伤害全部来自灼烧。",
          "Ignites wild mobs on contact and deals all of its damage through the burn."},
         {"disc", "减少受到的碰撞伤害。装备多个圆盘时，只生效其中最高的基础碰撞减伤。",
@@ -1306,8 +1322,8 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
          "Chip component with low contact damage. Counts toward the computer set."},
         {"capacitor", "电源组件。接触野怪时蓄电，离开目标或接触满 1 秒时释放闪电。",
          "Power component. Charges on contact with wild mobs and releases lightning on separation or after one second."},
-        {"cursor", "控制组件。较低稀有度的己方召唤物会跟随鼠标指针。触屏可用移动摇杆指挥，松开摇杆后恢复自动行动。",
-         "Control component. Your lower-rarity summons follow the mouse pointer. On touch screens, push the movement stick to direct them and release it to return to automatic behavior."},
+        {"cursor", "控制组件。指挥低于光标品质的己方召唤物。超凡、永久超凡、Apex 和唯一光标还能指挥同阶召唤物。触屏可用移动摇杆指挥，松开后恢复自动行动。",
+         "Direct your lower-tier summons. Hyper, Permanent Hyper, Apex and Unique cursors also control their own tier. On touch screens, push the movement stick to direct them and release it to return to automatic behavior."},
         {"cube", "几何组件，靠碰撞造成伤害。与二十面体、五边形同属一类。",
          "Geometry component that deals contact damage. Shares its part type with Icosahedron and Pentagon."},
         {"icosahedron", "带护甲。首击后最多弹到另外三只不同野怪，每次弹跳伤害为上一次的 75%。没有可弹的目标时返回。若已锁定第二只野怪，首击不会让它碎裂，直到完成第二击或目标失效。",
@@ -1330,10 +1346,10 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
          "Once the cross has been in your ring for 1 second, defending teleports you to it. The cross then reloads."},
         {"void_copper_rod", "每次受到雷电伤害时，按铜棒品质抵消固定数值。普通品质抵消 15 点，装备多根时取最高值。",
          "Blocks a flat amount of damage from each lightning hit based on rarity. A Common rod blocks 15. Only the strongest equipped rod counts."},
-        {"void_gamma_ray", "攻击时发射一道伽马射线。",
-         "Fires a gamma ray while attacking."},
-        {"void_eyeball", "装备后，同阶或更低阶的导弹在发射时自动瞄准范围内的敌人，随后直线飞行。眼球装填期间仍有效。",
-         "While equipped, missiles of the same or lower rarity aim at an enemy in range at launch, then fly straight. This also works while Eyeball reloads."},
+        {"void_gamma_ray", "攻击时直线发射伽马射线。射线不属于导弹，不受眼球自动瞄准影响。",
+         "Fires a straight gamma ray while attacking. The beam is not a missile and does not auto-aim with Eyeball."},
+        {"void_eyeball", "装备后，同阶或更低阶的导弹在发射时自动瞄准范围内的敌人，随后直线飞行。魔法导弹和魔法电子导弹也有效，伽马射线除外。眼球装填期间仍有效。",
+         "While equipped, missiles of the same or lower rarity aim at an enemy in range at launch, then fly straight. Includes magic missiles and magic electron missiles, but not gamma rays. This also works while Eyeball reloads."},
         {"void_halo", "持续治疗自己和视野内的友方花朵。装备多个光环时，对友方的治疗只取最强光环的效果。",
          "Continuously heals you and allied flowers in your view. If you equip several halos, only your strongest heals allies."},
         {"void_mark", "靠近倒地玩家并按攻击放置印记。蓄力完成后将目标送往地狱复活。",
@@ -1456,8 +1472,8 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
          "Shoots poisonous grapes. Hits chain a venomous lightning arc."},
         {"magic_arctic_blueberries", "发射冰冻蓝莓，命中时减速，并释放带灼烧的连锁闪电。",
          "Fires chilled berries that slow on impact and chain burning lightning."},
-        {"magic_shovel", "按住防御可钻入地下。普通碰撞不会击碎魔法铁铲，发动遁地会进入装填，重新生成时消耗法力。比普通铲子蓄力更快。",
-         "Hold defend to burrow. Ordinary hits do not break the magic shovel. Burrowing starts its reload, and forming again costs mana. It arms faster than a normal shovel."},
+        {"magic_shovel", "按住防御可钻入地下。普通碰撞不会击碎魔法铁铲，发动遁地会进入装填，重新生成时消耗法力。基础蓄力 0.45 秒。裂隙中出土后所有铲子共用 1 秒间隔，同一裂隙内，双方同时潜地时仍可互相造成直伤和闪电伤害。",
+         "Hold defend to burrow. Ordinary hits do not break the magic shovel. Burrowing starts its reload, and forming again costs mana. Base charge takes 0.45s. In Rifts, all shovels share a 1s surface interval. In the same Rift, two burrowed players can still hit each other with direct damage and lightning."},
         {"magic_latrine", "污水向外扩散。同一滩刷新毒伤，多滩对野怪分别计伤；对玩家只保留一份毒伤。",
          "Wastewater spreads on the ground. One pool refreshes poison. Separate pools stack on mobs; players take one poison effect."},
         {"magic_void_stardust", "发射三颗星尘，飞行中对附近敌人施加辐射毒伤和灼烧。",
@@ -1482,8 +1498,8 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
          "Consumes the mana available when it forms and converts it into contact damage for that life."},
         {"magic_void_blood_scythe", "造成高额接触伤害，每次生成时佩戴者都会中毒并灼烧。",
          "Deals heavy contact damage. Each time it forms, its owner receives poison and burn."},
-        {"magic_arctic_emerald", "生成时扣蓝。祖母绿完好时，仅将新拾取的同阶及以下可吸收掉落转为经验，不消耗背包存量。永久超凡与 Apex 仍入背包。手动吸收另按账户密码保护。",
-         "Costs mana to form. While intact, converts newly collected eligible drops of its tier or below into XP; stored inventory is untouched. Permanent Hyper and Apex enter your inventory. Manual absorption follows account password protection."},
+        {"magic_arctic_emerald", "生成时扣蓝。装填、缺蓝未生成或在裂隙中时不自动吸收。完好时仅将新拾取的同阶及以下可吸收掉落转为经验，不消耗背包存量。永久超凡与 Apex 仍入背包。手动吸收另按账户密码保护。",
+         "Costs mana to form. Auto-absorption stops during reload, while waiting for mana to form, or in the Rift. While intact, converts newly collected eligible drops of its tier or below into XP; stored inventory is untouched. Permanent Hyper and Apex enter your inventory. Manual absorption follows account password protection."},
         {"magic_arctic_sapphire", "按住攻击，将同阶或更低阶的花瓣放在地上。松开后回到环上。",
          "While attacking, grounds petals of its rarity or below. Release attack to bring them back."},
         {"magic_void_mask", "装备后抵抗中毒，并缩短受到的致盲效果。",
@@ -1514,8 +1530,8 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
          "Attack to plant it for fifteen seconds. Stay nearby to collect mana."},
         {"magic_salt", "受到直接攻击时反伤附近敌人。佩戴海绵时反伤降低 90%。",
          "Reflects hits to nearby enemies. A sponge reduces the reflected damage by 90%."},
-        {"magic_antennae", "消耗法力时，视野向瞄准方向延伸。",
-         "Extends vision toward your aim while consuming mana."},
+        {"magic_antennae", "持续耗魔。剩余至少 1 点法力时，镜头向瞄准方向平滑偏移 80 个单位，不会缩放画面。",
+         "Drains mana. With at least 1 mana left, the camera eases 80 units toward your aim without zooming out."},
         {"magic_nazar_amulet", "替宠物挡下直接攻击，次数耗尽后进入冷却。",
          "Shields your pets from direct hits before breaking and recharging."},
         {"magic_dna", "影响不高于自身品质的蛋，可提升孵化品质，还有机会将魔法宠物变成更大更快的奥术宠物。",
@@ -1532,16 +1548,16 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
          "Living relic bearers in the same squad and realm share petal mana costs when they can afford their share."},
         {"magic_arctic_nitrogen", "洒出液氮，让经过的野怪暂时失去仇恨。",
          "Leaves a spill that makes wild mobs temporarily forget their target."},
-        {"magic_arctic_fission", "使右侧紧邻且品质不高于自身的花瓣在破碎后依次分成两批碎片，再恢复原状。召唤类花瓣和碎冰裂变无法成为目标。",
-         "After the eligible petal immediately to its right breaks, it reloads as two successive groups of fragments before returning to normal. The target must be no higher rarity. Summoning petals and Magic Frostridge Fission are excluded."},
+        {"magic_arctic_fission", "自身生成时耗魔。右侧相邻花瓣破碎后依次分成两批碎片。碎片沿用右侧花瓣的品质，生成时不再扣魔。目标不能高于裂变品质，召唤类和魔法北极裂变除外。",
+         "Costs mana to form. When the petal immediately to the right breaks, two waves of fragments form at its own rarity for no extra mana. Excludes higher rarities, summons and Glacial Fission."},
         {"magic_void_antimatter", "受到直接伤害时在花朵周围引发爆炸。",
          "Taking a direct hit triggers a blast around your flower."},
         {"magic_agarbatti", "将部分治疗量和实际支付的花瓣法力转为护盾。装备一、二、三片时比例分别为 20%、32%、39.2%。每多一片补足距 50% 差额的 40%。",
          "Converts part of healing and paid petal mana to shields. One, two or three equipped copies convert 20%, 32% or 39.2% respectively. Each extra copy closes 40% of the gap to 50%."},
         {"magic_coral", "破碎时分裂成小碎片，每片有 20% 的概率获得火焰和毒素。",
          "Breaks into smaller shards. Each shard has a 20% chance to gain fire and poison."},
-        {"blood_sacrifice", "主栏装备时，死亡可消耗一枚血祭，在死亡地点召唤当地同品质的野怪。刷怪区等级过低、地图限制或同档首领名额被占用时保留花瓣。",
-         "Equip it in the active bar. Death can consume one Blood Sacrifice to summon a local wild mob of its rarity. The petal is kept if the spawn zone is too low, the map disallows the ritual, or that boss slot is occupied."},
+        {"blood_sacrifice", "死亡时只尝试主栏最高品质血祭，同品质取最左。需史诗或更高难度的刷怪区。声望地图仅允许超级血祭。永久超凡召唤超凡，Apex 召唤 Apex。唯一在非声望地图召唤当地合格唯一怪，和自然唯一怪共用一席。仪式期间请保留原槽位，成功消耗一枚并释放争夺名额，不退材料。失败保留。",
+         "On death the highest active tier is tried once, leftmost first. Requires Epic or harder ground. Prestige maps allow only Super. Permanent Hyper summons Hyper. Apex summons Apex. Unique summons a local Unique outside Prestige, sharing the wild slot. Keep it equipped through the ritual. Success consumes it and releases its claim without refund. Failure keeps it."},
         {"magic_blood_sacrifice", "在稀有或更高难度的刷怪区完成蓄力后按攻击。每片召唤两只当地宠物，持续 15 秒。享受召唤师生命和宠物伤害天赋。裂变增加片数。",
          "Attack after charging in a Rare or harder spawn zone. Each copy summons two pets from the local roster for 15 seconds. Fission adds copies. Summoner and Pet Damage talents improve the pets."},
         {"magic_claw", "生成时消耗法力。接触伤害随当前法力比例变化：空蓝为零，半蓝为基础伤害的 2.5 倍，满蓝为 5 倍。",
@@ -1552,8 +1568,8 @@ const char* petalDescTr(const std::string& id, const char* fallback) {
          "While intact, the balloon pulls your flower upward."},
         {"void_dark_matter", "在花瓣环上留下空位，改变其他花瓣之间的间距。品质越高，空位越多。",
          "Leaves empty spaces in your ring, changing the spacing of the other petals. Higher rarities leave more spaces."},
-        {"void_elemental", "接触敌人会施加中毒、灼烧和霜冻。装备时提高移速，持续回复生命、法力和护盾。",
-         "Contact poisons, burns and chills enemies. While equipped, it increases movement speed and restores health, mana and shield over time."},
+        {"void_elemental", "接触敌人会施加中毒、灼烧和霜冻。装备时提高移速，持续回复生命、法力和护盾，罕见及以上还会提高花瓣伤害。",
+         "Contact poisons, burns and chills enemies. Increases movement speed and restores health, mana and shield over time. At Unusual or higher, also increases petal damage."},
         {"void_kitty", "同阶或更低阶的花瓣及其发射物完全离开所有玩家的视野时，直接命中有机会造成四倍伤害。幸运提高触发概率。",
          "When a petal of this rarity or lower, or its projectile, is outside every player's view, its direct hits can deal quadruple damage. Luck raises the chance."},
         {"void_landmine", "生成半秒后在花瓣所在处布雷。敌人靠近或地雷被击碎时会爆炸并造成击退。",
@@ -1622,7 +1638,7 @@ const char* mobDescTr(const std::string& id, const char* fallback) {
         return trEnZh("Pushes a garbage bag through the sewers. If it loses its bag, it looks for another nearby before chasing flowers.",
                       "在下水道推着垃圾袋移动。失去垃圾袋后会先在附近寻找新的垃圾袋，找不到就追赶花朵。");
     if (id == "jungle_centipede" || id == "jungle_centipede_body")
-        return trEnZh(fallback, "丛林蜈蚣。");
+        return trEnZh(fallback, id == "jungle_centipede" ? "在丛林中追赶花朵，身后拖着多节身体。" : "丛林蜈蚣的一节身体，跟随前一节移动。");
     if (id == "bubble")
         return trEnZh("When popped, it pushes the flower that popped it away. "
                       "The push carries a stationary flower about 175 world units in open space; "

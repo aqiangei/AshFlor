@@ -24,6 +24,17 @@ constexpr double kRiftMatch = 60 * kRiftMinute;
 constexpr double kRiftResults = 3 * kRiftMinute;
 constexpr double kRiftPortalProtectionMillis = 3000.0;
 constexpr std::size_t kRiftCapacity = 150;
+
+std::string admissionMessage(bool inside, bool entered, std::size_t entrants,
+                             int minutes, const std::string& occupancy) {
+    if (inside) return "你已在本局裂隙中。" + occupancy;
+    if (entered) return "本局已参加，离场或淘汰后不能再次进入。请等下一轮开放。" + occupancy;
+    if (entrants >= kRiftCapacity) return "本局报名人数已满，请等下一轮开放。" + occupancy;
+    if (minutes <= 0) return "本局报名已截止。" + occupancy;
+    return "裂隙可报名，剩余 " + std::to_string(minutes) +
+        " 分钟。从花园、沙漠或丛林的裂隙传送门进入。" + occupancy;
+}
+
 constexpr int kRiftEternalCount = 10;
 constexpr Rarity kRiftPrizeRarity = Rarity::Unique;
 constexpr const char* kRiftClaimHint =
@@ -316,10 +327,18 @@ void GameServer::serviceRift(bool settle) {
     riftPhase_ = RiftPhase::Results;
     riftDeadline_ = wallClockMillis_ + kRiftResults;
     const bool hasWinner = last && !scoreTied && riftEntrants_.size() >= 2;
+    const bool tooFew = riftEntrants_.size() < 2;
     riftEntrants_.clear();
     if (!hasWinner) {
         for (auto& entry : sessions_) {
-            if (!entry.second.riftPrizeRoom) leaveRift(entry.second);
+            Session& session = entry.second;
+            if (!session.inRift || session.riftPrizeRoom) continue;
+            if (auto* peer = listener_.find(session.connection)) {
+                sendSystem(*peer, tooFew ? "本局裂隙参赛不足两人，无冠军奖励，已返回原地图。"
+                    : !last ? "本局裂隙无人存活，无冠军奖励，已返回原地图。"
+                            : "本局裂隙最高分并列，无冠军奖励，已返回原地图。");
+            }
+            leaveRift(session);
         }
         return;
     }
@@ -540,9 +559,10 @@ void GameServer::handleRiftCommand(Session& session, net::Connection& peer, cons
         }
     }
     const auto occupancy = "场内在线 " + std::to_string(online) + " 人。";
-    if (riftPhase_ == RiftPhase::Open)
-        sendSystem(peer, "裂隙可报名，剩余 " + std::to_string(minutes) + " 分钟。"
-            "从花园、沙漠或丛林的裂隙传送门进入。" + occupancy);
+    if (riftPhase_ == RiftPhase::Open) {
+        sendSystem(peer, admissionMessage(session.inRift, riftEntrants_.count(session.userId) != 0,
+            riftEntrants_.size(), minutes, occupancy));
+    }
     else if (riftPhase_ == RiftPhase::Running)
         sendSystem(peer, "裂隙进行中，剩余 " + std::to_string(minutes) +
             " 分钟。输入 /rift leave 可退出。" + occupancy);

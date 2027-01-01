@@ -996,6 +996,48 @@ TEST(a_split_flower_pays_for_what_it_buys) {
     CHECK_EQ(alice.view().self().stars, left);
 }
 
+TEST(splitter_spare_uses_live_regen_and_viewport_without_taking_control) {
+    Harness h("splitter-regen", {}, testsupport::dataDir(), 0);
+    CHECK(h.ready); if (!h.ready) return;
+    NetClient client;
+    CHECK(loginNew(h, client, "alice", "hunter2!"));
+    client.joinGame(1280, 720, {}, "alice");
+    CHECK(h.stepUntil({&client}, [&] { return client.status() == NetClient::Status::Playing; }));
+    auto& world = h.server.world();
+
+    net::InputFrame frame;
+    frame.sequence = 100;
+    frame.rotationStep = 2;
+    frame.viewportWidth = 1800;
+    frame.viewportHeight = 1000;
+    client.sendInput(frame);
+    CHECK(h.stepUntil({&client}, [&] {
+        const auto body = soleBody(world, "alice");
+        return body != NULL_ENTITY && world.get<PlayerInput>(body).current.rotationStep == 2;
+    }));
+    CHECK(equipSplitter(h, client, "alice", content().petalIndex(kSplitterPetalId)));
+    CHECK(h.stepUntil({&client}, [&] { return bodiesNamed(world, "alice").size() == 2; }));
+    const auto halves = bodiesNamed(world, "alice");
+    if (halves.size() != 2) return;
+
+    Session* session=GameServerPeer::sessionOf(h.server,"alice");
+    bool found=false;
+    auto& tr=world.get<Transform>(session->splitOther);
+    tr.realm=h.server.worldMaps().realmOfId("desert",found);CHECK(found);
+    tr.position={4.0*kTileSize,4.0*kTileSize};
+    for(auto body:halves) {
+        auto& hp=world.get<Health>(body);
+        hp.invulnerableUntilMillis=1e12;
+        hp.current=hp.max*.5;
+    }
+    h.step(10,{&client});
+    double before=world.get<Health>(session->splitOther).current;
+    double main=world.get<Health>(session->entity).current;
+    h.step(60,{&client});
+    printf("regen %.5f %.5f\n",world.get<Health>(session->entity).current-main,world.get<Health>(session->splitOther).current-before);
+    CHECK(world.get<Health>(session->splitOther).current>before);
+    CHECK(world.get<Transform>(session->splitOther).realm!=world.get<Transform>(session->entity).realm);
+}
 TEST(splitter_spare_uses_live_rotation_and_viewport_without_taking_control) {
     Harness h("splitter-rotation-viewport", {}, testsupport::dataDir(), 0);
     CHECK(h.ready); if (!h.ready) return;
@@ -1796,4 +1838,136 @@ TEST(hb0748_split_key) {
     },600));
     CHECK(key(SDL_SCANCODE_U));
     CHECK(h.stepUntil({&alice},[&]{return alice.view().self().netId==steered;},30));
+}
+
+TEST(feedback2164_death_merges_super_electron_missile_pickups) {
+    Harness h("missile-death-loot", {}, flix::testsupport::dataDir(), 0);
+    NetClient alice;
+    if (!h.ready || !loginNew(h, alice, "alice", "hunter2!")) { CHECK(false); return; }
+    alice.joinGame(1280, 720, {}, "alice");
+    if (!h.stepUntil({&alice}, [&] { return alice.status() == NetClient::Status::Playing; }) ||
+        !equipSplitter(h, alice, "alice", content().petalIndex(kSplitterPetalId))) {
+        CHECK(false); return;
+    }
+    auto& world = h.server.world();
+    auto* session = GameServerPeer::sessionOf(h.server, "alice");
+    if (!session || !h.stepUntil({&alice}, [&] { return session->split(); })) { CHECK(false); return; }
+
+    const auto active = session->entity;
+    const auto parked = session->splitOther;
+    const auto missile = content().petalIndex("electron_missile");
+    const auto at = world.get<Transform>(parked);
+    auto& record = GameServerPeer::authorityDb(h.server).progress(session->userId);
+    LootSystem fixtureLoot;
+    unsigned id = 4000000000u;
+    for (const auto quantity : {3u, 7u}) {
+        const auto drop = fixtureLoot.spawnDrop(world, missile, Rarity::Super, at.position, at.realm, {parked});
+        world.add<NetId>(drop, NetId{id++});
+        world.get<DropItem>(drop).quantity = quantity;
+        if (!h.stepUntil({&alice}, [&] { return !world.isAlive(drop); })) { CHECK(false); return; }
+    }
+    CHECK_EQ(record.itemCount(Rarity::Super, "petal_electron_missile"), 10);
+
+    alice.requestRunLoot();
+    CHECK(h.stepUntil({&alice}, [&] { return alice.runLootOverview().has_value(); }));
+    CHECK(!alice.dead());
+    if (const auto& overview = alice.runLootOverview(); overview && overview->size() == 1) {
+        CHECK_EQ(overview->front().petalIndex, missile);
+        CHECK_EQ(overview->front().rarity, Rarity::Super);
+        CHECK_EQ(overview->front().count, 10u);
+    } else {
+        CHECK(false);
+    }
+    for (const auto body : {active, parked}) {
+        world.get<Health>(body).current = 0.0;
+        world.add<Dead>(body);
+    }
+    CHECK(h.stepUntil({&alice}, [&] { return alice.dead(); }));
+    h.step(4, {&alice});
+
+    CHECK_EQ(alice.runLoot().size(), 1u);
+    if (alice.runLoot().size() != 1u) return;
+    CHECK_EQ(alice.runLoot().front().petalIndex, missile);
+    CHECK_EQ(alice.runLoot().front().rarity, Rarity::Super);
+    CHECK_EQ(alice.runLoot().front().count, 10u);
+}
+
+TEST(respawn_guard_split_live_timeout_and_rejoin) {
+    Harness h("split-afk", {}, flix::testsupport::dataDir(), 0);
+    if (!h.ready) { CHECK(false); return; }
+
+    NetClient alice;
+    CHECK(loginNew(h, alice, "alice", "hunter2!"));
+    alice.joinGame(1280, 720, {}, "alice");
+    CHECK(h.stepUntil({&alice}, [&] { return alice.status() == NetClient::Status::Playing; }));
+
+    World& world = h.server.world();
+    const Entity original = soleBody(world, "alice");
+    if (original == NULL_ENTITY) { CHECK(false); return; }
+    world.get<Health>(original).invulnerableUntilMillis = 1e12;
+    const std::uint16_t splitter = content().petalIndex(kSplitterPetalId);
+    if (splitter == kInvalidIndex) { CHECK(false); return; }
+
+    CHECK(equipSplitter(h, alice, "alice", splitter));
+    CHECK(h.stepUntil({&alice}, [&] { return bodiesNamed(world, "alice").size() == 2; }));
+
+
+    const Vec2 home = world.get<Transform>(original).position;
+    for (int run = 0; run < 5; ++run) {
+        Entity spare = NULL_ENTITY;
+        for (Entity e : bodiesNamed(world, "alice")) if (e != original) spare = e;
+        if (spare == NULL_ENTITY) { CHECK(false); return; }
+        world.get<Transform>(original).position = home;
+        world.get<Transform>(spare).position = home + Vec2{1000, 0};
+        world.get<Health>(spare).current = 0;
+        GameServerPeer::stepSplitters(h.server, h.clock += 100);
+        auto& input = world.get<PlayerInput>(original).current;
+        input.moveStrength = 1;
+        input.moveAngle = 0;
+        for (int i = 1; i <= 20; ++i) {
+            world.get<Transform>(original).position = home + Vec2{50.0 * i, 0};
+            GameServerPeer::stepSplitters(h.server, h.clock += 100);
+        }
+        input.moveStrength = 0;
+        world.get<Transform>(original).position = home;
+        h.clock += 15000;
+        h.step(5, {&alice});
+        if (run < 4) {
+            CHECK(!flix::testsupport::sawText(alice, "/rv "));
+            CHECK(h.stepUntil({&alice}, [&] { return bodiesNamed(world, "alice").size() == 2; }, 600));
+        }
+    }
+    const auto log = flix::testsupport::transcript(alice);
+    const auto at = log.rfind("/rv ");
+    if (at == std::string::npos) { CHECK(false); return; }
+    CHECK(alice.status() == NetClient::Status::Playing);
+    h.clock += 46000;
+    h.step(6, {&alice});
+    CHECK(alice.status() == NetClient::Status::LoggedIn);
+    CHECK(bodiesNamed(world, "alice").empty());
+    alice.sendChat(log.substr(at, 8));
+    h.step(5, {&alice});
+    alice.joinGame(1280, 720, {}, "alice");
+    CHECK(h.stepUntil({&alice}, [&] { return alice.status() == NetClient::Status::Playing; }, 20));
+}
+
+#include "shared/game/player_flags.h"
+TEST(split_skin_updates_both) {
+    Harness h("split-skin", {}, flix::testsupport::dataDir(), 0);
+    CHECK(h.ready); if (!h.ready) return;
+    NetClient alice;
+    CHECK(loginNew(h, alice, "alice", "hunter2!"));
+    alice.joinGame(1280, 720, {}, "alice");
+    CHECK(h.stepUntil({&alice}, [&] { return alice.status() == NetClient::Status::Playing; }));
+    CHECK(equipSplitter(h, alice, "alice", content().petalIndex(kSplitterPetalId)));
+    auto& world = h.server.world();
+    CHECK(h.stepUntil({&alice}, [&] { return bodiesNamed(world, "alice").size() == 2; }));
+
+    for (auto skin : {PlayerRenderPumpkin, PlayerRenderRobot, PlayerRenderNone}) {
+        alice.requestSkin(skin);
+        h.step(6, {&alice});
+        const auto halves = bodiesNamed(world,"alice");
+        CHECK_EQ(halves.size(), 2u);
+        for (auto body : halves) CHECK_EQ(world.get<PlayerVisuals>(body).renderFlags, skin);
+    }
 }

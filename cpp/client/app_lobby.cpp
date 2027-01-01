@@ -199,8 +199,9 @@ constexpr std::uint32_t kStreakPanel = 0x66FFFFu;
 /// How long its star wobbles after a fresh claim.
 constexpr double kStreakPulseSeconds = 3.0;
 
-Rect streakCard(double width, bool expanded) {
-    return {width - 236.0, 16.0, 220.0, expanded ? 246.0 : 150.0};
+Rect streakCard(double width, bool expanded, const MenuSystem& menus) {
+    const double y = menus.stripRight() + 8 > width - 236.0 ? menus.stripBottom() + 4 : 16.0;
+    return {width - 236.0, y, 220.0, expanded ? 246.0 : 150.0};
 }
 
 Rect streakClaimButton(const Rect& card) {
@@ -370,15 +371,15 @@ void App::updateLobby() {
 
     const auto& streak = net_.dailyStreak();
     if (!streak.known) streakDetailsOpen_ = false;
-    if (menus_.open() != MenuId::Medals && !menus_.showingPlinko() && streak.known && window_.mousePressed(MouseButton::Left)) {
-        const Rect card = streakCard(window_.width(), streakDetailsOpen_);
+    if (menus_.open() == MenuId::None && !menus_.showingPlinko() && streak.known && window_.mousePressed(MouseButton::Left)) {
+        const Rect card = streakCard(window_.width(), streakDetailsOpen_, menus_);
         if (card.contains(mouse)) {
             pressedControl_.clear();
             if (streakDetailsOpen_ && streakClaimButton(card).contains(mouse) &&
                 wallClockMillis() >= streak.nextClaimAtMillis) {
                 net_.requestDailyLoginClaim();
                 streakSeenAt_ = -1;
-            } else if (streakCard(window_.width(), false).contains(mouse)) {
+            } else if (streakCard(window_.width(), false, menus_).contains(mouse)) {
                 streakDetailsOpen_ = !streakDetailsOpen_;
             }
             return;
@@ -510,6 +511,7 @@ void App::enterGame() {
     // and cleared it for the one shot that wanted the card. --tutorial is
     // that shot.
     if (config_.autoTutorial || config_.autoUsername.empty()) {
+        if (net_.haveSession()) menus_.settings().tutorialCompleted = net_.profile().tutorialCompleted;
         tutorial_.beginGame(menus_.settings(), timeSeconds_, config_.autoTutorial);
     }
 }
@@ -1299,10 +1301,10 @@ const SvgDocument* App::streakStar(std::uint32_t fill) {
 
 void App::drawDailyStreak(Canvas& canvas, double time) {
     const DailyStreak& streak = net_.dailyStreak();
-    if (!streak.known || menus_.open() == MenuId::Medals) return;
+    if (!streak.known || menus_.open() != MenuId::None) return;
 
     constexpr double kBorder = 4.0;
-    const Rect card = streakCard(canvas.width(), streakDetailsOpen_);
+    const Rect card = streakCard(canvas.width(), streakDetailsOpen_, menus_);
 
     // Border and body as two filled rounded rects rather than a stroke: that is
     // how the reference draws it, and a centred stroke would round differently.

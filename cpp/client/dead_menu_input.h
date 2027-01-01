@@ -3,6 +3,14 @@
 
 namespace flix {
 
+// Hit testing shares the rectangles used for drawing, including the centred last row.
+inline int deathLootHit(const std::vector<Rect>& cells, Vec2 point, int first) {
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        if (cells[i].contains(point)) return first + static_cast<int>(i);
+    }
+    return -1;
+}
+
 // The regular menu handler also queues slot swaps and dungeon entry.
 // While down, accept only panel shortcuts and keep preset chords separate.
 template<class Pressed>
